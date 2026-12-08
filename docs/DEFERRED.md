@@ -66,3 +66,9 @@ Things we decided to leave out of v1. Each entry says what it is, why it waits, 
 - **Why deferred:** staging misleads without calibration against the Watch.
 - **Unblocked by:** the v2 calibration work above.
 - **v1 instead:** time in bed, bed in/out times, heart rate, breathing rate, bed temperature, and an experimental HRV figure.
+
+## Apple Health export (v2)
+
+- **What:** writing sleep and vitals from the app into Apple Health.
+- **Why deferred:** uncalibrated numbers would mix into Health next to the Watch's data, and bad samples are tedious to remove.
+- **Unblocked by:** the v2 calibration work passing its pass marks.
