@@ -1,0 +1,17 @@
+[package]
+name = "frank-proto"
+version = "0.1.0"
+description = "The dac.sock protocol spoken between the Eight Sleep hub software and its low-level process frank"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[features]
+# An in-process fake `frank` peer for tests in this and other crates.
+fake = []
+
+[dependencies]
+
+[lints]
+workspace = true
