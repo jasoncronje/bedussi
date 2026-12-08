@@ -36,7 +36,7 @@ Checks to make on the way, each one closing an open question:
 
 Run `tools/capture/inventory.sh` over SSH. It only reads. It records:
 
-- Hardware and OS: `/proc/cpuinfo`, memory, disks and free space, `/etc/rat_version`, kernel version, device label.
+- Hardware and OS: `/proc/cpuinfo`, memory, disks and free space, flash chip size, maker and wear (`/sys/block/mmcblk*`), `/etc/rat_version`, kernel version, device label.
 - Programs: process tree with command lines, systemd units and their unit files, listening sockets, Unix sockets, open files of `frank`, `dac` and `capybara`.
 - Radios: Bluetooth adapters, paired and connected devices, Wi-Fi state, USB devices, serial ports in use.
 - Eight Sleep's files: listings of `/opt/eight`, `/home/dac/app`, `/persistent`, `/deviceinfo`, with sizes and hashes, not contents.

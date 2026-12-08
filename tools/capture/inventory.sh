@@ -80,6 +80,32 @@ have lsblk lsblk
 printf '\n-- mounts --\n'
 show /proc/mounts
 
+sec "FLASH (eMMC / SD): SIZE, MAKER, WEAR"
+# Settles the flash size (8 vs 32 GB) and how worn it is. All reads from
+# /sys and /proc; the optional `mmc extcsd read` only reads a register.
+show /proc/partitions
+printf '\n-- uptime (context for the write counters below) --\n'
+show /proc/uptime
+for d in /sys/block/mmcblk[0-9] /sys/block/mmcblk[0-9][0-9]; do
+  [ -d "$d" ] || continue
+  n="${d##*/}"
+  printf '\n-- %s --\n' "$n"
+  if [ -r "$d/size" ]; then
+    s=$(cat "$d/size")
+    printf 'size_sectors=%s size_bytes=%s\n' "$s" "$((s * 512))"
+  fi
+  for f in type name manfid oemid date rev serial life_time pre_eol_info fwrev; do
+    [ -r "$d/device/$f" ] && printf '%s=%s\n' "$f" "$(cat "$d/device/$f")"
+  done
+  # Field 7 is sectors written since boot: divide by uptime for a write rate.
+  [ -r "$d/stat" ] && printf 'stat=%s\n' "$(cat "$d/stat")"
+  if command -v mmc >/dev/null 2>&1; then
+    mmc extcsd read "/dev/$n" 2>&1 | grep -iE 'life|eol|EXT_CSD_REV|SEC_COUNT' || true
+  else
+    printf '[absent] mmc (mmc-utils) not installed\n'
+  fi
+done
+
 sec "PROCESS TREE (with command lines)"
 if ps axjf >/dev/null 2>&1; then
   ps axjf
