@@ -5,3 +5,7 @@ version = 4
 [[package]]
 name = "frank-proto"
 version = "0.1.0"
+
+[[package]]
+name = "raw-sensor"
+version = "0.1.0"

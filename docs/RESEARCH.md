@@ -52,6 +52,8 @@ Unverified: whether U-Boot can still be interrupted on current Pod 4 firmware.
 
 `systemctl disable --now`, then `mask`, on: `swupdate-progress swupdate defibrillator eight-kernel telegraf vector frankenfirmware dac swupdate.socket`.
 
+Phase 1 does not follow this list. It masks only the update units (`swupdate`, `swupdate.socket`, `swupdate-progress`, `defibrillator`, `eight-kernel`). Masking `frankenfirmware` and `dac` stops the stock software from running the bed, and that belongs to the phase where Bedussi takes over.
+
 It also blocks internet with iptables (LAN, loopback and NTP allowed) and writes Wi-Fi settings to `/persistent/system-connections/*.nmconnection`.
 
 ## 5. The `dac.sock` protocol
@@ -63,7 +65,8 @@ From free-sleep's server code:
 - The server speaks first. Nothing is sent on connect.
 - Request: ASCII `<number>\n<argument>\n\n`. The argument defaults to the string `empty`. `DEVICE_STATUS` is sent as the number alone.
 - Response: bytes up to the next `\n\n`. One request at a time. free-sleep waits 10 s, then drops the socket.
-- Reply contents for anything other than `DEVICE_STATUS` are not documented.
+- `frank` answers every command: free-sleep waits for a reply each time. Only the contents of replies other than `DEVICE_STATUS` are undocumented.
+- free-sleep strips newlines from arguments. Our `frank-proto` crate refuses them instead.
 
 Commands:
 
@@ -74,9 +77,9 @@ Commands:
 | 2 | SET_ALARM | defined, never used by free-sleep |
 | 3 | RESET | unused |
 | 4 | FORCE_RESET | unused |
-| 5 / 6 | ALARM_LEFT / ALARM_RIGHT | hex of CBOR `{pl: intensity 1-100, du: seconds (min 10), pi: "double" or "rise", tt: epoch seconds}` |
+| 5 / 6 | ALARM_LEFT / ALARM_RIGHT | hex of CBOR `{pl: intensity 1-100, du: seconds, pi: "double" or "rise", tt: epoch seconds}`. free-sleep sends `tt` as the current time to start the alarm now, and the 10-second minimum on `du` is free-sleep's own limit. Whether `frank` accepts a future `tt` is unverified. |
 | 7 | FORMAT | unused |
-| 8 | SET_SETTINGS | hex of CBOR map with keys `gl`, `gr`, `lb` (gain left, gain right, LED brightness) |
+| 8 | SET_SETTINGS | hex of CBOR map with keys `gl`, `gr`, `lb` (gain left, gain right, LED brightness) and `v` (probably a version; 12 in free-sleep's mock data) |
 | 9 / 10 | LEFT / RIGHT_TEMP_DURATION | seconds as a string. On is `43200`, off is `0` |
 | 11 / 12 | TEMP_LEVEL_LEFT / RIGHT | integer string, -100 to 100 |
 | 13 | PRIME | `empty` |
@@ -96,7 +99,7 @@ Commands:
 
 Level to temperature: `°F = 82.5 + level / 100 × 27.5`, so 55 to 110 °F.
 
-Model detection: third dash-separated field of a label. Cover from `sensorLabel` (Pod 3 `>= H00`, Pod 4 `>= I00`, Pod 5 `>= J00`). Hub from `device-label` (Pod 4 `>= G00`, Pod 5 `>= G53`). The Pod 5 values are a guess in free-sleep.
+Model detection: third dash-separated field of a label. Cover from `sensorLabel` (Pod 3 `>= H00`, Pod 4 `>= I00`, Pod 5 `>= J00`). Hub from `device-label` (Pod 4 `>= G00`, Pod 5 `>= G53`). The Pod 5 values are a guess in free-sleep. A hub below `G00` counts as a Pod 3 only if the label file is at `/deviceinfo/device-label`.
 
 Known caveats: an alarm does not run if the side is turned off before it fires. Alarm state is not read back from `frank`.
 
@@ -105,9 +108,9 @@ Known caveats: an alarm does not run if the side is turned off before it fires. 
 From free-sleep's biometrics code:
 
 - Two sources, depending on firmware:
-  - Files: `/persistent/*.RAW` (not `SEQNO.RAW`). free-sleep's docs say these only appear when the hub cannot reach the internet. Each file covers about 15 minutes.
+  - Files: `/persistent/*.RAW` (not `SEQNO.RAW`). free-sleep's docs say these only appear when the hub cannot reach the internet. free-sleep's code assumes each file covers about 15 minutes; nothing documents it.
   - Newer firmware: a local NATS JetStream at `nats://127.0.0.1:4222`, stream `raw`, stored under `/persistent/jetstream`. Subjects: `raw.sens.piezo`, `raw.sens.capsense`, `raw.sens.bedtemp`, `raw.frz.temp`, `raw.log`, `raw.frz.health`, `raw.sens.health`, `raw.frz.therm`.
-- File format: concatenated CBOR maps `{seq: int, data: bytes}`. `data` is itself a CBOR map with a `type`. NATS messages carry the inner map directly. `ts` is epoch seconds.
+- File format: concatenated CBOR maps `{seq: int, data: bytes}`. `data` is itself a CBOR map with a `type`. NATS messages carry the inner map directly. `ts` is epoch seconds. A record's `data` can be missing or empty; free-sleep skips those as placeholders.
 
 Record types:
 
@@ -115,7 +118,7 @@ Record types:
 |---|---|
 | `piezo-dual` | `adc`, `freq` (500), `gain` (400), `left1`, `right1`, optional `left2`, `right2`, `seq`, `ts`. Each channel is a byte string of int32 samples, 500 per record, one record per second. Byte order is probably little-endian. A Pod 4 has one piezo per side. |
 | `capSense` (Pod 3/4) | `left` and `right`, each `{out, cen, in, status}` integers. |
-| `capSense2` (Pod 5 firmware) | `left` and `right`, each `{values: [8 floats], status}`. |
+| `capSense2` (Pod 5 firmware) | `left` and `right`, each `{values: [8 floats], status}`, plus a `version` field (free-sleep accepts only 1). free-sleep's one sample has no `seq`. |
 | `bedTemp` | `amb`, `mcu`, `hu`, and per side `{side, out, cen, in}`. Probably hundredths of a degree. |
 | `frzTemp` | `left`, `right`, `amb`, `hs`. |
 | `log` | `level`, `msg`, `seq`, `ts`. |

@@ -53,12 +53,12 @@ Each capture is a script in `tools/capture/` that starts a recording, tells Alex
 | Hub to `frank` | Record the traffic on `dac.sock` between the stock `dac` and `frank` | Reply formats, commands free-sleep never uses, how alarms and schedules are really sent |
 | Hub to Base | Record on the transport that stage 1 found. For Bluetooth: an HCI trace with `btmon`. | The Base's commands for head, feet, flat and presets |
 | Hub to speaker | Same transport question, plus where sound files are stored and how playback starts | Volume, play, stop, soundscapes, alarm sounds |
-| Raw sensors | Copy the RAW files or the NATS `raw` stream for whole nights | Data for the metrics work |
+| Raw sensors | Read the NATS `raw` stream for whole nights. RAW files are the fallback: free-sleep's docs say they only appear when the hub has no internet, and phase 1 keeps internet on. | Data for the metrics work |
 | Cloud traffic | Hostnames and timing only, no payload decryption | What the hub depends on |
 
 The scripted app actions, one at a time with a pause between: each side on and off, temperature up and down, priming, an alarm set, fired, snoozed and stopped, Base head up, feet up, flat, each preset, speaker volume steps, each soundscape, sleep timer.
 
-How to record `dac.sock` is decided after stage 1, because it depends on which tools the hub has. Options in order of preference: tracing `frank`'s socket reads and writes with `strace`, or a small relay that sits between `frank` and `dac`.
+How to record `dac.sock` is decided after stage 1, because it depends on which tools the hub has. Options in order of preference: tracing `frank`'s socket reads and writes with `strace`, or a small relay that sits between `frank` and `dac`. The relay needs `frank` restarted, which breaks the "watch before replacing" rule, so it is a last resort.
 
 ### Stage 3: pull and decode
 
@@ -102,10 +102,10 @@ Later, not part of the first dispatch because it builds on the two crates:
 
 ## Work split
 
-Three sessions run in parallel, each in its own git worktree:
+Done and merged into `main` on 2026-12-08:
 
 1. `frank-proto` crate.
 2. `raw-sensor` crate.
 3. Capture toolkit and root runbook.
 
-After those merge: `bedussi-observe`, then the on-hub work with Alex at the bed.
+Next: `bedussi-observe`, then the on-hub work with Alex at the bed.
