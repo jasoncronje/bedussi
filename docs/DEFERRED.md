@@ -59,3 +59,10 @@ Things we decided to leave out of v1. Each entry says what it is, why it waits, 
 - **Why deferred:** v1 focuses on a working baseline. The Apple Watch already covers nightly sleep tracking in the meantime.
 - **Unblocked by:** v1 running nightly and keeping raw sensor data, so tuning has data to work with.
 - **v1 instead:** basic metrics, shown as uncalibrated.
+
+## Sleep stages and time asleep (v2)
+
+- **What:** light, deep and REM staging, and time asleep as distinct from time in bed.
+- **Why deferred:** staging misleads without calibration against the Watch.
+- **Unblocked by:** the v2 calibration work above.
+- **v1 instead:** time in bed, bed in/out times, heart rate, breathing rate, bed temperature, and an experimental HRV figure.
