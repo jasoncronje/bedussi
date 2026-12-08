@@ -1,0 +1,11 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/jasoncronje/bedussi"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"

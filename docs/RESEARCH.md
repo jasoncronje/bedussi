@@ -1,0 +1,143 @@
+# Research notes
+
+Collected 2026-12-08 for phase 1 (root, monitor, log, capture). Each fact says where it came from. "Unverified" means nobody has checked it on a Pod 4 hub with a Pod 5 Base.
+
+## 1. Sources
+
+- **free-sleep** (MIT), read at commit `e517213`. We may reuse its code and protocol knowledge.
+- **opensleep** by LiamSnow (GPL-3.0). Rust. Replaces all three Eight Sleep programs on a Pod 3 and talks to the two microcontrollers directly. Its `BACKGROUND.md` is the best hardware write-up. **Read it for facts only. Do not copy its code: Bedussi is MIT.**
+- **ninesleep** by bobobo1618. Rust. Replaces only the `dac` process on a Pod 3.
+- **ZeroSleep** write-up by Bo Lopker. Pod 3 root without a serial console, through the microSD card.
+- **Truffle Security**, February 2025. Found an SSH key and a remote-access path for Eight Sleep staff in the firmware, and a live cloud key.
+
+## 2. Eight Sleep's programs on the hub
+
+| Program | What it does | Source |
+|---|---|---|
+| `frank` (unit `frankenfirmware`, launcher `/opt/eight/bin/frank.sh`) | Drives pumps, heaters and sensors through two STM32 microcontrollers. Connects as a client to `dac.sock`. | free-sleep, opensleep |
+| `dac` (Node app in `/home/dac/app`) | Serves `dac.sock` and talks to the cloud. This is what free-sleep replaces. | free-sleep, ZeroSleep |
+| `capybara` (`/opt/eight/bin/Eight.Capybara`, .NET) | First-time setup over Bluetooth. Probably also the app-to-hub Bluetooth "Backup Mode". | opensleep, ZeroSleep |
+| `swupdate`, `defibrillator`, `eight-kernel` | Firmware update and recovery. | free-sleep mask list |
+| `telegraf`, `vector` | Metrics and log shipping to the cloud. | free-sleep mask list |
+
+Nobody has documented which program drives the Base or the speaker.
+
+## 3. Hardware and system
+
+Confirmed on a Pod 3 only; assumed similar on a Pod 4:
+
+- Variscite VAR-SOM-MX8M-MINI (NXP i.MX8M Mini, aarch64) with Wi-Fi and Bluetooth in the module.
+- Yocto Linux, systemd, NetworkManager. OS version in `/etc/rat_version`.
+- 8 GB eMMC for the root filesystem, plus a microSD card that holds `/persistent`.
+- Firmware updates through `swupdate` (`.swu` files from `update-api.8slp.net`).
+- Microcontroller UARTs: `/dev/ttymxc0` (thermal board, 38400 baud) and `/dev/ttymxc2` (sensor board, 115200 baud). Only `frank` uses these.
+- The Linux users are `root` and `rewt`. SSH listens on port 8822 once keys are in place.
+
+Unverified on a Pod 4: the chip, whether there is an A/B root partition (the U-Boot steps mention `current_slot=a` and `rootfs_a`, which suggests there is), and whether `btmon` or `hcidump` are installed.
+
+## 4. Root method
+
+From free-sleep's `INSTALLATION.md`:
+
+1. Open the hub: 4 Torx screws (probably T10) under the rubber feet, lift the hub off the bottom panel, slide each side panel down about half an inch and off, then the front grille.
+2. Serial console: 3.3 V, 921600 baud. Pads: pin 1 GND, pin 6 RX, pin 8 TX. **Unverified on a Pod 4**: the pinout photo is of a board labelled HW F08, probably a Pod 3. free-sleep's `docs/pod_4_teardown/2_circuit_board.png` shows where the pads are on a Pod 4.
+3. Interrupt U-Boot, check `current_slot=a`, then:
+   `setenv bootargs "root=PARTLABEL=rootfs_a rootwait init=/bin/bash"` and `run bootcmd`.
+4. Mount `proc`, `sys`, `dev` and `run`; `mount -o remount,rw /`; `passwd root`; `passwd rewt`; `sync`; `reboot -f`.
+5. A Pod 5 must be set up in the Eight Sleep app before rooting.
+
+Unverified: whether U-Boot can still be interrupted on current Pod 4 firmware.
+
+### What free-sleep turns off
+
+`systemctl disable --now`, then `mask`, on: `swupdate-progress swupdate defibrillator eight-kernel telegraf vector frankenfirmware dac swupdate.socket`.
+
+It also blocks internet with iptables (LAN, loopback and NTP allowed) and writes Wi-Fi settings to `/persistent/system-connections/*.nmconnection`.
+
+## 5. The `dac.sock` protocol
+
+From free-sleep's server code:
+
+- Path: `/persistent/deviceinfo/dac.sock` on a Pod 4 (`/deviceinfo/dac.sock` on a Pod 3). The real value is `DAC_SOCKET=` in `/opt/eight/bin/frank.sh`.
+- We are the server. `frank` connects in. Only one connection is kept.
+- The server speaks first. Nothing is sent on connect.
+- Request: ASCII `<number>\n<argument>\n\n`. The argument defaults to the string `empty`. `DEVICE_STATUS` is sent as the number alone.
+- Response: bytes up to the next `\n\n`. One request at a time. free-sleep waits 10 s, then drops the socket.
+- Reply contents for anything other than `DEVICE_STATUS` are not documented.
+
+Commands:
+
+| Number | Name | Argument |
+|---|---|---|
+| 0 | HELLO | |
+| 1 | SET_TEMP | defined, never used by free-sleep |
+| 2 | SET_ALARM | defined, never used by free-sleep |
+| 3 | RESET | unused |
+| 4 | FORCE_RESET | unused |
+| 5 / 6 | ALARM_LEFT / ALARM_RIGHT | hex of CBOR `{pl: intensity 1-100, du: seconds (min 10), pi: "double" or "rise", tt: epoch seconds}` |
+| 7 | FORMAT | unused |
+| 8 | SET_SETTINGS | hex of CBOR map with keys `gl`, `gr`, `lb` (gain left, gain right, LED brightness) |
+| 9 / 10 | LEFT / RIGHT_TEMP_DURATION | seconds as a string. On is `43200`, off is `0` |
+| 11 / 12 | TEMP_LEVEL_LEFT / RIGHT | integer string, -100 to 100 |
+| 13 | PRIME | `empty` |
+| 14 | DEVICE_STATUS | none |
+| 16 | ALARM_CLEAR | `empty` |
+| 17 | ALARM_SOLO | unused |
+| 18 | STOP_PRIME | unused |
+
+`DEVICE_STATUS` reply: lines of `key = value`, all strings.
+
+- `tgHeatLevelL`, `tgHeatLevelR`: target level, -100 to 100.
+- `heatLevelL`, `heatLevelR`: current level, -100 to 100.
+- `heatTimeL`, `heatTimeR`: seconds remaining. Above 0 means the side is on.
+- `sensorLabel`, `waterLevel` (`true`/`false`), `priming` (`true`/`false`).
+- `settings`: quoted hex of the CBOR settings map.
+- Optional `doubleTap`, `tripleTap`, `quadTap`: JSON `{"l":n,"r":n}` counters.
+
+Level to temperature: `°F = 82.5 + level / 100 × 27.5`, so 55 to 110 °F.
+
+Model detection: third dash-separated field of a label. Cover from `sensorLabel` (Pod 3 `>= H00`, Pod 4 `>= I00`, Pod 5 `>= J00`). Hub from `device-label` (Pod 4 `>= G00`, Pod 5 `>= G53`). The Pod 5 values are a guess in free-sleep.
+
+Known caveats: an alarm does not run if the side is turned off before it fires. Alarm state is not read back from `frank`.
+
+## 6. Raw sensor data
+
+From free-sleep's biometrics code:
+
+- Two sources, depending on firmware:
+  - Files: `/persistent/*.RAW` (not `SEQNO.RAW`). free-sleep's docs say these only appear when the hub cannot reach the internet. Each file covers about 15 minutes.
+  - Newer firmware: a local NATS JetStream at `nats://127.0.0.1:4222`, stream `raw`, stored under `/persistent/jetstream`. Subjects: `raw.sens.piezo`, `raw.sens.capsense`, `raw.sens.bedtemp`, `raw.frz.temp`, `raw.log`, `raw.frz.health`, `raw.sens.health`, `raw.frz.therm`.
+- File format: concatenated CBOR maps `{seq: int, data: bytes}`. `data` is itself a CBOR map with a `type`. NATS messages carry the inner map directly. `ts` is epoch seconds.
+
+Record types:
+
+| `type` | Fields |
+|---|---|
+| `piezo-dual` | `adc`, `freq` (500), `gain` (400), `left1`, `right1`, optional `left2`, `right2`, `seq`, `ts`. Each channel is a byte string of int32 samples, 500 per record, one record per second. Byte order is probably little-endian. A Pod 4 has one piezo per side. |
+| `capSense` (Pod 3/4) | `left` and `right`, each `{out, cen, in, status}` integers. |
+| `capSense2` (Pod 5 firmware) | `left` and `right`, each `{values: [8 floats], status}`. |
+| `bedTemp` | `amb`, `mcu`, `hu`, and per side `{side, out, cen, in}`. Probably hundredths of a degree. |
+| `frzTemp` | `left`, `right`, `amb`, `hs`. |
+| `log` | `level`, `msg`, `seq`, `ts`. |
+
+free-sleep's vitals, for reference later: presence is piezo peak-to-peak above 200,000 over 3 s. Heart rate uses HeartPy on a 0.5-20 Hz bandpass. Breathing is an FFT over 30 s. HRV is SDNN over 300 s.
+
+## 7. Base and speaker
+
+This is the least known part, and the sources disagree with what we expected.
+
+- free-sleep has no Base, speaker or Bluetooth code at all.
+- Eight Sleep says the Pod 5 Base speaker plays only its own app content: "No Bluetooth. No pairing." So the speaker is not a normal Bluetooth speaker you pair a phone with.
+- Eight Sleep's "Backup Mode" uses Bluetooth between the phone and the hub. Through it you can set the Base position and turn sound off, so the hub relays commands to the Base.
+- Eight Sleep's Pod 6 announcement says the water cord and a USB cable were merged into one connector linking the Base and add-ons to the hub. That suggests a wired link on the Pod 6. Alex's setup has no cable between Base and hub, so on this bed the link is wireless.
+- The Base's manufacturer is unknown. If it turns out to embed a common controller (Keeson, Okin, Richmat), the `smartbed-mqtt` and `ha-adjustable-bed` projects document those Bluetooth protocols.
+
+So phase 1 has to find out, in this order: which transport the hub uses for the Base (Bluetooth Classic, Bluetooth Low Energy, Wi-Fi or other), which program owns it, how audio reaches the speaker, and where the sound files live.
+
+## 8. Not found
+
+- Any Pod 4 teardown naming its chip.
+- The Pod 4 hub's or the Base's FCC filings.
+- What the reply to a non-status `dac.sock` command looks like.
+- RAW file naming, size and retention.
+- Disk space free on the hub.

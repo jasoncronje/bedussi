@@ -1,0 +1,4 @@
+/target
+# Recordings from the hub: biometric data and home network details. Never commit.
+/captures
+.DS_Store
