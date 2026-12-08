@@ -72,3 +72,9 @@ Things we decided to leave out of v1. Each entry says what it is, why it waits, 
 - **What:** writing sleep and vitals from the app into Apple Health.
 - **Why deferred:** uncalibrated numbers would mix into Health next to the Watch's data, and bad samples are tedious to remove.
 - **Unblocked by:** the v2 calibration work passing its pass marks.
+
+## Full bed control in the browser
+
+- **What:** temperature, schedules, alarms, Base and speaker control from a web page.
+- **Why deferred:** v1's web page is admin only (status, pairing QR, updates, logs, data export, restart). The iOS app is the control surface.
+- **Unblocked by:** someone needing to run the bed without an iPhone.
