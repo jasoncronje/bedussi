@@ -1,0 +1,15 @@
+[package]
+name = "raw-sensor"
+version = "0.1.0"
+description = "Decoder for the raw sensor data an Eight Sleep Pod hub records: RAW files and NATS `raw` messages."
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+# No dependencies on purpose: the crate carries its own small CBOR codec so it
+# can tell a record that is still being written from a damaged one.
+[dependencies]
+
+[lints]
+workspace = true
