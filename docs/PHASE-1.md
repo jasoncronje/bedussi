@@ -74,11 +74,9 @@ One Cargo workspace. Every crate lives in `crates/<name>` and is picked up autom
 | `crates/raw-sensor` | Decoder for RAW files and NATS `raw` messages into typed records. | No |
 | `tools/capture/` | Shell scripts that run on the hub or from the Mac: inventory, captures, pull. | To run, not to write |
 | `docs/runbooks/root-pod4.md` | Step-by-step root guide with a check and an undo for every step. | To follow |
+| `crates/bedussi-observe` | On the hub: records raw sensor data (NATS and/or RAW files) into rotating RAW files, read-only, within a disk cap and a free-space floor. On the Mac: decodes `capture-frank.sh` strace logs and summarises recordings. Includes the static aarch64 musl build (rustup target + `rust-lld`) and a systemd unit. | To run, not to write |
 
-Later, not part of the first dispatch because it builds on the two crates:
-
-- `crates/bedussi-observe`: a program for the hub that records `dac.sock` traffic and raw sensor data into rotating files, using the two crates.
-- A cross-compile setup for the hub (aarch64, static musl build). Which tool to use is not decided.
+`dac.sock` traffic is recorded by `capture-frank.sh` (strace on `frank`), not by `bedussi-observe`, which only decodes those logs.
 
 ## Rules for the code
 
@@ -108,4 +106,6 @@ Done and merged into `main` on 2026-12-08:
 2. `raw-sensor` crate.
 3. Capture toolkit and root runbook.
 
-Next: `bedussi-observe`, then the on-hub work with Alex at the bed.
+Then: `bedussi-observe` (branch `phase1/observe`), untested on the hub.
+
+Next: the on-hub work with Alex at the bed.

@@ -1,0 +1,39 @@
+# bedussi-observe: phase 1 read-only recorder of raw sensor data.
+# Install and undo steps: crates/bedussi-observe/README.md ("Install on the hub").
+#
+# It never sends anything to the bed and never touches Eight Sleep's units.
+# Untested on a real hub: written for systemd on the Pod's Yocto image, whose
+# systemd version and kernel features are not known yet.
+
+[Unit]
+Description=Bedussi observe (phase 1 raw sensor recorder, read-only)
+RequiresMountsFor=/persistent
+After=local-fs.target
+# No network-online dependency: it only talks to 127.0.0.1.
+
+[Service]
+Type=simple
+# Defaults: output /persistent/bedussi-captures/observe, progress
+# /persistent/bedussi-observe, cap 1024 MiB, pause below 1024 MiB free.
+# Check `df -h /persistent` first and adjust, e.g. --max-total 2048.
+ExecStart=/persistent/bedussi-observe/bin/bedussi-observe record
+Restart=on-failure
+RestartSec=30
+# SIGTERM makes it sync, save progress and exit; every file stays readable.
+KillSignal=SIGTERM
+TimeoutStopSec=30
+
+# Stay out of the stock software's way.
+Nice=15
+IOSchedulingClass=idle
+CPUQuota=25%
+MemoryMax=64M
+TasksMax=16
+NoNewPrivileges=yes
+# Loopback only, enforced by the kernel where systemd supports it (cgroup
+# BPF). Where it doesn't, systemd logs a warning and ignores these lines.
+IPAddressDeny=any
+IPAddressAllow=localhost
+
+[Install]
+WantedBy=multi-user.target

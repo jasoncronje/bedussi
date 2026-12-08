@@ -1,0 +1,20 @@
+[package]
+name = "bedussi-observe"
+version = "0.1.0"
+description = "On-hub recorder for phase 1: copies raw sensor data from NATS or RAW files into rotating files, and decodes dac.sock captures"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+# Every dependency is justified in README.md ("Dependencies").
+[dependencies]
+frank-proto = { path = "../frank-proto" }
+raw-sensor = { path = "../raw-sensor" }
+# Safe SIGTERM/SIGINT handling: sets an AtomicBool, no unsafe code here.
+signal-hook = { version = "0.3", default-features = false }
+# Safe statvfs() for the free-space floor (std has no free-space call).
+rustix = { version = "1", default-features = false, features = ["std", "fs"] }
+
+[lints]
+workspace = true

@@ -87,8 +87,15 @@ captures/<date>/
   provide for the transport Stage 1 revealed.
 - **Raw sensors** may come as `.RAW` files (which RESEARCH.md says may only
   appear when the hub is offline) or via NATS. The script detects which. The
-  *proper* NATS recorder is `crates/bedussi-observe`, built after this toolkit
-  merges; until then `capture-raw-sensors.sh` uses the `nats` CLI if present.
+  *proper* recorder is `crates/bedussi-observe` (see its README): it watches
+  both sources, writes binary-safe RAW files into
+  `/persistent/bedussi-captures/observe` (so `pull.sh` collects them), and
+  keeps to a disk cap. `capture-raw-sensors.sh` still works as a fallback; in
+  NATS mode it uses the `nats` CLI, whose text output isn't binary-safe.
+  **Stop `bedussi-observe` before running `pull.sh`**, which deletes the
+  files it copied, including the one being written.
+- **Decoding `frank` traces** on the Mac after `pull.sh`:
+  `cargo run -j 2 -p bedussi-observe -- decode-frank captures/<date>/pulled/frank.log`.
 - **Cloud** capture never decrypts payloads — it records DNS names and TCP SYNs
   only (or coarse `ss` snapshots if `tcpdump` is absent).
 
