@@ -21,3 +21,21 @@ Things we decided to leave out of v1. Each entry says what it is, why it waits, 
 - **Why deferred:** needs reliable snore detection on top of Base control, which v1 has to deliver first.
 - **Unblocked by:** v1 Base control working, plus a snore signal we trust.
 - **v1 instead:** manual Base control and saved presets.
+
+## Shortcuts and Siri actions (v2)
+
+- **What:** App Intents for setting temperature, running a Base preset and starting a soundscape from Shortcuts or Siri.
+- **Why deferred:** Home Assistant is the v1 automation path.
+- **Unblocked by:** the v1 iOS app shipping.
+
+## Apple Watch app (version not decided)
+
+- **What:** a watchOS app or complication for controlling the bed.
+- **Why deferred:** not needed for v1, and no version has been chosen for it.
+- **Unblocked by:** a decision on which version it belongs to.
+
+## Remote access away from home
+
+- **What:** controlling the bed when the phone is not on the home Wi-Fi.
+- **Why deferred:** it needs a relay or an open port, and both add risk. A personal VPN already works.
+- **Unblocked by:** a need the VPN route doesn't cover.
