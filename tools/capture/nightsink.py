@@ -43,6 +43,8 @@ try:
                 hour = h
             out.write(line)
             count += 1
+            if count % 2000 == 0:
+                out.flush()  # sync-flush so a killed run stays readable
             if count % 100000 == 0:
                 log(f"{count} messages")
             if stop or time.time() >= end:
