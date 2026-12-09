@@ -156,9 +156,17 @@ The sleep service and the data logger ("Deep metrics mode" in [DEFERRED.md](DEFE
 - **Expect a small effect.** Version one only moves when phases start, so it matters mostly on nights when bedtime differs from the schedule. With 14 nights each way, the comparison is a check that it does no harm more than proof that it helps.
 - The larger value of version one is the groundwork: the service, sleep detection, shadow mode and the verdict path, which the later steps build on.
 
+### Two detectors, shadow nights pick the winner
+
+- **Baseline, built first:** asleep/awake from movement and breathing regularity. It needs no heartbeat timing, so it works from day one.
+- **Challenger:** a heartbeat model (SleepECG-style). More accurate when it has the exact moment of each beat.
+- Both run on the same shadow nights. Whichever passes the 14-night pass mark goes live; if both pass, the more accurate one.
+
+Why heartbeat timing is the hard part: the signal is in the piezo (Eight Sleep and free-sleep both read it), and average heart rate is easy. Stage models need each beat placed to within a few hundredths of a second. The piezo feels the body's recoil, a smeared wobble with several bumps per beat; movement drowns it and a partner's heartbeat leaks across. That processing is not written or checked against the Polar H10 yet.
+
 ## Open questions
 
-- How asleep/awake is detected (which signals and model).
+None. Everything above is decided; nothing is built.
 
 ## What it takes to match Eight Sleep
 
