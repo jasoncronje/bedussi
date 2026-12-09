@@ -66,15 +66,7 @@ struct TemperatureSection: View {
                 .foregroundStyle(Theme.dim)
 
             Panel {
-                HStack {
-                    Caps("Tonight")
-                    Spacer()
-                    Toggle("Temperature", isOn: Binding(get: { state.isOn }, set: setPower))
-                        .labelsHidden()
-                        .tint(Theme.cool)
-                        .disabled(!canControl)
-                }
-                .frame(minHeight: 48)
+                SectionHeader(title: "Tonight", route: .temperature)
                 Hairline()
                 phases
                     .padding(.vertical, 16)
