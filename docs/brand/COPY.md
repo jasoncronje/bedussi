@@ -8,7 +8,7 @@ The approved words and marks for Bedussi. Everything here has to stay true to wh
 
 ## Lines
 
-- **Tagline:** Your bed, run from your own hub.
+- **Tagline:** Local control for the Eight Sleep Pod. Sleep on your own network.
 - **One-liner:** Local software for the Eight Sleep Pod: a program on the hub and a native iPhone app, with no cloud.
 - **GitHub description (under 120 characters):** Run your Eight Sleep Pod from its own hub. Local, paired, no cloud, no subscription. Rust hub + SwiftUI app.
 - **GitHub topics:** `eight-sleep`, `pod`, `smart-bed`, `local-first`, `self-hosted`, `home-automation`, `rust`, `swiftui`, `ios`, `reverse-engineering`

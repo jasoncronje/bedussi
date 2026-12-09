@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/brand/banner.png" alt="Bedussi: your bed, run from your own hub." width="100%"></p>
+<p align="center"><img src="docs/brand/banner.png" alt="Bedussi: local control for the Eight Sleep Pod. Sleep on your own network." width="100%"></p>
 
 Bedussi replaces the Eight Sleep Pod software with a program on the Pod's own hub and a native iPhone app. The bed runs at home: no cloud, no account, no subscription, no telemetry.
 
