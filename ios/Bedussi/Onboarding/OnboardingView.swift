@@ -4,6 +4,7 @@ import SwiftUI
 struct OnboardingView: View {
     @Environment(HubSession.self) private var session
     @State private var isScanning = false
+    @State private var isEnteringManually = false
 
     private func pair(_ text: String) {
         guard let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)) else {
@@ -62,12 +63,14 @@ struct OnboardingView: View {
                         .frame(minHeight: 44)
                         .contentShape(.rect)
                         Spacer()
-                        PasteButton(payloadType: String.self) { strings in
-                            pair(strings.first ?? "")
+                        Button("Enter manually") {
+                            isEnteringManually = true
                         }
-                        .labelStyle(.titleAndIcon)
-                        .tint(Theme.key)
-                        .accessibilityLabel("Paste pairing link")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(Theme.ink)
+                        .frame(minHeight: 44)
+                        .contentShape(.rect)
+                        .disabled(session.isPairing)
                     }
                     .padding(.top, 16)
                 }
@@ -80,6 +83,9 @@ struct OnboardingView: View {
         }
         .background {
             Ground(mood: .cool)
+        }
+        .sheet(isPresented: $isEnteringManually) {
+            ManualPairSheet()
         }
         .sheet(isPresented: $isScanning) {
             ScanSheet { text in

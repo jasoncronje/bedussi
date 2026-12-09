@@ -41,6 +41,11 @@ final class HubSession {
             pairingError = "That is not a Bedussi pairing code."
             return
         }
+        await pair(link)
+    }
+
+    /// Pairs with a hub: from its QR code, or typed in and confirmed by hand.
+    func pair(_ link: PairingLink) async {
         isPairing = true
         defer { isPairing = false }
         do {

@@ -139,6 +139,38 @@ public actor NetworkHub: HubClient {
         return link
     }
 
+    /// Asks the hub at an address typed by hand who it is, and notes the
+    /// certificate it shows. Nothing is trusted yet: the person compares
+    /// `HubIdentity.check` with the hub's own before pairing.
+    public static func identify(_ address: HubAddress) async throws -> HubIdentity {
+        let probe = CertificateProbe()
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 8
+        configuration.waitsForConnectivity = false
+        configuration.urlCache = nil
+        configuration.httpCookieStorage = nil
+        let session = URLSession(configuration: configuration, delegate: probe, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        let url = HubCredentials.baseURL(host: address.host, port: address.port).appending(path: "v1/health")
+        let data: Data
+        do {
+            let (body, response) = try await session.data(from: url)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+                throw HubError.unreachable("That address didn't answer like a Bedussi hub.")
+            }
+            data = body
+        } catch let error as HubError {
+            throw error
+        } catch {
+            if Task.isCancelled { throw CancellationError() }
+            throw HubError.unreachable("No hub answered at that address.")
+        }
+        guard let health = try? JSONDecoder().decode(WireHealth.self, from: data), health.ok,
+              let fingerprint = probe.fingerprint
+        else { throw HubError.unreachable("That address didn't answer like a Bedussi hub.") }
+        return HubIdentity(host: address.host, port: address.port, name: health.name ?? address.host, fingerprint: fingerprint)
+    }
+
     /// Pairs this phone using the link from the hub's QR code.
     public static func pair(_ link: PairingLink, deviceName: String) async throws -> HubCredentials {
         let (session, trust) = PinnedTrust.session(fingerprint: link.fingerprint)
@@ -282,4 +314,10 @@ public actor NetworkHub: HubClient {
             throw HubError.rejected(text ?? "The hub answered \(status).")
         }
     }
+}
+
+/// `GET /v1/health`, the one route that needs no pairing.
+private struct WireHealth: Decodable {
+    var ok: Bool
+    var name: String?
 }

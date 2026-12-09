@@ -24,7 +24,7 @@ struct ScanSheet: View {
                     VStack(spacing: 12) {
                         Text("The camera isn't available")
                             .font(.title3.weight(.semibold))
-                        Text("Allow the camera for Bedussi in Settings, or copy the pairing link and paste it.")
+                        Text("Allow the camera for Bedussi in Settings, or enter the hub manually.")
                             .foregroundStyle(Theme.dim)
                             .multilineTextAlignment(.center)
                     }

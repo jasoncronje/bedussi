@@ -38,3 +38,9 @@ Updated 2026-12-08.
 ## Next step
 
 Alex pairs his phone. Then alarms that ring on the phone, sleep history from the hub, and a device list.
+
+## Manual pairing (2026-12-09, waiting on the hub)
+
+- Done: onboarding has "Enter manually" in place of Paste. `ManualPairSheet` takes an address and a 6-digit code, `NetworkHub.identify` reads `/v1/health` unpinned and notes the certificate, the sheet shows the check ("A1B2 C3D4", the first 8 hex of the fingerprint), and Pair posts the code with that fingerprint pinned. Checked on the simulator against the real hub up to the hub refusing a dummy code.
+- Left: the hub doesn't make or accept 6-digit codes yet. Asked of the hub thread: `shortCode` from `bedussi-hub pair` and `POST /v1/pairing-codes`, accepted in `code` on `POST /v1/pair`, voided after 5 wrong tries, printed with the check by `tools/hub/pair.sh`.
+- Next: when the hub thread replies, match its field names and limit rule, pair the simulator with a real short code, then show the short code and check on Settings → Pair another phone.

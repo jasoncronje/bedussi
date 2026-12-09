@@ -7,9 +7,18 @@ public struct PairingLink: Equatable, Sendable {
     public var port: Int
     /// SHA-256 of the hub's certificate (DER), lowercase hex.
     public var fingerprint: String
-    /// One-time code, 32 hex characters, valid for 10 minutes.
+    /// One-time code, valid for 10 minutes: 32 hex characters from the QR
+    /// code, or the 6 digits a person types.
     public var code: String
     public var hubName: String
+
+    public init(host: String, port: Int, fingerprint: String, code: String, hubName: String) {
+        self.host = host
+        self.port = port
+        self.fingerprint = fingerprint.lowercased()
+        self.code = code
+        self.hubName = hubName
+    }
 
     public init?(string: String) {
         guard let url = URL(string: string) else { return nil }
