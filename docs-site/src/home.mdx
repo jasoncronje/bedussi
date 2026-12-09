@@ -19,24 +19,32 @@ hero:
       variant: secondary
 ---
 
-import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
+import { CardGrid, Icon, LinkCard } from '@astrojs/starlight/components';
 
-## Why
+## Why Bedussi
 
-<CardGrid>
-  <Card title="Local" icon="laptop">
-    The hub runs the bed and keeps its data. Nothing leaves your network.
-  </Card>
-  <Card title="Paired, not open" icon="approve-check">
-    Phones pair by QR code. Every request is encrypted and pinned to the hub's certificate.
-  </Card>
-  <Card title="Small" icon="seti:rust">
-    One Rust program on the hub, instead of several runtimes.
-  </Card>
-  <Card title="Safe to stop" icon="rocket">
-    If Bedussi stops, the bed keeps its state. Eight Sleep's software goes back with one script.
-  </Card>
-</CardGrid>
+<div class="pillars">
+  <section class="pillar">
+    <Icon name="laptop" size="1.75rem" class="pillar-icon" />
+    <h3>Fully local. No cloud.</h3>
+    <p class="pillar-lede">Your bed stops depending on Eight Sleep's servers. The hub on your nightstand runs everything.</p>
+    <ul>
+      <li>Keeps running when your internet or Eight Sleep's servers are down</li>
+      <li>No account, no subscription, no telemetry</li>
+      <li>Your sleep data stays on your own network</li>
+    </ul>
+  </section>
+  <section class="pillar">
+    <Icon name="approve-check-circle" size="1.75rem" class="pillar-icon" />
+    <h3>Safe and reversible.</h3>
+    <p class="pillar-lede">Bedussi doesn't rewrite the firmware. It sits as a layer beside Eight Sleep's own software.</p>
+    <ul>
+      <li>A stock firmware update puts the hub back to factory at any time</li>
+      <li>One script hands control back to Eight Sleep's software</li>
+      <li>If Bedussi stops, the bed keeps its temperature</li>
+    </ul>
+  </section>
+</div>
 
 ## Start here
 

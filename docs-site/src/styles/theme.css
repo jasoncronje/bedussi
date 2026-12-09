@@ -133,3 +133,52 @@ dialog.zoom img {
 .sl-markdown-content tr:has(.risk.serious) td:first-child { box-shadow: inset 3px 0 0 #e08a3a; }
 .sl-markdown-content tr:has(.risk) td:nth-child(3) { font-weight: 600; }
 .sl-markdown-content tr:has(.risk) td:first-child { padding-inline-start: 0.75rem; }
+
+/* Home: the two reasons to use Bedussi. */
+.pillars {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));
+	gap: 1rem;
+}
+.pillars .pillar {
+	margin: 0;
+	padding: 1.75rem;
+	border: 1px solid var(--sl-color-gray-5);
+	border-radius: 0.75rem;
+	background: linear-gradient(160deg, var(--sl-color-accent-low), transparent 70%);
+}
+.pillars .pillar-icon {
+	color: var(--sl-color-accent-high);
+	background: var(--sl-color-accent-low);
+	border: 1px solid var(--sl-color-accent);
+	border-radius: 0.5rem;
+	padding: 0.45rem;
+	box-sizing: content-box;
+}
+.pillars h3 {
+	margin-top: 1rem;
+	font-size: var(--sl-text-2xl);
+}
+.pillars .pillar-lede {
+	margin-top: 0.5rem;
+	color: var(--sl-color-white);
+	font-size: var(--sl-text-lg);
+}
+.pillars ul {
+	margin-top: 1rem;
+	padding: 0;
+	list-style: none;
+}
+.pillars li {
+	position: relative;
+	padding-inline-start: 1.6rem;
+	margin-top: 0.5rem;
+	color: var(--sl-color-gray-2);
+}
+.pillars li::before {
+	content: '✓';
+	position: absolute;
+	inset-inline-start: 0;
+	color: var(--sl-color-accent-high);
+	font-weight: 700;
+}
