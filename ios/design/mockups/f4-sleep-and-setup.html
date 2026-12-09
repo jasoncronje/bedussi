@@ -1,0 +1,77 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Bedussi F</title><style>
+:root{--canvas:oklch(0.15 0.004 260);--bg:oklch(0.125 0.01 258);--line:oklch(1 0 0 / .1);--tick:oklch(1 0 0 / .28);--ink:oklch(0.97 0.004 250);--dim:oklch(0.72 0.012 255);--faint:oklch(0.54 0.012 255);--cool:oklch(0.76 0.12 232);--warm:oklch(0.8 0.13 62)}
+*{box-sizing:border-box;margin:0}
+body{background:var(--canvas);font-family:-apple-system,"SF Pro Text",system-ui,sans-serif;color:var(--ink);padding:40px;font-variant-numeric:tabular-nums}
+.board{display:flex;gap:40px;align-items:flex-start}.col{width:390px}
+.note{margin-top:18px;font-size:14px;line-height:1.45;color:oklch(0.66 0.008 90)}.note b{color:oklch(0.96 0.005 90);font-weight:600}
+.phone{width:390px;height:844px;border-radius:54px;position:relative;overflow:hidden;outline:1px solid oklch(0.32 0.006 260);background:var(--bg)}
+.wash{position:absolute;inset:0 0 auto 0;height:360px;background:linear-gradient(180deg,oklch(0.3 0.09 240 / .5),transparent)}
+.status{position:absolute;inset:0 0 auto 0;height:54px;display:flex;justify-content:space-between;align-items:flex-end;padding:0 34px 8px;font-size:15px;font-weight:600}
+.status i{width:26px;height:12px;border:1.5px solid oklch(1 0 0 / .7);border-radius:4px;position:relative}
+.status i::after{content:"";position:absolute;inset:1.5px 6px 1.5px 1.5px;background:oklch(1 0 0 / .7);border-radius:1.5px}
+.home{position:absolute;left:50%;bottom:8px;width:134px;height:5px;margin-left:-67px;border-radius:3px;background:oklch(1 0 0 / .55)}
+.body{position:absolute;inset:62px 0 0 0;padding:0 16px}
+.top{display:flex;justify-content:space-between;align-items:center;height:40px}
+.who{font-size:17px;font-weight:600}.who span{color:var(--faint);font-weight:400;margin-left:6px}
+.lab{font-size:11px;font-weight:600;letter-spacing:.09em;text-transform:uppercase;color:var(--faint)}
+.hero{display:flex;justify-content:space-between;align-items:flex-end;margin-top:22px}
+.big{font-size:112px;font-weight:200;line-height:.86;letter-spacing:-.045em;margin-left:-4px}
+.state{font-size:15px;color:var(--cool);margin-top:12px}.state span{color:var(--dim)}
+.pm{display:flex;gap:8px}
+.pm div{width:60px;height:60px;border:1px solid var(--tick);border-radius:10px;display:grid;place-items:center;font-size:28px;font-weight:200}
+svg text{font:500 10px -apple-system,system-ui,sans-serif;letter-spacing:.04em;fill:var(--faint)}
+.scale{display:block;margin-top:22px;overflow:visible}
+.night{display:block;margin-top:26px;overflow:visible}
+.row{display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--line);padding:15px 0}
+.row .v{font-size:28px;font-weight:300;letter-spacing:-.02em;line-height:1;margin-top:7px}
+.row p{font-size:13px;color:var(--dim);margin-top:6px}.row p b{color:var(--warm);font-weight:500}
+.sw{width:44px;height:26px;border-radius:13px;background:var(--ink);position:relative;flex:none}
+.sw::after{content:"";position:absolute;top:3px;right:3px;width:20px;height:20px;border-radius:10px;background:var(--bg)}
+.sw.off{background:none;border:1px solid var(--tick)}.sw.off::after{right:auto;left:2px;top:2px;background:var(--faint)}
+.seg{display:flex;gap:22px;margin-top:9px;font-size:17px;color:var(--faint)}
+.seg b{color:var(--ink);font-weight:500;box-shadow:0 7px 0 -5px var(--ink)}
+.ch{color:var(--faint);font-size:18px;font-weight:300}
+.sec{margin-top:26px;padding-bottom:10px}
+.li{display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--line);padding:15px 0;font-size:17px}
+.li small{display:block;font-size:13px;color:var(--dim);margin-top:3px}.li span{color:var(--dim)}
+.play{width:0;height:0;border-left:15px solid var(--ink);border-top:9px solid transparent;border-bottom:9px solid transparent}
+.vol{height:2px;background:var(--tick);margin:2px 0 16px;position:relative}
+.vol::before{content:"";position:absolute;inset:0 58% 0 0;background:var(--ink)}
+.vol::after{content:"";position:absolute;left:42%;top:-5px;width:2px;height:12px;background:var(--ink)}
+.tabs{position:absolute;inset:auto 0 0 0;height:84px;border-top:1px solid var(--line);background:oklch(0.125 0.01 258 / .92);display:grid;grid-template-columns:1fr 1fr;padding-top:14px;text-align:center;font-size:11px;font-weight:600;letter-spacing:.09em;text-transform:uppercase;color:var(--faint)}
+.tabs b{color:var(--ink);font-weight:600}.tabs b::before{content:"";display:block;width:18px;height:2px;background:var(--ink);margin:-15px auto 13px}
+
+.ph3{display:grid;grid-template-columns:repeat(3,1fr);margin-top:34px;border-top:1px solid var(--line)}
+.ph3 div{padding:14px 0 0;font-size:13px;color:var(--faint)}
+.ph3 b{display:block;font-size:22px;font-weight:300;color:var(--dim);margin-top:5px}
+.ph3 .on{color:var(--ink);box-shadow:0 -1px 0 var(--ink)}.ph3 .on b{color:var(--ink)}
+.hero2{text-align:center;margin-top:44px}
+.hero2 .big{font-size:128px;margin:14px 0 0}
+.keys{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:30px}
+.keys div{height:64px;border:1px solid var(--tick);border-radius:10px;display:grid;place-items:center;font-size:30px;font-weight:200}
+
+.board{gap:40px}
+.nav{display:grid;grid-template-columns:70px 1fr 70px;align-items:center;height:40px;font-size:17px}
+.nav b{text-align:center;font-weight:600}.nav span{color:var(--dim)}.nav span:last-child{text-align:right;color:var(--ink);font-weight:600}
+.st{display:flex;align-items:center;gap:0}
+.st i{width:44px;height:44px;border:1px solid var(--tick);border-radius:10px;display:grid;place-items:center;font-style:normal;font-size:22px;font-weight:200}
+.st b{width:52px;text-align:center;font-size:22px;font-weight:300}
+.days{display:flex;justify-content:space-between;margin-top:28px;font-size:15px;font-weight:600;color:var(--faint)}
+.days b{color:var(--ink);box-shadow:0 8px 0 -6px var(--ink)}
+.time{font-size:96px;font-weight:200;letter-spacing:-.04em;line-height:1;text-align:center;margin-top:36px}
+.key{height:64px;border:1px solid var(--tick);border-radius:10px;display:grid;place-items:center;font-size:17px;font-weight:600}
+.key.f{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.warmwash{position:absolute;inset:0;background:linear-gradient(180deg,transparent 30%,oklch(0.5 0.13 55 / .5))}
+.dimmed{opacity:.3}
+.sheet{position:absolute;left:16px;right:16px;top:104px;background:oklch(0.19 0.012 258);border:1px solid var(--line);border-radius:10px;padding:0 16px}
+.sheet .li:first-child{border-top:0}
+.ok{color:var(--ink)!important}
+.sl{display:flex;align-items:center;gap:14px;border-top:1px solid var(--line);padding:18px 0;font-size:17px}
+.sl span{width:46px}.sl b{width:34px;text-align:right;font-weight:400;color:var(--dim)}
+.sl .vol{flex:1;margin:0}
+.two{display:grid;grid-template-columns:1fr 1fr;margin-top:30px}
+.two .v{font-size:44px;font-weight:200;letter-spacing:-.03em;line-height:1;margin-top:8px}
+.two p{font-size:13px;color:var(--dim);margin-top:6px}
+</style></head><body><div class="board"><div class="col"><div class="phone"><div class="status"><span>23:41</span><i></i></div><div class="body"><div class="top"><div class="who">Alex<span>⌄</span></div><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></div>
+
+<div class="days" style="margin-top:18px"><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span><span>S</span><b>M</b></div><div class="hero2" style="margin-top:36px"><div class="lab">In bed</div><div class="big" style="font-size:96px">7:42</div><div class="state"><span>22:51 to 06:33</span></div></div><div style="height:30px"></div><div class="li"><div>Heart rate</div><span>56 bpm ›</span></div><div class="li"><div>Breath rate</div><span>13.8 / min ›</span></div><div class="li"><div>HRV<small>Experimental</small></div><span>48 ms ›</span></div><div class="li"><div>Bed temperature</div><span>›</span></div></div><div class="tabs"><span>Bed</span><b>Sleep</b></div><div class="home"></div></div><p class="note"><b>Sleep.</b> Your nights only. Each row opens its chart.</p></div><div class="col"><div class="phone"><div class="status"><span>23:41</span><i></i></div><div class="body"><div class="nav"><span>‹</span><b>Settings</b><span></span></div><div class="sec"><div class="lab">Profiles</div></div><div class="li"><div>Alex<small>Left side · this phone</small></div><span>›</span></div><div class="li"><div>Partner<small>Right side</small></div><span>›</span></div><div class="li"><div>Add profile</div><span>+</span></div><div class="sec"><div class="lab">This phone</div></div><div class="li"><div>Temperature</div><span>−10 to +10 ›</span></div><div class="sec"><div class="lab">The bed</div></div><div class="li"><div>Hub</div><span>Connected ›</span></div><div class="li"><div>Pair another phone</div><span>›</span></div><div class="li"><div>Prime the water</div><span>›</span></div><div class="li"><div>Export data</div><span>›</span></div></div><div class="home"></div></div><p class="note"><b>Settings.</b> Behind the icon top right on Bed.</p></div><div class="col"><div class="phone"><div class="status"><span>23:41</span><i></i></div><div class="body"><div class="nav"><span>Cancel</span><b>Profile</b><span>Done</span></div><div style="height:14px"></div><div class="li" style="border-top:0"><div>Name</div><span>Alex</span></div><div class="sec"><div class="lab">Sleeps on</div></div><div class="seg" style="justify-content:space-between;border-top:1px solid var(--line);padding:18px 0;margin:0"><b>Left side</b><span>Right side</span><span>Both sides</span></div><div class="li"><div>Alarms ring on this phone</div><div class="sw"></div></div><div class="li"><div>Copy settings from</div><span>Partner ›</span></div><div class="li"><div>Delete profile</div><span></span></div></div><div class="home"></div></div><p class="note"><b>Profile.</b> A name and where it sleeps.</p></div></div></body></html>
