@@ -132,13 +132,23 @@ The sleep service and the data logger ("Deep metrics mode" in [DEFERRED.md](DEFE
 - **Why:** both need the same raw stream, and the detector reads what the logger stores.
 - Autopilot stays optional inside it: the logger is useful on its own.
 
+### How data and verdicts travel
+
+- **Raw data:** the container pulls it through the hub's own API, over the same authenticated, encrypted connection the app uses. The hub's internal message bus is not opened to the network. After a dropped link the container resumes from the last record it has.
+- **Verdicts:** the container posts "asleep" or "awake" per side to the hub, with the time it applies to.
+
+### The hub's checks on a verdict (version one)
+
+- A verdict older than 5 minutes counts as silence.
+- "Asleep" is accepted only while the hub's own presence says that side is in bed.
+- Phases only move forward: Bedtime → Night → Dawn.
+- Every verdict and what the hub did with it is logged, in shadow mode too.
+
 ## Open questions
 
 - How asleep/awake is detected (which signals and model).
 - How a manual change during the night interacts with Autopilot.
-- The hub's limits on advice from the service.
 - What "better sleep" means, and how nights are compared to show Autopilot helps.
-- How the hub delivers raw data to the service.
 - How Autopilot is switched on and shown in the app.
 
 ## What it takes to match Eight Sleep
