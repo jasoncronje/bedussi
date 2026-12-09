@@ -89,7 +89,9 @@ pub struct Config {
     /// later reading look loaded. free-sleep legacy `capSense`: 5.0.
     pub min_std: f64,
     /// An automatic baseline replaces the old one only if every channel's
-    /// mean moved by less than this many of the old std. PRESENCE.md: 5.
+    /// mean moved by less than this many of the old std. The empty-bed sweep
+    /// (PRESENCE.md, 2026-12-09) moved one channel 5.5 std with nobody on
+    /// the bed, so 5 would reject good baselines: 8.
     pub guard_std: f64,
     /// A baseline older than this is stale (still used, with a warning).
     /// PRESENCE.md: 7.
@@ -108,7 +110,7 @@ impl Default for Config {
             calib_quiet_range: 10_000.0,
             calib_max_rel_std: 0.05,
             min_std: 5.0,
-            guard_std: 5.0,
+            guard_std: 8.0,
             stale_days: 7,
         }
     }

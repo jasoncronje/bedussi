@@ -11,7 +11,7 @@ The idea comes from free-sleep (MIT): `biometrics/sleep_detection/cap_data.py`, 
 
 Tracked in Todoist, project Bedussi:
 
-1. **Empty-bed temperature sweep.** Both sides empty, cycle each side from coldest to warmest over about 2 h with the night recorder running. If the capSense baseline moves less than its noise, one baseline per side is enough. If it moves more, keep baselines per bed-temperature band (for example every 3 °C).
+1. **Empty-bed temperature sweep.** Done 2026-12-09: **one baseline per side**, no temperature bands. See [Empty-bed sweep](#empty-bed-sweep-2026-12-09).
 2. **Scripted 20-minute test** (see [Validation](#validation)).
 3. **7 labelled nights** (see [Validation](#validation)). Needs the label button first.
 4. **Check sitting and pets** once 2 and 3 are done.
@@ -45,11 +45,43 @@ Bed modes (left only, right only, one sleeper across both, two sleepers) are han
 
 - **Automatic, daily, per side.** The hub looks for the quietest 5+ minutes of piezo, with no pulse and no movement, preferring daytime. It saves each capacitance sensor's mean and std (with a minimum std) from that window. A person always shows a pulse, so a flat piezo means nobody is on that side.
 - **Skip windows** while the bed is priming.
-- **Each baseline stores** the bed temperature at the time. Whether that matters depends on the temperature sweep.
-- **Sanity guard:** an automatic baseline replaces the old one only if every sensor's mean moved by less than 5 of the old baseline's std. Otherwise the old one stays and the rejection is logged. The 5 gets tuned in the scripted test. This stops a pile of laundry from becoming "empty".
+- **Each baseline stores** the bed temperature at the time. The empty-bed sweep showed it doesn't matter (one baseline per side), but it stays for later checks.
+- **Sanity guard:** an automatic baseline replaces the old one only if every sensor's mean moved by less than 8 of the old baseline's std. Otherwise the old one stays and the rejection is logged. It was 5, but the empty-bed sweep moved one channel 5.5 std with nobody on the bed. The scripted test checks that 8 still catches a laundry pile. This stops a pile of laundry from becoming "empty".
 - **Manual:** the app has a "Bed is empty, calibrate now" button. It is always accepted. Setup asks the user to leave the bed empty for 5 minutes and press it.
 - **No baseline yet:** presence is unknown.
 - **Stale:** if no new baseline in 7 days (bed never empty, someone home all day), keep using the old one and show "calibration stale" in the app and HA. Staleness never turns presence into unknown.
+
+## Empty-bed sweep (2026-12-09)
+
+Both sides empty. Five 25-minute steps, the sides in opposite directions (left −100 → 100, right 100 → −100), so bed temperature and time of day don't move together. Data: the hub's 10-second buckets (`GET /v1/export`), 749 per side, none priming. Each step is judged on its last 10 minutes (60 buckets). Bed temperature had not fully levelled off in every step (up to 3.5 °C per 10 min in right step 1), so the 5-minute trace was checked too; it shows the same thing.
+
+**Capacitance.** Bed temperature covered 23.8–33.7 °C on the left and 21.4–30.1 °C on the right. Noise inside a step (std of the ~2 Hz readings) is 5–8 counts per sensor.
+
+| Side | Sensor | Spread of step means | In std | Fit vs bed temp |
+|---|---|---|---|---|
+| Left | out | 27.9 | 4.8 | +0.7 per °C |
+| Left | cen | 5.6 | 0.9 | −0.3 per °C |
+| Left | in | 13.6 | 2.4 | +0.9 per °C |
+| Right | out | 16.8 | 2.3 | +1.7 per °C |
+| Right | cen | 13.4 | 1.7 | +1.3 per °C |
+| Right | in | 18.9 | 3.0 | +1.8 per °C |
+
+- Against a baseline taken at any other step, the summed z-score of an empty bed stays within ±4.7 on the left and ±7.2 on the right. The detector's threshold is 50, so temperature uses at most 15 % of the margin.
+- The biggest mover, left `out`, doesn't follow bed temperature. It sits near 1,010 in the middle and jumps about 20–25 counts to 1,030–1,040 when the left water runs at either extreme (below about 21 °C or above about 41 °C). Temperature bands wouldn't remove it.
+- **Decision:** one baseline per side. A baseline taken at another bed temperature is still good.
+- **Change:** the sanity guard goes from 5 to 8 std (`Config::guard_std`). Left `out` moved 27.9 counts against a 5.05 std, which is 5.5 std, so a guard of 5 would have rejected a good empty-bed baseline.
+
+**Piezo.** This is the range of per-second means per 10 s on the empty bed, with the water pump running:
+
+| Side | p50 | p90 | p95 | p99 | max | ≥ 10,000 |
+|---|---|---|---|---|---|---|
+| Left | 2,077 | 7,461 | 10,688 | 17,591 | 76,719 | 6.0 % |
+| Right | 1,444 | 6,716 | 10,094 | 18,295 | 27,028 | 5.5 % |
+
+- With both sides off (68 buckets per side, from 2 minutes after the sweep ended), it is far quieter: p50 1,369 / 789, p95 3,347 / 1,892, max 5,178 / 2,372 (left / right), and nothing reaches 10,000. So the tail above comes from the water and pump. That matters at night, when a side that is on but empty is noisiest. Daytime calibration with the sides off finds quiet windows easily.
+- free-sleep's 10,000 sits at our empty-bed p95, so it fits our scale only as a floor. An empty side would show a "pulse" in about 1 in 17 readings; capacitance still has to agree before that counts as in. The in-bed range is unknown until the scripted test, so the threshold stays at 10,000 until then.
+- With a 10,000 quiet limit, only 44 % of 5-minute windows (left) and 45 % (right) are fully quiet. Calibration still finds windows, but fewer.
+- **Glitches:** 16 buckets per side (2 %) show a range near 111 million. Both sides glitch in the same 10 s, with a max near 111 million and a min near −0.5 million. They also happen with both sides off (1 in 68). That looks like a decode fault on one record, not the bed. They count as a pulse and spoil the quiet windows: without them, 66 % (left) and 72 % (right) of 5-minute windows are quiet at 10,000. Tracked in Todoist.
 
 ## Overrides and labels
 
@@ -69,5 +101,6 @@ Until it passes, presence and everything built on it is labelled "uncalibrated",
 ## Build status
 
 - Done (`crates/presence`): sample input, 10-second buckets, the detector, calibration (quiet window, sanity guard, staleness, manual baseline) and `presence-replay`, which runs it all over night-recorder captures or RAW files and can score against labels. Every threshold is a `Config` field and can be overridden in the replay tool with `--set`. Not wired into the hub yet.
+- Empty-bed sweep done (2026-12-09): one baseline per side, guard 8. See [Empty-bed sweep](#empty-bed-sweep-2026-12-09).
 - First look at real data (3 minutes, 2026-12-09 05:07 UTC): the piezo per-second-mean range sits at about 2.6–4 million on the left and 0.09–0.7 million on the right. free-sleep's 10,000 is far below both, so either both sides had someone on them, or our piezo scale (or its unverified byte order) differs from free-sleep's. The scripted test settles it.
 - Left: feeding the session engine, the HA presence entity, the label button and API, the hub's daily calibration job.
