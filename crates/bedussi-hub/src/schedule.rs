@@ -1055,7 +1055,7 @@ mod tests {
     /// A profile as BedussiKit encodes it: bedtime 22:00, levels 0 / -20 / 0,
     /// lead 30, Night after 60, Dawn after 240, off 30 after the alarm,
     /// fallback 600, one weekday alarm at 07:00 with a 20-minute warm-up to 30.
-    pub(super) fn jason(zone: &str) -> Profile {
+    pub(super) fn alex(zone: &str) -> Profile {
         profile(&format!(
             r#"{{"id":"A1","name":" Alex ","zone":"{zone}","isPaused":false,"isAway":false,
             "night":{{"bedtime":{{"minutes":1320}},"bedtimeLevel":0,"nightLevel":-20,"dawnLevel":0,
@@ -1095,7 +1095,7 @@ mod tests {
 
     #[test]
     fn keeps_what_the_app_sent() {
-        let p = jason("left");
+        let p = alex("left");
         let out = serde_json::to_value(&p).unwrap();
         assert_eq!(out["base"]["movesAtBedtime"], false);
         assert_eq!(out["alarms"][0]["vibrationPattern"], "rise");
@@ -1108,7 +1108,7 @@ mod tests {
     fn runs_a_weeknight() {
         // Monday 21:00 to Tuesday 08:00. The alarm is Tuesday 07:00.
         let mut s = scheduler(at(7, 21, 0));
-        s.save_profile(jason("left"), LIMITS).unwrap();
+        s.save_profile(alex("left"), LIMITS).unwrap();
         assert_eq!(s.stored.profiles[0].name, "Alex");
         let seen = run(&mut s, at(7, 21, 0), at(8, 8, 0));
         let end = at(8, 7, 30);
@@ -1129,7 +1129,7 @@ mod tests {
     fn a_night_without_an_alarm_runs_the_fallback() {
         // Friday night: the next alarm is Monday, so the night runs 10 hours.
         let mut s = scheduler(at(11, 21, 0));
-        s.save_profile(jason("right"), LIMITS).unwrap();
+        s.save_profile(alex("right"), LIMITS).unwrap();
         let seen = run(&mut s, at(11, 21, 0), at(12, 9, 0));
         assert_eq!(seen.first().unwrap().0, at(11, 21, 30));
         assert_eq!(seen.last().unwrap(), &(at(12, 8, 0), off(Side::Right)));
@@ -1138,7 +1138,7 @@ mod tests {
     #[test]
     fn a_manual_change_holds_until_the_next_phase() {
         let mut s = scheduler(at(7, 22, 10));
-        s.save_profile(jason("left"), LIMITS).unwrap();
+        s.save_profile(alex("left"), LIMITS).unwrap();
         assert_eq!(s.tick(at(7, 22, 10), LIMITS).0.len(), 1);
         // The app sets -50 by hand; nothing more until Night at 23:00.
         s.manual(Zone::Left);
@@ -1149,7 +1149,7 @@ mod tests {
     #[test]
     fn starting_mid_night_applies_the_phase() {
         let mut s = scheduler(at(8, 1, 0));
-        s.save_profile(jason("both"), LIMITS).unwrap();
+        s.save_profile(alex("both"), LIMITS).unwrap();
         let (effects, _) = s.tick(at(8, 1, 0), LIMITS);
         let seconds = u32::try_from((at(8, 7, 30) - at(8, 1, 0)) / 1000).unwrap();
         assert_eq!(effects, [on(Side::Left, -20, seconds), on(Side::Right, -20, seconds)]);
@@ -1158,20 +1158,20 @@ mod tests {
     #[test]
     fn nothing_runs_outside_a_night_or_without_a_time_zone() {
         let mut s = scheduler(at(8, 12, 0));
-        s.save_profile(jason("left"), LIMITS).unwrap();
+        s.save_profile(alex("left"), LIMITS).unwrap();
         assert!(run(&mut s, at(8, 12, 0), at(8, 21, 29)).is_empty());
 
         let mut s = Scheduler::new(Stored::default(), at(8, 1, 0));
-        s.save_profile(jason("left"), LIMITS).unwrap();
+        s.save_profile(alex("left"), LIMITS).unwrap();
         assert!(s.tick(at(8, 1, 0), LIMITS).0.is_empty());
     }
 
     #[test]
     fn away_switches_the_side_off() {
         let mut s = scheduler(at(8, 1, 0));
-        s.save_profile(jason("left"), LIMITS).unwrap();
+        s.save_profile(alex("left"), LIMITS).unwrap();
         assert_eq!(s.tick(at(8, 1, 0), LIMITS).0.len(), 1);
-        let mut away = jason("left");
+        let mut away = alex("left");
         away.is_away = true;
         s.save_profile(away, LIMITS).unwrap();
         assert_eq!(s.tick(at(8, 1, 1), LIMITS).0, [off(Side::Left)]);
@@ -1181,14 +1181,14 @@ mod tests {
     #[test]
     fn taking_both_sides_pauses_the_partner_and_gives_it_back() {
         let mut s = scheduler(at(8, 1, 0));
-        let mut partner = jason("right");
+        let mut partner = alex("right");
         partner.id = "B2".into();
         partner.name = "Sam".into();
         s.save_profile(partner, LIMITS).unwrap();
-        s.save_profile(jason("both"), LIMITS).unwrap();
+        s.save_profile(alex("both"), LIMITS).unwrap();
         assert!(s.stored.profiles[0].is_paused);
         assert!(!s.stored.profiles[1].is_paused);
-        s.save_profile(jason("left"), LIMITS).unwrap();
+        s.save_profile(alex("left"), LIMITS).unwrap();
         assert!(!s.stored.profiles[0].is_paused);
         s.delete_profile("a1").unwrap();
         assert_eq!(s.stored.profiles.len(), 1);
@@ -1197,7 +1197,7 @@ mod tests {
     #[test]
     fn cool_fast_runs_cold_then_hands_back() {
         let mut s = scheduler(at(8, 1, 0));
-        s.save_profile(jason("left"), LIMITS).unwrap();
+        s.save_profile(alex("left"), LIMITS).unwrap();
         s.tick(at(8, 1, 0), LIMITS);
         let effects = s.cool_fast(Zone::Left, 10, at(8, 1, 0), (-80, 100));
         assert_eq!(effects[0].level, Some(-80));
@@ -1217,7 +1217,7 @@ mod tests {
     #[test]
     fn a_nap_turns_off_at_its_end() {
         let mut s = scheduler(at(8, 14, 0));
-        s.save_profile(jason("left"), LIMITS).unwrap();
+        s.save_profile(alex("left"), LIMITS).unwrap();
         let effects = s.start_nap("A1", 20, at(8, 14, 0)).unwrap();
         assert_eq!(effects, [Effect { side: Side::Left, level: None, seconds: 1200 }]);
         assert_eq!(run(&mut s, at(8, 14, 1), at(8, 14, 25)), [(at(8, 14, 20), off(Side::Left))]);
@@ -1227,7 +1227,7 @@ mod tests {
     #[test]
     fn a_one_time_alarm_switches_itself_off() {
         let mut s = scheduler(at(8, 6, 0));
-        let mut p = jason("left");
+        let mut p = alex("left");
         p.alarms[0].weekdays.clear();
         s.save_profile(p, LIMITS).unwrap();
         let (_, changed) = s.tick(at(8, 7, 0), LIMITS);
@@ -1238,7 +1238,7 @@ mod tests {
     #[test]
     fn an_alarm_buzzes_its_sides_once() {
         let mut s = scheduler(at(8, 6, 58));
-        s.save_profile(jason("both"), LIMITS).unwrap();
+        s.save_profile(alex("both"), LIMITS).unwrap();
         s.tick(at(8, 6, 59), LIMITS);
         assert!(s.take_buzzes().is_empty());
         s.tick(at(8, 7, 0), LIMITS);
@@ -1259,7 +1259,7 @@ mod tests {
     #[test]
     fn a_silent_alarm_does_not_buzz() {
         let mut s = scheduler(at(8, 6, 58));
-        let mut p = jason("left");
+        let mut p = alex("left");
         p.alarms[0].vibrates = false;
         s.save_profile(p, LIMITS).unwrap();
         s.tick(at(8, 7, 0), LIMITS);
@@ -1273,7 +1273,7 @@ mod tests {
     #[test]
     fn a_double_tap_stops_a_ringing_alarm_and_nothing_else() {
         let mut s = scheduler(at(8, 6, 58));
-        s.save_profile(jason("left"), LIMITS).unwrap();
+        s.save_profile(alex("left"), LIMITS).unwrap();
         let double = tap(Side::Left, Gesture::Double);
         // Before the alarm: nothing to stop, and no temperature change.
         assert_eq!(s.tap(double, Some(0), at(8, 6, 59), LIMITS), None);
@@ -1287,7 +1287,7 @@ mod tests {
         assert_eq!(s.tap(double, Some(0), at(8, 7, 2), LIMITS), None);
         // After the vibration has run out there is nothing to stop.
         let mut s = scheduler(at(8, 6, 58));
-        s.save_profile(jason("left"), LIMITS).unwrap();
+        s.save_profile(alex("left"), LIMITS).unwrap();
         s.tick(at(8, 7, 0), LIMITS);
         assert_eq!(s.tap(double, Some(0), at(8, 7, 3), LIMITS), None);
     }
@@ -1295,8 +1295,8 @@ mod tests {
     #[test]
     fn a_tap_stop_rings_a_partners_alarm_again() {
         let mut s = scheduler(at(8, 6, 58));
-        s.save_profile(jason("left"), LIMITS).unwrap();
-        let mut partner = jason("right");
+        s.save_profile(alex("left"), LIMITS).unwrap();
+        let mut partner = alex("right");
         partner.id = "B2".into();
         partner.alarms[0].id = "W2".into();
         s.save_profile(partner, LIMITS).unwrap();
@@ -1313,7 +1313,7 @@ mod tests {
     #[test]
     fn a_both_sides_alarm_stops_on_both() {
         let mut s = scheduler(at(8, 6, 58));
-        s.save_profile(jason("both"), LIMITS).unwrap();
+        s.save_profile(alex("both"), LIMITS).unwrap();
         s.tick(at(8, 7, 0), LIMITS);
         s.take_buzzes();
         assert_eq!(s.tap(tap(Side::Right, Gesture::Double), None, at(8, 7, 1), LIMITS), Some(TapEffect::StopAlarm));
@@ -1324,7 +1324,7 @@ mod tests {
     #[test]
     fn snooze_rings_again_later() {
         let mut s = scheduler(at(8, 6, 58));
-        s.save_profile(jason("left"), LIMITS).unwrap();
+        s.save_profile(alex("left"), LIMITS).unwrap();
         s.set_tap_action(Zone::Left, Gesture::Triple, Some(TapAction::SnoozeAlarm { minutes: 9 })).unwrap();
         s.tick(at(8, 7, 0), LIMITS);
         s.take_buzzes();
@@ -1343,7 +1343,7 @@ mod tests {
 
     /// The test profile with its alarm sounding `sound`.
     fn sounding(zone: &str, sound: &str) -> Profile {
-        let mut p = jason(zone);
+        let mut p = alex(zone);
         p.alarms[0].sound_id = Some(sound.into());
         p
     }
@@ -1380,7 +1380,7 @@ mod tests {
         assert_eq!(s.alarm_sound(at(8, 7, 3)), None);
         // Without a sound it only vibrates.
         let mut s = scheduler(at(8, 6, 58));
-        s.save_profile(jason("left"), LIMITS).unwrap();
+        s.save_profile(alex("left"), LIMITS).unwrap();
         s.tick(at(8, 7, 0), LIMITS);
         assert_eq!(s.alarm_sound(at(8, 7, 1)), None);
     }
@@ -1418,7 +1418,7 @@ mod tests {
     fn a_partners_sound_carries_on_after_a_tap_stop() {
         // Left vibrates; right only sounds. Stopping left leaves right's sound.
         let mut s = scheduler(at(8, 6, 58));
-        s.save_profile(jason("left"), LIMITS).unwrap();
+        s.save_profile(alex("left"), LIMITS).unwrap();
         let mut partner = sounding("right", "ocean");
         partner.id = "B2".into();
         partner.alarms[0].id = "W2".into();
@@ -1438,15 +1438,15 @@ mod tests {
         assert_eq!(out["alarms"][0]["soundID"], "chimes");
         assert_eq!(serde_json::from_value::<Profile>(out).unwrap(), p);
         // Absent stays absent (Swift omits nil).
-        let out = serde_json::to_value(jason("left")).unwrap();
+        let out = serde_json::to_value(alex("left")).unwrap();
         assert!(out["alarms"][0].get("soundID").is_none());
-        assert_eq!(jason("left").alarms[0].sound_id, None);
+        assert_eq!(alex("left").alarms[0].sound_id, None);
     }
 
     #[test]
     fn temperature_taps_stay_within_limits_and_hold_until_the_next_phase() {
         let mut s = scheduler(at(7, 22, 10));
-        s.save_profile(jason("left"), LIMITS).unwrap();
+        s.save_profile(alex("left"), LIMITS).unwrap();
         s.set_tap_action(Zone::Both, Gesture::Triple, Some(TapAction::Warmer { steps: 2 })).unwrap();
         s.set_tap_action(Zone::Left, Gesture::Quad, Some(TapAction::Cooler { steps: 1 })).unwrap();
         let limits = (-50, 30);
@@ -1492,7 +1492,7 @@ mod tests {
     #[test]
     fn resends_what_frank_missed() {
         let mut s = scheduler(at(8, 1, 0));
-        s.save_profile(jason("left"), LIMITS).unwrap();
+        s.save_profile(alex("left"), LIMITS).unwrap();
         let (effects, _) = s.tick(at(8, 1, 0), LIMITS);
         s.failed(&effects);
         assert_eq!(s.tick(at(8, 1, 1), LIMITS).0, effects);
@@ -1501,10 +1501,10 @@ mod tests {
 
     #[test]
     fn checks_profiles() {
-        let mut p = jason("left");
+        let mut p = alex("left");
         p.name = "  ".into();
         assert!(scheduler(0).save_profile(p, LIMITS).is_err());
-        let mut p = jason("left");
+        let mut p = alex("left");
         p.night.night_level = -100;
         p.night.bedtime.minutes = -60;
         p.alarms[0].weekdays = vec![0, 2, 2, 9];
@@ -1521,7 +1521,7 @@ mod tests {
     fn survives_daylight_saving() {
         // US clocks go back at 02:00 on 2026-11-01. Bedtime stays 22:00 local.
         let tz = time_zone(TZ).unwrap();
-        let p = jason("left");
+        let p = alex("left");
         let saturday = TimeOfDay { minutes: 1320 }.on(civil::date(2026, 10, 31), &tz).unwrap();
         let sunday = TimeOfDay { minutes: 1320 }.on(civil::date(2026, 11, 1), &tz).unwrap();
         assert_eq!(sunday - saturday, 25 * 60 * MINUTE_MS);
@@ -1536,7 +1536,7 @@ mod tests {
         let dir = files::test_dir("schedule");
         let mut s = Scheduler::load(&dir, 0).unwrap();
         s.set_time_zone(TZ).unwrap();
-        s.save_profile(jason("left"), LIMITS).unwrap();
+        s.save_profile(alex("left"), LIMITS).unwrap();
         let back = Scheduler::load(&dir, 0).unwrap();
         assert_eq!(back.view().time_zone.as_deref(), Some(TZ));
         assert_eq!(back.view().profiles, s.view().profiles);
@@ -1547,9 +1547,9 @@ mod tests {
     const SLEEP: &str = "BED00000-0000-4000-8000-000000000002";
     const RELAX: &str = "BED00000-0000-4000-8000-000000000003";
 
-    /// `jason` with Base automation: bedtime `minutes`, its preset `preset`.
+    /// `alex` with Base automation: bedtime `minutes`, its preset `preset`.
     fn with_base(zone: &str, id: &str, minutes: i32, preset: Option<&str>, flat: bool) -> Profile {
-        let mut p = jason(zone);
+        let mut p = alex(zone);
         p.id = id.into();
         p.alarms[0].id = format!("W-{id}");
         p.night.bedtime.minutes = minutes;
@@ -1582,7 +1582,7 @@ mod tests {
         assert_eq!(out["base"]["bedtimePresetID"], SLEEP);
         assert_eq!(out["base"]["later"], 1);
         // No `base` at all stays that way.
-        let mut bare = serde_json::to_value(jason("left")).unwrap();
+        let mut bare = serde_json::to_value(alex("left")).unwrap();
         bare.as_object_mut().unwrap().remove("base");
         let back: Profile = serde_json::from_value(bare).unwrap();
         assert!(back.base.is_none());

@@ -264,7 +264,7 @@ impl Scheduler {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{LIMITS, at, jason, scheduler};
+    use super::super::tests::{LIMITS, at, alex, scheduler};
     use super::*;
     use crate::files;
 
@@ -348,7 +348,7 @@ mod tests {
     fn skips_during_and_just_before_a_night() {
         // Bedtime 22:00 with a 30-minute lead: the night runs 21:30 to 07:30.
         let mut s = scheduler(at(DAY, 0, 0));
-        s.save_profile(jason("left"), LIMITS).unwrap();
+        s.save_profile(alex("left"), LIMITS).unwrap();
         for (day, hour, minute, reason) in
             [(DAY, 23, 0, "Alex's night is running"), (10, 20, 45, "Alex's night starts within an hour")]
         {
@@ -365,7 +365,7 @@ mod tests {
     #[test]
     fn skips_during_cool_fast_and_naps() {
         let mut s = scheduler(at(DAY, 0, 0));
-        s.save_profile(jason("left"), LIMITS).unwrap();
+        s.save_profile(alex("left"), LIMITS).unwrap();
         daily(&mut s, 14, 0, at(DAY, 0, 0));
         s.cool_fast(crate::control::Zone::Right, 30, at(DAY, 13, 50), LIMITS);
         assert!(run(&mut s, at(DAY, 13, 50), at(DAY, 14, 0), &idle(), &Ok(())).is_empty());
