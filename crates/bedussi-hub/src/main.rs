@@ -235,16 +235,17 @@ fn pair(args: &Args, identity: &tls::Identity, name: &str) {
         .clone()
         .or_else(lan_ip)
         .unwrap_or_else(|| die("cannot tell this hub's address; pass --host"));
-    let (code, expires_ms) = devices::create_code(&args.dir, now_ms())
+    let new = devices::create_code(&args.dir, now_ms())
         .unwrap_or_else(|e| die(&format!("pairing code: {e}")));
     let out = serde_json::json!({
-        "url": api::pair_url(&host, args.port, &identity.fingerprint(), &code, name),
+        "url": api::pair_url(&host, args.port, &identity.fingerprint(), &new.code, name),
         "host": host,
         "port": args.port,
         "fingerprint": identity.fingerprint(),
         "spkiPin": format!("sha256//{}", identity.spki_pin()),
-        "code": code,
-        "expiresMs": expires_ms,
+        "code": new.code,
+        "shortCode": new.short_code,
+        "expiresMs": new.expires_ms,
     });
     println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
 }

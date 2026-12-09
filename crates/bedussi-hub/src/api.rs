@@ -256,7 +256,8 @@ pub fn route(app: &App, req: &Request, now_ms: u64) -> Reply {
                     ok(&json!({"deviceId": device.id, "token": token}))
                 }
                 Err(PairError::BadCode) => {
-                    // Slow down guessing; codes are 128-bit anyway.
+                    // Slow down guessing. Long codes are 128-bit; short codes
+                    // are voided after a few wrong tries (devices.rs).
                     thread::sleep(Duration::from_millis(250));
                     err(403, "invalid or expired pairing code")
                 }
@@ -280,7 +281,7 @@ pub fn route(app: &App, req: &Request, now_ms: u64) -> Reply {
         ("GET", "/v1/events") => Reply::Events,
         ("POST", "/v1/commands") => command(app, &req.body),
         ("POST", "/v1/pairing-codes") => match devices::create_code(&app.dir, now_ms) {
-            Ok((code, expires_ms)) => {
+            Ok(new) => {
                 let host = req
                     .host
                     .as_deref()
@@ -288,9 +289,10 @@ pub fn route(app: &App, req: &Request, now_ms: u64) -> Reply {
                     .unwrap_or_default();
                 let name = app.shared.name();
                 ok(&json!({
-                    "code": code,
-                    "expiresMs": expires_ms,
-                    "url": pair_url(host, app.port, &app.fingerprint, &code, &name),
+                    "code": new.code,
+                    "shortCode": new.short_code,
+                    "expiresMs": new.expires_ms,
+                    "url": pair_url(host, app.port, &app.fingerprint, &new.code, &name),
                 }))
             }
             Err(e) => err(500, &e.to_string()),
@@ -586,7 +588,7 @@ mod tests {
     }
 
     fn paired(app: &App) -> String {
-        let (code, _) = devices::create_code(&app.dir, 900).unwrap();
+        let code = devices::create_code(&app.dir, 900).unwrap().code;
         let (c, v) = call(app, "POST", "/v1/pair", None, &format!(r#"{{"code":"{code}","deviceName":"phone"}}"#));
         assert_eq!(c, 200);
         v["token"].as_str().unwrap().to_owned()
@@ -611,6 +613,8 @@ mod tests {
         assert_eq!(c, 200);
         let url = v["url"].as_str().unwrap();
         assert!(url.starts_with("bedussi://pair?host=10.0.0.2&port=8790&fp=abab"), "{url}");
+        let short = v["shortCode"].as_str().unwrap();
+        assert!(short.len() == 6 && short.bytes().all(|b| b.is_ascii_digit()), "{short}");
         let (c, v) = call(&a, "POST", "/v1/pair", None, &format!(r#"{{"code":"{}","deviceName":"second"}}"#, v["code"].as_str().unwrap()));
         assert_eq!(c, 200);
         let second = v["deviceId"].as_str().unwrap().to_owned();

@@ -41,6 +41,26 @@ the bed as it is during the switch and if the hub program stops
 4. Reply `{"deviceId": "...", "token": "<64 hex>"}`. The app stores `host`,
    `port`, `fp` and `token`, and pins `fp` on every later connection.
 
+### Pairing by hand
+
+For a phone that can't scan the QR, `tools/hub/pair.sh` also prints
+`Address 192.168.1.50:8790 · code 123456 · check A1B2 C3D4`.
+
+1. The user types the address (port defaults to 8790) and the 6-digit code.
+2. The app calls `GET /v1/health` without a pin, hashes the leaf certificate
+   (SHA-256 of the DER) and shows its first 8 hex characters, upper case, as
+   `A1B2 C3D4`. The user compares it with the Mac's `check`. `name` in the
+   health reply labels the hub.
+3. Only after the user confirms does the app send
+   `POST /v1/pair {"code": "123456", ...}`, pinning that fingerprint. Same
+   replies as the long code.
+
+Each pairing code has a short twin (`shortCode`): 6 decimal digits, one use,
+the same 10-minute life, independent of the long code. Guessing limit: after
+5 wrong codes in a row (any code, short or long), every outstanding short
+code is voided; long codes keep working. A successful pairing or a new code
+starts the count again. Every wrong code also waits 250 ms.
+
 On iOS this means a `URLSessionDelegate` that handles
 `NSURLAuthenticationMethodServerTrust`: take the leaf certificate from the
 `SecTrust`, hash its DER with SHA-256, compare with `fp`, and use
@@ -48,18 +68,19 @@ On iOS this means a `URLSessionDelegate` that handles
 design; the pin replaces them.
 
 For curl: `tools/hub/pair.sh` prints the URL; `bedussi-hub pair` on the hub
-also prints `spkiPin` for `curl -k --pinnedpubkey sha256//...`.
+prints `url`, `host`, `port`, `fingerprint`, `code`, `shortCode`, `expiresMs` and
+`spkiPin` for `curl -k --pinnedpubkey sha256//...`.
 
 ## Routes
 
 | Route | Auth | Reply |
 |---|---|---|
 | `GET /v1/health` | no | `{"ok":true,"name":"eight-pod","version":"0.1.0","mode":"shadow"}` |
-| `POST /v1/pair` | code | `{"deviceId","token"}`; 403 bad or used code; 400 bad body or name (1–64 printable chars) |
+| `POST /v1/pair` | code | `code` is the long or the short code. `{"deviceId","token"}`; 403 bad, used, expired or voided code; 400 bad body or name (1–64 printable chars) |
 | `GET /v1/state` | yes | the state object below |
 | `GET /v1/events` | yes | SSE: `event: state` with the full state as `data`, on connect and after each change (at most 1/s); `: keepalive` every 15 s |
 | `POST /v1/commands` | yes | see Commands |
-| `POST /v1/pairing-codes` | yes | `{"code","expiresMs","url"}`: a QR URL for another phone, using the `Host` the caller connected to |
+| `POST /v1/pairing-codes` | yes | `{"code","shortCode","expiresMs","url"}`: a QR URL for another phone, using the `Host` the caller connected to |
 | `GET /v1/devices` | yes | `{"devices":[{"id","name","createdMs","lastSeenMs"}],"you":"<your id>"}` |
 | `DELETE /v1/devices/<id>` | yes | `{"ok":true}`; 404 unknown id |
 

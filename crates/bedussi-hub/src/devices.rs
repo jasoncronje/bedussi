@@ -3,6 +3,10 @@
 //! A pairing code is shown once as a QR code. A phone that presents it over
 //! TLS gets its own random token, which the hub stores only as a SHA-256 hash.
 //! Every request but health and pairing must carry a paired token.
+//!
+//! Each code comes with a 6-digit short code for typing by hand. It has only
+//! 20 bits, so after [`MAX_SHORT_FAILURES`] wrong codes in a row every
+//! outstanding short code is voided; the long codes keep working.
 
 use std::fs;
 use std::io;
@@ -15,6 +19,8 @@ use crate::files;
 /// How long a pairing code works.
 pub const CODE_TTL_MS: u64 = 10 * 60 * 1000;
 const MAX_NAME: usize = 64;
+/// Wrong codes in a row that void every outstanding short code.
+pub const MAX_SHORT_FAILURES: u32 = 5;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -47,11 +53,39 @@ struct DeviceFile {
 struct Code {
     code_sha256: String,
     expires_ms: u64,
+    #[serde(default)]
+    short: bool,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct CodeFile {
     codes: Vec<Code>,
+    /// Wrong codes since the last success, new code or voiding.
+    #[serde(default)]
+    failures: u32,
+}
+
+/// A new pairing code and its short twin. Either one pairs a phone once.
+#[derive(Debug, Clone)]
+pub struct NewCode {
+    /// 32 hex characters, for the QR code.
+    pub code: String,
+    /// 6 decimal digits, for typing by hand.
+    pub short_code: String,
+    pub expires_ms: u64,
+}
+
+/// 6 uniformly random decimal digits.
+fn short_code() -> io::Result<String> {
+    loop {
+        let b = files::random(4)?;
+        let n = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+        // Reject the top sliver so every code is equally likely.
+        if n < u32::MAX - u32::MAX % 1_000_000 {
+            return Ok(format!("{:06}", n % 1_000_000));
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -87,19 +121,35 @@ fn write_json<T: Serialize>(path: &Path, v: &T) -> io::Result<()> {
     files::write_private(path, &serde_json::to_vec_pretty(v).map_err(io::Error::other)?)
 }
 
-/// Makes a pairing code valid for [`CODE_TTL_MS`]. Used by the `pair`
-/// command and by an already-paired phone. Expired codes are dropped.
-pub fn create_code(dir: &Path, now_ms: u64) -> io::Result<(String, u64)> {
+/// Makes a pairing code and a short code, both valid for [`CODE_TTL_MS`].
+/// Used by the `pair` command and by an already-paired phone. Expired codes
+/// are dropped and the wrong-code count starts again.
+pub fn create_code(dir: &Path, now_ms: u64) -> io::Result<NewCode> {
     let code = files::hex(&files::random(16)?);
     let mut f: CodeFile = read_json(&codes_path(dir))?;
     f.codes.retain(|c| c.expires_ms > now_ms);
+    let short_code = loop {
+        let s = short_code()?;
+        let h = files::sha256_hex(s.as_bytes());
+        if !f.codes.iter().any(|c| c.code_sha256 == h) {
+            break s;
+        }
+    };
     let expires_ms = now_ms + CODE_TTL_MS;
-    f.codes.push(Code {
-        code_sha256: files::sha256_hex(code.as_bytes()),
-        expires_ms,
-    });
+    for (c, short) in [(&code, false), (&short_code, true)] {
+        f.codes.push(Code {
+            code_sha256: files::sha256_hex(c.as_bytes()),
+            expires_ms,
+            short,
+        });
+    }
+    f.failures = 0;
     write_json(&codes_path(dir), &f)?;
-    Ok((code, expires_ms))
+    Ok(NewCode {
+        code,
+        short_code,
+        expires_ms,
+    })
 }
 
 impl Devices {
@@ -145,10 +195,22 @@ impl Devices {
             .iter()
             .position(|c| c.expires_ms > now_ms && files::ct_eq(c.code_sha256.as_bytes(), hash.as_bytes()));
         let Some(i) = found else {
+            f.codes.retain(|c| c.expires_ms > now_ms);
+            f.failures += 1;
+            if f.failures >= MAX_SHORT_FAILURES {
+                let before = f.codes.len();
+                f.codes.retain(|c| !c.short);
+                if f.codes.len() < before {
+                    eprintln!("bedussi-hub: {MAX_SHORT_FAILURES} wrong pairing codes, short codes voided");
+                }
+                f.failures = 0;
+            }
+            write_json(&codes_path(&self.dir), &f).map_err(io)?;
             return Err(PairError::BadCode);
         };
         f.codes.remove(i);
         f.codes.retain(|c| c.expires_ms > now_ms);
+        f.failures = 0;
         write_json(&codes_path(&self.dir), &f).map_err(io)?;
 
         let token = files::hex(&files::random(32).map_err(io)?);
@@ -197,7 +259,7 @@ mod tests {
     fn pair_authenticate_revoke() {
         let dir = files::test_dir("devices");
         let mut d = Devices::load(&dir).unwrap();
-        let (code, exp) = create_code(&dir, 1000).unwrap();
+        let NewCode { code, expires_ms: exp, .. } = create_code(&dir, 1000).unwrap();
         assert_eq!(exp, 1000 + CODE_TTL_MS);
         assert_eq!(d.pair("nope", "phone", 1001), Err(PairError::BadCode));
         assert_eq!(d.pair(&code, " ", 1001), Err(PairError::BadName));
@@ -221,7 +283,48 @@ mod tests {
     fn codes_expire() {
         let dir = files::test_dir("codes");
         let mut d = Devices::load(&dir).unwrap();
-        let (code, _) = create_code(&dir, 0).unwrap();
-        assert_eq!(d.pair(&code, "late", CODE_TTL_MS + 1), Err(PairError::BadCode));
+        let new = create_code(&dir, 0).unwrap();
+        assert_eq!(d.pair(&new.code, "late", CODE_TTL_MS + 1), Err(PairError::BadCode));
+        assert_eq!(d.pair(&new.short_code, "late", CODE_TTL_MS + 1), Err(PairError::BadCode));
+    }
+
+    #[test]
+    fn short_code_pairs_once() {
+        let dir = files::test_dir("short");
+        let mut d = Devices::load(&dir).unwrap();
+        let new = create_code(&dir, 0).unwrap();
+        assert_eq!(new.short_code.len(), 6);
+        assert!(new.short_code.bytes().all(|b| b.is_ascii_digit()));
+        d.pair(&format!(" {} ", new.short_code), "typed", 1).unwrap();
+        assert_eq!(d.pair(&new.short_code, "again", 2), Err(PairError::BadCode));
+        // Its long twin is a separate code and still works.
+        d.pair(&new.code, "scanned", 3).unwrap();
+    }
+
+    #[test]
+    fn wrong_guesses_void_short_codes_only() {
+        let dir = files::test_dir("guesses");
+        let mut d = Devices::load(&dir).unwrap();
+        let a = create_code(&dir, 0).unwrap();
+        let b = create_code(&dir, 0).unwrap();
+        let wrong = |n: u32| format!("{:06}", (a.short_code.parse::<u32>().unwrap() + n) % 1_000_000);
+        for n in 1..MAX_SHORT_FAILURES {
+            if wrong(n) != b.short_code {
+                assert_eq!(d.pair(&wrong(n), "guess", 1), Err(PairError::BadCode));
+            } else {
+                assert_eq!(d.pair("000000x", "guess", 1), Err(PairError::BadCode));
+            }
+        }
+        // One short of the limit: still works, and a success resets the count.
+        d.pair(&a.short_code, "ok", 2).unwrap();
+        for _ in 0..MAX_SHORT_FAILURES {
+            assert_eq!(d.pair("nope", "guess", 3), Err(PairError::BadCode));
+        }
+        assert_eq!(d.pair(&b.short_code, "late", 4), Err(PairError::BadCode));
+        d.pair(&b.code, "scanned", 5).unwrap();
+        d.pair(&a.code, "scanned", 5).unwrap();
+        // A new code gets a fresh count.
+        let c = create_code(&dir, 6).unwrap();
+        d.pair(&c.short_code, "fresh", 7).unwrap();
     }
 }
