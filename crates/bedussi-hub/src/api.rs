@@ -60,6 +60,12 @@ impl Shared {
         lock(&self.inner).0.clone()
     }
 
+    /// The hub's name, version and mode, `frank`'s status and its last heartbeat.
+    fn admin_view(&self) -> (crate::state::HubInfo, crate::state::Frank, Option<u64>) {
+        let g = lock(&self.inner);
+        (g.0.hub.clone(), g.0.live.frank.clone(), g.0.meta.frank_heartbeat_ms)
+    }
+
     fn health(&self) -> String {
         let g = lock(&self.inner);
         json!({"ok": true, "name": g.0.hub.name, "version": g.0.hub.version, "mode": g.0.hub.mode})
@@ -141,6 +147,10 @@ pub struct App {
     pub spawn_guard: crate::update::Spawn,
     /// Home Assistant over MQTT: settings and link status.
     pub mqtt: Arc<crate::mqtt::Mqtt>,
+    /// Reads the hub's journal (`admin::journal`; a fake in tests).
+    pub journal: crate::admin::Journal,
+    /// Restarts the hub service (`admin::spawn_restart`; a no-op in tests).
+    pub restart: crate::admin::Restart,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -371,7 +381,9 @@ pub fn route(app: &App, req: &Request, now_ms: u64) -> Reply {
         (_, p) if p == LABELS || p == LABELS_TEXT || p.starts_with(LABELS_ONE) => labels_route(app, m, p, &req.query, &req.body, &device, now_ms),
         (_, p) if p == IMPORTS || p.starts_with(IMPORTS_PROFILE) => imports_route(app, m, p, &req.query, &req.body),
         (_, p) if p == UPDATE || p.starts_with("/v1/update/") => update_route(app, m, p, &req.body, now_ms),
-        (_, "/v1/state" | "/v1/events" | "/v1/commands" | "/v1/pairing-codes" | "/v1/devices" | "/v1/storage" | "/v1/export" | PRESENCE_CALIBRATE | MQTT) => {
+        ("GET", LOGS) => logs(app, &req.query, now_ms),
+        ("POST", RESTART) => restart(app, now_ms),
+        (_, "/v1/state" | "/v1/events" | "/v1/commands" | "/v1/pairing-codes" | "/v1/devices" | "/v1/storage" | "/v1/export" | PRESENCE_CALIBRATE | MQTT | LOGS | RESTART) => {
             err(405, "method not allowed")
         }
         _ => err(404, "not found"),
@@ -462,6 +474,53 @@ fn metrics_route(app: &App, m: &str, path: &str, query: &str) -> Reply {
     }
 }
 const MQTT: &str = "/v1/mqtt";
+
+const LOGS: &str = "/v1/logs";
+const RESTART: &str = "/v1/restart";
+
+/// `GET /v1/logs`: the hub's recent journal lines, how `frank` stands, and
+/// the hub's clock and uptime. A journal that can't be read still answers,
+/// with `journalError` set.
+fn logs(app: &App, query: &str, now_ms: u64) -> Reply {
+    let Some(n) = crate::admin::parse_lines(query_param(query, "lines")) else {
+        return err(400, "lines must be a number");
+    };
+    let (lines, journal_error) = match (app.journal)(n) {
+        Ok(lines) => (lines, None),
+        Err(e) => (Vec::new(), Some(e.to_string())),
+    };
+    let (hub, frank, heartbeat) = app.shared.admin_view();
+    ok(&json!({
+        "lines": lines,
+        "journalError": journal_error,
+        "version": hub.version,
+        "mode": hub.mode,
+        "startedMs": crate::admin::started_ms(),
+        "nowMs": now_ms,
+        "frank": {
+            "up": frank.up,
+            "connected": frank.connected,
+            "heartbeatMs": heartbeat,
+        },
+    }))
+}
+
+/// `POST /v1/restart`: restarts the hub service about 2 s after the reply.
+/// `frank` keeps the bed as it is meanwhile. Refused while an update
+/// switches, since the update guard owns restarts then.
+fn restart(app: &App, now_ms: u64) -> Reply {
+    let _one = lock(&app.update_lock);
+    if crate::update::active_pending(&app.dir, now_ms).is_some() {
+        return err(409, "an update is in progress");
+    }
+    match (app.restart)() {
+        Ok(()) => {
+            eprintln!("bedussi-hub: restart asked for from the app");
+            Reply::Json(202, json!({"restarting": true, "inSeconds": crate::admin::RESTART_DELAY_S}).to_string())
+        }
+        Err(e) => err(500, &format!("could not restart: {e}")),
+    }
+}
 
 /// "Bed is empty, calibrate now" (docs/PRESENCE.md, Calibration). Body
 /// `{"side": "left" | "right" | "both"}`; empty means both.
@@ -1012,6 +1071,8 @@ pub(crate) mod tests {
             fingerprint: "ab".repeat(32),
             update_lock: Mutex::new(()),
             spawn_guard: crate::update::tests::no_guard,
+            journal: crate::admin::tests::fake_journal,
+            restart: crate::admin::tests::no_restart,
         }
     }
 
@@ -1041,6 +1102,56 @@ pub(crate) mod tests {
         let (c, v) = call(app, "POST", "/v1/pair", None, &format!(r#"{{"code":"{code}","deviceName":"phone"}}"#));
         assert_eq!(c, 200);
         v["token"].as_str().unwrap().to_owned()
+    }
+
+    #[test]
+    fn logs_route() {
+        let mut a = app(None);
+        let t = paired(&a);
+        assert_eq!(call(&a, "GET", "/v1/logs", None, "").0, 401);
+        assert_eq!(call(&a, "POST", "/v1/logs", Some(&t), "").0, 405);
+        assert_eq!(call(&a, "GET", "/v1/logs?lines=many", Some(&t), "").0, 400);
+        let (c, v) = call(&a, "GET", "/v1/logs?lines=2", Some(&t), "");
+        assert_eq!(c, 200, "{v}");
+        assert_eq!(v["lines"].as_array().unwrap().len(), 2);
+        assert!(v["lines"][1].as_str().unwrap().ends_with("line 1"));
+        assert!(v["journalError"].is_null());
+        assert_eq!(v["mode"], "shadow");
+        assert_eq!(v["nowMs"], 1000);
+        assert!(v["frank"]["up"].is_null());
+        assert!(v["frank"].get("heartbeatMs").is_some());
+        // A journal that can't be read still answers, saying why.
+        a.journal = |_| Err(io::Error::other("no journal here"));
+        let (c, v) = call(&a, "GET", "/v1/logs", Some(&t), "");
+        assert_eq!(c, 200);
+        assert_eq!(v["lines"].as_array().unwrap().len(), 0);
+        assert_eq!(v["journalError"], "no journal here");
+    }
+
+    #[test]
+    fn restart_route() {
+        let mut a = app(None);
+        let t = paired(&a);
+        assert_eq!(call(&a, "POST", "/v1/restart", None, "").0, 401);
+        assert_eq!(call(&a, "GET", "/v1/restart", Some(&t), "").0, 405);
+        let (c, v) = call(&a, "POST", "/v1/restart", Some(&t), "");
+        assert_eq!(c, 202, "{v}");
+        assert_eq!(v["restarting"], true);
+        a.restart = || Err(io::Error::other("systemd-run missing"));
+        let (c, v) = call(&a, "POST", "/v1/restart", Some(&t), "");
+        assert_eq!(c, 500);
+        assert!(v["error"].as_str().unwrap().contains("systemd-run missing"));
+        // While an update switches, the guard owns restarts.
+        a.restart = crate::admin::tests::no_restart;
+        let update = a.dir.join("update");
+        std::fs::create_dir_all(&update).unwrap();
+        std::fs::write(
+            update.join("pending.json"),
+            r#"{"kind":"install","from":"0.1.0","to":"0.2.0","startedMs":0,"deadlineMs":90000}"#,
+        )
+        .unwrap();
+        let (c, v) = call(&a, "POST", "/v1/restart", Some(&t), "");
+        assert_eq!(c, 409, "{v}");
     }
 
     #[test]

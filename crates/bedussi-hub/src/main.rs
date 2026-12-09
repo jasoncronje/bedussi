@@ -9,6 +9,7 @@
 //! The API is HTTPS with a pinned self-signed certificate and per-phone
 //! tokens from QR pairing. See `docs/API.md`.
 
+mod admin;
 mod api;
 mod base;
 mod speaker;
@@ -459,7 +460,10 @@ fn serve(args: &Args, identity: &tls::Identity, name: String) {
         update_lock: Mutex::new(()),
         spawn_guard: update::spawn_guard,
         mqtt: Arc::new(mqtt::Mqtt::load(&args.dir, &identity.fingerprint())),
+        journal: admin::journal,
+        restart: admin::spawn_restart,
     });
+    admin::mark_started(now_ms());
     mqtt::spawn(app.clone());
     eprintln!(
         "bedussi-hub {} ({mode:?} mode) on https://{}, cert sha256 {}, reading nats {}",

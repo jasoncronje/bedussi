@@ -21,7 +21,7 @@ A nightly is a pre-release of the next minor version after the newest stable, so
 
 Local builds (`tools/hub/install.sh --dev`) report `<crate version>-dev.g<commit>`, which belongs to no channel.
 
-The hub stores its channel (`GET`/`POST /v1/update/channel`); every phone sees the same one. A hub refuses a release from the other channel; change the channel first. Installing from the Mac sets the channel to the release's.
+The hub stores its channel (`GET`/`POST /v1/update/channel`); every phone sees the same one. A stable hub refuses a nightly (change the channel first); a nightly hub takes a stable too, as the line above says. Installing from the Mac sets the channel to the release's.
 
 ## The manifest
 

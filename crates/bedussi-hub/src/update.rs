@@ -61,7 +61,7 @@ pub const MAX_PACKAGE_BYTES: u64 = 48 * 1024 * 1024;
 pub const CONFIRM_AFTER: Duration = Duration::from_secs(15);
 /// How long the guard waits for that confirmation.
 pub const DEADLINE: Duration = Duration::from_secs(90);
-const SERVICE: &str = "bedussi-hub.service";
+pub(crate) const SERVICE: &str = "bedussi-hub.service";
 
 /// The hub's own version: the release version CI built it as, else the
 /// crate's.
@@ -252,7 +252,7 @@ pub fn pending(dir: &Path) -> Option<Pending> {
 /// A pending switch still in play: one whose guard may still act. An old
 /// one (the hub lost power mid-update and nobody confirmed it) does not
 /// block the next update.
-fn active_pending(dir: &Path, now_ms: u64) -> Option<Pending> {
+pub(crate) fn active_pending(dir: &Path, now_ms: u64) -> Option<Pending> {
     pending(dir).filter(|p| now_ms < p.deadline_ms + 60_000)
 }
 
@@ -367,12 +367,20 @@ pub fn install(dir: &Path, manifest: &[u8], now_ms: u64, spawn: Spawn) -> Result
     }
     let m = check(dir, manifest)?;
     let ch = channel(dir);
-    if m.channel != ch {
+    if !accepts(ch, m.channel) {
         return Err((409, format!("this hub follows {}; {} is {}", ch.as_str(), m.version, m.channel.as_str())));
     }
     back_up(dir, now_ms)?;
     let p = switch(dir, &package(dir), &m.version, Kind::Install, now_ms).map_err(io500)?;
     start_guard(dir, &p, now_ms, spawn)
+}
+
+/// Whether a hub on channel `hub` takes a release from `release`: its own
+/// channel, and on nightly also a stable (newer than every nightly once it
+/// is cut, docs/RELEASES.md). A stable hub never takes a nightly.
+#[must_use]
+pub fn accepts(hub: Channel, release: Channel) -> bool {
+    hub == release || (hub == Channel::Nightly && release == Channel::Stable)
 }
 
 /// Backs the database up for the running version, or refuses the switch.
@@ -927,5 +935,9 @@ pub mod tests {
         set_channel(&dir, Channel::Nightly).unwrap();
         assert_eq!(channel(&dir), Channel::Nightly);
         assert_eq!(status(&dir, 0)["channel"], "nightly");
+        assert!(accepts(Channel::Stable, Channel::Stable));
+        assert!(!accepts(Channel::Stable, Channel::Nightly));
+        assert!(accepts(Channel::Nightly, Channel::Nightly));
+        assert!(accepts(Channel::Nightly, Channel::Stable));
     }
 }

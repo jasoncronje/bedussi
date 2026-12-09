@@ -93,6 +93,8 @@ On iOS this means a `URLSessionDelegate` that handles `NSURLAuthenticationMethod
 | `POST /v1/update/install` | yes | The release's `manifest.json` as the body. 202 `{"switching":true,"kind","from","to","deadlineMs"}`; see [Updates](#updates) for errors |
 | `POST /v1/update/rollback` | yes | 202, same reply; 409 no previous version or update in progress |
 | `POST /v1/update/channel` | yes | `{"channel":"stable"}` or `"nightly"`. The update status |
+| `GET /v1/logs` | yes | The hub's recent log lines and how `frank` stands: `{"lines":[...],"journalError":null,"version","mode","startedMs","nowMs","frank":{"up","connected","heartbeatMs"}}`. `lines` are `journalctl -u bedussi-hub -o short-iso`, oldest first; `?lines=` (default 200, 1 to 2000). If the journal can't be read, `lines` is empty and `journalError` says why. `startedMs` is when this hub process started; compare `nowMs` with the phone's clock. 400 `lines` not a number |
+| `POST /v1/restart` | yes | Restarts the hub program about 2 s after the reply: 202 `{"restarting":true,"inSeconds":2}`. Only `bedussi-hub.service` restarts; `frank` keeps the bed at its last setting until the hub is back, about 10 s later. 409 while an update switches |
 
 Other methods on these paths give 405; other paths 404. Errors are
 `{"error":"<text>"}`. Request bodies are at most 512 KB, except the update
@@ -168,7 +170,7 @@ Each release has two assets: `manifest.json` and the binary named by its `file`;
 2. Show `notes`. Nothing installs without the user's OK.
 3. Download the binary and check its `size` and `sha256` against the manifest.
 4. `PUT /v1/update/package` with the bytes as the body (`Content-Type: application/octet-stream`, `Content-Length` required). Check the reply's `sha256`.
-5. `POST /v1/update/install` with the manifest exactly as downloaded. 202 means the switch has started. Errors: 400 bad manifest; 403 bad signature or unknown key; 409 no package uploaded or it does not match the manifest, another update in progress, or the release is on the other channel (set the channel first).
+5. `POST /v1/update/install` with the manifest exactly as downloaded. 202 means the switch has started. Errors: 400 bad manifest; 403 bad signature or unknown key; 409 no package uploaded or it does not match the manifest, another update in progress, or a nightly on a stable hub (set the channel first).
 6. About 2 s later the hub restarts and drops connections. Reconnect (same address, certificate and token) and poll `GET /v1/update` every few seconds until `pending` is null, for up to 2 minutes. Then `last.to` is the new version and `last.result` says `installed` or `rolledBack` (show `reason`).
 
 `POST /v1/update/rollback` goes back to `previous` the same way, with the same 202 and the same polling.
@@ -447,7 +449,7 @@ Files in the state directory: `presence.json` (baselines, last automatic try, tr
 | Pair | `tools/hub/pair.sh` |
 | Take over / give back | `tools/hub/takeover.sh`, `tools/hub/restore.sh` |
 | Remove | `tools/hub/remove.sh` (restores `dac` first; `PURGE=1` also deletes the identity and devices) |
-| Logs | `journalctl -u bedussi-hub`. The service runs at `Nice=10`, `CPUQuota=20%`, `MemoryMax=64M`. |
+| Logs | `journalctl -u bedussi-hub`, or the app (Settings → Hub → Logs, `GET /v1/logs`). The service runs at `Nice=10`, `CPUQuota=20%`, `MemoryMax=64M`. |
 
 ## MQTT
 
