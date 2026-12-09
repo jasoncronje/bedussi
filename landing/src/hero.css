@@ -1,0 +1,243 @@
+/* The page's navy is the ground: no plate. One 48px gutter for the log's top
+   and left and the phone's top and right. */
+.bh .ss-stage {
+  --gutter: 48px;
+  overflow: hidden;
+  background: transparent;
+}
+
+.bh .bh-term {
+  position: absolute;
+  top: var(--gutter);
+  left: var(--gutter);
+  width: 620px;
+  height: 520px;
+  --ss-term-bg: #111723;
+  --ss-term-path: #7d9ad6;
+}
+
+.bh .bh-term .ss-term {
+  font-size: 13px;
+  padding: 6px 20px 20px;
+}
+
+.bh .bh-log {
+  position: relative;
+  margin-top: 6px;
+  overflow: hidden;
+  /* Lines scroll up and away under a short fade */
+  mask-image: linear-gradient(to bottom, transparent 0, #000 22px);
+}
+
+.bh .bh-log__track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+}
+
+.bh .bh-line {
+  display: flex;
+  gap: 14px;
+  height: 22px;
+  align-items: center;
+  white-space: pre;
+  color: #d5dbe6;
+}
+
+.bh .bh-dim { color: #6b778c; }
+.bh .bh-ok { color: #7fd1a8; }
+.bh .bh-arrow { padding-left: 2ch; }
+
+.bh .bh-phone {
+  position: absolute;
+  top: var(--gutter);
+  right: var(--gutter);
+}
+
+.bh .bh-rest {
+  position: absolute;
+  left: 760px;
+  top: 440px;
+  width: 0;
+  height: 0;
+}
+
+/* Compact: the phone pinned from the top, the log a short strip over the
+   phone's foot, both inset by one 16px gutter */
+.bh .ss-stage[data-layout="compact"] { --gutter: 16px; }
+
+.bh .ss-stage[data-layout="compact"] .bh-phone {
+  left: var(--gutter);
+  right: auto;
+}
+
+.bh .ss-stage[data-layout="compact"] .bh-term {
+  top: auto;
+  bottom: var(--gutter);
+  left: var(--gutter);
+  width: 326px;
+  height: auto;
+  z-index: 2;
+}
+
+.bh .ss-stage[data-layout="compact"] .bh-term .ss-term {
+  font-size: 11px;
+  padding: 4px 14px 14px;
+}
+
+.bh .ss-stage[data-layout="compact"] .bh-line { gap: 10px; }
+.bh .ss-stage[data-layout="compact"] .bh-line .bh-dim:first-child:not(.bh-arrow) { display: none; }
+
+.bh .ss-stage[data-layout="compact"] .bh-rest { left: 300px; top: 330px; }
+
+/* The app, in true iOS points: the cool sky over navy, as Bedussi draws it */
+.bh .bh-phone .ss-phone__screen {
+  background: linear-gradient(180deg, #2c66c8 0%, #1d3f7d 34%, #0d1629 70%, #0b0f18 100%);
+}
+
+.bh .bh-app {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 4px 20px 0;
+  color: #f4f6fa;
+  font-family: var(--ss-font);
+}
+
+.bh .bh-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 44px;
+  font-size: 24px;
+  font-weight: 700;
+}
+
+.bh .bh-head svg { opacity: 0.7; }
+
+.bh .bh-dial {
+  display: grid;
+  grid-template-columns: 68px 1fr 68px;
+  align-items: center;
+  height: 124px;
+}
+
+.bh .bh-key {
+  display: grid;
+  place-items: center;
+  width: 68px;
+  height: 68px;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  color: #f4f6fa;
+  background: rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18), 0 6px 18px rgba(4, 10, 24, 0.25);
+  transition: transform 120ms ease, background 120ms ease;
+}
+
+.bh .bh-key[data-pressed] {
+  transform: scale(0.94);
+  background: rgba(255, 255, 255, 0.24);
+}
+
+.bh .bh-number {
+  display: flex;
+  justify-content: center;
+  font-size: 112px;
+  font-weight: 600;
+  letter-spacing: -3px;
+  line-height: 1;
+}
+
+.bh .bh-status {
+  display: flex;
+  justify-content: center;
+  margin-top: -14px;
+  color: rgba(244, 246, 250, 0.66);
+  font-size: 16px;
+  font-weight: 500;
+}
+
+.bh .bh-panel {
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+}
+
+.bh .bh-panel__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 20px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  color: rgba(244, 246, 250, 0.6);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.bh .bh-switch {
+  position: relative;
+  width: 62px;
+  height: 28px;
+  border-radius: 14px;
+  background: #3f86f0;
+}
+
+.bh .bh-switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 38px;
+  height: 24px;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.bh .bh-phases {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  padding: 16px 20px 18px;
+}
+
+.bh .bh-phase {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: rgba(244, 246, 250, 0.5);
+}
+
+.bh .bh-phase[data-on] { color: #6aa2ff; }
+
+.bh .bh-phase__value { font-size: 26px; line-height: 1.15; }
+
+.bh .bh-phase__rule {
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.bh .bh-phase[data-on] .bh-phase__rule { background: #6aa2ff; }
+
+.bh .bh-phase__name { font-size: 15px; color: rgba(244, 246, 250, 0.5); }
+
+.bh .bh-alarm {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 18px 20px;
+}
+
+.bh .bh-alarm__time { font-size: 40px; font-weight: 500; }
+
+/* The digits are the centered box; the minus hangs off their left */
+.bh .bh-level { position: relative; display: inline-flex; }
+.bh .bh-level__sign { position: absolute; right: 100%; opacity: 0; transition: opacity 200ms ease; }
+.bh .bh-level__sign[data-show] { opacity: 1; }
+.bh .bh-phase .bh-level__sign { position: static; }
+.bh .bh-level__sign { margin-right: 0.04em; }
