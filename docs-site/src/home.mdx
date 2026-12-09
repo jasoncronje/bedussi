@@ -48,14 +48,9 @@ import { CardGrid, Icon, LinkCard } from '@astrojs/starlight/components';
 
 ## Start here
 
-<CardGrid>
-  <LinkCard title="1. Root the hub" description="Open the hub, get a root shell over its serial console and turn on SSH. About an hour." href="/docs/runbooks/root-pod4/" />
-  <LinkCard title="2. Install Bedussi" description="Build the hub program on your Mac, copy it over, then hand the bed to Bedussi." href="/docs/install/" />
-  <LinkCard title="3. Pair the app" description="Scan a code from the hub, or type it in. Your phone talks to the hub directly." href="/docs/pair/" />
-  <LinkCard title="Go back to stock" description="Undo everything and return the hub to factory firmware." href="/docs/runbooks/root-pod4/#15-go-back-to-stock" />
-</CardGrid>
+Check [Compatibility](/docs/compatibility/) first: only the Pod 4 has been tested. Then pick one way to install.
 
-### Or do it with an AI coding agent
+### With an AI coding agent
 
 Open an AI coding agent that can run commands on your Mac (Claude Code, Codex or similar) in an empty folder and paste this. It runs every command and tells you what to do with your hands. You still open the hub, solder three wires and measure 3.3 V yourself. [How it works](/docs/agent-install/).
 
@@ -65,6 +60,15 @@ https://github.com/jasoncronje/bedussi if it isn't here yet, then follow
 docs/agent-install.md exactly, section "For the agent". I do the physical
 steps; you run everything else and tell me what to do one step at a time.
 ```
+
+### By hand
+
+<CardGrid>
+  <LinkCard title="1. Root the hub" description="Open the hub, get a root shell over its serial console and turn on SSH. About an hour." href="/docs/runbooks/root-pod4/" />
+  <LinkCard title="2. Install Bedussi" description="Build the hub program on your Mac, copy it over, then hand the bed to Bedussi." href="/docs/install/" />
+  <LinkCard title="3. Pair the app" description="Scan a code from the hub, or type it in. Your phone talks to the hub directly." href="/docs/pair/" />
+  <LinkCard title="Go back to stock" description="Undo everything and return the hub to factory firmware." href="/docs/runbooks/root-pod4/#15-go-back-to-stock" />
+</CardGrid>
 
 ### For developers
 
