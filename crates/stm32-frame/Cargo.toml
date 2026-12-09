@@ -1,0 +1,14 @@
+[package]
+name = "stm32-frame"
+version = "0.1.0"
+description = "Codec for the HDLC-style frame frankenfirmware exchanges with the Pod's STM32 microcontrollers over the ttyS UARTs: 7e LEN PAYLOAD CRC16 (CRC-16/AUG-CCITT)."
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+# No dependencies on purpose: zero-alloc, no_std, borrows the caller's buffers.
+[dependencies]
+
+[lints]
+workspace = true

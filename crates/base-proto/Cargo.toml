@@ -1,0 +1,14 @@
+[package]
+name = "base-proto"
+version = "0.1.0"
+description = "Codec for the Eight Sleep adjustable Base over BLE/GATT: the 20-byte control frame written to characteristic handle 0x000a, with its sum checksum."
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+# No dependencies on purpose: the frame is small and fixed-shape.
+[dependencies]
+
+[lints]
+workspace = true

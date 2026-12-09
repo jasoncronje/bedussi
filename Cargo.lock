@@ -3,9 +3,17 @@
 version = 4
 
 [[package]]
+name = "base-proto"
+version = "0.1.0"
+
+[[package]]
 name = "frank-proto"
 version = "0.1.0"
 
 [[package]]
 name = "raw-sensor"
+version = "0.1.0"
+
+[[package]]
+name = "stm32-frame"
 version = "0.1.0"
