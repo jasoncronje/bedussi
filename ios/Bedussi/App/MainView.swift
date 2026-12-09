@@ -34,6 +34,9 @@ struct MainView: View {
         case .audio: AudioView(snapshot: snapshot, profile: profile)
         case .settings: SettingsView(snapshot: snapshot)
         case .labels: LabelsView(snapshot: snapshot)
+        case .hub: HubView(snapshot: snapshot)
+        case .hubLogs: HubLogsView()
+        case .hubDevices: HubDevicesView()
         case .metric(let metric, let nightID):
             MetricView(metric: metric, night: store.nights[profile.id]?.first { $0.id == nightID })
         }

@@ -14,6 +14,7 @@ struct SettingsView: View {
     @State private var isAdding = false
     @State private var isConfirmingLeave = false
     @Environment(BedStore.self) private var store
+    @Environment(HubAdminModel.self) private var admin
 
     var body: some View {
         Screen(title: "Settings") {
@@ -52,7 +53,19 @@ struct SettingsView: View {
 
             SectionLabel("The bed")
             Panel {
-            Row(title: snapshot.hubName, subtitle: hubStatus, showsLine: false)
+            NavigationLink(value: Route.hub) {
+                Row(title: snapshot.hubName, subtitle: hubStatus, icon: "server.rack", showsLine: false) {
+                    if admin.availableRelease != nil {
+                        Text("Update")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Theme.cool, in: .capsule)
+                    }
+                    RowValue(snapshot.hubVersion.isEmpty ? nil : snapshot.hubVersion)
+                }
+            }
             if !session.isDemo {
                 Button {
                     isPairing = true
@@ -100,6 +113,9 @@ struct SettingsView: View {
             }
         }
         .buttonStyle(.plain)
+        .task {
+            await admin.checkIfDue()
+        }
         .sheet(item: $editing) { profile in
             ProfileEditor(snapshot: snapshot, profile: profile)
         }

@@ -4,10 +4,12 @@ import SwiftUI
 /// Owns the connection to the hub and shows the tabs once the first state arrives.
 struct ConnectedView: View {
     @State private var store: BedStore
+    @State private var admin: HubAdminModel
     @Environment(HubSession.self) private var session
 
     init(client: any HubClient) {
         _store = State(initialValue: BedStore(client: client))
+        _admin = State(initialValue: HubAdminModel(client: client))
     }
 
     var body: some View {
@@ -21,6 +23,7 @@ struct ConnectedView: View {
             }
         }
         .environment(store)
+        .environment(admin)
         .task {
             await store.run()
         }

@@ -30,6 +30,8 @@ struct Row<Trailing: View>: View {
                             .foregroundStyle(Theme.dim)
                     }
                 }
+                // Leading even inside a Button label, which centres text.
+                .multilineTextAlignment(.leading)
                 Spacer(minLength: 12)
                 trailing
                     .foregroundStyle(Theme.dim)

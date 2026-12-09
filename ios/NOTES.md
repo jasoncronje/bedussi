@@ -25,7 +25,7 @@ Updated 2026-12-08.
 
 ## Not done
 
-- An in-app QR scanner (pairing uses the Camera app and the `bedussi://pair` link), a device list, the update prompt, export.
+- An in-app QR scanner (pairing uses the Camera app and the `bedussi://pair` link).
 - "Copy settings from" in the profile editor, saving a new Base preset.
 - BedussiKit's level-to-degrees formula differs from what the hub measured on the Pod (0 → 27.0 °C, +50 → 36.2, −50 → 21.0).
 
@@ -88,3 +88,14 @@ Checked on the Bedussi Duo simulator with the demo bed (`-demo`), dark and light
 - Debug launch arguments: `-demo -demo-ringing` / `-demo -demo-snoozed` start the demo bed with its first alarm ringing or snoozed.
 
 Checked on the Bedussi Duo simulator, demo bed, dark and light (`design/screens/alarm-*`): editor, Try it countdown, ringing screen, Snooze to the snoozed panel, Stop. Not checked: notifications firing (simulator, real hub), Try it, Stop and Snooze on the real bed (it acts on the bed), whether the hub's `alarms` reaches the app from the Pod before the main session deploys ba0ce99.
+
+## Hub admin and updates (2026-12-09)
+
+Settings → the hub's row (it shows the version, and an Update badge when one waits) opens **Hub** (`Bedussi/Hub/`):
+
+- **Updates:** the app checks GitHub Releases for the hub's channel at most every 6 hours (Check forces it), shows the new version and its notes, and installs only after a confirm: download, size and SHA-256 check, upload, install, then it follows the restart until the hub confirms or rolls back (`HubUpdater`, docs/API.md Updates). Then "Now on 0.3.0" or "Went back to 0.2.0" with the hub's reason. Channel menu, last update (installed or rolled back), and Go back to the previous version (confirm).
+- **Status:** frank (bed controller), the hub's clock against the phone's, storage, running since (`GET /v1/logs`, `GET /v1/storage`).
+- **Tools:** Logs (All / Problems, share), Paired phones (remove any but this one, confirm), Export data (share sheet with the SQLite file), Restart the hub (confirm; never switches the bed off).
+- The demo bed uses `DemoHubAdmin` and `DemoReleases`: a made-up 0.2.0 hub with 0.3.0 waiting.
+
+Checked on the Bedussi Duo simulator with the demo bed, dark and light (`design/screens/hub-*`, `settings-hub-light`): the update offer, the confirm, the install steps through to "Now on 0.3.0", logs, paired phones. Not checked: any of it against the real hub (it runs a build without `/v1/logs` and `/v1/restart`, and installing or restarting there acts on the bed's hub), a real GitHub release (none published yet), the export share sheet, restart.

@@ -7,4 +7,7 @@ enum Route: Hashable {
     case settings
     case metric(Metric, nightID: String)
     case labels
+    case hub
+    case hubLogs
+    case hubDevices
 }

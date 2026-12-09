@@ -33,6 +33,7 @@ public actor DemoHubAdmin: HubAdmin {
             "base: head 0°, feet 0°",
             "store: wrote 12 buckets",
             "schedule: Alex's night: night phase, left to -5",
+            "speaker: cannot connect to the Base speaker; retrying in 30 s",
             "speaker: connected",
             "store: pruned 8640 buckets older than 30 days",
             "schedule: dawn, left to +1",
@@ -113,7 +114,7 @@ public actor DemoHubAdmin: HubAdmin {
 public struct DemoReleases: ReleaseSource {
     public init() {}
 
-    static let binary = Data("demo hub program".utf8)
+    static let binary = Data(count: 4_784_360)
 
     static func release(_ version: String, _ channel: ReleaseChannel, notes: String) -> AvailableRelease {
         let manifest = ReleaseManifest(
