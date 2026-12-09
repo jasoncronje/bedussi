@@ -10,7 +10,9 @@ struct AudioSection: View {
 
     var body: some View {
         let speaker = snapshot.speaker
-        let sound = snapshot.soundscapes.first { $0.id == (speaker.playingID ?? profile.audio.soundID) } ?? snapshot.soundscapes.first
+        let shownID = speaker.playingID ?? profile.audio.soundID
+        // An alarm tone plays during an alarm or its preview.
+        let sound = (snapshot.soundscapes + snapshot.alarmTones).first { $0.id == shownID } ?? snapshot.soundscapes.first
         let isPlaying = speaker.playingID != nil
         Panel {
             SectionHeader(title: "Audio", route: .audio)

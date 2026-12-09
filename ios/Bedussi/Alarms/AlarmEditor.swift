@@ -116,14 +116,14 @@ struct AlarmEditor: View {
         }
     }
 
-    /// Every sound the hub has, in the open: the first choice is no sound.
+    /// The hub's alarm sounds, in the open: the first choice is no sound.
     private var soundPanel: some View {
         Panel {
             soundRow(id: nil, title: "None", subtitle: alarm.vibrates ? "Vibration only" : nil, showsLine: false)
             ForEach(soundChoices, id: \.id) { sound in
                 soundRow(id: sound.id, title: sound.name, subtitle: nil, showsLine: true)
             }
-            if snapshot.soundscapes.isEmpty {
+            if snapshot.alarmSounds.isEmpty {
                 Row(title: "No speaker", subtitle: "Sounds show here when the Base speaker is connected.")
             }
             if alarm.soundID != nil {
@@ -165,11 +165,12 @@ struct AlarmEditor: View {
         alarm.soundVolume ?? min(100, max(10, Int((Double(snapshot.speaker.volume) / 10).rounded()) * 10))
     }
 
-    /// The hub's sounds, plus the alarm's own if the hub no longer lists it.
+    /// The alarm tones and Chimes, plus the alarm's own sound if it is
+    /// another (a sleep sound chosen before there were tones).
     private var soundChoices: [Soundscape] {
-        var list = snapshot.soundscapes
+        var list = snapshot.alarmSounds
         if let id = alarm.soundID, !list.contains(where: { $0.id == id }) {
-            list.append(Soundscape(id: id, name: id.capitalized, symbol: "speaker.wave.2"))
+            list.append(Soundscape(id: id, name: snapshot.soundName(id) ?? id.capitalized, symbol: "speaker.wave.2"))
         }
         return list
     }

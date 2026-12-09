@@ -53,7 +53,7 @@ struct AlarmsView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Add alarm", systemImage: "plus") {
-                    editing = Alarm(soundID: snapshot.soundscapes.last?.id)
+                    editing = Alarm(soundID: snapshot.alarmSounds.first?.id)
                 }
             }
         }

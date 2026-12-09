@@ -194,6 +194,15 @@ import Testing
 
         let away = try applied(#"{"speaker":{"connected":false,"volume":30,"playingId":null,"stopsAtMs":null,"soundscapes":[{"id":"ocean","name":"Ocean","symbol":"water.waves"}]}}"#)
         #expect(away.soundscapes.isEmpty)
+
+        let tones = try applied(#"{"speaker":{"connected":true,"volume":30,"soundscapes":[{"id":"chimes","name":"Chimes","symbol":"bell"},{"id":"ocean","name":"Ocean","symbol":"water.waves"}],"alarmTones":[{"id":"awaken","name":"Awaken","symbol":"sunrise"}]}}"#)
+        #expect(tones.alarmTones == [Soundscape(id: "awaken", name: "Awaken", symbol: "sunrise")])
+        #expect(tones.alarmSounds.map(\.id) == ["awaken", "chimes"])
+        #expect(tones.soundName("awaken") == "Awaken")
+        #expect(tones.soundName("ocean") == "Ocean")
+        // A hub from before alarm tones lists none.
+        #expect(playing.alarmTones.isEmpty)
+        #expect(away.alarmTones.isEmpty)
         #expect(away.speaker.playingID == nil)
     }
 

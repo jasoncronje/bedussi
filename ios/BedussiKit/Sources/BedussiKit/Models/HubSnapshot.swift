@@ -15,6 +15,8 @@ public struct HubSnapshot: Codable, Equatable, Sendable {
     public var presets: [BasePreset]
     public var speaker: SpeakerState
     public var soundscapes: [Soundscape]
+    /// Sounds made for alarms only, kept out of the sleep sounds.
+    public var alarmTones: [Soundscape]
     public var profiles: [Profile]
     public var activeAlarms: [ActiveAlarm]
     /// Whether the hub moves the Base at bedtime and flattens it after an
@@ -35,6 +37,7 @@ public struct HubSnapshot: Codable, Equatable, Sendable {
         presets: [BasePreset] = [],
         speaker: SpeakerState = SpeakerState(),
         soundscapes: [Soundscape] = [],
+        alarmTones: [Soundscape] = [],
         profiles: [Profile] = [],
         activeAlarms: [ActiveAlarm] = []
     ) {
@@ -50,6 +53,7 @@ public struct HubSnapshot: Codable, Equatable, Sendable {
         self.presets = presets
         self.speaker = speaker
         self.soundscapes = soundscapes
+        self.alarmTones = alarmTones
         self.profiles = profiles
         self.activeAlarms = activeAlarms
     }
@@ -68,6 +72,16 @@ public struct HubSnapshot: Codable, Equatable, Sendable {
     /// The state shown for a zone. With the whole bed, the left side speaks for both.
     public func state(of zone: Zone) -> SideState {
         self[zone.profileSide]
+    }
+
+    /// What an alarm can play: the alarm tones, then Chimes.
+    public var alarmSounds: [Soundscape] {
+        alarmTones + soundscapes.filter { $0.id == "chimes" }
+    }
+
+    /// A sound's name from either list, if the hub lists it.
+    public func soundName(_ id: String) -> String? {
+        (alarmTones + soundscapes).first { $0.id == id }?.name
     }
 
     /// The preset the Base is at or moving to, if any.

@@ -70,7 +70,7 @@ struct AlarmRingingView: View {
     /// "Vibration and Chimes", from the alarm's settings and the hub's sound names.
     private var whatRings: String? {
         guard let alarm else { return nil }
-        let sound = alarm.soundID.map { id in snapshot.soundscapes.first { $0.id == id }?.name ?? id.capitalized }
+        let sound = alarm.soundID.map { id in snapshot.soundName(id) ?? id.capitalized }
         switch (alarm.vibrates, sound) {
         case (true, let sound?): return "Vibration and \(sound)"
         case (true, nil): return "Vibration"

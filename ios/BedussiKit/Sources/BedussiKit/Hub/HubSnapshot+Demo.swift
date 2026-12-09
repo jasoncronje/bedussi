@@ -18,6 +18,14 @@ extension HubSnapshot {
                 Soundscape(id: "ocean", name: "Ocean", symbol: "water.waves"),
                 Soundscape(id: "chimes", name: "Chimes", symbol: "bell"),
             ],
+            alarmTones: [
+                Soundscape(id: "awaken", name: "Awaken", symbol: "sunrise"),
+                Soundscape(id: "rise", name: "Rise", symbol: "arrow.up.right"),
+                Soundscape(id: "bounce", name: "Bounce", symbol: "circle.dotted"),
+                Soundscape(id: "gallop", name: "Gallop", symbol: "hare"),
+                Soundscape(id: "sway", name: "Sway", symbol: "wind"),
+                Soundscape(id: "platinum", name: "Platinum", symbol: "sparkles"),
+            ],
             profiles: [
                 Profile(
                     name: "Me",

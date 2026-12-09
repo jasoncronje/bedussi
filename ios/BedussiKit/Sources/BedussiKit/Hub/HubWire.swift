@@ -52,6 +52,7 @@ struct WireState: Decodable, Equatable {
         var playingId: String?
         var stopsAtMs: Double?
         var soundscapes: [Soundscape]?
+        var alarmTones: [Soundscape]?
     }
 
     var hub: Hub?
@@ -147,6 +148,7 @@ extension WireState.Speaker {
     /// Audio panel; unknown (null) keeps what the hub lists.
     func apply(to snapshot: inout HubSnapshot) {
         snapshot.soundscapes = connected == false ? [] : soundscapes ?? []
+        snapshot.alarmTones = connected == false ? [] : alarmTones ?? []
         snapshot.speaker = SpeakerState(
             volume: volume ?? snapshot.speaker.volume,
             playingID: playingId,

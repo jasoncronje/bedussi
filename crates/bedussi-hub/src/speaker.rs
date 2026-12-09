@@ -1,8 +1,9 @@
 //! The Base's speaker, through PulseAudio on the hub (docs/PROTOCOLS.md §4).
 //!
 //! The speaker is the Base, a Bluetooth A2DP sink that PulseAudio already
-//! holds. The hub generates the sound with `ffmpeg` (noise needs no files)
-//! and pipes raw PCM into `pacat`, its own PulseAudio stream named
+//! holds. The hub generates the sound with `ffmpeg` (noise needs no files;
+//! alarm tones are Ogg files built into the binary, written out next to
+//! its data at start) and pipes raw PCM into `pacat`, its own PulseAudio stream named
 //! "Bedussi". Volume is that stream's volume, 1:1 with the app's 0-100, as
 //! Eight Sleep's player does it. Both tools ship on the Pod.
 //!
@@ -32,6 +33,7 @@ const FADE_OUT_S: u32 = 10;
 
 /// A built-in sound. `source` is an ffmpeg lavfi source and `filter` an
 /// audio filter chain; each is about −20 dB mean, so one volume suits all.
+/// An alarm tone has no `source` but an Ogg `file`, looped.
 pub struct Sound {
     pub id: &'static str,
     pub name: &'static str,
@@ -39,6 +41,7 @@ pub struct Sound {
     pub symbol: &'static str,
     source: &'static str,
     filter: &'static str,
+    file: &'static [u8],
 }
 
 pub const SOUNDS: &[Sound] = &[
@@ -48,6 +51,7 @@ pub const SOUNDS: &[Sound] = &[
         symbol: "waveform",
         source: "anoisesrc=color=brown:amplitude=0.5",
         filter: "",
+        file: &[],
     },
     Sound {
         id: "pink-noise",
@@ -55,6 +59,7 @@ pub const SOUNDS: &[Sound] = &[
         symbol: "waveform",
         source: "anoisesrc=color=pink:amplitude=0.5",
         filter: "",
+        file: &[],
     },
     Sound {
         id: "white-noise",
@@ -62,6 +67,7 @@ pub const SOUNDS: &[Sound] = &[
         symbol: "waveform",
         source: "anoisesrc=color=white:amplitude=0.15",
         filter: "",
+        file: &[],
     },
     Sound {
         id: "ocean",
@@ -70,6 +76,7 @@ pub const SOUNDS: &[Sound] = &[
         source: "anoisesrc=color=brown:amplitude=0.6",
         // Swells every 8 s.
         filter: "lowpass=f=1200,volume=0.35+0.65*pow(sin(PI*t/8)\\,2):eval=frame",
+        file: &[],
     },
     Sound {
         id: CHIMES,
@@ -85,10 +92,29 @@ pub const SOUNDS: &[Sound] = &[
             ")"
         ),
         filter: "",
+        file: &[],
     },
 ];
 
-/// The sound an alarm plays when its `soundID` is not one of [`SOUNDS`].
+/// Alarm tones from Android's Material alarm set (The Android Open Source
+/// Project, Apache 2.0; sounds/alarms/NOTICE). Listed apart from the
+/// soundscapes, as `speaker.alarmTones`: they wake, they don't lull. Each is
+/// a recording a few seconds long, looped.
+pub const ALARM_TONES: &[Sound] = &[
+    tone("awaken", "Awaken", "sunrise", include_bytes!("../sounds/alarms/awaken.ogg")),
+    tone("rise", "Rise", "arrow.up.right", include_bytes!("../sounds/alarms/rise.ogg")),
+    tone("bounce", "Bounce", "circle.dotted", include_bytes!("../sounds/alarms/bounce.ogg")),
+    tone("gallop", "Gallop", "hare", include_bytes!("../sounds/alarms/gallop.ogg")),
+    tone("sway", "Sway", "wind", include_bytes!("../sounds/alarms/sway.ogg")),
+    tone("platinum", "Platinum", "sparkles", include_bytes!("../sounds/alarms/platinum.ogg")),
+];
+
+const fn tone(id: &'static str, name: &'static str, symbol: &'static str, file: &'static [u8]) -> Sound {
+    Sound { id, name, symbol, source: "", filter: "", file }
+}
+
+/// The sound an alarm plays when its `soundID` is not one of [`SOUNDS`] or
+/// [`ALARM_TONES`], or its tone's file is missing.
 pub const CHIMES: &str = "chimes";
 /// An alarm's sound rises from silence to the speaker volume over this long.
 const ALARM_FADE_IN_S: u32 = 30;
@@ -96,7 +122,25 @@ const ALARM_FADE_OUT_S: u32 = 2;
 
 #[must_use]
 pub fn sound(id: &str) -> Option<&'static Sound> {
-    SOUNDS.iter().find(|s| s.id == id)
+    SOUNDS.iter().chain(ALARM_TONES).find(|s| s.id == id)
+}
+
+/// Where a tone's file lives under `sounds` (the hub's `sounds` folder).
+fn tone_path(sounds: &Path, sound: &Sound) -> PathBuf {
+    sounds.join(format!("{}.ogg", sound.id))
+}
+
+/// Writes the alarm tones to `sounds`, each only when it is missing or
+/// differs, so a new binary brings its own.
+pub fn write_tones(sounds: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(sounds)?;
+    for t in ALARM_TONES {
+        let path = tone_path(sounds, t);
+        if std::fs::read(&path).ok().as_deref() != Some(t.file) {
+            files::write_atomic(&path, t.file)?;
+        }
+    }
+    Ok(())
 }
 
 /// What the state shows about the speaker.
@@ -111,6 +155,8 @@ pub struct SpeakerState {
     /// When the sleep timer ends playback. Null plays until stopped.
     pub stops_at_ms: Option<u64>,
     pub soundscapes: Vec<SoundInfo>,
+    /// Sounds made for alarms only. `chimes`, a soundscape, suits alarms too.
+    pub alarm_tones: Vec<SoundInfo>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -122,8 +168,16 @@ pub struct SoundInfo {
 
 #[must_use]
 pub fn soundscapes() -> Vec<SoundInfo> {
-    SOUNDS
-        .iter()
+    infos(SOUNDS)
+}
+
+#[must_use]
+pub fn alarm_tones() -> Vec<SoundInfo> {
+    infos(ALARM_TONES)
+}
+
+fn infos(list: &[Sound]) -> Vec<SoundInfo> {
+    list.iter()
         .map(|s| SoundInfo {
             id: s.id.to_owned(),
             name: s.name.to_owned(),
@@ -134,22 +188,27 @@ pub fn soundscapes() -> Vec<SoundInfo> {
 
 /// ffmpeg arguments: raw s16le stereo 44.1 kHz on stdout, faded in, and
 /// for a timer, cut at `seconds` with a fade out.
+/// `sounds` holds the alarm tones' files.
 #[must_use]
-pub fn ffmpeg_args(sound: &Sound, seconds: Option<u32>) -> Vec<String> {
-    stream_args(sound, seconds, FADE_IN_S, FADE_OUT_S)
+pub fn ffmpeg_args(sound: &Sound, sounds: &Path, seconds: Option<u32>) -> Vec<String> {
+    stream_args(sound, sounds, seconds, FADE_IN_S, FADE_OUT_S)
 }
 
 /// ffmpeg arguments for an alarm ringing `seconds` more: a slow rise from
 /// silence, so it wakes rather than startles, and a short fade at the end.
 #[must_use]
-pub fn alarm_args(sound: &Sound, seconds: u32) -> Vec<String> {
+pub fn alarm_args(sound: &Sound, sounds: &Path, seconds: u32) -> Vec<String> {
     // A short preview rises over a quarter of its time, so it is heard.
     let fade_in = ALARM_FADE_IN_S.min(seconds / 4).max(1);
-    stream_args(sound, Some(seconds), fade_in, ALARM_FADE_OUT_S)
+    stream_args(sound, sounds, Some(seconds), fade_in, ALARM_FADE_OUT_S)
 }
 
-fn stream_args(sound: &Sound, seconds: Option<u32>, fade_in: u32, fade_out: u32) -> Vec<String> {
+fn stream_args(sound: &Sound, sounds: &Path, seconds: Option<u32>, fade_in: u32, fade_out: u32) -> Vec<String> {
     let mut chain: Vec<String> = Vec::new();
+    if !sound.file.is_empty() {
+        // The tones are 48 kHz; the stream is 44.1 kHz.
+        chain.push("aresample=44100".to_owned());
+    }
     if !sound.filter.is_empty() {
         chain.push(sound.filter.to_owned());
     }
@@ -158,10 +217,15 @@ fn stream_args(sound: &Sound, seconds: Option<u32>, fade_in: u32, fade_out: u32)
         let d = fade_out.min(s);
         chain.push(format!("afade=t=out:st={}:d={d}", s - d));
     }
-    let mut args: Vec<String> = ["-hide_banner", "-nostats", "-loglevel", "error", "-f", "lavfi", "-i"]
-        .map(String::from)
-        .to_vec();
-    args.push(format!("{}:sample_rate=44100", sound.source));
+    let mut args: Vec<String> = ["-hide_banner", "-nostats", "-loglevel", "error"].map(String::from).to_vec();
+    if sound.file.is_empty() {
+        args.extend(["-f", "lavfi", "-i"].map(String::from));
+        args.push(format!("{}:sample_rate=44100", sound.source));
+    } else {
+        // Loops the recording for as long as it plays.
+        args.extend(["-stream_loop", "-1", "-i"].map(String::from));
+        args.push(tone_path(sounds, sound).to_string_lossy().into_owned());
+    }
     args.extend(["-af".to_owned(), chain.join(",")]);
     if let Some(s) = seconds {
         args.extend(["-t".to_owned(), s.to_string()]);
@@ -325,6 +389,8 @@ struct Inner {
 
 pub struct Speaker {
     path: PathBuf,
+    /// The alarm tones' files.
+    sounds: PathBuf,
     inner: Mutex<Inner>,
 }
 
@@ -350,8 +416,13 @@ impl Speaker {
                 volume: DEFAULT_VOLUME,
                 ..Saved::default()
             });
+        let sounds = dir.join("sounds");
+        if let Err(e) = write_tones(&sounds) {
+            eprintln!("bedussi-hub: alarm tones not written to {}: {e}", sounds.display());
+        }
         Speaker {
             path,
+            sounds,
             inner: Mutex::new(Inner {
                 volume: saved.volume.clamp(0, 100),
                 playing: None,
@@ -413,7 +484,7 @@ impl Speaker {
         // Chosen over a ringing alarm: the alarm's sound is done, and what
         // it interrupted stays off.
         g.before_alarm = None;
-        Self::spawn(&mut g, sound, &sink, ffmpeg_args(sound, seconds), seconds, false, None, now_ms)?;
+        Self::spawn(&mut g, sound, &sink, ffmpeg_args(sound, &self.sounds, seconds), seconds, false, None, now_ms)?;
         self.save(&g);
         Ok(())
     }
@@ -483,7 +554,7 @@ impl Speaker {
     /// rung out) the alarm's sound stops and the soundscape comes back while
     /// its sleep timer has time left. Asking again for the same alarm does
     /// nothing, so a soundscape chosen over a ringing alarm keeps playing.
-    /// An unknown `sound` plays [`CHIMES`].
+    /// An unknown `sound`, or a tone whose file is missing, plays [`CHIMES`].
     pub fn alarm(&self, wanted: Option<&AlarmSound>, now_ms: u64) -> Result<(), String> {
         let key = wanted.map(|w| (w.alarm.clone(), w.sound.clone()));
         {
@@ -503,7 +574,7 @@ impl Speaker {
             self.end_alarm(now_ms);
             return Ok(());
         }
-        let sound = sound(&w.sound).or_else(|| sound(CHIMES)).ok_or("no alarm sound")?;
+        let sound = self.alarm_sound(&w.sound);
         let sink = match ensure_sink() {
             Ok(s) => s,
             Err(e) => {
@@ -522,12 +593,21 @@ impl Speaker {
         }
         let volume = w.volume.map_or_else(|| "the speaker's volume".to_owned(), |v| format!("volume {v}"));
         eprintln!("bedussi-hub: alarm {} sounds {} for {seconds} s at {volume}", w.alarm, sound.id);
-        let result = Self::spawn(&mut g, sound, &sink, alarm_args(sound, seconds), Some(seconds), true, w.volume, now_ms);
+        let result = Self::spawn(&mut g, sound, &sink, alarm_args(sound, &self.sounds, seconds), Some(seconds), true, w.volume, now_ms);
         if result.is_err() {
             g.alarm = None;
         }
         self.save(&g);
         result
+    }
+
+    /// The sound an alarm with `id` plays: [`CHIMES`] for an unknown id or a
+    /// tone whose file is missing.
+    fn alarm_sound(&self, id: &str) -> &'static Sound {
+        sound(id)
+            .filter(|s| s.file.is_empty() || tone_path(&self.sounds, s).exists())
+            .or_else(|| sound(CHIMES))
+            .unwrap_or(&SOUNDS[0])
     }
 
     /// Stops an alarm's sound and plays again what it interrupted.
@@ -596,6 +676,7 @@ impl Speaker {
             playing_id: g.playing.as_ref().map(|p| p.id.clone()),
             stops_at_ms: g.playing.as_ref().and_then(|p| p.stops_at_ms),
             soundscapes: soundscapes(),
+            alarm_tones: alarm_tones(),
         }
     }
 }
@@ -670,40 +751,82 @@ mod tests {
 
     #[test]
     fn a_timer_cuts_and_fades() {
-        let a = ffmpeg_args(sound("brown-noise").unwrap(), Some(1800)).join(" ");
+        let a = ffmpeg_args(sound("brown-noise").unwrap(), Path::new("/s"), Some(1800)).join(" ");
         assert!(a.contains("-i anoisesrc=color=brown:amplitude=0.5:sample_rate=44100"), "{a}");
         assert!(a.contains("-af afade=t=in:d=3,afade=t=out:st=1790:d=10 -t 1800"), "{a}");
         assert!(a.ends_with("-ac 2 -f s16le -"), "{a}");
-        let b = ffmpeg_args(sound("ocean").unwrap(), None).join(" ");
+        let b = ffmpeg_args(sound("ocean").unwrap(), Path::new("/s"), None).join(" ");
         assert!(b.contains("-af lowpass=f=1200,volume="), "{b}");
         assert!(!b.contains(" -t "), "{b}");
         // A timer shorter than the fade fades over all of it.
-        let c = ffmpeg_args(sound("white-noise").unwrap(), Some(4)).join(" ");
+        let c = ffmpeg_args(sound("white-noise").unwrap(), Path::new("/s"), Some(4)).join(" ");
         assert!(c.contains("afade=t=out:st=0:d=4"), "{c}");
     }
 
     #[test]
     fn an_alarm_rises_slowly_and_ends_on_time() {
-        let a = alarm_args(sound(CHIMES).unwrap(), 180).join(" ");
+        let a = alarm_args(sound(CHIMES).unwrap(), Path::new("/s"), 180).join(" ");
         assert!(a.contains("-i aevalsrc=exprs=0.3*("), "{a}");
         assert!(a.contains(":sample_rate=44100 -af afade=t=in:d=30,afade=t=out:st=178:d=2 -t 180"), "{a}");
         // A preview of a few seconds rises quickly.
-        let p = alarm_args(sound(CHIMES).unwrap(), 10).join(" ");
+        let p = alarm_args(sound(CHIMES).unwrap(), Path::new("/s"), 10).join(" ");
         assert!(p.contains("afade=t=in:d=2,afade=t=out:st=8:d=2 -t 10"), "{p}");
         assert!(soundscapes().iter().any(|s| s.id == CHIMES && s.symbol == "bell"));
     }
 
-    /// Every sound's ffmpeg graph parses and makes a second of audio, when
-    /// ffmpeg is installed (it is on the Pod).
+    #[test]
+    fn an_alarm_tone_loops_its_file() {
+        let a = alarm_args(sound("awaken").unwrap(), Path::new("/d/sounds"), 180).join(" ");
+        assert!(a.contains("-stream_loop -1 -i /d/sounds/awaken.ogg -af aresample=44100,afade=t=in:d=30,afade=t=out:st=178:d=2 -t 180"), "{a}");
+        assert!(!a.contains("lavfi"), "{a}");
+        assert!(a.ends_with("-ac 2 -f s16le -"), "{a}");
+        // Listed apart from the soundscapes, so sleep sounds stay as they were.
+        let ids: Vec<String> = alarm_tones().into_iter().map(|t| t.id).collect();
+        assert_eq!(ids, ["awaken", "rise", "bounce", "gallop", "sway", "platinum"]);
+        assert!(soundscapes().iter().all(|s| !ids.contains(&s.id)));
+        assert!(ALARM_TONES.iter().all(|t| t.file.starts_with(b"OggS")));
+    }
+
+    #[test]
+    fn tones_are_written_once_and_mended() {
+        let dir = files::test_dir("speaker-tones").join("sounds");
+        write_tones(&dir).unwrap();
+        for t in ALARM_TONES {
+            assert_eq!(std::fs::read(tone_path(&dir, t)).unwrap(), t.file, "{}", t.id);
+        }
+        std::fs::write(dir.join("rise.ogg"), b"broken").unwrap();
+        write_tones(&dir).unwrap();
+        assert_eq!(std::fs::read(dir.join("rise.ogg")).unwrap(), sound("rise").unwrap().file);
+    }
+
+    /// Every sound's ffmpeg graph parses and makes a few seconds of audio
+    /// (longer than the shortest tone, so its loop is heard), when ffmpeg is
+    /// installed (it is on the Pod).
     #[test]
     fn every_sound_renders() {
-        for s in SOUNDS {
-            let Ok(out) = Command::new("ffmpeg").args(ffmpeg_args(s, Some(1))).stderr(Stdio::piped()).output() else {
+        let dir = files::test_dir("speaker-render").join("sounds");
+        write_tones(&dir).unwrap();
+        for s in SOUNDS.iter().chain(ALARM_TONES) {
+            let seconds = if s.file.is_empty() { 1 } else { 12 };
+            let Ok(out) = Command::new("ffmpeg").args(ffmpeg_args(s, &dir, Some(seconds))).stderr(Stdio::piped()).output() else {
                 return;
             };
             assert!(out.status.success(), "{}: {}", s.id, String::from_utf8_lossy(&out.stderr));
-            assert_eq!(out.stdout.len(), 44100 * 4, "{}", s.id);
+            // A loop's seam may drop a few milliseconds in resampling.
+            let want = 44100 * 4 * seconds as usize;
+            assert!(out.stdout.len() <= want && out.stdout.len() > want - 44100 * 4 / 50, "{}: {}", s.id, out.stdout.len());
         }
+    }
+
+    #[test]
+    fn a_tone_without_its_file_rings_chimes() {
+        let dir = files::test_dir("speaker-missing-tone");
+        let s = Speaker::new(&dir);
+        std::fs::remove_file(dir.join("sounds/gallop.ogg")).unwrap();
+        assert_eq!(s.alarm_sound("gallop").id, CHIMES);
+        assert_eq!(s.alarm_sound("awaken").id, "awaken");
+        assert_eq!(s.alarm_sound("ocean").id, "ocean");
+        assert_eq!(s.alarm_sound("nope").id, CHIMES);
     }
 
     fn fake(id: &str, alarm: bool) -> Playing {
@@ -789,5 +912,6 @@ mod tests {
         assert!(s.play("nope", None, 0).is_err());
         assert!(s.play("ocean", Some(0), 0).is_err());
         assert_eq!(s.view(None).soundscapes.len(), SOUNDS.len());
+        assert_eq!(s.view(None).alarm_tones.len(), ALARM_TONES.len());
     }
 }

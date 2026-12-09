@@ -19,7 +19,7 @@ struct AudioView: View {
             Panel {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(snapshot.soundscapes.first { $0.id == shownID }?.name ?? "No sounds")
+                    Text(shownID.flatMap(snapshot.soundName) ?? "No sounds")
                         .font(.title.weight(.light))
                         .foregroundStyle(Theme.ink)
                     Group {
