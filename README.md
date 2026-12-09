@@ -51,3 +51,7 @@ The full plan is in [docs/PRD.md](docs/PRD.md). What waits until later, and why,
 Bedussi builds on the protocol work and root method of [free-sleep](https://github.com/throwaway31265/free-sleep).
 
 Bedussi is an independent project. It is not affiliated with or endorsed by Eight Sleep. Eight Sleep and Pod are trademarks of their owner.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
