@@ -43,7 +43,7 @@ The short-exit limit (15 min) and the debounce (1 min) are fixed, not settings.
 
 4. **A session closes** once the current out-of-bed period is longer than any exit that could still join it: 15 minutes if it has under 3 h in bed, the long-exit limit if it has 3 h or more. Until then the app shows it as open ("in bed since 23:05").
 
-5. **Data gaps are unknown, not out.** When the hub restarts or the sensor sends nothing, that time is neither in bed nor out. If the side is in bed on both sides of the gap, the session simply continues; the gap does not count toward time in bed or as an exit, and the session is marked "data gap". If presence is out on either side of the gap, the gap is treated like an exit of the same length for rule 3.
+5. **Data gaps are unknown, not out.** When the hub restarts or the sensor sends nothing, that time is neither in bed nor out. If the side is in bed on both sides of the gap, the session simply continues; the gap does not count toward time in bed or as an exit, and the session is marked "data gap". A gap longer than the long-exit limit (2 h) ends the session anyway, so a hub that was off all day doesn't glue two sessions together. A pause in readings counts as a gap once it lasts over 1 minute (the debounce). If presence is out on either side of the gap, the gap is treated like an exit of the same length for rule 3.
 
 6. **Keep or drop.** A closed session with less time in bed than the shortest session (15 min) is dropped. This filters sitting on the bed to dress or scroll. Nothing else is dropped: there is no 3-hour minimum.
 
@@ -102,3 +102,8 @@ free-sleep's `sleep_detector.py` ignores in-bed stretches under 1 minute, joins 
 - joins exits up to 2 hours once a night is under way;
 - treats missing data as unknown;
 - makes the thresholds settings, with optional rebuilds, and allows hand edits.
+
+## Build status
+
+- Done: the session engine (`crates/bedussi-hub/src/sessions.rs`): debounce, joining, closing, data gaps, keep or drop, night or nap, wake date, settings, rebuild from readings. Tested against every example above. Not wired into the hub yet.
+- Left, in order: presence detection (raw capSense to in/out, its own design); feeding the engine per bed mode; saving sessions and tracker state on the hub; API and app screens for sessions, settings, edits and rebuild.

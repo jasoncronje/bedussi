@@ -17,6 +17,7 @@ mod files;
 mod level;
 mod nats;
 mod schedule;
+mod sessions;
 mod state;
 mod taps;
 mod tls;
