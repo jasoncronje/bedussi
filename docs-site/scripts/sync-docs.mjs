@@ -10,6 +10,8 @@ const src = join(here, '../../docs');
 const out = join(here, '../src/content/docs');
 const base = '/docs';
 const skipDirs = new Set(['brand']);
+// Planning notes for contributors: kept on GitHub, not published on the site.
+const githubOnly = new Set(['PRD.md', 'PHASE-1.md', 'DEFERRED.md', 'MEDIA-CHECKLIST.md']);
 const repoBlob = 'https://github.com/jasoncronje/bedussi/blob/main/';
 const editBase = 'https://github.com/jasoncronje/bedussi/edit/main/docs/';
 
@@ -42,6 +44,7 @@ for (const file of walk(src)) {
   mkdirSync(dirname(dest), { recursive: true });
   if (!rel.endsWith('.md')) { cpSync(file, dest); continue; }
   if (rel.startsWith('media/')) continue; // photo notes, not a page
+  if (githubOnly.has(rel)) continue;
 
   let text = readFileSync(file, 'utf8');
   if (!text.startsWith('---\n')) {
@@ -54,6 +57,7 @@ for (const file of walk(src)) {
   // [x](OTHER.md#part) -> [x](/bedussi/other/#part)
   text = text.replace(/\]\((?!https?:|#|\/)([^)\s#]+\.md)(#[^)]*)?\)/g, (_, target, hash = '') => {
     const resolved = posix.normalize(posix.join(posix.dirname(rel), target));
+    if (githubOnly.has(resolved)) return `](${repoBlob}docs/${resolved}${hash})`;
     const page = slug(resolved) === 'index' ? '' : `${slug(resolved)}/`;
     return `](${base}/${page}${hash})`;
   });

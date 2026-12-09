@@ -41,15 +41,7 @@ export default defineConfig({
             { label: 'Research notes', slug: 'research' },
           ],
         },
-        {
-          label: 'Plan',
-          items: [
-            { label: 'Product requirements', slug: 'prd' },
-            { label: 'Phase 1', slug: 'phase-1' },
-            { label: 'Deferred', slug: 'deferred' },
-            { label: 'Photo checklist', slug: 'media-checklist' },
-          ],
-        },
+        { label: 'Roadmap', slug: 'roadmap' },
       ],
     }),
   ],
