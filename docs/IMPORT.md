@@ -21,7 +21,7 @@ Defaults: you go to this phone's profile; the other sleeper to the profile on th
 
 - The app walks back a month at a time from today (`EightSleepImport`), sending each month to the hub as it goes. It stops after 12 empty months in a row, or at 2014.
 - Each night keeps the side Eight Sleep says it was on (`sessions[].device.side`), for calibration. It doesn't decide where the night shows.
-- Nights Eight Sleep is still processing (`incomplete`) are skipped.
+- Eight Sleep marks last night `incomplete` for hours after you get up, while its app already shows it. Such a night is imported once you've been out of bed an hour, without its score (0 until then); importing again later fills it in. A night still in progress is skipped.
 - Importing again replaces the nights already there and adds new ones, so it is safe to repeat or to stop half-way.
 - The same sheet shows what the hub holds per profile and can remove a profile's imported nights. That removes only the hub's copy.
 - The Sleep screen shows the profile's imported nights with "· Eight Sleep" after the times, next to the hub's own nights for the profile's side. On a day with both, the hub's own wins. They are never mixed into the hub's metrics.

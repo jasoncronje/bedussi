@@ -47,6 +47,10 @@ public struct EightSleepCloud: Sendable {
     static let clientID = "0894c7f33bb94800a03f1f4df13a4f38"
     static let clientSecret = "f0954a3ed5763ba3d06834c73731a32f15f168f47d4f164751275def86db0c76"
 
+    /// How long after leaving the bed a night counts as over, even while
+    /// Eight Sleep still calls the day `incomplete` (it can for most of the day).
+    static let settleSeconds: TimeInterval = 3600
+
     private let session: URLSession
 
     public init(session: URLSession = .shared) {
@@ -139,7 +143,8 @@ public struct EightSleepCloud: Sendable {
                   let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let days = object["days"] as? [[String: Any]]
             else { throw EightSleepError.unexpected("trends \(status)") }
-            return days.compactMap { ImportedNight(eightSleepDay: $0) }
+            let endedBefore = Date.now.addingTimeInterval(-Self.settleSeconds)
+            return days.compactMap { ImportedNight(eightSleepDay: $0, endedBefore: endedBefore) }
         }
     }
 
@@ -172,12 +177,18 @@ public struct EightSleepCloud: Sendable {
 
 extension ImportedNight {
     /// Reads one day of Eight Sleep's trends (`days[]`). Nil when the day
-    /// has no finished session.
-    init?(eightSleepDay d: [String: Any]) {
-        guard let day = d["day"] as? String, d["incomplete"] as? Bool != true else { return nil }
+    /// has no finished session. Eight Sleep keeps last night `incomplete`
+    /// for hours while its app already shows it; such a night is read once
+    /// it ended before `endedBefore`, without the score (still 0 then).
+    /// Importing again later replaces it.
+    init?(eightSleepDay d: [String: Any], endedBefore: Date = .distantPast) {
+        let incomplete = d["incomplete"] as? Bool == true
+        guard let day = d["day"] as? String else { return nil }
         let sessions = d["sessions"] as? [[String: Any]] ?? []
         let main = sessions.first { ($0["id"] as? String) == (d["mainSessionId"] as? String) } ?? sessions.first
-        guard let start = isoDate(d["presenceStart"]), let end = isoDate(d["presenceEnd"]), end >= start else { return nil }
+        guard let start = isoDate(d["presenceStart"]), let end = isoDate(d["presenceEnd"]), end >= start,
+              !incomplete || end <= endedBefore
+        else { return nil }
         let device = main?["device"] as? [String: Any]
         let side = (device?["side"] as? String).flatMap(Side.init(rawValue:))
         self.init(day: day, side: side, presenceStart: start, presenceEnd: end)
@@ -197,7 +208,7 @@ extension ImportedNight {
         lightSeconds = number(d["lightDuration"])
         awakeSeconds = number(stageSummary?["awakeDuration"])
         wasoSeconds = number(d["wasoDuration"])
-        score = number(d["score"])
+        score = incomplete ? nil : number(d["score"])
         heartRate = current("heartRate")
         hrv = current("hrv")
         breathingRate = current("respiratoryRate")

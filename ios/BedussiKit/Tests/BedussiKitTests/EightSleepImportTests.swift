@@ -68,10 +68,14 @@ private nonisolated(unsafe) let trendDay: [String: Any] = [
         #expect(night.timeZone == "America/Los_Angeles")
     }
 
-    @Test func skipsUnfinishedDays() {
+    @Test func skipsUnfinishedDays() throws {
         var day = trendDay
         day["incomplete"] = true
         #expect(ImportedNight(eightSleepDay: day) == nil)
+        // Last night, out of bed long enough: read, but without its score.
+        let late = try #require(ImportedNight(eightSleepDay: day, endedBefore: .distantFuture))
+        #expect(late.score == nil)
+        #expect(late.hrv != nil)
         day = trendDay
         day["presenceEnd"] = nil
         #expect(ImportedNight(eightSleepDay: day) == nil)
