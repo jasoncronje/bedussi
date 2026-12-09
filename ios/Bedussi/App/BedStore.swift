@@ -6,7 +6,9 @@ import Observation
 @Observable
 final class BedStore {
     private(set) var snapshot: HubSnapshot?
-    private(set) var nights: [Side: [NightSummary]] = [:]
+    /// Per profile, most recent first: the hub's nights for the profile's
+    /// side, plus the profile's nights imported from Eight Sleep.
+    private(set) var nights: [UUID: [NightSummary]] = [:]
     /// How the link to a real hub stands. Nil for the demo bed.
     private(set) var connection: HubConnection?
     var errorMessage: String?
@@ -75,9 +77,18 @@ final class BedStore {
         send(.saveProfile(copy))
     }
 
-    func loadNights(for side: Side) async {
+    func loadNights(for profile: Profile) async {
+        let side = profile.zone.profileSide
         do {
-            nights[side] = try await client.nights(for: side)
+            var list = try await client.nights(for: side)
+            if let hub = client as? NetworkHub {
+                list += try await hub.importedNights(profileID: profile.id).map { NightSummary(imported: $0, side: side) }
+            }
+            // The hub's own night wins over an imported one ending the same day.
+            var seen = Set<DateComponents>()
+            nights[profile.id] = list.sorted { $0.bedOut > $1.bedOut }.filter {
+                seen.insert(Calendar.current.dateComponents([.year, .month, .day], from: $0.bedOut)).inserted || !$0.isImported
+            }
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -96,19 +107,19 @@ final class BedStore {
     func importFromEightSleep(
         email: String,
         password: String,
-        side: Side,
+        profile: Profile,
         progress: @escaping @Sendable (EightSleepImport.Progress) async -> Void
     ) async throws -> EightSleepImport.Progress {
         guard let hub = client as? NetworkHub else { throw HubError.rejected("The demo bed can't import.") }
-        let result = try await EightSleepImport.run(email: email, password: password, fallbackSide: side, hub: hub, progress: progress)
-        for side in Side.allCases { await loadNights(for: side) }
+        let result = try await EightSleepImport.run(email: email, password: password, profileID: profile.id, hub: hub, progress: progress)
+        await loadNights(for: profile)
         return result
     }
 
-    func removeImported(side: Side) async throws {
+    func removeImported(_ profile: Profile) async throws {
         guard let hub = client as? NetworkHub else { return }
-        try await hub.removeImportedNights(side: side)
-        await loadNights(for: side)
+        try await hub.removeImportedNights(profileID: profile.id)
+        await loadNights(for: profile)
     }
 
     /// Removes this phone from a real hub. The demo bed has nothing to remove.

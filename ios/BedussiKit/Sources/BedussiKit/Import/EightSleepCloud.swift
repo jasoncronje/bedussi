@@ -61,9 +61,8 @@ public struct EightSleepCloud: Sendable {
     }
 
     /// The nights from `from` to `to` (inclusive, `YYYY-MM-DD` days in
-    /// `timeZone`). A night whose side Eight Sleep doesn't name goes to
-    /// `fallbackSide`. Nights still being processed are left out.
-    public func nights(_ account: Account, from: String, to: String, timeZone: TimeZone, fallbackSide: Side) async throws -> [ImportedNight] {
+    /// `timeZone`). Nights still being processed are left out.
+    public func nights(_ account: Account, from: String, to: String, timeZone: TimeZone) async throws -> [ImportedNight] {
         var components = URLComponents(url: Self.apiURL.appending(path: "users/\(account.userID)/trends"), resolvingAgainstBaseURL: false)!
         components.queryItems = [
             .init(name: "tz", value: timeZone.identifier),
@@ -88,7 +87,7 @@ public struct EightSleepCloud: Sendable {
                   let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let days = object["days"] as? [[String: Any]]
             else { throw EightSleepError.unexpected("trends \(status)") }
-            return days.compactMap { ImportedNight(eightSleepDay: $0, fallbackSide: fallbackSide) }
+            return days.compactMap { ImportedNight(eightSleepDay: $0) }
         }
     }
 
@@ -109,13 +108,13 @@ public struct EightSleepCloud: Sendable {
 extension ImportedNight {
     /// Reads one day of Eight Sleep's trends (`days[]`). Nil when the day
     /// has no finished session.
-    init?(eightSleepDay d: [String: Any], fallbackSide: Side) {
+    init?(eightSleepDay d: [String: Any]) {
         guard let day = d["day"] as? String, d["incomplete"] as? Bool != true else { return nil }
         let sessions = d["sessions"] as? [[String: Any]] ?? []
         let main = sessions.first { ($0["id"] as? String) == (d["mainSessionId"] as? String) } ?? sessions.first
         guard let start = isoDate(d["presenceStart"]), let end = isoDate(d["presenceEnd"]), end >= start else { return nil }
         let device = main?["device"] as? [String: Any]
-        let side = (device?["side"] as? String).flatMap(Side.init(rawValue:)) ?? fallbackSide
+        let side = (device?["side"] as? String).flatMap(Side.init(rawValue:))
         self.init(day: day, side: side, presenceStart: start, presenceEnd: end)
 
         let quality = d["sleepQualityScore"] as? [String: Any]

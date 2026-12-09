@@ -10,7 +10,7 @@ struct SleepView: View {
     @Environment(BedStore.self) private var store
 
     private var nights: [NightSummary] {
-        Array((store.nights[profile.zone.profileSide] ?? []).prefix(7).reversed())
+        Array((store.nights[profile.id] ?? []).prefix(7).reversed())
     }
 
     var body: some View {
@@ -80,8 +80,8 @@ struct SleepView: View {
             }
         }
         .modifier(ProfileToolbar(snapshot: snapshot, profile: profile))
-        .task(id: profile.zone.profileSide) {
-            await store.loadNights(for: profile.zone.profileSide)
+        .task(id: "\(profile.id)-\(profile.zone.profileSide)") {
+            await store.loadNights(for: profile)
         }
     }
 }

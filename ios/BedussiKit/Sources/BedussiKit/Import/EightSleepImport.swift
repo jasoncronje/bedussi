@@ -1,6 +1,7 @@
 import Foundation
 
-/// Copies a whole Eight Sleep history to the hub (`docs/IMPORT.md`).
+/// Copies a whole Eight Sleep history to the hub, as one profile's nights
+/// (`docs/IMPORT.md`).
 ///
 /// Walks back a month at a time from today, sending each month's nights to
 /// the hub as it goes, until Eight Sleep has had nothing for a year (or
@@ -25,7 +26,7 @@ public enum EightSleepImport {
     public static func run(
         email: String,
         password: String,
-        fallbackSide: Side,
+        profileID: UUID,
         hub: NetworkHub,
         cloud: EightSleepCloud = EightSleepCloud(),
         timeZone: TimeZone = .current,
@@ -34,8 +35,8 @@ public enum EightSleepImport {
     ) async throws -> Progress {
         let account = try await cloud.signIn(email: email, password: password)
         return try await run(
-            fetch: { from, to in try await cloud.nights(account, from: from, to: to, timeZone: timeZone, fallbackSide: fallbackSide) },
-            send: { try await hub.importNights($0) },
+            fetch: { from, to in try await cloud.nights(account, from: from, to: to, timeZone: timeZone) },
+            send: { try await hub.importNights($0, profileID: profileID) },
             timeZone: timeZone,
             now: now,
             progress: progress

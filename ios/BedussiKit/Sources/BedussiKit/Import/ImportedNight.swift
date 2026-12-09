@@ -2,7 +2,9 @@ import Foundation
 
 /// One night as Eight Sleep reported it, in the shape the hub stores
 /// (`POST /v1/imports/eight-sleep`, `docs/IMPORT.md`). Every figure is Eight
-/// Sleep's, not the hub's. Durations are seconds.
+/// Sleep's, not the hub's. Durations are seconds. A night belongs to a
+/// profile (an Eight Sleep login is one person); `side` is only where it
+/// was slept.
 public struct ImportedNight: Codable, Equatable, Sendable, Identifiable {
     public struct Stage: Codable, Equatable, Sendable {
         /// `awake`, `light`, `deep`, `rem` or `out`, as Eight Sleep names them.
@@ -59,7 +61,8 @@ public struct ImportedNight: Codable, Equatable, Sendable, Identifiable {
 
     /// Eight Sleep's day, `YYYY-MM-DD`.
     public var day: String
-    public var side: Side
+    /// The side Eight Sleep says the night was on, if it says.
+    public var side: Side?
     public var sessionId: String?
     public var presenceStart: Date
     public var presenceEnd: Date
@@ -83,7 +86,7 @@ public struct ImportedNight: Codable, Equatable, Sendable, Identifiable {
     public var stages: [Stage] = []
     public var series = Series()
 
-    public var id: String { "\(side.rawValue)-\(day)" }
+    public var id: String { day }
 
     enum CodingKeys: String, CodingKey {
         case day, side, sessionId, timeZone, presenceSeconds, sleepSeconds, deepSeconds, remSeconds, lightSeconds
@@ -94,7 +97,7 @@ public struct ImportedNight: Codable, Equatable, Sendable, Identifiable {
         case sleepEnd = "sleepEndMs"
     }
 
-    public init(day: String, side: Side, presenceStart: Date, presenceEnd: Date) {
+    public init(day: String, side: Side?, presenceStart: Date, presenceEnd: Date) {
         self.day = day
         self.side = side
         self.presenceStart = presenceStart
@@ -104,7 +107,7 @@ public struct ImportedNight: Codable, Equatable, Sendable, Identifiable {
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         day = try c.decode(String.self, forKey: .day)
-        side = try c.decode(Side.self, forKey: .side)
+        side = try c.decodeIfPresent(Side.self, forKey: .side)
         sessionId = try c.decodeIfPresent(String.self, forKey: .sessionId)
         presenceStart = try c.decode(Date.self, forKey: .presenceStart)
         presenceEnd = try c.decode(Date.self, forKey: .presenceEnd)
@@ -129,8 +132,8 @@ public struct ImportedNight: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
-/// What the hub holds for one side.
-public struct ImportedSideSummary: Codable, Equatable, Sendable {
+/// What the hub holds for one profile.
+public struct ImportedProfileSummary: Codable, Equatable, Sendable {
     public var nights: Int
     /// Oldest and newest day, `YYYY-MM-DD`.
     public var first: String?
@@ -143,20 +146,20 @@ public struct ImportedSideSummary: Codable, Equatable, Sendable {
     }
 }
 
+/// What the hub holds, per profile.
 public struct ImportedSummary: Codable, Equatable, Sendable {
-    public var left: ImportedSideSummary
-    public var right: ImportedSideSummary
+    /// Keyed by profile id, lower case.
+    public var profiles: [String: ImportedProfileSummary]
 
-    public init(left: ImportedSideSummary = .init(), right: ImportedSideSummary = .init()) {
-        self.left = left
-        self.right = right
+    public init(profiles: [String: ImportedProfileSummary] = [:]) {
+        self.profiles = profiles
     }
 
-    public subscript(side: Side) -> ImportedSideSummary {
-        side == .left ? left : right
+    public subscript(profileID: UUID) -> ImportedProfileSummary {
+        profiles[profileID.uuidString.lowercased()] ?? ImportedProfileSummary()
     }
 
-    public var total: Int { left.nights + right.nights }
+    public var total: Int { profiles.values.reduce(0) { $0 + $1.nights } }
 }
 
 extension NightSummary {
@@ -164,7 +167,8 @@ extension NightSummary {
     /// minutes where Eight Sleep measured heart rate, the other vitals taken
     /// from the nearest reading (or the night's figure when a series is
     /// empty).
-    public init(imported night: ImportedNight) {
+    /// `side` is where the profile sleeps now, for the screens that group by side.
+    public init(imported night: ImportedNight, side: Side) {
         let s = night.series
         let samples: [VitalSample] = s.heartRate.compactMap { point in
             guard let hrv = nearest(s.hrv, to: point.time, within: 600) ?? night.hrv,
@@ -174,8 +178,8 @@ extension NightSummary {
             return VitalSample(time: point.time, heartRate: point.value, breathingRate: breathing, hrv: hrv, bedTemperature: bed)
         }
         self.init(
-            id: "eightsleep-\(night.id)",
-            side: night.side,
+            id: "eightsleep-\(night.day)",
+            side: side,
             bedIn: night.presenceStart,
             bedOut: night.presenceEnd,
             samples: samples,

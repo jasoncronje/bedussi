@@ -135,26 +135,23 @@ public actor NetworkHub: HubClient {
         try Self.check(status: status, data: data)
     }
 
-    /// The hub keeps no history of its own yet, so this is the nights
-    /// imported from Eight Sleep, if any. A hub too old to hold them has none.
+    /// The hub keeps no history of its own yet. Nights imported from Eight
+    /// Sleep belong to a profile: `importedNights(profileID:)`.
     public func nights(for side: Side) async throws -> [NightSummary] {
-        do {
-            return try await importedNights(side: side).map(NightSummary.init(imported:))
-        } catch HubError.rejected {
-            return []
-        }
+        []
     }
 
     // MARK: Eight Sleep import
 
-    /// Stores nights on the hub, replacing any of the same side and day.
-    /// Returns how many it saved.
-    public func importNights(_ nights: [ImportedNight]) async throws -> Int {
+    /// Stores one profile's nights on the hub, replacing any of the same
+    /// day. Returns how many it saved.
+    public func importNights(_ nights: [ImportedNight], profileID: UUID) async throws -> Int {
         var saved = 0
         for start in stride(from: 0, to: nights.count, by: 20) {
             var request = request("v1/imports/eight-sleep", method: "POST")
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = try HubJSON.encoder.encode(WireImport(nights: Array(nights[start ..< min(start + 20, nights.count)])))
+            let batch = Array(nights[start ..< min(start + 20, nights.count)])
+            request.httpBody = try HubJSON.encoder.encode(WireImport(profileId: profileID.uuidString.lowercased(), nights: batch))
             let (data, status) = try await Self.perform(request, session: session, trust: trust)
             try Self.check(status: status, data: data)
             saved += (try? JSONDecoder().decode(WireSaved.self, from: data))?.saved ?? 0
@@ -162,7 +159,7 @@ public actor NetworkHub: HubClient {
         return saved
     }
 
-    /// How many imported nights the hub holds per side.
+    /// How many imported nights the hub holds per profile.
     public func importSummary() async throws -> ImportedSummary {
         let (data, status) = try await Self.perform(request("v1/imports/eight-sleep"), session: session, trust: trust)
         try Self.check(status: status, data: data)
@@ -172,22 +169,24 @@ public actor NetworkHub: HubClient {
         return summary
     }
 
-    /// A side's latest imported nights, most recent first.
-    public func importedNights(side: Side, limit: Int = 30) async throws -> [ImportedNight] {
-        var request = request("v1/imports/eight-sleep/\(side.rawValue)")
+    /// A profile's latest imported nights, most recent first. None from a
+    /// hub too old to hold them.
+    public func importedNights(profileID: UUID, limit: Int = 30) async throws -> [ImportedNight] {
+        var request = request("v1/imports/eight-sleep/\(profileID.uuidString.lowercased())")
         request.url?.append(queryItems: [URLQueryItem(name: "limit", value: String(limit))])
         let (data, status) = try await Self.perform(request, session: session, trust: trust)
+        if status == 404 { return [] }
         try Self.check(status: status, data: data)
-        guard let reply = try? HubJSON.decoder.decode(WireImport.self, from: data) else {
+        guard let reply = try? HubJSON.decoder.decode(WireNights.self, from: data) else {
             throw HubError.unreachable("The hub sent a reply this app doesn't understand.")
         }
         return reply.nights
     }
 
-    /// Removes every imported night of a side. Returns how many.
+    /// Removes every imported night of a profile. Returns how many.
     @discardableResult
-    public func removeImportedNights(side: Side) async throws -> Int {
-        let request = request("v1/imports/eight-sleep/\(side.rawValue)", method: "DELETE")
+    public func removeImportedNights(profileID: UUID) async throws -> Int {
+        let request = request("v1/imports/eight-sleep/\(profileID.uuidString.lowercased())", method: "DELETE")
         let (data, status) = try await Self.perform(request, session: session, trust: trust)
         try Self.check(status: status, data: data)
         return (try? JSONDecoder().decode(WireRemoved.self, from: data))?.removed ?? 0
@@ -417,7 +416,12 @@ public actor NetworkHub: HubClient {
     }
 }
 
-private struct WireImport: Codable {
+private struct WireImport: Encodable {
+    var profileId: String
+    var nights: [ImportedNight]
+}
+
+private struct WireNights: Decodable {
     var nights: [ImportedNight]
 }
 

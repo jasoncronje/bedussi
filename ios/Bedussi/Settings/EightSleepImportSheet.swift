@@ -1,16 +1,17 @@
 import BedussiKit
 import SwiftUI
 
-/// Copies the nights Eight Sleep has kept to the hub. The phone signs in to
-/// Eight Sleep once; the password is not kept, and the hub never talks to
-/// Eight Sleep (`docs/IMPORT.md`).
+/// Copies the nights Eight Sleep has kept to the hub, as one profile's: an
+/// Eight Sleep login is one person, whichever side they slept on. The phone
+/// signs in once; the password is not kept, and the hub never talks to Eight
+/// Sleep (`docs/IMPORT.md`).
 struct EightSleepImportSheet: View {
     @Environment(BedStore.self) private var store
     @Environment(\.dismiss) private var dismiss
-    @AppStorage(SettingsKey.profileID) private var profileID = ""
+    @AppStorage(SettingsKey.profileID) private var phoneProfileID = ""
     @State private var email = ""
     @State private var password = ""
-    @State private var side = Side.left
+    @State private var profileID: UUID?
     @State private var summary: ImportedSummary?
     @State private var progress: EightSleepImport.Progress?
     @State private var problem: String?
@@ -23,7 +24,9 @@ struct EightSleepImportSheet: View {
     }
 
     private var isRunning: Bool { task != nil }
-    private var isReady: Bool { email.contains("@") && !password.isEmpty && !isRunning }
+    private var profiles: [Profile] { store.snapshot?.profiles ?? [] }
+    private var profile: Profile? { profiles.first { $0.id == profileID } }
+    private var isReady: Bool { email.contains("@") && !password.isEmpty && profile != nil && !isRunning }
 
     var body: some View {
         NavigationStack {
@@ -50,7 +53,7 @@ struct EightSleepImportSheet: View {
         .presentationDetents([.large])
         .interactiveDismissDisabled(isRunning)
         .task {
-            side = store.snapshot?.profiles.first { $0.id.uuidString == profileID }?.zone.profileSide ?? .left
+            profileID = profiles.first { $0.id.uuidString == phoneProfileID }?.id ?? profiles.first?.id
             summary = try? await store.importSummary()
         }
     }
@@ -78,10 +81,18 @@ struct EightSleepImportSheet: View {
                     .focused($focus, equals: .password)
                     .onSubmit { if isReady { start() } }
             }
-            Row(title: "Your side") {
-                Segments(options: Side.allCases.map { ($0, $0.rawValue.capitalized) }, selection: side) { side = $0 }
-                    .frame(width: 140)
+            Menu {
+                Picker("Profile", selection: $profileID) {
+                    ForEach(profiles) { profile in
+                        Text(profile.name).tag(Optional(profile.id))
+                    }
+                }
+            } label: {
+                Row(title: "Profile") {
+                    RowValue(profile?.name ?? "None")
+                }
             }
+            .buttonStyle(.plain)
         }
         .disabled(isRunning)
 
@@ -90,7 +101,7 @@ struct EightSleepImportSheet: View {
         } else if let progress {
             note(progressText(progress), color: Theme.dim)
         } else {
-            note("Read once from Eight Sleep, then kept on the hub. Your password isn't saved.", color: Theme.dim)
+            note("All of this account's nights go to this profile, on either side. Your password isn't saved.", color: Theme.dim)
         }
 
         Button(action: start) {
@@ -113,9 +124,9 @@ struct EightSleepImportSheet: View {
 
     private func held(_ summary: ImportedSummary) -> some View {
         Panel {
-            ForEach(Side.allCases.filter { summary[$0].nights > 0 }) { side in
-                Row(title: "\(side.rawValue.capitalized) side", subtitle: range(summary[side]), showsLine: side != .left || summary.left.nights == 0) {
-                    RowValue("\(summary[side].nights) nights")
+            ForEach(held(in: summary)) { profile in
+                Row(title: profile.name, subtitle: range(summary[profile.id]), showsLine: profile.id != held(in: summary).first?.id) {
+                    RowValue("\(summary[profile.id].nights) nights")
                 }
             }
             Button(role: .destructive) {
@@ -130,9 +141,9 @@ struct EightSleepImportSheet: View {
             .buttonStyle(.plain)
             .disabled(isRunning)
             .confirmationDialog("Remove imported nights?", isPresented: $isConfirmingRemove, titleVisibility: .visible) {
-                ForEach(Side.allCases.filter { summary[$0].nights > 0 }) { side in
-                    Button("\(side.rawValue.capitalized) side", role: .destructive) {
-                        Task { await remove(side) }
+                ForEach(held(in: summary)) { profile in
+                    Button(profile.name, role: .destructive) {
+                        Task { await remove(profile) }
                     }
                 }
             } message: {
@@ -180,7 +191,12 @@ struct EightSleepImportSheet: View {
         return "Reading Eight Sleep… \(nights), back to \(oldest.formatted(.dateTime.month(.abbreviated).year()))"
     }
 
-    private func range(_ s: ImportedSideSummary) -> String? {
+    /// Profiles that have imported nights.
+    private func held(in summary: ImportedSummary) -> [Profile] {
+        profiles.filter { summary[$0.id].nights > 0 }
+    }
+
+    private func range(_ s: ImportedProfileSummary) -> String? {
         guard let first = s.first.flatMap(Self.parse), let last = s.last.flatMap(Self.parse) else { return nil }
         let style = Date.FormatStyle.dateTime.month(.abbreviated).year()
         return "\(first.formatted(style)) to \(last.formatted(style))"
@@ -191,14 +207,14 @@ struct EightSleepImportSheet: View {
     }
 
     private func start() {
-        guard isReady else { return }
+        guard isReady, let profile else { return }
         focus = nil
         problem = nil
         progress = nil
-        let (email, password, side) = (email, password, side)
+        let (email, password) = (email, password)
         task = Task {
             do {
-                let result = try await store.importFromEightSleep(email: email, password: password, side: side) { p in
+                let result = try await store.importFromEightSleep(email: email, password: password, profile: profile) { p in
                     await MainActor.run { withAnimation { progress = p } }
                 }
                 progress = result
@@ -213,9 +229,9 @@ struct EightSleepImportSheet: View {
         }
     }
 
-    private func remove(_ side: Side) async {
+    private func remove(_ profile: Profile) async {
         do {
-            try await store.removeImported(side: side)
+            try await store.removeImported(profile)
             summary = try? await store.importSummary()
         } catch {
             problem = error.localizedDescription

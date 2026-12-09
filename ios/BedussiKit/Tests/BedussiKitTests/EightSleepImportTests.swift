@@ -48,7 +48,7 @@ private nonisolated(unsafe) let trendDay: [String: Any] = [
 
 @Suite struct EightSleepImportTests {
     @Test func readsATrendDay() throws {
-        let night = try #require(ImportedNight(eightSleepDay: trendDay, fallbackSide: .left))
+        let night = try #require(ImportedNight(eightSleepDay: trendDay))
         #expect(night.day == "2026-12-07")
         #expect(night.side == .right)
         #expect(night.sessionId == "s2")
@@ -70,23 +70,25 @@ private nonisolated(unsafe) let trendDay: [String: Any] = [
     @Test func skipsUnfinishedDays() {
         var day = trendDay
         day["incomplete"] = true
-        #expect(ImportedNight(eightSleepDay: day, fallbackSide: .left) == nil)
+        #expect(ImportedNight(eightSleepDay: day) == nil)
         day = trendDay
         day["presenceEnd"] = nil
-        #expect(ImportedNight(eightSleepDay: day, fallbackSide: .left) == nil)
+        #expect(ImportedNight(eightSleepDay: day) == nil)
     }
 
-    @Test func usesTheFallbackSideWhenEightSleepGivesNone() throws {
+    @Test func leavesTheSideOutWhenEightSleepGivesNone() throws {
         var day = trendDay
         day["sessions"] = []
-        let night = try #require(ImportedNight(eightSleepDay: day, fallbackSide: .left))
-        #expect(night.side == .left)
+        let night = try #require(ImportedNight(eightSleepDay: day))
+        #expect(night.side == nil)
         #expect(night.series.heartRate.isEmpty)
+        let object = try JSONSerialization.jsonObject(with: HubJSON.encoder.encode(night)) as? [String: Any]
+        #expect(object?["side"] == nil)
     }
 
     /// The hub's import shape: times in Unix ms, series as `[ms, value]`.
     @Test func encodesForTheHub() throws {
-        let night = try #require(ImportedNight(eightSleepDay: trendDay, fallbackSide: .left))
+        let night = try #require(ImportedNight(eightSleepDay: trendDay))
         let data = try HubJSON.encoder.encode(night)
         let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
         #expect(object["presenceStartMs"] as? Int64 == 1_796_705_760_000)
@@ -98,10 +100,11 @@ private nonisolated(unsafe) let trendDay: [String: Any] = [
     }
 
     @Test func becomesANightOnTheSleepScreen() throws {
-        let night = try #require(ImportedNight(eightSleepDay: trendDay, fallbackSide: .left))
-        let summary = NightSummary(imported: night)
+        let night = try #require(ImportedNight(eightSleepDay: trendDay))
+        // Slept on the right, shown for a profile now on the left.
+        let summary = NightSummary(imported: night, side: .left)
         #expect(summary.isImported)
-        #expect(summary.side == .right)
+        #expect(summary.side == .left)
         #expect(summary.bedIn == night.presenceStart)
         #expect(summary.samples.count == 2)
         #expect(summary.samples[0].hrv == 23.75)
@@ -154,13 +157,13 @@ func realDays() throws {
     #expect(!files.isEmpty)
     for file in files {
         let day = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
-        guard let night = ImportedNight(eightSleepDay: day, fallbackSide: .left) else {
+        guard let night = ImportedNight(eightSleepDay: day) else {
             print("realDays: \(file.lastPathComponent) skipped (incomplete: \(day["incomplete"] ?? "?"))")
             continue
         }
         let bytes = try HubJSON.encoder.encode(night).count
-        let summary = NightSummary(imported: night)
-        print("realDays: \(night.day) \(night.side) \(Int((night.sleepSeconds ?? 0) / 60)) min asleep, hr \(night.heartRate ?? -1), \(night.series.heartRate.count) hr points, \(summary.samples.count) samples, \(bytes) bytes")
+        let summary = NightSummary(imported: night, side: .left)
+        print("realDays: \(night.day) \(night.side?.rawValue ?? "-") \(Int((night.sleepSeconds ?? 0) / 60)) min asleep, hr \(night.heartRate ?? -1), \(night.series.heartRate.count) hr points, \(summary.samples.count) samples, \(bytes) bytes")
         #expect(night.heartRate != nil && !night.series.heartRate.isEmpty && !summary.samples.isEmpty)
         #expect(bytes < 512 * 1024 / 20)
     }

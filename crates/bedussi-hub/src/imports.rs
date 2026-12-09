@@ -1,10 +1,13 @@
 //! Nights imported from Eight Sleep's cloud by the app (`docs/IMPORT.md`).
 //!
 //! The hub never talks to Eight Sleep: the phone signs in, reads the nights
-//! and sends them here. They are kept apart from the hub's own metrics, one
-//! file per side and day, under `DIR/imports/eight-sleep/<side>/<day>.json`.
-//! Sending a day again replaces it.
+//! and sends them here. An Eight Sleep login is one person, so nights belong
+//! to a profile, whichever side they were slept on. They are kept apart from
+//! the hub's own metrics, one file per profile and day, under
+//! `DIR/imports/eight-sleep/<profile id>/<day>.json`. Sending a day again
+//! replaces it.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -27,21 +30,12 @@ pub enum Side {
     Right,
 }
 
-impl Side {
-    pub fn parse(s: &str) -> Option<Self> {
-        match s {
-            "left" => Some(Side::Left),
-            "right" => Some(Side::Right),
-            _ => None,
-        }
-    }
-
-    fn dir_name(self) -> &'static str {
-        match self {
-            Side::Left => "left",
-            Side::Right => "right",
-        }
-    }
+/// A profile id as a directory name: lower case, `[0-9a-z-]`, 1 to 64
+/// characters (the app's are UUIDs). The hub matches profile ids in any case.
+pub fn profile_dir_name(id: &str) -> Option<String> {
+    let id = id.to_ascii_lowercase();
+    (!id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_digit() || b.is_ascii_lowercase() || b == b'-'))
+        .then_some(id)
 }
 
 /// One stage, in order from the start of the session.
@@ -72,7 +66,9 @@ pub struct NightSeries {
 pub struct Night {
     /// Eight Sleep's day, `YYYY-MM-DD`, in the time zone the app asked for.
     pub day: String,
-    pub side: Side,
+    /// The side Eight Sleep says the night was on, when it says.
+    #[serde(default)]
+    pub side: Option<Side>,
     #[serde(default)]
     pub session_id: Option<String>,
     pub presence_start_ms: i64,
@@ -151,28 +147,35 @@ fn is_day(s: &str) -> bool {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Upload {
+    /// The profile the nights belong to.
+    pub profile_id: String,
     pub nights: Vec<Night>,
 }
 
-/// How many nights a side holds, and the first and last day.
+/// How many nights a profile holds, and the first and last day.
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SideSummary {
+pub struct Summary {
     pub nights: usize,
     pub first: Option<String>,
     pub last: Option<String>,
 }
 
-fn side_dir(dir: &Path, side: Side) -> PathBuf {
-    dir.join("imports").join("eight-sleep").join(side.dir_name())
+fn root(dir: &Path) -> PathBuf {
+    dir.join("imports").join("eight-sleep")
 }
 
-/// The stored days of a side, oldest first.
-fn days(dir: &Path, side: Side) -> io::Result<Vec<String>> {
+/// `profile` must come from [`profile_dir_name`].
+fn profile_dir(dir: &Path, profile: &str) -> PathBuf {
+    root(dir).join(profile)
+}
+
+/// The stored days of a profile, oldest first.
+fn days(dir: &Path, profile: &str) -> io::Result<Vec<String>> {
     let mut out = Vec::new();
-    match fs::read_dir(side_dir(dir, side)) {
+    match fs::read_dir(profile_dir(dir, profile)) {
         Ok(entries) => {
             for e in entries {
                 let name = e?.file_name();
@@ -190,6 +193,9 @@ fn days(dir: &Path, side: Side) -> io::Result<Vec<String>> {
 
 /// Checks every night first, then stores them all. Returns how many.
 pub fn save(dir: &Path, upload: &Upload) -> Result<usize, (u16, String)> {
+    let Some(profile) = profile_dir_name(&upload.profile_id) else {
+        return Err((400, "bad profileId".into()));
+    };
     if upload.nights.len() > MAX_NIGHTS {
         return Err((400, format!("at most {MAX_NIGHTS} nights per request")));
     }
@@ -198,26 +204,40 @@ pub fn save(dir: &Path, upload: &Upload) -> Result<usize, (u16, String)> {
     }
     for n in &upload.nights {
         let bytes = serde_json::to_vec(n).map_err(|e| (500, e.to_string()))?;
-        let path = side_dir(dir, n.side).join(format!("{}.json", n.day));
+        let path = profile_dir(dir, &profile).join(format!("{}.json", n.day));
         files::write_private(&path, &bytes).map_err(|e| (500, e.to_string()))?;
     }
     Ok(upload.nights.len())
 }
 
-pub fn summary(dir: &Path, side: Side) -> io::Result<SideSummary> {
-    let d = days(dir, side)?;
-    Ok(SideSummary { nights: d.len(), first: d.first().cloned(), last: d.last().cloned() })
+/// Every profile with imported nights.
+pub fn summaries(dir: &Path) -> io::Result<BTreeMap<String, Summary>> {
+    let mut out = BTreeMap::new();
+    let entries = match fs::read_dir(root(dir)) {
+        Ok(e) => e,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(out),
+        Err(e) => return Err(e),
+    };
+    for e in entries {
+        let name = e?.file_name();
+        let Some(profile) = name.to_str().and_then(profile_dir_name) else { continue };
+        let d = days(dir, &profile)?;
+        if !d.is_empty() {
+            out.insert(profile, Summary { nights: d.len(), first: d.first().cloned(), last: d.last().cloned() });
+        }
+    }
+    Ok(out)
 }
 
-/// The latest `limit` nights of a side, most recent first, optionally only
-/// days before `before` (for paging back).
-pub fn list(dir: &Path, side: Side, limit: usize, before: Option<&str>) -> io::Result<Vec<Night>> {
+/// The latest `limit` nights of a profile, most recent first, optionally
+/// only days before `before` (for paging back).
+pub fn list(dir: &Path, profile: &str, limit: usize, before: Option<&str>) -> io::Result<Vec<Night>> {
     let mut out = Vec::new();
-    for day in days(dir, side)?.iter().rev().filter(|d| before.is_none_or(|b| d.as_str() < b)) {
+    for day in days(dir, profile)?.iter().rev().filter(|d| before.is_none_or(|b| d.as_str() < b)) {
         if out.len() >= limit.min(MAX_LIST) {
             break;
         }
-        let path = side_dir(dir, side).join(format!("{day}.json"));
+        let path = profile_dir(dir, profile).join(format!("{day}.json"));
         // A file that no longer parses is skipped, not fatal.
         if let Ok(night) = serde_json::from_slice::<Night>(&fs::read(path)?) {
             out.push(night);
@@ -226,10 +246,10 @@ pub fn list(dir: &Path, side: Side, limit: usize, before: Option<&str>) -> io::R
     Ok(out)
 }
 
-/// Removes every imported night of a side. Returns how many.
-pub fn remove(dir: &Path, side: Side) -> io::Result<usize> {
-    let n = days(dir, side)?.len();
-    match fs::remove_dir_all(side_dir(dir, side)) {
+/// Removes every imported night of a profile. Returns how many.
+pub fn remove(dir: &Path, profile: &str) -> io::Result<usize> {
+    let n = days(dir, profile)?.len();
+    match fs::remove_dir_all(profile_dir(dir, profile)) {
         Ok(()) => Ok(n),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(0),
         Err(e) => Err(e),
@@ -240,6 +260,9 @@ pub fn remove(dir: &Path, side: Side) -> io::Result<usize> {
 mod tests {
     use super::*;
 
+    const ME: &str = "4F1C2D3E-0000-4000-8000-00000000000A";
+    const YOU: &str = "4f1c2d3e-0000-4000-8000-00000000000b";
+
     fn night(day: &str, side: &str) -> String {
         format!(
             r#"{{"day":"{day}","side":"{side}","sessionId":"s1","presenceStartMs":1000,"presenceEndMs":9000,
@@ -249,48 +272,53 @@ mod tests {
         )
     }
 
-    fn upload(nights: &[String]) -> Upload {
-        serde_json::from_str(&format!(r#"{{"nights":[{}]}}"#, nights.join(","))).unwrap()
+    fn upload(profile: &str, nights: &[String]) -> Upload {
+        serde_json::from_str(&format!(r#"{{"profileId":"{profile}","nights":[{}]}}"#, nights.join(","))).unwrap()
     }
 
     #[test]
     fn save_list_replace_remove() {
         let d = files::test_dir("imports");
-        let u = upload(&[night("2026-12-07", "left"), night("2026-12-08", "left"), night("2026-12-08", "right")]);
-        assert_eq!(save(&d, &u), Ok(3));
-        assert_eq!(
-            summary(&d, Side::Left).unwrap(),
-            SideSummary { nights: 2, first: Some("2026-12-07".into()), last: Some("2026-12-08".into()) }
-        );
-        let l = list(&d, Side::Left, 10, None).unwrap();
+        let me = profile_dir_name(ME).unwrap();
+        // A side swap: the same person's nights stay together.
+        assert_eq!(save(&d, &upload(ME, &[night("2026-12-07", "left"), night("2026-12-08", "right")])), Ok(2));
+        assert_eq!(save(&d, &upload(YOU, &[night("2026-12-08", "left")])), Ok(1));
+        let all = summaries(&d).unwrap();
+        assert_eq!(all[&me], Summary { nights: 2, first: Some("2026-12-07".into()), last: Some("2026-12-08".into()) });
+        assert_eq!(all.len(), 2);
+        let l = list(&d, &me, 10, None).unwrap();
         assert_eq!(l.iter().map(|n| n.day.as_str()).collect::<Vec<_>>(), ["2026-12-08", "2026-12-07"]);
+        assert_eq!((l[0].side, l[1].side), (Some(Side::Right), Some(Side::Left)));
         assert_eq!(l[0].series.heart_rate, vec![(1000, 82.0), (2000, 81.5)]);
-        assert_eq!(list(&d, Side::Left, 1, None).unwrap().len(), 1);
-        assert_eq!(list(&d, Side::Left, 10, Some("2026-12-08")).unwrap()[0].day, "2026-12-07");
+        assert_eq!(list(&d, &me, 1, None).unwrap().len(), 1);
+        assert_eq!(list(&d, &me, 10, Some("2026-12-08")).unwrap()[0].day, "2026-12-07");
 
-        // The same day again replaces it.
-        assert_eq!(save(&d, &upload(&[night("2026-12-08", "left")])), Ok(1));
-        assert_eq!(summary(&d, Side::Left).unwrap().nights, 2);
+        // The same day again replaces it; a missing side is fine.
+        let sideless = night("2026-12-08", "left").replace(r#""side":"left","#, "");
+        assert_eq!(save(&d, &upload(ME, &[sideless])), Ok(1));
+        assert_eq!(summaries(&d).unwrap()[&me].nights, 2);
+        assert_eq!(list(&d, &me, 1, None).unwrap()[0].side, None);
 
-        assert_eq!(remove(&d, Side::Left).unwrap(), 2);
-        assert_eq!(summary(&d, Side::Left).unwrap(), SideSummary::default());
-        assert_eq!(summary(&d, Side::Right).unwrap().nights, 1);
-        assert_eq!(remove(&d, Side::Left).unwrap(), 0);
+        assert_eq!(remove(&d, &me).unwrap(), 2);
+        assert!(!summaries(&d).unwrap().contains_key(&me));
+        assert_eq!(remove(&d, &me).unwrap(), 0);
     }
 
     #[test]
-    fn bad_nights_store_nothing() {
+    fn bad_uploads_store_nothing() {
         let d = files::test_dir("imports-bad");
         for bad in ["../etc/x", "2026-1-08", "2026-12-0a"] {
-            let u = upload(&[night("2026-12-07", "left"), night(bad, "left")]);
-            assert_eq!(save(&d, &u).unwrap_err().0, 400, "{bad}");
+            assert_eq!(save(&d, &upload(ME, &[night("2026-12-07", "left"), night(bad, "left")])).unwrap_err().0, 400, "{bad}");
         }
-        assert_eq!(summary(&d, Side::Left).unwrap().nights, 0);
+        for bad in ["", "../x", "a/b", "x".repeat(65).as_str()] {
+            assert_eq!(save(&d, &upload(bad, &[night("2026-12-07", "left")])).unwrap_err().0, 400, "{bad}");
+        }
+        assert!(summaries(&d).unwrap().is_empty());
         let backwards = night("2026-12-07", "left").replace("\"presenceEndMs\":9000", "\"presenceEndMs\":10");
-        assert_eq!(save(&d, &upload(&[backwards])).unwrap_err().0, 400);
-        assert!(serde_json::from_str::<Upload>(&format!(r#"{{"nights":[{}]}}"#, night("2026-12-07", "middle"))).is_err());
-        assert!(serde_json::from_str::<Upload>(r#"{"nights":[],"extra":1}"#).is_err());
+        assert_eq!(save(&d, &upload(ME, &[backwards])).unwrap_err().0, 400);
+        assert!(serde_json::from_str::<Upload>(&format!(r#"{{"profileId":"a","nights":[{}]}}"#, night("2026-12-07", "middle"))).is_err());
+        assert!(serde_json::from_str::<Upload>(r#"{"profileId":"a","nights":[],"extra":1}"#).is_err());
         let many = vec![night("2026-12-07", "left"); MAX_NIGHTS + 1];
-        assert_eq!(save(&d, &upload(&many)).unwrap_err().0, 400);
+        assert_eq!(save(&d, &upload(ME, &many)).unwrap_err().0, 400);
     }
 }
