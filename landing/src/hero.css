@@ -1,3 +1,10 @@
+/* The sky's colors animate between levels: registered so they interpolate */
+@property --sky-a { syntax: '<color>'; inherits: true; initial-value: #2f62d6; }
+@property --sky-b { syntax: '<color>'; inherits: true; initial-value: #122a7c; }
+@property --sky-c { syntax: '<color>'; inherits: true; initial-value: #0a1232; }
+@property --sky-d { syntax: '<color>'; inherits: true; initial-value: #060a1e; }
+@property --sky-accent { syntax: '<color>'; inherits: true; initial-value: #6aa2ff; }
+
 /* The page's navy is the ground: no plate. One 48px gutter for the log's top
    and left and the phone's top and right. */
 .bh .ss-stage {
@@ -90,8 +97,12 @@
 .bh .ss-stage[data-layout="compact"] .bh-rest { left: 300px; top: 330px; }
 
 /* The app, in true iOS points: the cool sky over navy, as Bedussi draws it */
+.bh .bh-phone {
+  transition: --sky-a 700ms ease, --sky-b 700ms ease, --sky-c 700ms ease, --sky-d 700ms ease, --sky-accent 400ms ease;
+}
+
 .bh .bh-phone .ss-phone__screen {
-  background: linear-gradient(180deg, #2c66c8 0%, #1d3f7d 34%, #0d1629 70%, #0b0f18 100%);
+  background: linear-gradient(180deg, var(--sky-a) 0%, var(--sky-b) 34%, var(--sky-c) 70%, var(--sky-d) 100%);
 }
 
 .bh .bh-app {
@@ -210,7 +221,7 @@
   color: rgba(244, 246, 250, 0.5);
 }
 
-.bh .bh-phase[data-on] { color: #6aa2ff; }
+.bh .bh-phase[data-on] { color: var(--sky-accent); }
 
 .bh .bh-phase__value { font-size: 26px; line-height: 1.15; }
 
@@ -220,7 +231,7 @@
   background: rgba(255, 255, 255, 0.14);
 }
 
-.bh .bh-phase[data-on] .bh-phase__rule { background: #6aa2ff; }
+.bh .bh-phase[data-on] .bh-phase__rule { background: var(--sky-accent); }
 
 .bh .bh-phase__name { font-size: 15px; color: rgba(244, 246, 250, 0.5); }
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { Collapse, Count, Phone, Prompt, Stage, States, Window, type Act } from './kit'
 import './hero.css'
 
@@ -42,6 +42,33 @@ const OPENING: Line[] = Array.from({ length: 5 }, () => PATTERN)
 const initial: S = { level: -2, bed: -2 }
 
 type Logger = (level: number) => Promise<void>
+
+// The app's sky, from ios/Bedussi/Design/SkyPalette.swift (dark) and
+// Mood.temperature: any set level reads cool or warm at once and deepens
+// toward the limit; 0 is neutral.
+const SKY = {
+  neutral: [0x0b0b0e, 0x1b1c21, 0x2c2d34, 0x101114],
+  cool: [0x060a1e, 0x122a7c, 0x2f62d6, 0x0a1232],
+  warm: [0x180506, 0x7a1410, 0xd0342a, 0x230708],
+}
+const ACCENT = { neutral: [0xc9ccd6], cool: [0x6aa2ff], warm: [0xff8a78] }
+const mixHex = (a: number, b: number, t: number) => {
+  const ch = (n: number, s: number) => (n >> s) & 0xff
+  const c = (s: number) => Math.round(ch(a, s) + (ch(b, s) - ch(a, s)) * t)
+  return `rgb(${c(16)}, ${c(8)}, ${c(0)})`
+}
+function skyFor(level: number): CSSProperties {
+  const side = level < 0 ? 'cool' : 'warm'
+  const t = level === 0 ? 0 : 0.4 + 0.6 * Math.min(Math.abs(level) / 10, 1)
+  const [d, b, a, c] = SKY.neutral.map((n, i) => mixHex(n, SKY[side][i], t))
+  return {
+    ['--sky-a' as string]: a,
+    ['--sky-b' as string]: b,
+    ['--sky-c' as string]: c,
+    ['--sky-d' as string]: d,
+    ['--sky-accent' as string]: mixHex(ACCENT.neutral[0], ACCENT[side][0], level === 0 ? 0 : 1),
+  }
+}
 
 const minus = (n: number) => (n < 0 ? `−${-n}` : `${n}`)
 
@@ -245,7 +272,7 @@ export default function Hero() {
               <Prompt path="~">journalctl -fu bedussi-hub -o cat</Prompt>
               <Log lines={log} show={WINDOW[layout]} />
             </Window>
-            <Phone width={layout === 'compact' ? 326 : 340} frame="pro" dark className="bh-phone" time="10:41">
+            <Phone width={layout === 'compact' ? 326 : 340} frame="pro" dark className="bh-phone" time="10:41" style={skyFor((live ?? s).level)}>
               <App s={live ?? s} layout={layout} onStep={step} />
             </Phone>
             <span className="bh-rest" data-target="rest" />
