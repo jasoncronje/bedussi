@@ -17,10 +17,7 @@ struct AlarmsView: View {
                     .padding(.top, 120)
             }
             ForEach(profile.alarms) { alarm in
-                VStack(spacing: 0) {
-                    if alarm.id != profile.alarms.first?.id {
-                        Hairline()
-                    }
+                Panel {
                     HStack {
                         Button {
                             editing = alarm
@@ -48,8 +45,9 @@ struct AlarmsView: View {
                         .labelsHidden()
                         .tint(Theme.cool)
                     }
-                    .padding(.vertical, 16)
+                    .padding(.vertical, 12)
                 }
+                .padding(.bottom, 12)
             }
         }
         .toolbar {

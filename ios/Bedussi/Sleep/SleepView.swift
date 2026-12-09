@@ -15,7 +15,7 @@ struct SleepView: View {
 
     var body: some View {
         let night = nights.first { $0.id == selectedID } ?? nights.last
-        Screen {
+        Screen(tint: Theme.night) {
             HStack(spacing: 0) {
                 ForEach(nights) { item in
                     let isOn = item.id == night?.id
@@ -24,8 +24,9 @@ struct SleepView: View {
                     } label: {
                         VStack(spacing: 8) {
                             Rectangle()
-                                .fill(isOn ? Theme.ink : Theme.line)
-                                .frame(width: 3, height: max(item.bedOut.timeIntervalSince(item.bedIn) / 3600 * 7, 8))
+                                .fill(isOn ? Theme.ink : Theme.faint)
+                                .frame(width: 8, height: max(item.bedOut.timeIntervalSince(item.bedIn) / 3600 * 7, 8))
+                                .clipShape(.capsule)
                                 .frame(height: 70, alignment: .bottom)
                             Text(item.bedOut, format: .dateTime.weekday(.narrow))
                                 .font(.caption.weight(.semibold))
@@ -48,7 +49,8 @@ struct SleepView: View {
                 Caps("In bed")
                     .padding(.top, 40)
                 Text("\(minutes / 60):\(minutes % 60, format: .number.precision(.integerLength(2)))")
-                    .font(.numeral(80))
+                    .font(.numeral(88, weight: .semibold))
+                    .tracking(-2)
                     .contentTransition(.numericText())
                     .animation(.snappy(duration: 0.25), value: minutes)
                     .minimumScaleFactor(0.5)
@@ -59,15 +61,17 @@ struct SleepView: View {
                     .font(.subheadline)
                     .monospacedDigit()
                     .foregroundStyle(Theme.dim)
-                    .padding(.bottom, 40)
+                    .padding(.bottom, 28)
 
+                Panel {
                 ForEach(Metric.allCases) { metric in
                     NavigationLink(value: Route.metric(metric, nightID: night.id)) {
-                        Row(title: metric.name, icon: metric.symbol) {
+                        Row(title: metric.name, icon: metric.symbol, showsLine: metric != Metric.allCases.first) {
                             RowValue(metric.average(night).map(metric.text))
                         }
                     }
                     .buttonStyle(.plain)
+                }
                 }
             } else {
                 Text("No nights yet")

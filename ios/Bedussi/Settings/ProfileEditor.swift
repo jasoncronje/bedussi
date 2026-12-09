@@ -28,29 +28,34 @@ struct ProfileEditor: View {
     var body: some View {
         NavigationStack {
             Screen {
+                Panel {
                 Row(title: "Name", showsLine: false) {
                     TextField("Name", text: $profile.name)
                         .multilineTextAlignment(.trailing)
                         .foregroundStyle(Theme.ink)
                         .submitLabel(.done)
                 }
-                .padding(.top, 8)
+                }
 
                 SectionLabel("Sleeps on")
+                Panel {
                 Segments(options: Zone.allCases.map { ($0, $0.name) }, selection: profile.zone) { profile.zone = $0 }
+                    .padding(.vertical, 4)
+                }
                 if let takenBy {
                     Text("\(takenBy.name) pauses while you have \(profile.zone == .both ? "both sides" : "this side").")
                         .font(.subheadline)
                         .foregroundStyle(Theme.dim)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.top, 12)
+                        .padding(.horizontal, 20)
                 }
 
+                Panel {
                 Toggle(isOn: Binding(get: { ringProfileID == profile.id.uuidString }, set: { ringProfileID = $0 ? profile.id.uuidString : "" })) {
                     Row(title: "Alarms ring on this phone", showsLine: false)
                 }
                 .tint(Theme.cool)
-                .padding(.top, 28)
 
                 if !isNew, snapshot.profiles.count > 1 {
                     Button(role: .destructive) {
@@ -70,6 +75,8 @@ struct ProfileEditor: View {
                         Text("Its alarms and temperatures go with it.")
                     }
                 }
+                }
+                .padding(.top, 24)
             }
             .navigationTitle(isNew ? "New profile" : "Profile")
             .toolbar {

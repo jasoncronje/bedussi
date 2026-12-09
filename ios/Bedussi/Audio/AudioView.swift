@@ -16,6 +16,7 @@ struct AudioView: View {
         let speaker = snapshot.speaker
         let isPlaying = speaker.playingID != nil
         Screen(title: "Audio") {
+            Panel {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(snapshot.soundscapes.first { $0.id == shownID }?.name ?? "No sounds")
@@ -40,17 +41,19 @@ struct AudioView: View {
                     }
                 }
             }
-            .padding(.top, 24)
+            .padding(.top, 12)
             HStack(spacing: 12) {
                 Image(systemName: "speaker.fill")
                 CommitSlider(label: "Volume", value: Double(speaker.volume), range: 0...100) { store.send(.setVolume(Int($0))) }
                 Image(systemName: "speaker.wave.3.fill")
             }
             .font(.footnote)
-            .foregroundStyle(Theme.faint)
-            .padding(.top, 24)
+            .foregroundStyle(Theme.dim)
+            .padding(.vertical, 20)
+            }
 
             SectionLabel("Sounds")
+            Panel {
             ForEach(snapshot.soundscapes) { sound in
                 let isOn = sound.id == speaker.playingID
                 Button {
@@ -79,8 +82,10 @@ struct AudioView: View {
                 }
             }
             .buttonStyle(.plain)
+            }
 
             SectionLabel("Automatic")
+            Panel {
             Toggle(isOn: Binding(get: { profile.audio.playsAtBedtime }, set: { isOn in
                 store.save(profile) {
                     $0.audio.playsAtBedtime = isOn
@@ -103,6 +108,7 @@ struct AudioView: View {
                     }
                 }
                 .buttonStyle(.plain)
+            }
             }
         }
     }

@@ -7,24 +7,23 @@ struct PresetPicker: View {
     let move: (BasePreset) -> Void
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 0) {
             ForEach(snapshot.presets.prefix(4)) { preset in
                 let isOn = preset.id == snapshot.currentPreset?.id
                 Button {
                     move(preset)
                 } label: {
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(spacing: 10) {
                         BaseGlyph(head: preset.head, feet: preset.feet)
-                            .stroke(isOn ? Theme.ink : Theme.faint, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-                            .frame(width: 44, height: 26)
-                        Rectangle()
-                            .fill(isOn ? Theme.ink : Theme.line)
-                            .frame(height: 2)
+                            .stroke(isOn ? Theme.background : Theme.dim, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+                            .frame(width: 30, height: 14)
+                            .frame(width: 64, height: 64)
+                            .background(isOn ? Theme.ink : Theme.key, in: .circle)
                         Text(preset.name)
-                            .font(.footnote)
+                            .font(.subheadline.weight(isOn ? .semibold : .regular))
                             .foregroundStyle(isOn ? Theme.ink : Theme.dim)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity)
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)

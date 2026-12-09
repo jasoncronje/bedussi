@@ -15,25 +15,28 @@ struct BedView: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 20)) { context in
             Screen(isClear: true) {
-                TemperatureSection(profile: profile, state: state, limits: snapshot.limits, now: context.date)
-                    .padding(.top, 8)
-                AlarmSection(snapshot: snapshot, profile: profile, now: context.date)
-                    .padding(.top, 40)
                 VStack(spacing: 12) {
-                    SectionHeader(title: "Elevation", route: .elevation)
-                    PresetPicker(snapshot: snapshot) { preset in
-                        store.send(.moveBase(head: preset.head, feet: preset.feet))
+                    TemperatureSection(profile: profile, state: state, limits: snapshot.limits, now: context.date)
+                        .padding(.bottom, 12)
+                    AlarmSection(snapshot: snapshot, profile: profile, now: context.date)
+                    Panel {
+                        SectionHeader(title: "Elevation", route: .elevation)
+                        Hairline()
+                        PresetPicker(snapshot: snapshot) { preset in
+                            store.send(.moveBase(head: preset.head, feet: preset.feet))
+                        }
+                        .padding(.vertical, 16)
+                    }
+                    AudioSection(snapshot: snapshot, profile: profile)
+                    Panel {
+                        tools(now: context.date)
                     }
                 }
-                .padding(.top, 40)
-                AudioSection(snapshot: snapshot, profile: profile)
-                    .padding(.top, 40)
-                tools(now: context.date)
-                    .padding(.top, 40)
+                .padding(.top, 8)
             }
         }
         .background {
-            TopWash(tint: state.isOn ? (state.targetLevel > 0 ? Theme.warm : Theme.cool) : .clear)
+            Ground(tint: state.isOn ? (state.targetLevel > 0 ? Theme.warm : Theme.cool) : Color.gray)
         }
         .modifier(ProfileToolbar(snapshot: snapshot, profile: profile))
         .sensoryFeedback(.success, trigger: starts)
@@ -49,7 +52,7 @@ struct BedView: View {
         Button {
             isPickingBedtime = true
         } label: {
-            Row(title: "Bedtime") {
+            Row(title: "Bedtime", showsLine: false) {
                 RowValue(profile.night.bedtime.text)
             }
         }

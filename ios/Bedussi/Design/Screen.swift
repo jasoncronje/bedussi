@@ -6,6 +6,7 @@ struct Screen<Content: View>: View {
     var title: String?
     /// Leaves the ground to the caller, for a screen that draws its own.
     var isClear = false
+    var tint = Color.gray
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -13,11 +14,18 @@ struct Screen<Content: View>: View {
             VStack(spacing: 0) {
                 content
             }
-            .padding(.horizontal, 20)
+            .frame(maxWidth: 560)
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
             .padding(.bottom, 32)
+            .frame(maxWidth: .infinity)
         }
         .scrollIndicators(.hidden)
-        .background(isClear ? Color.clear : Theme.background)
+        .background {
+            if !isClear {
+                Ground(tint: tint)
+            }
+        }
         .navigationTitle(title ?? "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarVisibility(title == nil ? .automatic : .hidden, for: .tabBar)

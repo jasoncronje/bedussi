@@ -35,8 +35,9 @@ struct AlarmEditor: View {
                     .padding(.top, 8)
                     .padding(.bottom, 24)
 
+                Panel {
                 Toggle(isOn: Binding(get: { alarm.thermalWakeMinutes > 0 }, set: { alarm.thermalWakeMinutes = $0 ? 30 : 0 })) {
-                    Row(title: "Warm the bed first")
+                    Row(title: "Warm the bed first", showsLine: false)
                 }
                 .tint(Theme.cool)
                 if alarm.thermalWakeMinutes > 0 {
@@ -87,12 +88,14 @@ struct AlarmEditor: View {
                     }
                 }
                 .buttonStyle(.plain)
+                }
                 if !isNew {
+                    Panel {
                     Button {
                         store.send(.previewAlarm(profileID: profile.id, id: alarm.id))
                         dismiss()
                     } label: {
-                        Row(title: "Try it")
+                        Row(title: "Try it", showsLine: false)
                     }
                     .buttonStyle(.plain)
                     Button(role: .destructive) {
@@ -108,6 +111,8 @@ struct AlarmEditor: View {
                             dismiss()
                         }
                     }
+                    }
+                    .padding(.top, 12)
                 }
             }
             .navigationTitle(isNew ? "New alarm" : "Alarm")

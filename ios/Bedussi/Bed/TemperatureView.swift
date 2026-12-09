@@ -12,6 +12,7 @@ struct TemperatureView: View {
 
     var body: some View {
         Screen(title: "Temperature") {
+            Panel {
             ForEach(NightPhase.allCases) { phase in
                 let level = profile.night[phase]
                 Row(title: phase.name, subtitle: starts(phase), showsLine: phase != .bedtime) {
@@ -21,7 +22,7 @@ struct TemperatureView: View {
                         }
                         Text(unit.formatted(level: level))
                             .font(.numeral(28))
-                            .foregroundStyle(Theme.temperature(level))
+                            .foregroundStyle(level == 0 ? Theme.ink : Theme.temperature(level))
                             .contentTransition(.numericText(value: Double(level)))
                             .animation(.snappy(duration: 0.25), value: level)
                             .frame(width: 64)
@@ -32,13 +33,15 @@ struct TemperatureView: View {
                 }
                 .frame(minHeight: 72)
             }
+            }
             .sensoryFeedback(.selection, trigger: profile.night)
 
             SectionLabel("Timing")
+            Panel {
             Button {
                 isPickingBedtime = true
             } label: {
-                Row(title: "Bedtime") {
+                Row(title: "Bedtime", showsLine: false) {
                     RowValue(profile.night.bedtime.text)
                 }
             }
@@ -47,6 +50,7 @@ struct TemperatureView: View {
             minutesRow("Night starts", "after bedtime", [30, 60, 90, 120], \.nightAfterMinutes)
             minutesRow("Dawn starts", "after Night", [120, 180, 240, 300, 360], \.dawnAfterMinutes)
             minutesRow("Turn off", "after the alarm", [0, 15, 30, 60], \.offAfterAlarmMinutes)
+            }
         }
         .sheet(isPresented: $isPickingBedtime) {
             TimeSheet(title: "Bedtime", time: profile.night.bedtime) { time in

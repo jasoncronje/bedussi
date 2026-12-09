@@ -14,7 +14,7 @@ struct SectionHeader: View {
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(Theme.faint)
             }
-            .frame(minHeight: 44)
+            .frame(minHeight: 48)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)

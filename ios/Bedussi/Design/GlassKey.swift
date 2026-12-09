@@ -16,7 +16,7 @@ struct GlassKey: View {
                 .foregroundStyle(Theme.ink)
                 .frame(width: size, height: size)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(KeyPressStyle())
         .glassEffect(.regular.interactive(), in: .circle)
         .buttonRepeatBehavior(repeats ? .enabled : .disabled)
         .accessibilityLabel(label)

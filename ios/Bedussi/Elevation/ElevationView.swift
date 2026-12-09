@@ -25,15 +25,18 @@ struct ElevationView: View {
                 .foregroundStyle(Theme.dim)
                 .padding(.top, 16)
                 .padding(.bottom, 32)
+            Panel {
             PresetPicker(snapshot: snapshot) { preset in
                 store.send(.moveBase(head: preset.head, feet: preset.feet))
             }
-            .padding(.bottom, 24)
-
+            .padding(.vertical, 16)
+            Hairline()
             angle("Head", base.targetHead, snapshot.baseLimits.maxHead) { store.send(.moveBase(head: $0, feet: base.targetFeet)) }
             angle("Feet", base.targetFeet, snapshot.baseLimits.maxFeet) { store.send(.moveBase(head: base.targetHead, feet: $0)) }
+            }
 
             SectionLabel("Automatic")
+            Panel {
             Toggle(isOn: Binding(get: { profile.base.movesAtBedtime }, set: { isOn in
                 store.save(profile) {
                     $0.base.movesAtBedtime = isOn
@@ -63,6 +66,7 @@ struct ElevationView: View {
                 Row(title: "Flat after the alarm")
             }
             .tint(Theme.cool)
+            }
         }
     }
 

@@ -5,12 +5,13 @@ Updated 2026-12-08.
 ## Done
 
 - `BedussiKit`: profiles (name, left/right/both, pause when another profile takes the side), a three-phase night (Bedtime, Night, Dawn), several alarms per profile, Base presets shared by the bed, bedtime automation for Base and speaker, Nap, Cool fast, Away. `SimulatedHub` runs all of it. 19 tests pass (`swift test -j 3` in `BedussiKit`).
-- The app, rebuilt to `design/UX-REVIEW.md` with temperature layout A (`design/mockups/g-temperature.png`): black ground, light condensed numerals, blue and amber only, system tab bar, navigation bars, sheets, toggles and sliders, glass only on the minus, plus and play keys. Two tabs, Bed and Sleep. The profile's name in the top bar is the switcher. Screens: Bed, Temperature, Alarms, alarm editor, alarm ringing, Elevation, Audio, Sleep, one chart per measurement, Settings, profile editor, first run.
+- The app in its own look (captures in `design/screens/`): a colour ground that follows the temperature (blue cooling, amber warming, grey off, violet on Sleep), glass panels per feature, large semibold numerals, system bars and controls. Follows light and dark mode. Content is capped at 560pt wide so the unfolded Duo display stays readable.
 - Installs on a phone with `scripts/phone-install.sh JDCDUO`.
 
-## Not checked
+## Checked
 
-- No screen has been looked at running by the agent. The app compiles and was installed on the iPhone Duo; Alex reviews it there.
+- Every screen was looked at on the `Bedussi Duo` simulator (outer display, dark and light; Bed also unfolded). Build, install and relaunch there before anything goes to the phone.
+- Not checked: the ringing screen, the profile editor, first run in the new look, landscape.
 
 ## Not done
 

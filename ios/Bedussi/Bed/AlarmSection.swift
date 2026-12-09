@@ -13,8 +13,10 @@ struct AlarmSection: View {
         let next = profile.nextAlarm(after: now)
         let shown = next?.alarm ?? profile.alarms.first
         let snoozed = snapshot.activeAlarms.first { $0.profileID == profile.id && !$0.isRinging }
-        VStack(spacing: 0) {
+        Panel {
             SectionHeader(title: "Alarm", route: .alarms)
+            Hairline()
+                .padding(.bottom, 16)
             if let snoozed, let until = snoozed.snoozedUntil {
                 HStack {
                     VStack(alignment: .leading, spacing: 6) {
@@ -31,6 +33,7 @@ struct AlarmSection: View {
                     }
                     .buttonStyle(.glass)
                 }
+                .padding(.bottom, 12)
             } else {
                 HStack {
                     VStack(alignment: .leading, spacing: 6) {
@@ -54,6 +57,7 @@ struct AlarmSection: View {
                         .tint(Theme.cool)
                     }
                 }
+                .padding(.bottom, 12)
             }
         }
     }

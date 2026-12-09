@@ -8,7 +8,7 @@ struct MetricView: View {
     let night: NightSummary?
 
     var body: some View {
-        Screen(title: metric.name) {
+        Screen(title: metric.name, tint: Theme.night) {
             if let night {
                 let average = metric.average(night)
                 Caps("Average")
@@ -17,6 +17,7 @@ struct MetricView: View {
                     .font(.numeral(56))
                     .foregroundStyle(Theme.ink)
                     .padding(.bottom, 32)
+                Panel {
                 Chart {
                     ForEach(night.samples) { sample in
                         AreaMark(x: .value("Time", sample.time), y: .value(metric.name, metric.value(sample)))
@@ -47,6 +48,8 @@ struct MetricView: View {
                     }
                 }
                 .frame(height: 240)
+                .padding(.vertical, 12)
+                }
                 if let note = metric.note {
                     Text(note)
                         .font(.subheadline)

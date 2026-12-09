@@ -23,42 +23,46 @@ struct TemperatureSection: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Caps("Temperature")
-                Spacer()
-                Toggle("Temperature", isOn: Binding(get: { state.isOn }, set: setPower))
-                    .labelsHidden()
-                    .tint(Theme.cool)
-                    .disabled(!canControl)
-            }
-            .frame(minHeight: 44)
-
-            HStack {
-                GlassKey(symbol: "minus", label: "Cooler", repeats: true) {
+                GlassKey(symbol: "minus", label: "Cooler", size: 68, repeats: true) {
                     step(-1)
                 }
-                Text(unit.formatted(level: shown))
-                    .font(.numeral(104))
+                Text(state.isOn ? unit.formatted(level: shown) : "Off")
+                    .font(.numeral(state.isOn ? 112 : 72, weight: .semibold))
+                    .tracking(-3)
+                    .frame(height: 124)
                     .minimumScaleFactor(0.5)
                     .lineLimit(1)
-                    .foregroundStyle(state.isOn ? Theme.ink : Theme.faint)
+                    .foregroundStyle(state.isOn ? Theme.ink : Theme.dim)
                     .contentTransition(.numericText(value: Double(shown)))
                     .animation(.snappy(duration: 0.25), value: shown)
                     .frame(maxWidth: .infinity)
-                    .accessibilityLabel("Temperature \(unit.formatted(level: shown))")
-                GlassKey(symbol: "plus", label: "Warmer", repeats: true) {
+                    .accessibilityLabel(state.isOn ? "Temperature \(unit.formatted(level: shown))" : "Temperature off")
+                GlassKey(symbol: "plus", label: "Warmer", size: 68, repeats: true) {
                     step(1)
                 }
             }
             .disabled(!canControl)
-            .padding(.top, 20)
+            .padding(.horizontal, 4)
 
             status
-                .font(.subheadline)
+                .font(.callout.weight(.medium))
                 .foregroundStyle(Theme.dim)
-                .padding(.top, 6)
 
-            phases
-                .padding(.top, 32)
+            Panel {
+                HStack {
+                    Caps("Tonight")
+                    Spacer()
+                    Toggle("Temperature", isOn: Binding(get: { state.isOn }, set: setPower))
+                        .labelsHidden()
+                        .tint(Theme.cool)
+                        .disabled(!canControl)
+                }
+                .frame(minHeight: 48)
+                Hairline()
+                phases
+                    .padding(.vertical, 16)
+            }
+            .padding(.top, 24)
         }
         .sensoryFeedback(.selection, trigger: shown)
         .sensoryFeedback(.impact(flexibility: .rigid, intensity: 0.7), trigger: limitHits)
@@ -81,14 +85,14 @@ struct TemperatureSection: View {
         } else if profile.isAway {
             Text("Away")
         } else if !state.isOn {
-            Text("Off")
+            Text("Tap + to turn on")
         } else if let until = state.coolFastUntil {
             Text("Cool fast · until \(until, format: .dateTime.hour().minute())")
         } else if state.currentLevel == state.targetLevel {
             Text("Bed at \(unit.formatted(level: state.currentLevel))")
         } else {
             let isCooling = state.currentLevel > state.targetLevel
-            Text("\(Text(isCooling ? "Cooling" : "Warming").foregroundStyle(isCooling ? Theme.cool : Theme.warm)) · bed at \(unit.formatted(level: state.currentLevel))")
+            Text("\(Text(isCooling ? "Cooling" : "Warming")) · bed at \(unit.formatted(level: state.currentLevel))")
                 .contentTransition(.numericText(value: Double(state.currentLevel)))
                 .animation(.snappy(duration: 0.25), value: state.currentLevel)
         }
@@ -102,14 +106,15 @@ struct TemperatureSection: View {
                     let level = isOn && state.isOn ? shown : profile.night[phase]
                     VStack(alignment: .leading, spacing: 8) {
                         Text(unit.formatted(level: level))
-                            .font(.numeral(24))
-                            .foregroundStyle(Theme.temperature(level))
+                            .font(.numeral(26))
+                            .foregroundStyle(isOn ? Theme.ink : Theme.dim)
                             .contentTransition(.numericText(value: Double(level)))
                         Rectangle()
                             .fill(isOn ? Theme.ink : Theme.line)
-                            .frame(height: 2)
+                            .frame(height: 3)
+                            .clipShape(.capsule)
                         Text(phase.name)
-                            .font(.footnote)
+                            .font(.subheadline)
                             .foregroundStyle(isOn ? Theme.ink : Theme.dim)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)

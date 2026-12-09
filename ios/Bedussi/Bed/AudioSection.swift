@@ -12,8 +12,10 @@ struct AudioSection: View {
         let speaker = snapshot.speaker
         let sound = snapshot.soundscapes.first { $0.id == (speaker.playingID ?? profile.audio.soundID) } ?? snapshot.soundscapes.first
         let isPlaying = speaker.playingID != nil
-        VStack(spacing: 0) {
+        Panel {
             SectionHeader(title: "Audio", route: .audio)
+            Hairline()
+                .padding(.bottom, 16)
             HStack(spacing: 12) {
                 if isPlaying {
                     Image(systemName: "waveform")
@@ -43,11 +45,12 @@ struct AudioSection: View {
                 }
                 Spacer()
                 if let sound {
-                    GlassKey(symbol: isPlaying ? "pause.fill" : "play.fill", label: isPlaying ? "Stop" : "Play \(sound.name)", size: 52) {
+                    GlassKey(symbol: isPlaying ? "pause.fill" : "play.fill", label: isPlaying ? "Stop" : "Play \(sound.name)", size: 56) {
                         store.send(isPlaying ? .stopSound : .playSound(id: sound.id, minutes: profile.audio.minutes))
                     }
                 }
             }
+            .padding(.bottom, 12)
             .animation(.easeOut(duration: 0.3), value: isPlaying)
         }
     }

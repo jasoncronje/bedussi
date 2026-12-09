@@ -16,6 +16,7 @@ struct SettingsView: View {
     var body: some View {
         Screen(title: "Settings") {
             SectionLabel("Profiles")
+            Panel {
             ForEach(snapshot.profiles) { profile in
                 Button {
                     editing = profile
@@ -30,8 +31,10 @@ struct SettingsView: View {
             } label: {
                 Row(title: "Add profile")
             }
+            }
 
             SectionLabel("This phone")
+            Panel {
             Menu {
                 Picker("Temperature", selection: $unit) {
                     ForEach(TemperatureUnit.allCases) { option in
@@ -43,8 +46,10 @@ struct SettingsView: View {
                     RowValue(unit.name)
                 }
             }
+            }
 
             SectionLabel("The bed")
+            Panel {
             Row(title: "Hub", subtitle: snapshot.hubVersion, showsLine: false) {
                 Text(snapshot.hubName)
             }
@@ -58,6 +63,7 @@ struct SettingsView: View {
                 isConfirmingLeave = true
             } label: {
                 Text("Leave this hub")
+                    .foregroundStyle(.red)
                     .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
                     .overlay(alignment: .top) { Hairline() }
             }
@@ -68,7 +74,9 @@ struct SettingsView: View {
             } message: {
                 Text("The bed keeps running. This phone forgets it.")
             }
+            }
         }
+        .buttonStyle(.plain)
         .sheet(item: $editing) { profile in
             ProfileEditor(snapshot: snapshot, profile: profile)
         }
