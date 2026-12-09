@@ -109,3 +109,27 @@ dialog.zoom img {
 .sl-markdown-content .task-list-item input[type='checkbox'] {
 	margin-inline-end: 0.5rem;
 }
+
+/* Risk table: a coloured pill per severity, and a tinted edge on the row. */
+.sl-markdown-content .risk {
+	display: inline-block;
+	padding: 0.1rem 0.55rem;
+	border-radius: 999px;
+	font-size: var(--sl-text-xs);
+	font-weight: 600;
+	white-space: nowrap;
+	border: 1px solid currentColor;
+}
+.sl-markdown-content .risk.fatal { color: #f26d6d; background: rgb(242 109 109 / 0.14); }
+.sl-markdown-content .risk.serious { color: #f0a050; background: rgb(240 160 80 / 0.14); }
+.sl-markdown-content .risk.minor { color: #d8c25a; background: rgb(216 194 90 / 0.14); }
+.sl-markdown-content .risk.none { color: #5cc48a; background: rgb(92 196 138 / 0.12); }
+:root[data-theme='light'] .sl-markdown-content .risk.fatal { color: #b42323; }
+:root[data-theme='light'] .sl-markdown-content .risk.serious { color: #a85a0c; }
+:root[data-theme='light'] .sl-markdown-content .risk.minor { color: #7d6a08; }
+:root[data-theme='light'] .sl-markdown-content .risk.none { color: #1d7a45; }
+.sl-markdown-content tr:has(.risk.fatal) { background: rgb(242 109 109 / 0.07); }
+.sl-markdown-content tr:has(.risk.fatal) td:first-child { box-shadow: inset 3px 0 0 #e05252; }
+.sl-markdown-content tr:has(.risk.serious) td:first-child { box-shadow: inset 3px 0 0 #e08a3a; }
+.sl-markdown-content tr:has(.risk) td:nth-child(3) { font-weight: 600; }
+.sl-markdown-content tr:has(.risk) td:first-child { padding-inline-start: 0.75rem; }

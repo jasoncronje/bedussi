@@ -22,15 +22,17 @@ Keep the hub **unplugged from the mattress cover** the whole time. The bed doesn
 
 ### What can go wrong
 
-| Risk | How bad | How to avoid it |
-|---|---|---|
-| 5 V instead of 3.3 V on the FTDI | Kills the board | Set the jumper to 3.3 V and measure it (step 2) before any wire touches the hub. |
-| Wiring the FTDI's VCC pin | Can backfeed the board | Wire only GND, RX and TX. Leave VCC unconnected. |
-| TX and RX swapped | Blank or garbled screen, no damage | Swap the two wires and try again. |
-| Missing the autoboot window | None | Power-cycle and try again (step 7). |
-| Booting the wrong slot | Your password lands on a partition that doesn't boot | Check `current_slot` (step 8) before you change anything. |
-| Firmware updates while rooted | Can undo root and re-lock the board | Mask updates (step 12) as soon as you have a shell. |
-| Editing files while `/` is writable | Can break the root filesystem | Run only the exact commands in steps 10 and 11. |
+Worst first. Only the red rows can do lasting damage; take your time on those steps.
+
+| Severity | Risk | What happens | How to avoid it |
+|---|---|---|---|
+| <span class="risk fatal">🔴 Fatal</span> | 5 V instead of 3.3 V on the FTDI | Kills the board | [Step 2](#2-set-the-ftdi-to-33-v-and-measure-it): set the jumper to 3.3 V and measure it before any wire touches the hub. |
+| <span class="risk fatal">🔴 Fatal</span> | Wiring the FTDI's VCC pin | Can backfeed and damage the board | [Step 4](#4-solder-the-wires): wire only GND, RX and TX. Leave VCC unconnected. |
+| <span class="risk serious">🟠 Serious</span> | Editing files while `/` is writable | Can break the root filesystem, so the hub won't boot | [Steps 10](#10-make-the-filesystem-writable) and [11](#11-set-the-passwords): run only the exact commands given. |
+| <span class="risk serious">🟠 Serious</span> | Firmware update while rooted | Can undo root and re-lock the board | [Step 12](#12-block-firmware-updates): block updates as soon as you have a shell. |
+| <span class="risk minor">🟡 Redo</span> | Booting the wrong slot | Your password lands on a partition that doesn't boot | [Step 8](#8-check-the-boot-slot): check `current_slot` before you change anything. |
+| <span class="risk none">🟢 Harmless</span> | TX and RX swapped | Blank or garbled screen | [Step 4](#4-solder-the-wires): swap the two wires and try again. |
+| <span class="risk none">🟢 Harmless</span> | Missing the autoboot window | Normal boot | [Step 7](#7-interrupt-u-boot): power-cycle and try again. |
 
 Every step has an **Undo**. [Step 15](#15-go-back-to-stock) takes the hub all the way back to stock.
 
