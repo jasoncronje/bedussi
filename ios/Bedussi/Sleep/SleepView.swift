@@ -23,16 +23,16 @@ struct SleepView: View {
                     Button {
                         selectedID = item.id
                     } label: {
-                        Text(item.bedOut, format: .dateTime.weekday(.narrow))
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(isOn ? Theme.ink : Theme.faint)
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                            .overlay(alignment: .bottom) {
-                                Rectangle()
-                                    .fill(isOn ? Theme.ink : .clear)
-                                    .frame(width: 14, height: 2)
-                                    .padding(.bottom, 6)
-                            }
+                        VStack(spacing: 6) {
+                            Capsule()
+                                .fill(isOn ? Theme.nap : Theme.line)
+                                .frame(width: 10, height: max(item.bedOut.timeIntervalSince(item.bedIn) / 3600 * 7, 8))
+                                .frame(height: 70, alignment: .bottom)
+                            Text(item.bedOut, format: .dateTime.weekday(.narrow))
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(isOn ? Theme.ink : Theme.faint)
+                        }
+                        .frame(maxWidth: .infinity)
                             .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
@@ -41,13 +41,17 @@ struct SleepView: View {
                 }
             }
             .padding(.top, 6)
+            .animation(.snappy, value: night?.id)
 
             if let night {
                 let minutes = Int(night.bedOut.timeIntervalSince(night.bedIn) / 60)
-                Caps("In bed")
-                    .padding(.top, 32)
+                Label("In bed", systemImage: "bed.double.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.nap)
+                    .padding(.top, 28)
                 Text("\(minutes / 60):\(minutes % 60, format: .number.precision(.integerLength(2)))")
-                    .font(.system(size: 96, weight: .ultraLight))
+                    .font(.system(size: 96, weight: .thin, design: .rounded))
+                    .contentTransition(.numericText())
                     .monospacedDigit()
                     .tracking(-3)
                     .minimumScaleFactor(0.5)
@@ -62,7 +66,7 @@ struct SleepView: View {
 
                 ForEach(Metric.allCases) { metric in
                     NavigationLink(value: Route.metric(metric, nightID: night.id)) {
-                        Row(title: metric.name, subtitle: metric.note) {
+                        Row(title: metric.name, subtitle: metric.note, icon: metric.symbol, tint: metric.tint) {
                             RowValue(metric.average(night).map(metric.text))
                         }
                     }
@@ -79,6 +83,7 @@ struct SleepView: View {
                     .padding(.top, 80)
             }
         }
+        .toolbarVisibility(.hidden, for: .navigationBar)
         .task(id: profile.zone.profileSide) {
             await store.loadNights(for: profile.zone.profileSide)
         }

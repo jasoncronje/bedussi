@@ -5,6 +5,7 @@ struct FlatSlider: View {
     let label: String
     let value: Double
     let range: ClosedRange<Double>
+    var tint = Theme.ink
     let change: (Double) -> Void
 
     private var fraction: Double {
@@ -14,16 +15,17 @@ struct FlatSlider: View {
     var body: some View {
         GeometryReader { proxy in
             ZStack(alignment: .leading) {
-                Rectangle()
-                    .fill(Theme.edge)
-                    .frame(height: 2)
-                Rectangle()
+                Capsule()
+                    .fill(Theme.line)
+                    .frame(height: 4)
+                Capsule()
+                    .fill(tint)
+                    .frame(width: proxy.size.width * fraction, height: 4)
+                Circle()
                     .fill(Theme.ink)
-                    .frame(width: proxy.size.width * fraction, height: 2)
-                Rectangle()
-                    .fill(Theme.ink)
-                    .frame(width: 2, height: 16)
-                    .offset(x: proxy.size.width * fraction - 1)
+                    .frame(width: 18, height: 18)
+                    .shadow(color: tint.opacity(0.6), radius: 6)
+                    .offset(x: proxy.size.width * fraction - 9)
             }
             .frame(maxHeight: .infinity)
             .contentShape(.rect)

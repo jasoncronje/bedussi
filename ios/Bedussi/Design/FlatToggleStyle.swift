@@ -2,6 +2,8 @@ import SwiftUI
 
 /// A switch drawn flat: white when on, an outline when off.
 struct FlatToggleStyle: ToggleStyle {
+    var tint = Theme.ink
+
     func makeBody(configuration: Configuration) -> some View {
         Button {
             configuration.isOn.toggle()
@@ -9,7 +11,7 @@ struct FlatToggleStyle: ToggleStyle {
             HStack(spacing: 12) {
                 configuration.label
                 Capsule()
-                    .fill(configuration.isOn ? Theme.ink : .clear)
+                    .fill(configuration.isOn ? tint : .clear)
                     .stroke(configuration.isOn ? .clear : Theme.edge, lineWidth: 1)
                     .frame(width: 44, height: 26)
                     .overlay(alignment: configuration.isOn ? .trailing : .leading) {
@@ -18,11 +20,12 @@ struct FlatToggleStyle: ToggleStyle {
                             .frame(width: 20, height: 20)
                             .padding(3)
                     }
-                    .animation(.snappy(duration: 0.15), value: configuration.isOn)
+                    .animation(.bouncy(duration: 0.3), value: configuration.isOn)
             }
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .sensoryFeedback(.selection, trigger: configuration.isOn)
         .accessibilityAddTraits(.isToggle)
         .accessibilityValue(configuration.isOn ? "On" : "Off")
     }

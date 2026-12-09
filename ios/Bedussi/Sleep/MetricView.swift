@@ -11,17 +11,19 @@ struct MetricView: View {
         Screen {
             ScreenHeader(title: metric.name)
             if let night {
-                Caps("Average")
-                    .padding(.top, 28)
+                Label("Average", systemImage: metric.symbol)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(metric.tint)
+                    .padding(.top, 20)
                 Text(metric.average(night).map(metric.text) ?? "–")
-                    .font(.system(size: 56, weight: .ultraLight))
+                    .font(.system(size: 56, weight: .thin, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(Theme.ink)
                     .padding(.bottom, 28)
                 Chart(night.samples) { sample in
                     LineMark(x: .value("Time", sample.time), y: .value(metric.name, metric.value(sample)))
-                        .foregroundStyle(Theme.ink)
-                        .lineStyle(StrokeStyle(lineWidth: 1.5))
+                        .foregroundStyle(metric.tint)
+                        .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round))
                         .interpolationMethod(.catmullRom)
                 }
                 .chartYScale(domain: .automatic(includesZero: false))

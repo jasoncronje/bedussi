@@ -12,9 +12,14 @@ struct AlarmRingingView: View {
         let profile = snapshot.profile(active.profileID)
         VStack(spacing: 0) {
             Spacer()
-            Caps("\(profile?.name ?? "") · \(active.isNap ? "nap" : "alarm")")
+            Image(systemName: active.isNap ? "zzz" : "alarm.waves.left.and.right.fill")
+                .font(.system(size: 54))
+                .foregroundStyle(Theme.alarm)
+                .symbolEffect(.bounce, options: .repeat(.continuous))
+                .padding(.bottom, 18)
+            Caps(profile?.name ?? "")
             Text(active.startedAt, format: .dateTime.hour().minute())
-                .font(.system(size: 120, weight: .ultraLight))
+                .font(.system(size: 120, weight: .thin, design: .rounded))
                 .monospacedDigit()
                 .tracking(-4)
                 .minimumScaleFactor(0.5)
@@ -24,14 +29,14 @@ struct AlarmRingingView: View {
             Spacer()
             Spacer()
             VStack(spacing: 10) {
-                Button("Snooze 9 min") {
+                Button("Snooze 9 min", systemImage: "moon.zzz.fill") {
                     store.send(.snoozeAlarm(id: active.id))
                 }
                 .buttonStyle(KeyButtonStyle())
-                Button("Stop") {
+                Button("Stop", systemImage: "sun.max.fill") {
                     store.send(.stopAlarm(id: active.id))
                 }
-                .buttonStyle(KeyButtonStyle(isFilled: true))
+                .buttonStyle(KeyButtonStyle(isFilled: true, tint: Theme.alarm))
             }
             .font(.headline)
         }
@@ -39,9 +44,7 @@ struct AlarmRingingView: View {
         .padding(.bottom, 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
-            LinearGradient(colors: [.clear, Theme.warm.opacity(0.35)], startPoint: .center, endPoint: .bottom)
-                .background(Theme.background)
-                .ignoresSafeArea()
+            LivingBackground(tint: Theme.warm)
         }
         .sensoryFeedback(.warning, trigger: active.startedAt)
     }

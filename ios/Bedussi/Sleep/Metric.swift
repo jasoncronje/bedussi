@@ -1,4 +1,5 @@
 import BedussiKit
+import SwiftUI
 
 /// One thing the bed measures through the night.
 enum Metric: String, CaseIterable, Identifiable {
@@ -15,6 +16,24 @@ enum Metric: String, CaseIterable, Identifiable {
         case .breathingRate: "Breath rate"
         case .hrv: "HRV"
         case .bedTemperature: "Bed temperature"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .heartRate: "heart.fill"
+        case .breathingRate: "lungs.fill"
+        case .hrv: "waveform.path.ecg"
+        case .bedTemperature: "thermometer.medium"
+        }
+    }
+
+    var tint: Color {
+        switch self {
+        case .heartRate: Theme.heart
+        case .breathingRate: Theme.elevation
+        case .hrv: Theme.audio
+        case .bedTemperature: Theme.warm
         }
     }
 

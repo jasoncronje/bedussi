@@ -14,45 +14,48 @@ struct TemperatureView: View {
         Screen {
             ScreenHeader(title: "Temperature")
             ForEach(NightPhase.allCases) { phase in
-                Row(title: phase.name, subtitle: starts(phase), showsLine: phase != .bedtime) {
+                Row(title: phase.name, subtitle: starts(phase), icon: phase.symbol, tint: tint(phase), showsLine: phase != .bedtime) {
                     HStack(spacing: 0) {
                         Button {
                             step(phase, -1)
                         } label: {
-                            Image(systemName: "minus")
+                            Image(systemName: "snowflake")
                         }
+                        .buttonStyle(KeyButtonStyle(height: 44, tint: Theme.cool))
                         .accessibilityLabel("\(phase.name) cooler")
                         Text(unit.formatted(level: profile.night[phase]))
                             .font(.title2.weight(.light))
                             .monospacedDigit()
-                            .foregroundStyle(Theme.ink)
+                            .fontDesign(.rounded)
+                            .foregroundStyle(tint(phase))
+                            .contentTransition(.numericText(value: Double(profile.night[phase])))
+                            .animation(.snappy, value: profile.night[phase])
                             .frame(width: 64)
                         Button {
                             step(phase, 1)
                         } label: {
-                            Image(systemName: "plus")
+                            Image(systemName: "flame.fill")
                         }
+                        .buttonStyle(KeyButtonStyle(height: 44, tint: Theme.warm))
                         .accessibilityLabel("\(phase.name) warmer")
                     }
-                    .buttonStyle(KeyButtonStyle(height: 44))
                     .frame(width: 152)
                 }
             }
-            .padding(.top, phaseTopPadding)
 
             SectionLabel("Timing")
             Button {
                 isPickingBedtime = true
             } label: {
-                Row(title: "Bedtime") {
+                Row(title: "Bedtime", icon: "moon.fill", tint: Theme.nap) {
                     RowValue(profile.night.bedtime.text)
                 }
             }
             .buttonStyle(.plain)
-            minutesRow("Start early", "So the bed is ready at bedtime", [0, 15, 30, 45, 60], \.leadMinutes)
-            minutesRow("Night starts", "After bedtime", [30, 60, 90, 120], \.nightAfterMinutes)
-            minutesRow("Dawn starts", "After Night", [120, 180, 240, 300, 360], \.dawnAfterMinutes)
-            minutesRow("Turn off", "After the morning's alarm", [0, 15, 30, 60], \.offAfterAlarmMinutes)
+            minutesRow("Start early", "hourglass", [0, 15, 30, 45, 60], \.leadMinutes)
+            minutesRow("Night after", "moon.stars.fill", [30, 60, 90, 120], \.nightAfterMinutes)
+            minutesRow("Dawn after", "sunrise.fill", [120, 180, 240, 300, 360], \.dawnAfterMinutes)
+            minutesRow("Off after alarm", "power", [0, 15, 30, 60], \.offAfterAlarmMinutes)
         }
         .sheet(isPresented: $isPickingBedtime) {
             TimeSheet(title: "Bedtime", time: profile.night.bedtime) { time in
@@ -61,7 +64,10 @@ struct TemperatureView: View {
         }
     }
 
-    private var phaseTopPadding: CGFloat { 0 }
+    private func tint(_ phase: NightPhase) -> Color {
+        let level = profile.night[phase]
+        return level > 0 ? Theme.warm : level < 0 ? Theme.cool : Theme.ink
+    }
 
     private func starts(_ phase: NightPhase) -> String {
         let night = profile.night
@@ -76,7 +82,7 @@ struct TemperatureView: View {
         store.save(profile) { $0.night[phase] = unit.stepped(level: $0.night[phase], by: direction, limits: snapshot.limits) }
     }
 
-    private func minutesRow(_ title: String, _ subtitle: String, _ options: [Int], _ path: WritableKeyPath<NightPlan, Int>) -> some View {
+    private func minutesRow(_ title: String, _ icon: String, _ options: [Int], _ path: WritableKeyPath<NightPlan, Int>) -> some View {
         Menu {
             ForEach(options, id: \.self) { minutes in
                 Button(Countdown.minutesText(minutes)) {
@@ -84,7 +90,7 @@ struct TemperatureView: View {
                 }
             }
         } label: {
-            Row(title: title, subtitle: subtitle) {
+            Row(title: title, icon: icon) {
                 RowValue(Countdown.minutesText(profile.night[keyPath: path]))
             }
         }

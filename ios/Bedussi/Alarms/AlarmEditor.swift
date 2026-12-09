@@ -43,7 +43,7 @@ struct AlarmEditor: View {
                 isPickingTime.toggle()
             } label: {
                 Text(TimeOfDay(date: date).text)
-                    .font(.system(size: 88, weight: .ultraLight))
+                    .font(.system(size: 88, weight: .thin, design: .rounded))
                     .monospacedDigit()
                     .tracking(-3)
                     .minimumScaleFactor(0.5)
@@ -64,11 +64,11 @@ struct AlarmEditor: View {
                 .padding(.bottom, 22)
 
             Toggle(isOn: Binding(get: { alarm.thermalWakeMinutes > 0 }, set: { alarm.thermalWakeMinutes = $0 ? 30 : 0 })) {
-                Row(title: "Warm the bed first", subtitle: alarm.thermalWakeMinutes > 0 ? "For \(alarm.thermalWakeMinutes) min before, to \(unit.formatted(level: alarm.thermalWakeLevel))" : "Off")
+                Row(title: "Warm the bed first", subtitle: alarm.thermalWakeMinutes > 0 ? "\(alarm.thermalWakeMinutes) min before" : nil, icon: "flame.fill", tint: Theme.warm)
             }
             .overlay(alignment: .top) { Hairline() }
             if alarm.thermalWakeMinutes > 0 {
-                Row(title: "Wake temperature") {
+                Row(title: "Warm to", icon: "thermometer.sun.fill", tint: Theme.warm) {
                     HStack(spacing: 0) {
                         Button {
                             alarm.thermalWakeLevel = unit.stepped(level: alarm.thermalWakeLevel, by: -1, limits: snapshot.limits)
@@ -93,7 +93,7 @@ struct AlarmEditor: View {
                 }
             }
             Toggle(isOn: $alarm.vibrates) {
-                Row(title: "Vibration", subtitle: "Gradual")
+                Row(title: "Vibration", icon: "iphone.radiowaves.left.and.right", tint: Theme.alarm)
             }
             .overlay(alignment: .top) { Hairline() }
             Menu {
@@ -106,7 +106,7 @@ struct AlarmEditor: View {
                     }
                 }
             } label: {
-                Row(title: "Sound") {
+                Row(title: "Sound", icon: "speaker.wave.2.fill", tint: Theme.audio) {
                     RowValue(snapshot.soundscapes.first { $0.id == alarm.soundID }?.name ?? "None")
                 }
             }
@@ -116,12 +116,12 @@ struct AlarmEditor: View {
                     store.save(profile) { $0.alarms.removeAll { $0.id == alarm.id } }
                     dismiss()
                 } label: {
-                    Row(title: "Delete alarm")
+                    Row(title: "Delete alarm", icon: "trash", tint: Theme.heart)
                 }
                 .buttonStyle(.plain)
             }
         }
-        .toggleStyle(.flat)
+        .toggleStyle(FlatToggleStyle(tint: Theme.alarm))
         .presentationBackground(Theme.background)
     }
 }

@@ -20,7 +20,7 @@ struct SettingsView: View {
                 Button {
                     editing = profile
                 } label: {
-                    Row(title: profile.name, subtitle: subtitle(profile)) {
+                    Row(title: profile.name, subtitle: subtitle(profile), icon: profile.zone.symbol, tint: Theme.cool) {
                         RowValue()
                     }
                 }
@@ -28,9 +28,7 @@ struct SettingsView: View {
             Button {
                 isAdding = true
             } label: {
-                Row(title: "Add profile") {
-                    Image(systemName: "plus")
-                }
+                Row(title: "Add profile", icon: "person.badge.plus")
             }
 
             SectionLabel("This phone")
@@ -41,29 +39,29 @@ struct SettingsView: View {
                     }
                 }
             } label: {
-                Row(title: "Temperature") {
+                Row(title: "Temperature", icon: "thermometer.medium", tint: Theme.warm) {
                     RowValue(unit.name)
                 }
             }
 
             SectionLabel("The bed")
-            Row(title: "Hub", subtitle: snapshot.hubVersion) {
+            Row(title: "Hub", subtitle: snapshot.hubVersion, icon: "wifi", tint: Theme.elevation) {
                 Text(snapshot.hubName)
             }
-            Row(title: "Pair another phone", subtitle: "Arrives with the hub program")
+            Row(title: "Pair another phone", subtitle: "Not built yet", icon: "qrcode")
             Button {
                 store.send(.prime)
             } label: {
-                Row(title: "Prime the water", subtitle: snapshot.hasWater ? nil : "The tank is empty") {
+                Row(title: "Prime the water", subtitle: snapshot.hasWater ? nil : "The tank is empty", icon: "drop.fill", tint: Theme.cool) {
                     Text(snapshot.isPriming ? "Priming…" : "Start")
                 }
             }
             .disabled(snapshot.isPriming)
-            Row(title: "Export data", subtitle: "Arrives with the hub program")
+            Row(title: "Export data", subtitle: "Not built yet", icon: "square.and.arrow.up")
             Button {
                 usesDemoHub = false
             } label: {
-                Row(title: "Leave this hub")
+                Row(title: "Leave this hub", icon: "rectangle.portrait.and.arrow.right", tint: Theme.heart)
             }
         }
         .buttonStyle(.plain)

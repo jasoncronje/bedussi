@@ -26,7 +26,7 @@ struct ProfileSwitcher: View {
                         profileID = profile.id.uuidString
                         isShowing = false
                     } label: {
-                        Row(title: profile.name, subtitle: subtitle(profile), showsLine: profile.id != snapshot.profiles.first?.id) {
+                        Row(title: profile.name, subtitle: subtitle(profile), icon: profile.zone.symbol, tint: profile.id == current.id ? Theme.cool : Theme.dim, showsLine: profile.id != snapshot.profiles.first?.id) {
                             if profile.id == current.id {
                                 Image(systemName: "checkmark")
                                     .foregroundStyle(Theme.ink)
@@ -38,7 +38,7 @@ struct ProfileSwitcher: View {
                 Button {
                     isAdding = true
                 } label: {
-                    Row(title: "Add profile") {
+                    Row(title: "Add profile", icon: "person.badge.plus") {
                         Image(systemName: "plus")
                     }
                 }

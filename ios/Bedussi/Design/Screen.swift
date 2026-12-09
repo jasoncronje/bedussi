@@ -2,6 +2,8 @@ import SwiftUI
 
 /// The frame every screen sits in: the dark ground, side margins, a scroll.
 struct Screen<Content: View>: View {
+    /// Leaves the ground to the caller, for a screen that draws its own.
+    var isClear = false
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -13,7 +15,6 @@ struct Screen<Content: View>: View {
             .padding(.bottom, 24)
         }
         .scrollIndicators(.hidden)
-        .background(Theme.background)
-        .toolbarVisibility(.hidden, for: .navigationBar)
+        .background(isClear ? Color.clear : Theme.background)
     }
 }

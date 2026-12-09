@@ -11,12 +11,11 @@ struct AlarmsView: View {
 
     var body: some View {
         Screen {
-            ScreenHeader(title: "Alarms", trailing: "Add") {
+            ScreenHeader(title: "Alarms", trailing: "Add alarm", trailingSymbol: "plus") {
                 editing = Alarm(soundID: snapshot.soundscapes.last?.id)
             }
             if profile.alarms.isEmpty {
-                Text("No alarms yet.")
-                    .foregroundStyle(Theme.dim)
+                ContentUnavailableView("No alarms", systemImage: "alarm")
                     .padding(.top, 60)
             }
             ForEach(profile.alarms) { alarm in
@@ -30,12 +29,25 @@ struct AlarmsView: View {
                         } label: {
                             VStack(alignment: .leading, spacing: 6) {
                                 Text(alarm.time.text)
-                                    .font(.largeTitle.weight(.light))
+                                    .font(.largeTitle)
+                                    .fontDesign(.rounded)
                                     .monospacedDigit()
                                     .foregroundStyle(alarm.isEnabled ? Theme.ink : Theme.faint)
-                                Text(alarm.daysText)
-                                    .font(.footnote)
-                                    .foregroundStyle(Theme.dim)
+                                HStack(spacing: 10) {
+                                    Text(alarm.daysText)
+                                    if alarm.thermalWakeMinutes > 0 {
+                                        Image(systemName: "flame.fill")
+                                            .foregroundStyle(alarm.isEnabled ? Theme.warm : Theme.faint)
+                                    }
+                                    if alarm.vibrates {
+                                        Image(systemName: "iphone.radiowaves.left.and.right")
+                                    }
+                                    if alarm.soundID != nil {
+                                        Image(systemName: "speaker.wave.2.fill")
+                                    }
+                                }
+                                .font(.footnote)
+                                .foregroundStyle(Theme.dim)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .contentShape(.rect)
@@ -50,7 +62,7 @@ struct AlarmsView: View {
                             }
                         }))
                         .labelsHidden()
-                        .toggleStyle(.flat)
+                        .toggleStyle(FlatToggleStyle(tint: Theme.alarm))
                     }
                     .padding(.vertical, 15)
                 }

@@ -14,14 +14,11 @@ struct WeekdayRow: View {
                 } label: {
                     Text(Calendar.current.veryShortWeekdaySymbols[day.rawValue - 1])
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(isOn ? Theme.ink : Theme.faint)
+                        .foregroundStyle(isOn ? Theme.background : Theme.faint)
+                        .frame(width: 38, height: 38)
+                        .background(isOn ? Theme.alarm : Color.white.opacity(0.06), in: .rect(cornerRadius: Theme.corner))
                         .frame(maxWidth: .infinity, minHeight: 44)
-                        .overlay(alignment: .bottom) {
-                            Rectangle()
-                                .fill(isOn ? Theme.ink : .clear)
-                                .frame(width: 14, height: 2)
-                                .padding(.bottom, 6)
-                        }
+                        .animation(.bouncy(duration: 0.25), value: isOn)
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)

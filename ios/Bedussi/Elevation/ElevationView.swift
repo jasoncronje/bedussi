@@ -12,13 +12,18 @@ struct ElevationView: View {
         let base = snapshot.base
         Screen {
             ScreenHeader(title: "Elevation")
-            Segments(options: snapshot.presets.prefix(4).map { ($0.id, $0.name) }, selection: snapshot.currentPreset?.id, font: .title3) { id in
-                if let preset = snapshot.presets.first(where: { $0.id == id }) {
-                    store.send(.moveBase(head: preset.head, feet: preset.feet))
-                }
+            BaseGlyph(head: base.head, feet: base.feet)
+                .stroke(Theme.elevation, style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
+                .frame(height: 90)
+                .padding(.horizontal, 40)
+                .padding(.vertical, 24)
+                .animation(.linear(duration: 1), value: base.head)
+                .animation(.linear(duration: 1), value: base.feet)
+                .accessibilityHidden(true)
+            PresetPicker(snapshot: snapshot) { preset in
+                store.send(.moveBase(head: preset.head, feet: preset.feet))
             }
-            .padding(.top, 18)
-            .padding(.bottom, 22)
+            .padding(.bottom, 16)
 
             angle("Head", base.targetHead, snapshot.baseLimits.maxHead) { store.send(.moveBase(head: $0, feet: base.targetFeet)) }
             angle("Feet", base.targetFeet, snapshot.baseLimits.maxFeet) { store.send(.moveBase(head: base.targetHead, feet: $0)) }
@@ -38,7 +43,7 @@ struct ElevationView: View {
                     }
                 }
             })) {
-                Row(title: "At bedtime", subtitle: profile.base.movesAtBedtime ? "At \(profile.night.bedtime.text)" : "Off")
+                Row(title: "At bedtime", subtitle: profile.base.movesAtBedtime ? profile.night.bedtime.text : nil, icon: "moon.fill", tint: Theme.nap)
             }
             .overlay(alignment: .top) { Hairline() }
             if profile.base.movesAtBedtime {
@@ -49,24 +54,19 @@ struct ElevationView: View {
                         }
                     }
                 } label: {
-                    Row(title: "Moves to") {
+                    Row(title: "Moves to", icon: "arrow.up.right", tint: Theme.elevation) {
                         RowValue(snapshot.presets.first { $0.id == profile.base.bedtimePresetID }?.name ?? "Choose")
                     }
                 }
                 .buttonStyle(.plain)
             }
             Toggle(isOn: Binding(get: { profile.base.flatAfterAlarm }, set: { isOn in store.save(profile) { $0.base.flatAfterAlarm = isOn } })) {
-                Row(title: "After the alarm", subtitle: "Goes flat when you stop it")
+                Row(title: "Flat after the alarm", icon: "alarm.fill", tint: Theme.alarm)
             }
             .overlay(alignment: .top) { Hairline() }
 
-            Text("One Base for the whole bed. Moving it here moves it for both of you.")
-                .font(.footnote)
-                .foregroundStyle(Theme.faint)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, 24)
         }
-        .toggleStyle(.flat)
+        .toggleStyle(FlatToggleStyle(tint: Theme.elevation))
     }
 
     private func angle(_ name: String, _ value: Double, _ limit: Double, _ change: @escaping (Double) -> Void) -> some View {
@@ -76,7 +76,8 @@ struct ElevationView: View {
                 Text(name)
                     .foregroundStyle(Theme.ink)
                     .frame(width: 46, alignment: .leading)
-                FlatSlider(label: name, value: value, range: 0...limit, change: change)
+                    .accessibilityHidden(true)
+                FlatSlider(label: name, value: value, range: 0...limit, tint: Theme.elevation, change: change)
                 Text("\(Int(value))°")
                     .monospacedDigit()
                     .foregroundStyle(Theme.dim)

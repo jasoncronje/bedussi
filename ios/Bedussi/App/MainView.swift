@@ -1,7 +1,7 @@
 import BedussiKit
 import SwiftUI
 
-/// The two tabs for the profile this phone shows, and the screens that push over them.
+/// The system tab bar with the two tabs for the profile this phone shows.
 struct MainView: View {
     let snapshot: HubSnapshot
 
@@ -19,35 +19,42 @@ struct MainView: View {
         snapshot.activeAlarms.first { $0.isRinging && $0.profileID.uuidString == ringProfileID }
     }
 
+    @ViewBuilder
+    private func destination(_ route: Route, _ profile: Profile) -> some View {
+        switch route {
+        case .temperature: TemperatureView(snapshot: snapshot, profile: profile)
+        case .alarms: AlarmsView(snapshot: snapshot, profile: profile)
+        case .elevation: ElevationView(snapshot: snapshot, profile: profile)
+        case .audio: AudioView(snapshot: snapshot, profile: profile)
+        case .settings: SettingsView(snapshot: snapshot)
+        case .metric(let metric, let nightID):
+            MetricView(metric: metric, night: store.nights[profile.zone.profileSide]?.first { $0.id == nightID })
+        }
+    }
+
     var body: some View {
         if let profile {
-            NavigationStack {
-                Group {
-                    switch tab {
-                    case .bed: BedView(snapshot: snapshot, profile: profile, isSwitching: $isSwitching)
-                    case .sleep: SleepView(profile: profile, isSwitching: $isSwitching)
+            TabView(selection: $tab) {
+                Tab(AppTab.bed.rawValue, systemImage: AppTab.bed.symbol, value: AppTab.bed) {
+                    NavigationStack {
+                        BedView(snapshot: snapshot, profile: profile, isSwitching: $isSwitching)
+                            .navigationDestination(for: Route.self) { destination($0, profile) }
                     }
                 }
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    TabBar(tab: $tab)
-                }
-                .overlay {
-                    if isSwitching {
-                        ProfileSwitcher(snapshot: snapshot, current: profile, isShowing: $isSwitching)
-                    }
-                }
-                .navigationDestination(for: Route.self) { route in
-                    switch route {
-                    case .temperature: TemperatureView(snapshot: snapshot, profile: profile)
-                    case .alarms: AlarmsView(snapshot: snapshot, profile: profile)
-                    case .elevation: ElevationView(snapshot: snapshot, profile: profile)
-                    case .audio: AudioView(snapshot: snapshot, profile: profile)
-                    case .settings: SettingsView(snapshot: snapshot)
-                    case .metric(let metric, let nightID):
-                        MetricView(metric: metric, night: store.nights[profile.zone.profileSide]?.first { $0.id == nightID })
+                Tab(AppTab.sleep.rawValue, systemImage: AppTab.sleep.symbol, value: AppTab.sleep) {
+                    NavigationStack {
+                        SleepView(profile: profile, isSwitching: $isSwitching)
+                            .navigationDestination(for: Route.self) { destination($0, profile) }
                     }
                 }
             }
+            .overlay {
+                if isSwitching {
+                    ProfileSwitcher(snapshot: snapshot, current: profile, isShowing: $isSwitching)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+            }
+            .animation(.snappy(duration: 0.25), value: isSwitching)
             .overlay {
                 if let ringing {
                     AlarmRingingView(active: ringing, snapshot: snapshot)

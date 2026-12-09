@@ -4,6 +4,8 @@ import SwiftUI
 struct Row<Trailing: View>: View {
     let title: String
     var subtitle: String?
+    var icon: String?
+    var tint = Theme.dim
     var showsLine = true
     @ViewBuilder var trailing: Trailing
 
@@ -13,6 +15,13 @@ struct Row<Trailing: View>: View {
                 Hairline()
             }
             HStack(spacing: 12) {
+                if let icon {
+                    Image(systemName: icon)
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(tint)
+                        .frame(width: 28)
+                        .accessibilityHidden(true)
+                }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title)
                         .font(.body)
@@ -34,8 +43,8 @@ struct Row<Trailing: View>: View {
 }
 
 extension Row where Trailing == EmptyView {
-    init(title: String, subtitle: String? = nil, showsLine: Bool = true) {
-        self.init(title: title, subtitle: subtitle, showsLine: showsLine) {
+    init(title: String, subtitle: String? = nil, icon: String? = nil, tint: Color = Theme.dim, showsLine: Bool = true) {
+        self.init(title: title, subtitle: subtitle, icon: icon, tint: tint, showsLine: showsLine) {
             EmptyView()
         }
     }

@@ -12,15 +12,20 @@ struct NextAlarmRow: View {
         let next = profile.nextAlarm(after: now)
         let shown = next?.alarm ?? profile.alarms.first
         VStack(spacing: 0) {
-            Hairline()
             HStack {
                 NavigationLink(value: Route.alarms) {
                     VStack(alignment: .leading, spacing: 6) {
-                        Caps("Alarm")
-                        Text(shown?.time.text ?? "None")
-                            .font(.largeTitle.weight(.light))
-                            .monospacedDigit()
-                            .foregroundStyle(next == nil ? Theme.faint : Theme.ink)
+                        HStack(spacing: 10) {
+                            Image(systemName: next == nil ? "alarm" : "alarm.fill")
+                                .font(.title2)
+                                .foregroundStyle(next == nil ? Theme.faint : Theme.alarm)
+                                .symbolEffect(.bounce, value: shown?.isEnabled)
+                            Text(shown?.time.text ?? "No alarm")
+                                .font(.largeTitle.weight(.regular))
+                                .fontDesign(.rounded)
+                                .monospacedDigit()
+                                .foregroundStyle(next == nil ? Theme.faint : Theme.ink)
+                        }
                         Text(subtitle(shown, next?.date))
                             .font(.footnote)
                             .foregroundStyle(Theme.dim)
@@ -38,7 +43,7 @@ struct NextAlarmRow: View {
                         }
                     }))
                     .labelsHidden()
-                    .toggleStyle(.flat)
+                    .toggleStyle(FlatToggleStyle(tint: Theme.alarm))
                 }
             }
             .padding(.vertical, 15)

@@ -1,49 +1,55 @@
 import SwiftUI
 
-/// The bar at the top of a pushed screen or a sheet.
+/// The top of a screen. Pushed screens use the system navigation bar;
+/// sheets, which have no bar, draw Cancel and Done themselves.
 struct ScreenHeader: View {
     let title: String
     var leading: String?
     var trailing: String?
+    var trailingSymbol: String?
     var trailingAction: (() -> Void)?
 
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        ZStack {
-            Text(title)
-                .font(.headline)
-                .foregroundStyle(Theme.ink)
-                .accessibilityAddTraits(.isHeader)
-            HStack {
-                Button {
-                    dismiss()
-                } label: {
-                    Group {
-                        if let leading {
-                            Text(leading)
-                        } else {
-                            Image(systemName: "chevron.left")
-                                .accessibilityLabel("Back")
-                        }
+        if let leading {
+            ZStack {
+                Text(title)
+                    .font(.headline)
+                    .foregroundStyle(Theme.ink)
+                    .accessibilityAddTraits(.isHeader)
+                HStack {
+                    Button(leading) {
+                        dismiss()
                     }
                     .foregroundStyle(Theme.dim)
-                    .frame(minWidth: 44, minHeight: 44, alignment: .leading)
-                    .contentShape(.rect)
-                }
-                Spacer()
-                if let trailing, let trailingAction {
-                    Button(action: trailingAction) {
-                        Text(trailing)
+                    Spacer()
+                    if let trailing, let trailingAction {
+                        Button(trailing, action: trailingAction)
                             .fontWeight(.semibold)
                             .foregroundStyle(Theme.ink)
-                            .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
-                            .contentShape(.rect)
                     }
                 }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
+            .frame(height: 44)
+        } else {
+            Color.clear
+                .frame(height: 8)
+                .navigationTitle(title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbarVisibility(.hidden, for: .tabBar)
+                .toolbar {
+                    if let trailing, let trailingAction {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            if let trailingSymbol {
+                                Button(trailing, systemImage: trailingSymbol, action: trailingAction)
+                            } else {
+                                Button(trailing, action: trailingAction)
+                            }
+                        }
+                    }
+                }
         }
-        .frame(height: 44)
     }
 }

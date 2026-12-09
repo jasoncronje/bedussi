@@ -34,7 +34,7 @@ struct ProfileEditor: View {
             }
             .padding(.top, 8)
 
-            Row(title: "Name", showsLine: false) {
+            Row(title: "Name", icon: "person.fill", tint: Theme.cool, showsLine: false) {
                 TextField("Name", text: $profile.name)
                     .multilineTextAlignment(.trailing)
                     .foregroundStyle(Theme.ink)
@@ -55,16 +55,16 @@ struct ProfileEditor: View {
             }
 
             Toggle(isOn: Binding(get: { ringProfileID == profile.id.uuidString }, set: { ringProfileID = $0 ? profile.id.uuidString : "" })) {
-                Row(title: "Alarms ring on this phone")
+                Row(title: "Alarms ring on this phone", icon: "alarm.fill", tint: Theme.alarm)
             }
-            .toggleStyle(.flat)
+            .toggleStyle(FlatToggleStyle(tint: Theme.alarm))
             .overlay(alignment: .top) { Hairline() }
 
             if !isNew, snapshot.profiles.count > 1 {
                 Button {
                     isConfirmingDelete = true
                 } label: {
-                    Row(title: "Delete profile")
+                    Row(title: "Delete profile", icon: "trash", tint: Theme.heart)
                 }
                 .buttonStyle(.plain)
                 .confirmationDialog("Delete \(profile.name)?", isPresented: $isConfirmingDelete, titleVisibility: .visible) {
