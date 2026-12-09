@@ -280,6 +280,8 @@ struct Playing {
     stops_at_ms: Option<u64>,
     /// An alarm's sound, not a soundscape the app started.
     alarm: bool,
+    /// Plays at its own volume (an alarm's), not the speaker's.
+    own_volume: bool,
     ffmpeg: Child,
     pacat: Child,
 }
@@ -289,6 +291,8 @@ struct Playing {
 pub struct AlarmSound {
     pub alarm: String,
     pub sound: String,
+    /// 0 to 100; none plays at the speaker's volume.
+    pub volume: Option<i32>,
     pub until_ms: i64,
 }
 
@@ -409,7 +413,7 @@ impl Speaker {
         // Chosen over a ringing alarm: the alarm's sound is done, and what
         // it interrupted stays off.
         g.before_alarm = None;
-        Self::spawn(&mut g, sound, &sink, ffmpeg_args(sound, seconds), seconds, false, now_ms)?;
+        Self::spawn(&mut g, sound, &sink, ffmpeg_args(sound, seconds), seconds, false, None, now_ms)?;
         self.save(&g);
         Ok(())
     }
@@ -422,6 +426,7 @@ impl Speaker {
         args: Vec<String>,
         seconds: Option<u32>,
         alarm: bool,
+        own_volume: Option<i32>,
         now_ms: u64,
     ) -> Result<(), String> {
         if let Some(p) = g.playing.take() {
@@ -439,7 +444,7 @@ impl Speaker {
             return Err("ffmpeg: no output".into());
         };
         let pacat = pulse("pacat")
-            .args(pacat_args(g.volume, sound.name, sink))
+            .args(pacat_args(own_volume.unwrap_or(g.volume), sound.name, sink))
             .stdin(pcm)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -456,6 +461,7 @@ impl Speaker {
             id: sound.id.to_owned(),
             stops_at_ms: seconds.map(|s| now_ms + u64::from(s) * 1000),
             alarm,
+            own_volume: own_volume.is_some(),
             ffmpeg,
             pacat,
         });
@@ -514,8 +520,9 @@ impl Speaker {
         if let Some(p) = g.playing.as_ref().filter(|p| !p.alarm) {
             g.before_alarm = Some((p.id.clone(), p.stops_at_ms));
         }
-        eprintln!("bedussi-hub: alarm {} sounds {} for {seconds} s", w.alarm, sound.id);
-        let result = Self::spawn(&mut g, sound, &sink, alarm_args(sound, seconds), Some(seconds), true, now_ms);
+        let volume = w.volume.map_or_else(|| "the speaker's volume".to_owned(), |v| format!("volume {v}"));
+        eprintln!("bedussi-hub: alarm {} sounds {} for {seconds} s at {volume}", w.alarm, sound.id);
+        let result = Self::spawn(&mut g, sound, &sink, alarm_args(sound, seconds), Some(seconds), true, w.volume, now_ms);
         if result.is_err() {
             g.alarm = None;
         }
@@ -547,7 +554,8 @@ impl Speaker {
         let mut g = lock(&self.inner);
         g.volume = volume;
         self.save(&g);
-        if g.playing.is_none() {
+        // An alarm at its own volume keeps it.
+        if g.playing.as_ref().is_none_or(|p| p.own_volume) {
             return Ok(());
         }
         drop(g);
@@ -700,7 +708,7 @@ mod tests {
 
     fn fake(id: &str, alarm: bool) -> Playing {
         let child = || Command::new("sleep").arg("30").spawn().unwrap();
-        Playing { id: id.into(), stops_at_ms: None, alarm, ffmpeg: child(), pacat: child() }
+        Playing { id: id.into(), stops_at_ms: None, alarm, own_volume: false, ffmpeg: child(), pacat: child() }
     }
 
     #[test]
@@ -717,7 +725,7 @@ mod tests {
         assert_eq!((saved.playing_id.as_deref(), saved.stops_at_ms), (Some("ocean"), Some(9_000_000)));
         assert_eq!(s.view(None).playing_id.as_deref(), Some(CHIMES));
         // Asking again for the same alarm leaves it alone.
-        let w = AlarmSound { alarm: "W1".into(), sound: CHIMES.into(), until_ms: i64::MAX };
+        let w = AlarmSound { alarm: "W1".into(), sound: CHIMES.into(), volume: None, until_ms: i64::MAX };
         lock(&s.inner).alarm = Some(("W1".into(), CHIMES.into()));
         s.alarm(Some(&w), 0).unwrap();
         assert_eq!(s.view(None).playing_id.as_deref(), Some(CHIMES));

@@ -98,13 +98,14 @@ import Testing
         #expect(try json(.savePreset(tv)) == ["type": "savePreset", "preset": ["id": id.uuidString, "name": "TV", "head": 30, "feet": 10, "symbol": "tv"] as [String: AnyHashable]])
         #expect(try json(.stopAlarm(id: id)) == ["type": "stopAlarm", "alarmId": id.uuidString])
         #expect(try json(.snoozeAlarm(id: id)) == ["type": "snoozeAlarm", "alarmId": id.uuidString, "minutes": 9])
-        let alarm = Alarm(id: id, vibrationIntensity: 70, vibrationPattern: .double, soundID: "chimes")
+        let alarm = Alarm(id: id, vibrationIntensity: 70, vibrationPattern: .double, soundID: "chimes", soundVolume: 60)
         #expect(try json(.previewAlarm(alarm, zone: .left)) == [
             "type": "previewAlarm", "zone": "left", "vibrates": true, "vibrationIntensity": 70,
-            "vibrationPattern": "double", "soundID": "chimes", "seconds": 10,
+            "vibrationPattern": "double", "soundID": "chimes", "soundVolume": 60, "seconds": 10,
         ])
         let silent = Alarm(id: id, soundID: nil)
         #expect(try json(.previewAlarm(silent, zone: .right))?["soundID"] == nil)
+        #expect(try json(.previewAlarm(silent, zone: .right))?["soundVolume"] == nil)
     }
 
     @Test func readsTheHubsRingingAndSnoozedAlarms() throws {

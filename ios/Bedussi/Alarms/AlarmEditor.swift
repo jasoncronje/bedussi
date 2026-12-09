@@ -126,7 +126,43 @@ struct AlarmEditor: View {
             if snapshot.soundscapes.isEmpty {
                 Row(title: "No speaker", subtitle: "Sounds show here when the Base speaker is connected.")
             }
+            if alarm.soundID != nil {
+                Hairline()
+                HStack {
+                    Text("Volume")
+                        .foregroundStyle(Theme.ink)
+                    Spacer()
+                    Text("\(soundVolume)%")
+                        .font(.numeral(20))
+                        .foregroundStyle(Theme.dim)
+                        .contentTransition(.numericText(value: Double(soundVolume)))
+                }
+                .padding(.top, 16)
+                Slider(
+                    value: Binding(get: { Double(soundVolume) }, set: { alarm.soundVolume = Int($0) }),
+                    in: 10...100,
+                    step: 10
+                ) {
+                    Text("Volume")
+                } minimumValueLabel: {
+                    Text("Quiet").font(.caption).foregroundStyle(Theme.dim)
+                } maximumValueLabel: {
+                    Text("Loud").font(.caption).foregroundStyle(Theme.dim)
+                }
+                .tint(Theme.cool)
+                Text("Its own volume: sleep sounds keep theirs.")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.dim)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.bottom, 12)
+            }
         }
+    }
+
+    /// The alarm's volume, or the speaker's (rounded to the slider's steps)
+    /// until it has its own.
+    private var soundVolume: Int {
+        alarm.soundVolume ?? min(100, max(10, Int((Double(snapshot.speaker.volume) / 10).rounded()) * 10))
     }
 
     /// The hub's sounds, plus the alarm's own if the hub no longer lists it.

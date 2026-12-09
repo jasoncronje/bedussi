@@ -183,6 +183,7 @@ struct WireCommand: Encodable, Equatable {
     var vibrationIntensity: Int?
     var vibrationPattern: String?
     var soundID: String?
+    var soundVolume: Int?
     var seconds: Int?
 
     /// Nil for commands the hub does not run yet.
@@ -231,6 +232,7 @@ struct WireCommand: Encodable, Equatable {
             vibrationIntensity = alarm.vibrationIntensity
             vibrationPattern = alarm.vibrationPattern.rawValue
             soundID = alarm.soundID
+            soundVolume = alarm.soundVolume
             seconds = HubCommand.previewSeconds
         }
     }

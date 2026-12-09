@@ -120,6 +120,10 @@ pub struct Alarm {
     /// alarm rings. Absent is silent.
     #[serde(default, rename = "soundID", skip_serializing_if = "Option::is_none")]
     pub sound_id: Option<String>,
+    /// The sound's volume, 0 to 100, apart from the speaker's (sleep
+    /// sounds) volume. Absent uses the speaker's volume.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound_volume: Option<i32>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -375,6 +379,8 @@ pub struct Preview {
     pub vibration_pattern: String,
     #[serde(default, rename = "soundID")]
     pub sound_id: Option<String>,
+    #[serde(default)]
+    pub sound_volume: Option<i32>,
     #[serde(default = "default_preview_seconds")]
     pub seconds: i32,
 }
@@ -423,6 +429,8 @@ struct Ring {
     /// The bed vibrates. Without it only the sound rings.
     vibrates: bool,
     sound: Option<String>,
+    /// 0 to 100; none plays at the speaker's volume.
+    volume: Option<i32>,
 }
 
 /// An alarm ringing on one side. `buzz` says when it started and for how
@@ -872,7 +880,7 @@ impl Scheduler {
             .filter(|r| now < r.until)
             .filter_map(|r| Some((r, r.ring.sound.clone()?)))
             .max_by_key(|(r, _)| r.buzz.at_ms)
-            .map(|(r, sound)| AlarmSound { alarm: r.ring.alarm.clone(), sound, until_ms: r.until })
+            .map(|(r, sound)| AlarmSound { alarm: r.ring.alarm.clone(), sound, volume: r.ring.volume, until_ms: r.until })
     }
 
     fn ringing_on(&self, side: Side, now: i64) -> Option<&Ringing> {
@@ -972,7 +980,12 @@ impl Scheduler {
         };
         let seconds = u32::try_from(preview.seconds.clamp(PREVIEW_MIN_SECONDS, PREVIEW_MAX_SECONDS)).unwrap_or(10);
         for side in zone.sides() {
-            let ring = Ring { alarm: PREVIEW.into(), vibrates: preview.vibrates, sound: preview.sound_id.clone() };
+            let ring = Ring {
+                alarm: PREVIEW.into(),
+                vibrates: preview.vibrates,
+                sound: preview.sound_id.clone(),
+                volume: preview.sound_volume.map(|v| v.clamp(0, 100)),
+            };
             let buzz = Buzz {
                 side: *side,
                 intensity: preview.vibration_intensity.clamp(1, 100),
@@ -1201,7 +1214,12 @@ impl Scheduler {
                 if fire <= now {
                     eprintln!("bedussi-hub: alarm {} of {:?} is due", alarm.id, self.stored.profiles[pi].name);
                     if alarm.vibrates || alarm.sound_id.is_some() {
-                        let ring = Ring { alarm: alarm.id.clone(), vibrates: alarm.vibrates, sound: alarm.sound_id.clone() };
+                        let ring = Ring {
+                            alarm: alarm.id.clone(),
+                            vibrates: alarm.vibrates,
+                            sound: alarm.sound_id.clone(),
+                            volume: alarm.sound_volume.map(|v| v.clamp(0, 100)),
+                        };
                         let (intensity, pattern) = (alarm.vibration_intensity, alarm.vibration_pattern.clone());
                         for &side in self.stored.profiles[pi].zone.sides() {
                             let buzz = Buzz { side, intensity, pattern: pattern.clone(), seconds: BUZZ_SECONDS, at_ms: fire };
@@ -1740,14 +1758,41 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn an_alarm_sounds_at_its_own_volume() {
+        // Without one it plays at the speaker's volume.
+        let mut s = scheduler(at(8, 6, 58));
+        s.save_profile(sounding("left", "ocean"), LIMITS).unwrap();
+        s.tick(at(8, 7, 0), LIMITS);
+        assert_eq!(s.alarm_sound(at(8, 7, 1)).unwrap().volume, None);
+        // Its own, clamped to 0-100.
+        let mut s = scheduler(at(8, 6, 58));
+        let mut p = sounding("left", "ocean");
+        p.alarms[0].sound_volume = Some(140);
+        s.save_profile(p, LIMITS).unwrap();
+        s.tick(at(8, 7, 0), LIMITS);
+        assert_eq!(s.alarm_sound(at(8, 7, 1)).unwrap().volume, Some(100));
+        // A preview too.
+        let mut s = scheduler(at(8, 12, 0));
+        let now = at(8, 12, 0);
+        s.preview(Zone::Left, &preview(r#"{"soundID":"chimes","soundVolume":70}"#), now).unwrap();
+        assert_eq!(s.alarm_sound(now).unwrap().volume, Some(70));
+    }
+
+    #[test]
     fn the_alarm_sound_round_trips_for_the_app() {
         let p = sounding("left", "chimes");
         let out = serde_json::to_value(&p).unwrap();
         assert_eq!(out["alarms"][0]["soundID"], "chimes");
         assert_eq!(serde_json::from_value::<Profile>(out).unwrap(), p);
+        let mut p = p;
+        p.alarms[0].sound_volume = Some(80);
+        let out = serde_json::to_value(&p).unwrap();
+        assert_eq!(out["alarms"][0]["soundVolume"], 80);
+        assert_eq!(serde_json::from_value::<Profile>(out).unwrap(), p);
         // Absent stays absent (Swift omits nil).
         let out = serde_json::to_value(alex("left")).unwrap();
         assert!(out["alarms"][0].get("soundID").is_none());
+        assert!(out["alarms"][0].get("soundVolume").is_none());
         assert_eq!(alex("left").alarms[0].sound_id, None);
     }
 

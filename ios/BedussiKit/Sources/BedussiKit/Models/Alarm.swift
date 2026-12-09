@@ -18,6 +18,9 @@ public struct Alarm: Codable, Equatable, Sendable, Identifiable {
 
     /// A soundscape played through the speaker. Nil is silent.
     public var soundID: String?
+    /// The sound's volume, 0 to 100, apart from the speaker's (sleep
+    /// sounds) volume. Nil plays at the speaker's volume.
+    public var soundVolume: Int?
 
     public init(
         id: UUID = UUID(),
@@ -29,7 +32,8 @@ public struct Alarm: Codable, Equatable, Sendable, Identifiable {
         vibrationPattern: VibrationPattern = .rise,
         thermalWakeMinutes: Int = 20,
         thermalWakeLevel: Int = 30,
-        soundID: String? = nil
+        soundID: String? = nil,
+        soundVolume: Int? = nil
     ) {
         self.id = id
         self.time = time
@@ -41,6 +45,7 @@ public struct Alarm: Codable, Equatable, Sendable, Identifiable {
         self.thermalWakeMinutes = thermalWakeMinutes
         self.thermalWakeLevel = thermalWakeLevel
         self.soundID = soundID
+        self.soundVolume = soundVolume
     }
 
     /// The first time this alarm rings strictly after `date`, or nil when it is off.
