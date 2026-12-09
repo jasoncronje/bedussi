@@ -74,10 +74,10 @@ On iOS this means a `URLSessionDelegate` that handles `NSURLAuthenticationMethod
 | `GET /v1/export` | yes | The whole SQLite database as a download (`application/vnd.sqlite3`, `bedussi-<unix s>.db`), a consistent copy made with `VACUUM INTO` |
 | `GET /v1/devices` | yes | `{"devices":[{"id","name","createdMs","lastSeenMs"}],"you":"<your id>"}` |
 | `DELETE /v1/devices/<id>` | yes | `{"ok":true}`; 404 unknown id |
-| `POST /v1/imports/eight-sleep` | yes | `{"nights":[...]}`, at most 60. Stores each night, replacing the same side and day. `{"saved":n}`; 400 if any night is bad (then none is stored). See Eight Sleep import |
-| `GET /v1/imports/eight-sleep` | yes | `{"left":{"nights","first","last"},"right":{...}}`, days as `YYYY-MM-DD` |
-| `GET /v1/imports/eight-sleep/<side>` | yes | `{"nights":[...]}`, most recent first. `?limit=` (default 30, at most 400), `?before=YYYY-MM-DD` to page back |
-| `DELETE /v1/imports/eight-sleep/<side>` | yes | `{"removed":n}` |
+| `POST /v1/imports/eight-sleep` | yes | `{"profileId":"<id>","nights":[...]}`, at most 60 nights. Stores each night under the profile, replacing the same day. `{"saved":n}`; 400 if the profile id or any night is bad (then none is stored). See Eight Sleep import |
+| `GET /v1/imports/eight-sleep` | yes | `{"profiles":{"<id>":{"nights","first","last"}}}`, ids lower case, days as `YYYY-MM-DD` |
+| `GET /v1/imports/eight-sleep/<profile id>` | yes | `{"nights":[...]}`, most recent first. `?limit=` (default 30, at most 400), `?before=YYYY-MM-DD` to page back |
+| `DELETE /v1/imports/eight-sleep/<profile id>` | yes | `{"removed":n}` |
 
 Other methods on these paths give 405; other paths 404. Errors are
 `{"error":"<text>"}`. Request bodies are at most 512 KB.
@@ -85,7 +85,10 @@ Other methods on these paths give 405; other paths 404. Errors are
 ### Eight Sleep import
 
 Nights the app read from Eight Sleep's cloud (`docs/IMPORT.md`), kept apart
-from the hub's own metrics in `DIR/imports/eight-sleep/<side>/<day>.json`.
+from the hub's own metrics in `DIR/imports/eight-sleep/<profile id>/<day>.json`.
+An Eight Sleep login is one person, so nights belong to a profile; `side`
+only records where a night was slept, when Eight Sleep says. Profile ids are
+matched in any case and may hold only letters, digits and `-` (at most 64).
 The hub never contacts Eight Sleep. A night:
 
 ```json
@@ -99,7 +102,7 @@ The hub never contacts Eight Sleep. A night:
  "series":{"heartRate":[[1796707200000,82]],"hrv":[...],"breathingRate":[...],"bedTempC":[...],"roomTempC":[...]}}
 ```
 
-`day`, `side`, `presenceStartMs` and `presenceEndMs` are required; the rest
+`day`, `presenceStartMs` and `presenceEndMs` are required; the rest
 may be left out. Unknown fields are refused. Series are `[unix ms, value]`,
 at most 4000 points each.
 

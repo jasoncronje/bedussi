@@ -15,14 +15,16 @@ The Eight Sleep app's own client ID and secret are in the source (`EightSleepClo
 
 ## History on the hub
 
-**App:** Settings → Eight Sleep history. Email, password and "Your side", then Import.
+**App:** Settings → Eight Sleep history. Email, password and the profile, then Import.
+
+An Eight Sleep login is one person, so every night it returns goes to that profile, whichever side it was slept on. A side swap in the past, or a profile moving sides later, doesn't move or hide any nights.
 
 - The app walks back a month at a time from today (`EightSleepImport`), sending each month to the hub as it goes. It stops after 12 empty months in a row, or at 2014.
-- Each night's side comes from Eight Sleep (`sessions[].device.side`). "Your side" is only used when Eight Sleep doesn't say.
+- Each night keeps the side Eight Sleep says it was on (`sessions[].device.side`), for calibration. It doesn't decide where the night shows.
 - Nights Eight Sleep is still processing (`incomplete`) are skipped.
 - Importing again replaces the nights already there and adds new ones, so it is safe to repeat or to stop half-way.
-- The same sheet shows what the hub holds and can remove a side's imported nights. That removes only the hub's copy.
-- The Sleep screen shows imported nights with "· Eight Sleep" after the times. They stay apart from the hub's own metrics and are never mixed into them.
+- The same sheet shows what the hub holds per profile and can remove a profile's imported nights. That removes only the hub's copy.
+- The Sleep screen shows the profile's imported nights with "· Eight Sleep" after the times, next to the hub's own nights for the profile's side. On a day with both, the hub's own wins. They are never mixed into the hub's metrics.
 
 **What is kept per night** (`ImportedNight`, about 8 KB): presence and sleep start and end, sleep, deep, REM, light, awake and WASO durations, Eight Sleep's score, the night's heart rate, HRV and breathing rate, toss-and-turns, snoring, the stage sequence, and these series:
 
@@ -36,7 +38,7 @@ The Eight Sleep app's own client ID and secret are in the source (`EightSleepClo
 
 Left out: performance windows, chronotype, routine scores and other app features that don't describe the night.
 
-**Hub:** one file per side and day, `DIR/imports/eight-sleep/<side>/<YYYY-MM-DD>.json` (mode 600). Routes in `API.md`.
+**Hub:** one file per profile and day, `DIR/imports/eight-sleep/<profile id>/<YYYY-MM-DD>.json` (mode 600). Routes in `API.md`.
 
 ## Calibration reference
 
