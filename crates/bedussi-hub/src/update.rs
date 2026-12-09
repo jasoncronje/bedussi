@@ -14,6 +14,16 @@
 //! | `update/pending.json` | a switch the new binary has not confirmed yet |
 //! | `update/last.json` | how the last switch ended |
 //! | `update/channel` | `stable` (default) or `nightly` |
+//! | `update/bedussi.db.backup` | the database as one version left it |
+//! | `update/db-backup.json` | `{"version","atMs"}`: which version that was |
+//! | `update/restore-db.json` | a rollback's request to put the backup back |
+//!
+//! **The database.** Before a switch the database is copied (`VACUUM INTO`)
+//! to the one backup slot, tagged with the running version. A rollback,
+//! automatic or manual, asks for it back; the version gone back to swaps it
+//! in at its next start, before it opens the database, and the database it
+//! replaces takes the backup slot. A version without this code (0.1.0)
+//! ignores the request and keeps the newer database.
 //!
 //! **A switch:** check the manifest's signature against the built-in keys
 //! and the package against the manifest; rename the current binary to
@@ -71,6 +81,100 @@ fn package(dir: &Path) -> PathBuf {
 }
 fn pending_path(dir: &Path) -> PathBuf {
     update_dir(dir).join("pending.json")
+}
+
+fn db(dir: &Path) -> PathBuf {
+    dir.join("bedussi.db")
+}
+fn db_backup(dir: &Path) -> PathBuf {
+    update_dir(dir).join("bedussi.db.backup")
+}
+fn db_backup_info(dir: &Path) -> PathBuf {
+    update_dir(dir).join("db-backup.json")
+}
+fn db_restore_path(dir: &Path) -> PathBuf {
+    update_dir(dir).join("restore-db.json")
+}
+
+/// Which version left the database in the backup slot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DbBackup {
+    pub version: String,
+    pub at_ms: u64,
+}
+
+/// A rollback's request: when `version` next starts, swap the backup in
+/// (it must be `version`'s) and keep the live one, `live_from`'s, as the
+/// backup.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DbRestore {
+    version: String,
+    live_from: String,
+}
+
+/// Copies the live database to the backup slot, tagged with `version`.
+/// With no database yet, clears the slot.
+pub fn back_up_db(dir: &Path, version: &str, now_ms: u64) -> io::Result<()> {
+    let _ = fs::remove_file(db_restore_path(dir));
+    if !db(dir).exists() {
+        let _ = fs::remove_file(db_backup_info(dir));
+        let _ = fs::remove_file(db_backup(dir));
+        return Ok(());
+    }
+    fs::create_dir_all(update_dir(dir))?;
+    let part = update_dir(dir).join("bedussi.db.backup.part");
+    crate::store::copy_file(&db(dir), &part).map_err(io::Error::other)?;
+    // Untag first: a crash between the two never pairs a tag with the wrong copy.
+    let _ = fs::remove_file(db_backup_info(dir));
+    fs::rename(&part, db_backup(dir))?;
+    write_json(&db_backup_info(dir), &DbBackup { version: version.to_owned(), at_ms: now_ms })
+}
+
+fn ask_db_restore(dir: &Path, version: &str, live_from: &str) {
+    let r = DbRestore { version: version.to_owned(), live_from: live_from.to_owned() };
+    if let Err(e) = write_json(&db_restore_path(dir), &r) {
+        eprintln!("bedussi-hub: update: cannot ask for the database back: {e}");
+    }
+}
+
+/// At start, before the database opens: carries out a rollback's request
+/// for the database this version left. Returns whether it swapped.
+pub fn restore_db(dir: &Path, version: &str, now_ms: u64) -> io::Result<bool> {
+    let Some(r) = read_json::<DbRestore>(&db_restore_path(dir)) else {
+        return Ok(false);
+    };
+    let tag = read_json::<DbBackup>(&db_backup_info(dir));
+    if r.version != version || tag.as_ref().map(|t| t.version.as_str()) != Some(version) || !db_backup(dir).exists() {
+        eprintln!(
+            "bedussi-hub: update: no backup of {version}'s database for the rollback (wanted {}, have {:?}); keeping the current one",
+            r.version,
+            tag.map(|t| t.version)
+        );
+        fs::remove_file(db_restore_path(dir))?;
+        return Ok(false);
+    }
+    let part = update_dir(dir).join("bedussi.db.backup.part");
+    if db(dir).exists() {
+        crate::store::copy_file(&db(dir), &part).map_err(io::Error::other)?;
+    }
+    for suffix in ["", "-wal", "-shm"] {
+        match fs::remove_file(dir.join(format!("bedussi.db{suffix}"))) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
+    let _ = fs::remove_file(db_backup_info(dir));
+    fs::rename(db_backup(dir), db(dir))?;
+    sync_dir(dir);
+    if part.exists() {
+        fs::rename(&part, db_backup(dir))?;
+        write_json(&db_backup_info(dir), &DbBackup { version: r.live_from.clone(), at_ms: now_ms })?;
+    }
+    fs::remove_file(db_restore_path(dir))?;
+    eprintln!("bedussi-hub: update: database back as {version} left it; {}'s kept as the backup", r.live_from);
+    Ok(true)
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -266,8 +370,15 @@ pub fn install(dir: &Path, manifest: &[u8], now_ms: u64, spawn: Spawn) -> Result
     if m.channel != ch {
         return Err((409, format!("this hub follows {}; {} is {}", ch.as_str(), m.version, m.channel.as_str())));
     }
+    back_up(dir, now_ms)?;
     let p = switch(dir, &package(dir), &m.version, Kind::Install, now_ms).map_err(io500)?;
     start_guard(dir, &p, now_ms, spawn)
+}
+
+/// Backs the database up for the running version, or refuses the switch.
+fn back_up(dir: &Path, now_ms: u64) -> Result<(), Fail> {
+    let from = versions(dir).current.unwrap_or_else(|| VERSION.to_owned());
+    back_up_db(dir, &from, now_ms).map_err(|e| (500, format!("could not back up the database: {e}")))
 }
 
 /// `POST /v1/update/rollback`: switches to the previous binary, with the
@@ -290,6 +401,7 @@ pub fn rollback(dir: &Path, now_ms: u64, spawn: Spawn) -> Result<Value, Fail> {
     save_versions(dir, &Versions { current: Some(prev.clone()), previous: Some(from.clone()) }).map_err(io500)?;
     let p = Pending { kind: Kind::Rollback, from, to: prev, started_ms: now_ms, deadline_ms: now_ms + deadline_ms() };
     write_json(&pending_path(dir), &p).map_err(io500)?;
+    ask_db_restore(dir, &p.to, &p.from);
     start_guard(dir, &p, now_ms, spawn)
 }
 
@@ -358,6 +470,7 @@ pub fn take_back(dir: &Path, reason: &str, now_ms: u64) -> io::Result<bool> {
     fs::rename(bin(dir, ".previous"), bin(dir, ""))?;
     sync_dir(&dir.join("bin"));
     save_versions(dir, &Versions { current: Some(p.from.clone()), previous: None })?;
+    ask_db_restore(dir, &p.from, &p.to);
     record(dir, &p, Outcome::RolledBack, Some(reason), now_ms);
     eprintln!("bedussi-hub: update: rolled back {} -> {}: {reason}", p.to, p.from);
     Ok(true)
@@ -525,6 +638,9 @@ pub fn install_main(args: &[String]) -> i32 {
         let m = check(&dir, &bytes)?;
         set_channel(&dir, m.channel).map_err(io500)?;
         let fresh = !bin(&dir, "").exists();
+        if !fresh {
+            back_up(&dir, now)?;
+        }
         let p = switch(&dir, &package(&dir), &m.version, Kind::Install, now).map_err(io500)?;
         if fresh {
             // Nothing to go back to: start it and let it confirm itself.
@@ -699,6 +815,87 @@ pub mod tests {
         // ...and if the old one does not come up, the guard undoes that.
         assert!(take_back(&dir, "timeout", 10_000).unwrap());
         assert_eq!(fs::read(bin(&dir, "")).unwrap(), elf("new2"));
+    }
+
+    /// Writes `v` into a WAL database and returns the open connection, so
+    /// the write can stay in the WAL.
+    fn put(dir: &Path, v: i64) -> rusqlite::Connection {
+        let c = rusqlite::Connection::open(db(dir)).unwrap();
+        c.execute_batch("PRAGMA journal_mode = WAL; CREATE TABLE IF NOT EXISTS t (v INTEGER); DELETE FROM t;").unwrap();
+        c.execute("INSERT INTO t VALUES (?1)", [v]).unwrap();
+        c
+    }
+    fn get(path: &Path) -> i64 {
+        rusqlite::Connection::open(path).unwrap().query_row("SELECT v FROM t", [], |r| r.get(0)).unwrap()
+    }
+    fn tag(dir: &Path) -> Option<String> {
+        read_json::<DbBackup>(&db_backup_info(dir)).map(|t| t.version)
+    }
+
+    #[test]
+    fn rollback_brings_the_database_back() {
+        let dir = files::test_dir("update-db");
+        installed(&dir, "old", "0.1.0");
+        // No database yet: nothing to keep.
+        back_up(&dir, 1).unwrap();
+        assert!(!db_backup(&dir).exists());
+
+        // The running hub holds the database open; the copy has its WAL too.
+        let live = put(&dir, 1);
+        back_up(&dir, 1000).unwrap();
+        drop(live);
+        assert_eq!((get(&db_backup(&dir)), tag(&dir).as_deref()), (1, Some("0.1.0")));
+        switch_to(&dir, &elf("new"), "0.2.0", 1000);
+        drop(put(&dir, 2)); // the new version changes the database
+
+        // It never confirms: the old binary is back and asks for its database.
+        assert!(take_back(&dir, "timeout", 3000).unwrap());
+        assert!(db_restore_path(&dir).exists());
+        // A version that is not the one asked for leaves it.
+        assert!(!restore_db(&dir, "0.2.0", 3500).unwrap());
+        assert_eq!(get(&db(&dir)), 2);
+        ask_db_restore(&dir, "0.1.0", "0.2.0");
+        assert!(restore_db(&dir, "0.1.0", 4000).unwrap());
+        assert_eq!(get(&db(&dir)), 1);
+        // The newer database is kept, one backup only.
+        assert_eq!((get(&db_backup(&dir)), tag(&dir).as_deref()), (2, Some("0.2.0")));
+        assert!(!db_restore_path(&dir).exists());
+        assert!(!update_dir(&dir).join("bedussi.db.backup.part").exists());
+        // Nothing asked: nothing done.
+        assert!(!restore_db(&dir, "0.1.0", 4500).unwrap());
+
+        // Installed and confirmed, then a manual rollback: same swap.
+        drop(put(&dir, 3));
+        back_up(&dir, 5000).unwrap();
+        assert_eq!((get(&db_backup(&dir)), tag(&dir).as_deref()), (3, Some("0.1.0")));
+        switch_to(&dir, &elf("new2"), "0.2.1", 5000);
+        let p = claim(&dir).unwrap();
+        record(&dir, &p, Outcome::Installed, None, 6000);
+        drop(put(&dir, 4));
+        rollback(&dir, 9000, no_guard).unwrap();
+        assert!(restore_db(&dir, "0.1.0", 9500).unwrap());
+        assert_eq!((get(&db(&dir)), get(&db_backup(&dir)), tag(&dir).as_deref()), (3, 4, Some("0.2.1")));
+        // ...and when that is undone too, 0.2.1 gets its own back.
+        assert!(take_back(&dir, "timeout", 10_000).unwrap());
+        assert!(restore_db(&dir, "0.2.1", 10_500).unwrap());
+        assert_eq!((get(&db(&dir)), get(&db_backup(&dir)), tag(&dir).as_deref()), (4, 3, Some("0.1.0")));
+    }
+
+    #[test]
+    fn a_backup_of_another_version_is_not_restored() {
+        let dir = files::test_dir("update-db-other");
+        installed(&dir, "old", "0.1.0");
+        drop(put(&dir, 1));
+        back_up(&dir, 1).unwrap();
+        // The slot holds 0.1.0's database, but 0.0.9 is asked for.
+        ask_db_restore(&dir, "0.0.9", "0.1.0");
+        assert!(!restore_db(&dir, "0.0.9", 2).unwrap());
+        assert_eq!((get(&db(&dir)), tag(&dir).as_deref()), (1, Some("0.1.0")));
+        assert!(!db_restore_path(&dir).exists());
+        // A new backup cancels an old request.
+        ask_db_restore(&dir, "0.1.0", "0.2.0");
+        back_up(&dir, 3).unwrap();
+        assert!(!db_restore_path(&dir).exists());
     }
 
     #[test]

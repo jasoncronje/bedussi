@@ -117,21 +117,29 @@ Files are under `/persistent/bedussi` (on the card, see [notes/storage.md](notes
 | `update/pending.json` | a switch not confirmed yet |
 | `update/last.json` | how the last switch ended |
 | `update/channel` | `stable` or `nightly` |
+| `update/bedussi.db.backup` | the database as one version left it |
+| `update/db-backup.json` | which version that was |
+| `update/restore-db.json` | a rollback's request to put it back |
 
 1. **Check.** The manifest's signature against the built-in keys; the package's size and SHA-256 (hashed again on the hub) against the manifest; name, target and channel.
-2. **Switch.** The running binary becomes `.previous`, the package becomes `bin/bedussi-hub`, and `pending.json` records the switch.
-3. **Guard.** A transient systemd unit (`bedussi-update-guard-*`) runs `bedussi-hub guard`, from the previous binary when it has one. It waits 2 s for the API reply to go out, restarts `bedussi-hub.service` and watches.
-4. **Confirm.** The new binary, after 15 s of serving with its listener answering, confirms itself: `last.json` says `installed`.
-5. **Roll back.** If no confirmation comes within 90 s, or the service restarts twice, the guard moves the new binary to `.failed`, puts the previous one back and restarts. `last.json` says `rolledBack` with the reason.
+2. **Back up.** The database (`bedussi.db`) is copied with `VACUUM INTO` to `update/bedussi.db.backup`, tagged with the running version. If the copy fails, the update is refused.
+3. **Switch.** The running binary becomes `.previous`, the package becomes `bin/bedussi-hub`, and `pending.json` records the switch.
+4. **Guard.** A transient systemd unit (`bedussi-update-guard-*`) runs `bedussi-hub guard`, from the previous binary when it has one. It waits 2 s for the API reply to go out, restarts `bedussi-hub.service` and watches.
+5. **Confirm.** The new binary, after 15 s of serving with its listener answering, confirms itself: `last.json` says `installed`.
+6. **Roll back.** If no confirmation comes within 90 s, or the service restarts twice, the guard moves the new binary to `.failed`, puts the previous one back and restarts. `last.json` says `rolledBack` with the reason.
 
 The confirmation and the guard both claim `pending.json` by renaming it; only one can win. A crash loop with no guard running (a power cut mid-update) hits the unit's start limit (5 starts in 2 minutes), and `bedussi-rollback.service` does the same rollback.
 
 A manual rollback (`POST /v1/update/rollback`) swaps the current and previous binaries under the same guard, so going back can be undone the same way if the older one no longer starts.
+
+**The database on a rollback.** Every rollback, automatic or manual, asks for the backup back. The version gone back to swaps it in at its next start, before it opens the database, if the backup is tagged with its own version; the database it replaces becomes the backup. So undoing a rollback brings the newer database back too.
 
 **The bed is safe throughout.** A restart of the hub leaves `frank` running; the bed keeps its last setting until the hub is back (PRD 5.10). A failed update never switches the bed off.
 
 ## Limits
 
 - Only the binary updates from the phone. The boot units in `tools/hub/boot` change only through the Mac installer.
-- A rollback does not undo a database change the newer version made. Versions must keep reading what older ones wrote, and older ones what newer ones wrote, or say so in the notes.
+- A rollback puts back the database as it was just before the update. What the newer version recorded since then (presence buckets) is not in it; it stays in the backup slot until the next update replaces it.
+- Only the version gone back to restores the database, so it needs this code: a rollback to 0.1.0 keeps the newer database. Until every hub is past 0.1.0, versions must keep reading what newer ones wrote, or say so in the notes.
+- One database backup is kept, about the size of `bedussi.db` (up to ~60 MB at 30 days of buckets), plus a second copy for a moment during a backup or restore.
 - One level of previous version is kept.

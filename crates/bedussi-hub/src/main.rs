@@ -308,6 +308,9 @@ fn serve(args: &Args, identity: &tls::Identity, name: String) {
     };
     let shared = api::Shared::new(state::HubState::new(name, mode));
 
+    if let Err(e) = update::restore_db(&args.dir, update::VERSION, now_ms()) {
+        eprintln!("bedussi-hub: update: putting the database back failed: {e}");
+    }
     let store = Arc::new(
         store::Store::open(&args.dir).unwrap_or_else(|e| die(&format!("database in {}: {e}", args.dir.display()))),
     );

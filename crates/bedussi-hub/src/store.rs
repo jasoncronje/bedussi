@@ -176,6 +176,15 @@ impl Store {
     }
 }
 
+/// A consistent copy of the database file `from` (with what its WAL holds)
+/// at `to`, replaced if there. For update backups, from any process.
+pub fn copy_file(from: &Path, to: &Path) -> rusqlite::Result<()> {
+    let _ = std::fs::remove_file(to);
+    let to = to.to_str().ok_or(rusqlite::Error::InvalidPath(to.to_owned()))?;
+    Connection::open(from)?.execute("VACUUM INTO ?1", params![to])?;
+    Ok(())
+}
+
 /// Turns the sensor stream into buckets and stores them.
 pub struct Recorder {
     bucketer: Mutex<(Bucketer, Vec<Bucket>)>,
