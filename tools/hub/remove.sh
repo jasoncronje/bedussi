@@ -11,7 +11,7 @@ ssh_hub "
   [ '${PURGE:-0}' = 1 ] && rm -rf /persistent/bedussi/* || true
   sync
   systemctl stop persistent-bedussi.mount 2>/dev/null || true
-  units='bedussi-hub.service bedussi-dir.service persistent-bedussi.mount dac.service.d/bedussi.conf multi-user.target.wants/bedussi-hub.service multi-user.target.wants/persistent-bedussi.mount'
+  units='bedussi-hub.service bedussi-rollback.service bedussi-dir.service persistent-bedussi.mount dac.service.d/bedussi.conf multi-user.target.wants/bedussi-hub.service multi-user.target.wants/persistent-bedussi.mount'
   LOWER=/overlay/lower/root
   if [ -e \$LOWER/etc/systemd/system/bedussi-hub.service ]; then
     dev=\$(awk -v m=\$LOWER '\$5 == m {print \$3}' /proc/self/mountinfo)

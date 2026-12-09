@@ -5,31 +5,7 @@ HUB="${HUB:-$(cat "$(dirname "${BASH_SOURCE[0]}")/.hub-address" 2>/dev/null)}"
 KEY="${KEY:-$HOME/.ssh/bedussi_pod}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 ssh_hub() { ssh -i "$KEY" -p 8822 -o ConnectTimeout=10 "root@$HUB" "$@"; }
-
-# Static aarch64 build. The C parts (ring, bundled SQLite) are compiled with
-# zig cc against musl (tools/hub/zigcc) and archived with llvm-ar
-# (`rustup component add llvm-tools`). zig comes from PATH, else from nixpkgs
-# (brew installs don't last here: nix-darwin's brew cleanup removes them).
-build_hub() {
-  local sysroot ar
-  sysroot="$(rustc --print sysroot)"
-  ar="$(ls "$sysroot"/lib/rustlib/*/bin/llvm-ar 2>/dev/null | head -1)"
-  if [ -z "$ar" ]; then
-    echo "llvm-ar missing: run 'rustup component add llvm-tools'" >&2
-    return 1
-  fi
-  ZIG="$(command -v zig || true)"
-  if [ -z "$ZIG" ]; then
-    ZIG="$(nix build --no-link --print-out-paths nixpkgs#zig)/bin/zig" \
-      || { echo "zig missing: install it or nix" >&2; return 1; }
-  fi
-  export ZIG
-  CC_aarch64_unknown_linux_musl="$ROOT/tools/hub/zigcc" \
-  AR_aarch64_unknown_linux_musl="$ar" \
-    cargo build -p bedussi-hub --release --target aarch64-unknown-linux-musl -j 2 \
-      --manifest-path "$ROOT/Cargo.toml"
-  BIN="$ROOT/target/aarch64-unknown-linux-musl/release/bedussi-hub"
-}
+source "$ROOT/tools/hub/_build.sh"
 
 # Make Bedussi survive a reboot (docs/notes/storage.md). The Pod's / and
 # /persistent are overlays on a RAM pool, so:
@@ -44,13 +20,13 @@ persist_hub() {
     src=$(mktemp -d); tar -C "$src" -xf -
     put() {  # $1: a systemd/system directory
       mkdir -p "$1/dac.service.d" "$1/multi-user.target.wants"
-      cp "$src"/bedussi-hub.service "$src"/bedussi-dir.service "$src"/persistent-bedussi.mount "$1/"
+      cp "$src"/bedussi-hub.service "$src"/bedussi-rollback.service "$src"/bedussi-dir.service "$src"/persistent-bedussi.mount "$1/"
       cp "$src"/dac.service.d/bedussi.conf "$1/dac.service.d/"
       ln -sfn ../bedussi-hub.service "$1/multi-user.target.wants/bedussi-hub.service"
       ln -sfn ../persistent-bedussi.mount "$1/multi-user.target.wants/persistent-bedussi.mount"
     }
     same() {  # $1: a systemd/system directory
-      for f in bedussi-hub.service bedussi-dir.service persistent-bedussi.mount dac.service.d/bedussi.conf; do
+      for f in bedussi-hub.service bedussi-rollback.service bedussi-dir.service persistent-bedussi.mount dac.service.d/bedussi.conf; do
         cmp -s "$src/$f" "$1/$f" || return 1
       done
       [ -L "$1/multi-user.target.wants/bedussi-hub.service" ] && [ -L "$1/multi-user.target.wants/persistent-bedussi.mount" ]
