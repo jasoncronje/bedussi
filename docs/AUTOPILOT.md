@@ -75,10 +75,22 @@ Example: the service wrongly suggests maximum cold. With a limit of ±3 around t
 
 The exact limits are still open (see below).
 
+### First step: phases follow sleep, not the clock
+
+Today a night has three phases by the clock: Bedtime, then Night after a set number of minutes, then Dawn a set number of minutes after Night starts (`NightPlan` in the hub's `schedule.rs`).
+
+Autopilot keeps the profile's phases and levels and moves the transitions to real events:
+
+- **Night starts when the sleeper falls asleep**, not at a clock time.
+- **Dawn starts a set time after falling asleep** (about 4 hours; the profile's existing "dawn after" setting, counted from sleep onset).
+
+This needs only sleep/wake detection, which is much easier than full staging, so it does not wait for calibrated stages.
+
 ## Open questions
 
-- Inputs for the first version: start on presence, bed temperature, movement and heart rate, or wait for calibrated stages. Leaning: start without stages.
-- Does Autopilot nudge around the scheduled phase temperatures, or replace schedules.
+- What happens when falling asleep is never detected, or is detected late.
+- What happens on waking in the night (a bathroom trip, lying awake).
+- Whether Autopilot also changes the phase levels, or only their timing.
 - The hub's limits: band around the schedule, rate of change, behaviour on an empty bed.
 - A general decision model (hosted) as the policy layer: at most a shadow experiment that logs what it would have done.
 - How a manual change during the night interacts with Autopilot.
