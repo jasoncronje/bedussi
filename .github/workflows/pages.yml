@@ -1,0 +1,56 @@
+# Builds the GitHub Pages site: the landing page (landing/) at the root and the
+# Starlight docs (docs-site/, reading docs/) at /bedussi/docs/.
+name: Pages
+
+on:
+  push:
+    branches: [main]
+    paths: [docs/**, docs-site/**, landing/**, .github/workflows/pages.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build docs
+        working-directory: docs-site
+        run: npm ci && npm run build
+      - name: Build landing page
+        if: hashFiles('landing/package.json') != ''
+        working-directory: landing
+        run: npm ci && npm run build
+      - name: Assemble site
+        run: |
+          mkdir -p _site
+          if [ -d landing/dist ]; then
+            cp -R landing/dist/. _site/
+          else
+            printf '<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=docs/"><link rel="canonical" href="docs/"><title>Bedussi</title><a href="docs/">Bedussi docs</a>\n' > _site/index.html
+          fi
+          cp -R docs-site/dist _site/docs
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

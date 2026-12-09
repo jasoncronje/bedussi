@@ -1,0 +1,48 @@
+// Copies ../docs into src/content/docs for Starlight, so the Markdown in docs/
+// stays plain and readable on GitHub. Adds a title from each file's first
+// heading and rewrites links between docs to site URLs.
+import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join, posix, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const src = join(here, '../../docs');
+const out = join(here, '../src/content/docs');
+const base = '/bedussi/docs';
+const skipDirs = new Set(['media']);
+
+const slug = (p) => p.replace(/\.md$/, '').split('/').map((s) => s.toLowerCase()).join('/');
+
+function walk(dir) {
+  return readdirSync(dir).flatMap((name) => {
+    const full = join(dir, name);
+    if (statSync(full).isDirectory()) return skipDirs.has(name) ? [] : walk(full);
+    return [full];
+  });
+}
+
+rmSync(out, { recursive: true, force: true });
+mkdirSync(out, { recursive: true });
+
+for (const file of walk(src)) {
+  const rel = relative(src, file).split('\\').join('/');
+  const dest = join(out, rel);
+  mkdirSync(dirname(dest), { recursive: true });
+  if (!rel.endsWith('.md')) { cpSync(file, dest); continue; }
+
+  let text = readFileSync(file, 'utf8');
+  if (!text.startsWith('---\n')) {
+    const m = text.match(/^# (.+)\n+/);
+    const title = m ? m[1].trim() : rel;
+    if (m) text = text.slice(m[0].length);
+    text = `---\ntitle: ${JSON.stringify(title)}\n---\n\n${text}`;
+  }
+  // [x](OTHER.md#part) -> [x](/bedussi/other/#part)
+  text = text.replace(/\]\((?!https?:|#|\/)([^)\s#]+\.md)(#[^)]*)?\)/g, (_, target, hash = '') => {
+    const resolved = posix.normalize(posix.join(posix.dirname(rel), target));
+    const page = slug(resolved) === 'index' ? '' : `${slug(resolved)}/`;
+    return `](${base}/${page}${hash})`;
+  });
+  writeFileSync(dest, text);
+}
+console.log(`synced docs -> ${relative(process.cwd(), out)}`);

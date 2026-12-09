@@ -1,6 +1,0 @@
-title: Bedussi
-description: Local control for the Eight Sleep Pod. No cloud, no account, no subscription.
-theme: jekyll-theme-cayman
-exclude:
-  - media
-  - MEDIA-CHECKLIST.md
