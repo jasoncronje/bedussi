@@ -77,6 +77,9 @@ On iOS this means a `URLSessionDelegate` that handles `NSURLAuthenticationMethod
 | `GET /v1/presence/labels` | yes | `{"labels":[...]}`, newest first. `?limit=` (default 100, at most 1000), `?sinceMs=` |
 | `GET /v1/presence/labels.txt` | yes | Every label as `text/plain`, oldest first, one `<unix secs> <side> <in\|out>` line each, for `presence-replay --labels` |
 | `DELETE /v1/presence/labels/<id>` | yes | `{"removed":{...label}}`; 404 unknown id |
+| `GET /v1/sessions` | yes | `{"sessions":[...]}`, newest first. `?side=left\|right\|bed`, `?from=` / `?to=` wake dates (`YYYY-MM-DD`, inclusive), `?fromMs=` (ends at or after) / `?toMs=` (starts before), `?limit=` (default 100, at most 1000). See [Sessions and metrics](#sessions-and-metrics) |
+| `GET /v1/sessions/<id>` | yes | `{"session":{...},"windowSecs":10,"points":[...]}`: the session and its 10 s points from in to out time (at most 36 h); 404 unknown id |
+| `GET /v1/metrics` | yes | `{"uncalibrated":true,"windowSecs":10,"points":[...]}` for `?fromMs=&toMs=` (required, at most 36 h apart), `?side=left\|right` (default both) |
 | `GET /v1/devices` | yes | `{"devices":[{"id","name","createdMs","lastSeenMs"}],"you":"<your id>"}` |
 | `DELETE /v1/devices/<id>` | yes | `{"ok":true}`; 404 unknown id |
 | `POST /v1/imports/eight-sleep` | yes | `{"profileId":"<id>","nights":[...]}`, at most 60 nights. Stores each night under the profile, replacing the same day. `{"saved":n}`; 400 if the profile id or any night is bad (then none is stored). See Eight Sleep import |
@@ -458,6 +461,78 @@ side per 10-second window, holding presence's summaries:
 That is about 2 MB a day. Rows older than 30 days are pruned daily, and
 buckets are written once a minute. Full-rate raw data (~650 MB a day) is
 not kept; the v2 deep mode covers it (`docs/DEFERRED.md`).
+
+Table `vitals`: heart rate, breathing and HRV per side per 10 s window
+(`side`, `start_ms`, `hr`, `hr_q`, `br`, `br_q`, `hrv`, `hrv_q`), written with
+the buckets and pruned with them. Only windows where the side showed a pulse
+have a row (well under 1 MB a day). Table `sessions`: closed sessions with
+their summaries, kept forever. See [Sessions and metrics](#sessions-and-metrics).
+
+## Sessions and metrics
+
+All uncalibrated ([PRD](PRD.md) 5.7); HRV is experimental. Nothing here
+changes the bed.
+
+**Vitals.** The hub runs `crates/vitals` on the raw piezo stream (500 samples
+a second per side) and, every 10 s, for each side whose piezo shows a pulse
+(the presence threshold, so every in-bed window), works out:
+
+- `hr`: heart rate, beats a minute, over the last 30 s;
+- `br`: breathing rate, breaths a minute, over the last 60 s (null when
+  there's no heart rate: the water pump looks like breathing on an empty bed);
+- `hrv`: SDNN of the beat intervals over the last 300 s, ms.
+
+Each comes with a quality from 0 to 1 (`hrQuality`, `brQuality`,
+`hrvQuality`; for HRV, the share of the 300 s covered by good beats). A value
+below its minimum quality is null, but the quality is still given. How it is
+worked out is in the crate's docs. It costs about 0.05 % of one hub core.
+
+**A point** (one side, one 10 s window):
+
+```json
+{"side":"left","startMs":1796800000000,"hr":58.0,"hrQuality":0.71,
+ "br":14.2,"brQuality":0.66,"hrv":48.0,"hrvQuality":0.82,"bedTemp":30.5}
+```
+
+Every window the hub has a bucket for is a point. `hr` to `hrvQuality` are
+null where nothing was computed (no pulse); `bedTemp` is the bucket's mean bed
+temperature as the sensor reports it (units unverified), null without
+readings.
+
+**A session** ([SESSIONS.md](SESSIONS.md)):
+
+```json
+{"id":12,"who":"left","kind":"night","date":"2026-12-09",
+ "inMs":1796770800000,"outMs":1796799600000,"inBedMs":27360000,
+ "exits":1,"exitMs":480000,"unknownMs":0,"dataGap":false,
+ "stretches":[[1796770800000,1796782200000],[1796782680000,1796799600000]],
+ "summary":{"hr":{"avg":58.3,"low":54.0,"high":63.1,"coverage":0.92},
+            "br":{"avg":14.1,"low":12.9,"high":15.4,"coverage":0.85},
+            "hrv":{"avg":47.0,"low":31.2,"high":66.0,"coverage":0.8},
+            "bedTemp":{"avg":30.1,"low":29.6,"high":30.8,"coverage":1.0},
+            "windows":2742},
+ "uncalibrated":true}
+```
+
+- `who`: `left`, `right`, or `bed` (one sleeper across both sides).
+- `date`: the wake date in the bed's time zone (UTC until one is set).
+- `stretches`: the in-bed periods. Sessions from before stretches were kept
+  (imported from `sessions.jsonl`) have none; their summary covers in to out.
+- `summary`: over the in-bed stretches only. `avg` is the mean of the 10 s
+  values, `low` and `high` their 10th and 90th percentiles, `coverage` the
+  share of in-bed windows that had a value. A measure with no values is null.
+  For `bed`, each window takes the side with the better quality. Worked out
+  once when the session closes.
+
+Before this table, closed sessions went to `sessions.jsonl` in the hub's
+folder. The hub moves that file into the table once at start and renames it
+`sessions.jsonl.imported`.
+
+To replay a capture through the vitals engine and time it:
+
+```sh
+gzcat captures/<night>/night/*.txt.gz | cargo run --release -p vitals --bin vitals-replay -- -
+```
 
 ## Presence labels
 

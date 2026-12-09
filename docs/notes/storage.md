@@ -67,8 +67,14 @@ About 650 MB a day, ~19 GB for 30 days, against 838 MB free on p8. The PRD's
   presence's 10-second buckets per side, about 2 MB a day, kept for 30
   days and written once a minute (`crates/bedussi-hub/src/store.rs`,
   `GET /v1/export`). Enough to re-run presence calibration and sessions.
-  Nightly session results get their own table when sessions are wired.
   Full-rate raw is not kept on the hub.
+  Also built 2026-12-09: vitals (heart rate, breathing, HRV, each with a
+  quality) per side per 10 s window with a pulse, computed on the hub from
+  the raw piezo stream (`crates/vitals`, table `vitals`, pruned with the
+  buckets), and closed sessions with their summaries (table `sessions`,
+  kept forever). Vitals cost about 0.05 % of one hub core (Cortex-A53,
+  measured 2026-12-09 by replaying an hour of the sweep capture on the hub
+  with every window computed on both sides).
 - **Deep, optional:** a helper in a Docker container on the user's server
   pulls the full raw stream from the hub and stores and aggregates all of it.
   Not built yet.
