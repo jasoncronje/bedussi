@@ -108,7 +108,7 @@ controls = [
 <div class="g"><div class="li"><span>Bedtime</span><b>21:20 ›</b></div><div class="li"><span>Start warming or cooling</span><span>30 min before ›</span></div><div class="li"><span>Turn off</span><span>30 min after alarm ›</span></div></div>
 <div class="d s">We can't tell when you fall asleep yet, so Night and Dawn start by the clock.</div>""",
  "Three phases with − and +, the same as Eight Sleep. This is the whole temperature schedule; there is no separate routine screen."
- "<i>Open question: keep the −10 to +10 scale, or show degrees?</i>"),
+ "<i>Decided: −10 to +10 by default, with degrees as a setting on each phone.</i>"),
 (5, "Alarm", back("Alarm", '<span class="k f">Done</span>')
  + """<div class="huge" style="font-size:38px">06:30</div>
 <div class="r">""" + "".join(f'<span class="k{" f" if i < 5 else ""}" style="padding:3px 7px">{d}</span>' for i, d in enumerate("MTWTFSS")) + """</div>
