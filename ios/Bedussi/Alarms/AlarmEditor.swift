@@ -10,6 +10,7 @@ struct AlarmEditor: View {
     @State private var date: Date
     @State private var isConfirmingDelete = false
     @State private var tryingUntil: Date?
+    @State private var tryError: String?
     @AppStorage(SettingsKey.temperatureUnit) private var unit = TemperatureUnit.scale
     @Environment(BedStore.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -207,27 +208,67 @@ struct AlarmEditor: View {
     /// Rings the bed with these settings for a few seconds, saved or not.
     private var tryIt: some View {
         VStack(alignment: .leading, spacing: 8) {
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                let left = tryingUntil.map { Int($0.timeIntervalSince(context.date).rounded(.up)) } ?? 0
-                Button {
-                    store.send(.previewAlarm(alarm, zone: profile.zone))
-                    tryingUntil = .now.addingTimeInterval(Double(HubCommand.previewSeconds))
-                } label: {
+            // The button stays outside the TimelineView so a tick never
+            // rebuilds it mid-tap; only the label counts down.
+            Button(action: preview) {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    let left = secondsLeft(at: context.date)
                     Text(left > 0 ? "Ringing · \(left) s" : "Try it")
                         .font(.headline)
                         .monospacedDigit()
-                        .foregroundStyle(rings ? Theme.ink : Theme.faint)
-                        .frame(maxWidth: .infinity, minHeight: 56)
+                        .foregroundStyle(canTry ? Theme.ink : Theme.faint)
                 }
-                .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 12))
-                .disabled(!rings || left > 0 || !store.canControl)
+                .frame(maxWidth: .infinity, minHeight: 56)
+                // The whole bar takes the tap, not just the words.
+                .contentShape(.rect)
             }
-            Text(rings ? "Rings \(profile.zone.phrase) for \(HubCommand.previewSeconds) seconds with these settings."
-                       : "This alarm won't ring: pick a sound or turn on vibration.")
+            .buttonStyle(KeyPressStyle())
+            .glassEffect(.regular, in: .rect(cornerRadius: 12))
+            .disabled(!canTry || isTrying)
+            .sensoryFeedback(.impact(weight: .light), trigger: tryingUntil) { _, new in new != nil }
+            Text(tryItNote)
                 .font(.subheadline)
-                .foregroundStyle(rings ? Theme.dim : Theme.warm)
+                .foregroundStyle(tryItProblem == nil ? Theme.dim : Theme.warm)
                 .padding(.horizontal, 20)
+        }
+        .task(id: tryingUntil) {
+            // Re-enables the button when the preview ends.
+            guard let tryingUntil else { return }
+            try? await Task.sleep(until: .now + .seconds(max(0, tryingUntil.timeIntervalSinceNow)))
+            if self.tryingUntil == tryingUntil { self.tryingUntil = nil }
+        }
+    }
+
+    private var isTrying: Bool { tryingUntil != nil }
+
+    private var canTry: Bool { rings && store.canControl }
+
+    private func secondsLeft(at date: Date) -> Int {
+        tryingUntil.map { max(0, Int($0.timeIntervalSince(date).rounded(.up))) } ?? 0
+    }
+
+    /// Why Try it can't ring, or nil.
+    private var tryItProblem: String? {
+        if !rings { return "This alarm won't ring: pick a sound or turn on vibration." }
+        return store.controlProblem ?? tryError
+    }
+
+    private var tryItNote: String {
+        tryItProblem ?? "Rings \(profile.zone.phrase) for \(HubCommand.previewSeconds) seconds with these settings."
+    }
+
+    private func preview() {
+        tryError = nil
+        let until = Date.now.addingTimeInterval(Double(HubCommand.previewSeconds))
+        tryingUntil = until
+        let command = HubCommand.previewAlarm(alarm, zone: profile.zone)
+        Task {
+            do {
+                try await store.sendNow(command)
+            } catch {
+                if tryingUntil == until { tryingUntil = nil }
+                tryError = "Didn't ring: \(error.localizedDescription)"
+            }
         }
     }
 

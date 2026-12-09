@@ -67,6 +67,19 @@ final class BedStore {
         }
     }
 
+    /// Sends `command` and throws, for a screen that shows its own error
+    /// (a sheet covers the app's error alert).
+    func sendNow(_ command: HubCommand) async throws {
+        try await client.send(command)
+    }
+
+    /// Why bed commands can't go out now, or nil when they can.
+    var controlProblem: String? {
+        if isOffline { return "The hub isn't answering." }
+        if isReadOnly { return "Eight Sleep runs the bed, so the hub can't ring it." }
+        return nil
+    }
+
     func send(_ command: HubCommand) {
         Task {
             do {
