@@ -30,16 +30,23 @@ Saves action log to: ${CAPTURE_DIR}/${TAG}/actions.log"
 
 hub_check
 
-if ! hub_has strace; then
+# Prefer a strace staged in the work dir (what we ship — a static aarch64 build),
+# fall back to one on PATH.
+if hub_ssh "test -x '${HUB_WORKDIR}/strace'"; then
+  STRACE="${HUB_WORKDIR}/strace"
+elif hub_has strace; then
+  STRACE="strace"
+else
   echo "error: strace is not on the hub." >&2
   echo "  The preferred method needs it. Options:" >&2
-  echo "   1. Cross-compile a static strace for aarch64 and scp it to ${HUB_WORKDIR}," >&2
-  echo "      then re-run with that on PATH." >&2
+  echo "   1. Build a static strace for aarch64 and copy it to ${HUB_WORKDIR}/strace" >&2
+  echo "      (ssh ... 'cat > ${HUB_WORKDIR}/strace' < strace; chmod +x it)." >&2
   echo "   2. Use the relay fallback (see the comment block at the end of this" >&2
   echo "      script and tools/capture/README.md). The relay is more invasive," >&2
   echo "      so only use it if strace cannot be provided." >&2
   exit 1
 fi
+note "using strace: ${STRACE}"
 
 hub_workdir_init
 action_log_init "$TAG"
@@ -54,13 +61,15 @@ hub_ssh '
 # Start strace attached to every frank pid. -f follows threads/children,
 # -tt gives microsecond wall-clock timestamps to line up with the action log,
 # -xx renders bytes as hex (binary-safe), -s large to avoid truncation.
+# -yy annotates each fd with its socket/file path, so dac.sock reads/writes are
+# distinguishable from the ttyS1/ttyS2 STM32 UARTs in the same trace.
 # shellcheck disable=SC2016  # $ expands on the hub, intentionally
 START_CMD='
   pids=$(pgrep -f "[f]rank" 2>/dev/null)
   if [ -z "$pids" ]; then echo "frank not running" >&2; exit 1; fi
   pargs=""
   for p in $pids; do pargs="$pargs -p $p"; done
-  exec strace -f -tt -xx -s 65535 \
+  exec '"$STRACE"' -f -tt -yy -xx -s 65535 \
     -e trace=read,write,recv,recvfrom,recvmsg,send,sendto,sendmsg \
     $pargs
 '
