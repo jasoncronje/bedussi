@@ -86,9 +86,20 @@ Autopilot keeps the profile's phases and levels and moves the transitions to rea
 
 This needs only sleep/wake detection, which is much easier than full staging, so it does not wait for calibrated stages.
 
+### When sleep is not detected
+
+"Asleep" is an estimate, and it depends on the service running. Night starts at the first of these that applies; each is used only when the one above gives no answer:
+
+1. **Sleep detected.** The normal case, however late the sleeper gets in.
+2. **No verdict from the service** (service or link down, no usable signal): 45 minutes after getting into bed. The hub detects bed entry itself, so this works without the service.
+3. **Bed entry unknown too** (sensor gap): the clock, as today.
+
+Dawn counts from whichever started Night.
+
+A verdict of "awake" is not silence: while the service says awake (reading, on a phone), Bedtime holds for as long as it takes. The 45-minute timer runs only when the service says nothing.
+
 ## Open questions
 
-- What happens when falling asleep is never detected, or is detected late.
 - What happens on waking in the night (a bathroom trip, lying awake).
 - Whether Autopilot also changes the phase levels, or only their timing.
 - The hub's limits: band around the schedule, rate of change, behaviour on an empty bed.
