@@ -42,3 +42,7 @@ Alex pairs his phone. Then alarms that ring on the phone, sleep history from the
 ## Manual pairing (2026-12-09)
 
 Onboarding has "Enter manually" in place of Paste: an address and the hub's 6-digit code, then the certificate check ("A1B2 C3D4") to confirm before pairing. The hub issues the short code since dbc0e73 (docs/API.md, "Pairing by hand"); `tools/hub/pair.sh` prints address, code and check, and Settings → Pair another phone shows the same three under the QR. After 5 wrong codes in a row the hub voids every short code, and a voided code looks like a wrong one (403). Checked: the simulator paired with the real hub by typed code, showed the pair-another-phone rows, then left the hub.
+
+## Speaker on the real hub (2026-12-09)
+
+`NetworkHub` sends `setVolume`, `playSound` and `stopSound` and reads the hub's `speaker` state (hub ddc5b5e), so the Audio panel and screen show on the real hub with its four sounds. "Play at bedtime" is hidden there (`BedStore.playsAudioAtBedtime`): the hub stores it but doesn't run it. Checked: the simulator read the real hub's sounds and volume. Not checked: play, stop, volume and the sleep timer on the real speaker, since that makes sound in the bedroom.

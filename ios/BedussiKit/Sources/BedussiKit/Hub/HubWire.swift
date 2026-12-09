@@ -45,6 +45,15 @@ struct WireState: Decodable, Equatable {
         var maxFeet: Double?
     }
 
+    /// The Base's speaker and the sounds the hub can play on it.
+    struct Speaker: Decodable, Equatable {
+        var connected: Bool?
+        var volume: Int?
+        var playingId: String?
+        var stopsAtMs: Double?
+        var soundscapes: [Soundscape]?
+    }
+
     var hub: Hub?
     var limits: Limits?
     var left: Side?
@@ -52,6 +61,7 @@ struct WireState: Decodable, Equatable {
     var water: Water?
     var frank: Frank?
     var base: Base?
+    var speaker: Speaker?
     /// The bed's IANA time zone, which the hub's schedules run in. Nil until a phone sets it.
     var timeZone: String?
     /// Stored and run by the hub. Empty until a phone saves one. A profile
@@ -64,7 +74,7 @@ struct WireState: Decodable, Equatable {
     var isControlling: Bool { hub?.mode == "control" }
 
     /// Lays the hub's values over `snapshot`. What the hub does not serve yet
-    /// (profiles, alarms, Base, speaker) stays as the app has it.
+    /// stays as the app has it.
     func apply(to snapshot: inout HubSnapshot) {
         if let name = hub?.name { snapshot.hubName = name }
         if let version = hub?.version { snapshot.hubVersion = version }
@@ -80,6 +90,7 @@ struct WireState: Decodable, Equatable {
         let readable = profiles?.compactMap(\.value) ?? []
         if !readable.isEmpty { snapshot.profiles = readable }
         if let base { base.apply(to: &snapshot) }
+        if let speaker { speaker.apply(to: &snapshot) }
         snapshot.isPriming = water?.isPriming ?? false
         if let hasWater = water?.hasWater { snapshot.hasWater = hasWater }
     }
@@ -93,6 +104,19 @@ extension WireState.Base {
         }
         guard let head, let feet else { return }
         snapshot.base = BaseState(targetHead: targetHead ?? head, targetFeet: targetFeet ?? feet, head: head, feet: feet)
+    }
+}
+
+extension WireState.Speaker {
+    /// No sounds while the speaker is known to be away, which hides the
+    /// Audio panel; unknown (null) keeps what the hub lists.
+    func apply(to snapshot: inout HubSnapshot) {
+        snapshot.soundscapes = connected == false ? [] : soundscapes ?? []
+        snapshot.speaker = SpeakerState(
+            volume: volume ?? snapshot.speaker.volume,
+            playingID: playingId,
+            stopsAt: stopsAtMs.map { Date(timeIntervalSince1970: $0 / 1000) }
+        )
     }
 }
 
@@ -117,6 +141,7 @@ struct WireCommand: Encodable, Equatable {
     var timeZone: String?
     var head: Double?
     var feet: Double?
+    var volume: Int?
 
     /// Nil for commands the hub does not run yet.
     init?(_ command: HubCommand) {
@@ -141,6 +166,13 @@ struct WireCommand: Encodable, Equatable {
             self.init(type: "moveBase")
             self.head = head
             self.feet = feet
+        case .setVolume(let volume):
+            self.init(type: "setVolume")
+            self.volume = volume
+        case .playSound(let id, let minutes):
+            self.init(type: "playSound", minutes: minutes, id: id)
+        case .stopSound:
+            self.init(type: "stopSound")
         default:
             return nil
         }

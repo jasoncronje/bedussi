@@ -88,6 +88,10 @@ final class BedStore {
         try? await (client as? NetworkHub)?.unpair()
     }
 
+    /// Whether the hub starts a profile's sound at bedtime. The real hub
+    /// only plays on demand so far; the demo bed does both.
+    var playsAudioAtBedtime: Bool { !(client is NetworkHub) }
+
     /// A one-time pairing for another phone, or nil on the demo bed.
     func newPairing() async throws -> PairingLink? {
         guard let hub = client as? NetworkHub else { return nil }

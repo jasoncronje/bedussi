@@ -93,7 +93,7 @@ import Testing
         #expect(try json(.startNap(profileID: id, minutes: 20)) == ["type": "startNap", "profileId": id.uuidString, "minutes": 20])
         #expect(try json(.cancelNap(profileID: id)) == ["type": "cancelNap", "profileId": id.uuidString])
         #expect(try json(.moveBase(head: 10, feet: 2.5)) == ["type": "moveBase", "head": 10, "feet": 2.5])
-        #expect(try json(.setVolume(3)) == nil)
+        #expect(try json(.deletePreset(id: UUID())) == nil)
         #expect(try json(.stopAlarm(id: id)) == nil)
     }
 
@@ -110,6 +110,30 @@ import Testing
         // Before the hub hears from the Base, the app keeps what it has.
         let quiet = try applied(#"{"base":{"connected":null,"head":null,"feet":null,"maxHead":45,"maxFeet":20}}"#)
         #expect(quiet.base == HubSnapshot.demo.base)
+    }
+
+    @Test func speakerCommandsAndState() throws {
+        func json(_ command: HubCommand) throws -> [String: AnyHashable]? {
+            guard let wire = WireCommand(command) else { return nil }
+            return try JSONSerialization.jsonObject(with: JSONEncoder().encode(wire)) as? [String: AnyHashable]
+        }
+        func applied(_ json: String) throws -> HubSnapshot {
+            var snapshot = HubSnapshot.demo
+            try HubJSON.decoder.decode(WireState.self, from: Data(json.utf8)).apply(to: &snapshot)
+            return snapshot
+        }
+        #expect(try json(.setVolume(40)) == ["type": "setVolume", "volume": 40])
+        #expect(try json(.playSound(id: "ocean", minutes: 30)) == ["type": "playSound", "id": "ocean", "minutes": 30])
+        #expect(try json(.playSound(id: "ocean", minutes: nil)) == ["type": "playSound", "id": "ocean"])
+        #expect(try json(.stopSound) == ["type": "stopSound"])
+
+        let playing = try applied(#"{"speaker":{"connected":true,"volume":40,"playingId":"ocean","stopsAtMs":1796828259000,"soundscapes":[{"id":"ocean","name":"Ocean","symbol":"water.waves"}]}}"#)
+        #expect(playing.speaker == SpeakerState(volume: 40, playingID: "ocean", stopsAt: Date(timeIntervalSince1970: 1_796_828_259)))
+        #expect(playing.soundscapes == [Soundscape(id: "ocean", name: "Ocean", symbol: "water.waves")])
+
+        let away = try applied(#"{"speaker":{"connected":false,"volume":30,"playingId":null,"stopsAtMs":null,"soundscapes":[{"id":"ocean","name":"Ocean","symbol":"water.waves"}]}}"#)
+        #expect(away.soundscapes.isEmpty)
+        #expect(away.speaker.playingID == nil)
     }
 
     @Test func profilesComeBackFromTheHub() throws {
@@ -164,7 +188,7 @@ import Testing
         let credentials = HubCredentials(host: "127.0.0.1", port: 9, fingerprint: Self.fp, token: "t", deviceID: "d", hubName: "h")
         let hub = NetworkHub(credentials: credentials, base: .demo)
         await #expect(throws: HubError.rejected("The hub can't do this yet.")) {
-            try await hub.send(.setVolume(4))
+            try await hub.send(.deletePreset(id: UUID()))
         }
     }
 
