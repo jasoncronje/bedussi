@@ -88,20 +88,9 @@ final class BedStore {
         try? await (client as? NetworkHub)?.unpair()
     }
 
-    /// A one-time pairing link for another phone, or nil on the demo bed.
-    func newPairingURL() async throws -> String? {
+    /// A one-time pairing for another phone, or nil on the demo bed.
+    func newPairing() async throws -> PairingLink? {
         guard let hub = client as? NetworkHub else { return nil }
-        let link = try await hub.newPairingLink()
-        var components = URLComponents()
-        components.scheme = "bedussi"
-        components.host = "pair"
-        components.queryItems = [
-            URLQueryItem(name: "host", value: link.host),
-            URLQueryItem(name: "port", value: String(link.port)),
-            URLQueryItem(name: "fp", value: link.fingerprint),
-            URLQueryItem(name: "code", value: link.code),
-            URLQueryItem(name: "name", value: link.hubName),
-        ]
-        return components.string
+        return try await hub.newPairingLink()
     }
 }

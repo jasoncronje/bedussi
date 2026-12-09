@@ -134,8 +134,9 @@ public actor NetworkHub: HubClient {
         let (data, status) = try await Self.perform(request, session: session, trust: trust)
         try Self.check(status: status, data: data)
         guard let reply = try? JSONDecoder().decode(WirePairingCode.self, from: data),
-              let link = PairingLink(string: reply.url)
+              var link = PairingLink(string: reply.url)
         else { throw HubError.unreachable("The hub sent a reply this app doesn't understand.") }
+        link.shortCode = reply.shortCode
         return link
     }
 

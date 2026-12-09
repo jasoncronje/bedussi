@@ -202,4 +202,5 @@ struct WirePairBody: Encodable {
 
 struct WirePairingCode: Decodable {
     var url: String
+    var shortCode: String?
 }

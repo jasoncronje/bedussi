@@ -39,8 +39,6 @@ Updated 2026-12-08.
 
 Alex pairs his phone. Then alarms that ring on the phone, sleep history from the hub, and a device list.
 
-## Manual pairing (2026-12-09, waiting on the hub)
+## Manual pairing (2026-12-09)
 
-- Done: onboarding has "Enter manually" in place of Paste. `ManualPairSheet` takes an address and a 6-digit code, `NetworkHub.identify` reads `/v1/health` unpinned and notes the certificate, the sheet shows the check ("A1B2 C3D4", the first 8 hex of the fingerprint), and Pair posts the code with that fingerprint pinned. Checked on the simulator against the real hub up to the hub refusing a dummy code.
-- Left: the hub doesn't make or accept 6-digit codes yet. Asked of the hub thread: `shortCode` from `bedussi-hub pair` and `POST /v1/pairing-codes`, accepted in `code` on `POST /v1/pair`, voided after 5 wrong tries, printed with the check by `tools/hub/pair.sh`.
-- Next: when the hub thread replies, match its field names and limit rule, pair the simulator with a real short code, then show the short code and check on Settings → Pair another phone.
+Onboarding has "Enter manually" in place of Paste: an address and the hub's 6-digit code, then the certificate check ("A1B2 C3D4") to confirm before pairing. The hub issues the short code since dbc0e73 (docs/API.md, "Pairing by hand"); `tools/hub/pair.sh` prints address, code and check, and Settings → Pair another phone shows the same three under the QR. After 5 wrong codes in a row the hub voids every short code, and a voided code looks like a wrong one (403). Checked: the simulator paired with the real hub by typed code, showed the pair-another-phone rows, then left the hub.

@@ -1,9 +1,12 @@
 import CoreImage.CIFilterBuiltins
+import BedussiKit
 import SwiftUI
 
-/// A one-time QR code another phone scans to join this bed.
+/// A one-time QR code another phone scans to join this bed, and the same
+/// pairing as an address and 6 digits to type.
 struct PairingCodeView: View {
     @State private var code: Image?
+    @State private var link: PairingLink?
     @State private var failure: String?
     @Environment(BedStore.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -20,10 +23,14 @@ struct PairingCodeView: View {
                         .padding(16)
                         .background(.white, in: .rect(cornerRadius: 12))
                         .accessibilityLabel("Pairing code")
-                    Text("Point the other phone's camera at this. It works once, for 10 minutes.")
-                        .font(.subheadline)
-                        .foregroundStyle(Theme.dim)
-                        .multilineTextAlignment(.center)
+                    if let link, let shortCode = link.shortCode {
+                        Panel {
+                            Row(title: "Address", showsLine: false) { Text(link.address).font(.body.monospacedDigit()).foregroundStyle(Theme.ink).textSelection(.enabled) }
+                            Row(title: "Code") { Text(shortCode).font(.body.monospacedDigit()).foregroundStyle(Theme.ink).textSelection(.enabled) }
+                            Row(title: "Check") { Text(link.check).font(.body.monospacedDigit()).foregroundStyle(Theme.ink).textSelection(.enabled) }
+                        }
+                        .frame(maxWidth: 292)
+                    }
                 } else if let failure {
                     Text(failure)
                         .foregroundStyle(Theme.dim)
@@ -46,11 +53,12 @@ struct PairingCodeView: View {
         }
         .task {
             do {
-                guard let url = try await store.newPairingURL() else {
+                guard let link = try await store.newPairing() else {
                     failure = "The demo bed has nothing to pair."
                     return
                 }
-                code = Self.qrCode(url)
+                self.link = link
+                code = Self.qrCode(link.url)
             } catch {
                 failure = error.localizedDescription
             }
