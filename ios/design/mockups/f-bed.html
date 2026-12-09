@@ -1,0 +1,73 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Bedussi F: Bed</title><style>
+:root{--canvas:oklch(0.15 0.004 260);--bg:oklch(0.125 0.01 258);--line:oklch(1 0 0 / .1);--tick:oklch(1 0 0 / .28);--ink:oklch(0.97 0.004 250);--dim:oklch(0.72 0.012 255);--faint:oklch(0.54 0.012 255);--cool:oklch(0.76 0.12 232);--warm:oklch(0.8 0.13 62)}
+*{box-sizing:border-box;margin:0}
+body{background:var(--canvas);font-family:-apple-system,"SF Pro Text",system-ui,sans-serif;color:var(--ink);padding:40px;font-variant-numeric:tabular-nums}
+.board{display:flex;gap:40px;align-items:flex-start}.col{width:390px}
+.note{margin-top:18px;font-size:14px;line-height:1.45;color:oklch(0.66 0.008 90)}.note b{color:oklch(0.96 0.005 90);font-weight:600}
+.phone{width:390px;height:844px;border-radius:54px;position:relative;overflow:hidden;outline:1px solid oklch(0.32 0.006 260);background:var(--bg)}
+.wash{position:absolute;inset:0 0 auto 0;height:360px;background:linear-gradient(180deg,oklch(0.3 0.09 240 / .5),transparent)}
+.status{position:absolute;inset:0 0 auto 0;height:54px;display:flex;justify-content:space-between;align-items:flex-end;padding:0 34px 8px;font-size:15px;font-weight:600}
+.status i{width:26px;height:12px;border:1.5px solid oklch(1 0 0 / .7);border-radius:4px;position:relative}
+.status i::after{content:"";position:absolute;inset:1.5px 6px 1.5px 1.5px;background:oklch(1 0 0 / .7);border-radius:1.5px}
+.home{position:absolute;left:50%;bottom:8px;width:134px;height:5px;margin-left:-67px;border-radius:3px;background:oklch(1 0 0 / .55)}
+.body{position:absolute;inset:62px 0 0 0;padding:0 16px}
+.top{display:flex;justify-content:space-between;align-items:center;height:40px}
+.who{font-size:17px;font-weight:600}.who span{color:var(--faint);font-weight:400;margin-left:6px}
+.lab{font-size:11px;font-weight:600;letter-spacing:.09em;text-transform:uppercase;color:var(--faint)}
+.hero{display:flex;justify-content:space-between;align-items:flex-end;margin-top:22px}
+.big{font-size:112px;font-weight:200;line-height:.86;letter-spacing:-.045em;margin-left:-4px}
+.state{font-size:15px;color:var(--cool);margin-top:12px}.state span{color:var(--dim)}
+.pm{display:flex;gap:8px}
+.pm div{width:60px;height:60px;border:1px solid var(--tick);border-radius:10px;display:grid;place-items:center;font-size:28px;font-weight:200}
+svg text{font:500 10px -apple-system,system-ui,sans-serif;letter-spacing:.04em;fill:var(--faint)}
+.scale{display:block;margin-top:22px;overflow:visible}
+.night{display:block;margin-top:26px;overflow:visible}
+.row{display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--line);padding:15px 0}
+.row .v{font-size:28px;font-weight:300;letter-spacing:-.02em;line-height:1;margin-top:7px}
+.row p{font-size:13px;color:var(--dim);margin-top:6px}.row p b{color:var(--warm);font-weight:500}
+.sw{width:44px;height:26px;border-radius:13px;background:var(--ink);position:relative;flex:none}
+.sw::after{content:"";position:absolute;top:3px;right:3px;width:20px;height:20px;border-radius:10px;background:var(--bg)}
+.sw.off{background:none;border:1px solid var(--tick)}.sw.off::after{right:auto;left:2px;top:2px;background:var(--faint)}
+.seg{display:flex;gap:22px;margin-top:9px;font-size:17px;color:var(--faint)}
+.seg b{color:var(--ink);font-weight:500;box-shadow:0 7px 0 -5px var(--ink)}
+.ch{color:var(--faint);font-size:18px;font-weight:300}
+.sec{margin-top:26px;padding-bottom:10px}
+.li{display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--line);padding:15px 0;font-size:17px}
+.li small{display:block;font-size:13px;color:var(--dim);margin-top:3px}.li span{color:var(--dim)}
+.play{width:0;height:0;border-left:15px solid var(--ink);border-top:9px solid transparent;border-bottom:9px solid transparent}
+.vol{height:2px;background:var(--tick);margin:2px 0 16px;position:relative}
+.vol::before{content:"";position:absolute;inset:0 58% 0 0;background:var(--ink)}
+.vol::after{content:"";position:absolute;left:42%;top:-5px;width:2px;height:12px;background:var(--ink)}
+.tabs{position:absolute;inset:auto 0 0 0;height:84px;border-top:1px solid var(--line);background:oklch(0.125 0.01 258 / .92);display:grid;grid-template-columns:1fr 1fr;padding-top:14px;text-align:center;font-size:11px;font-weight:600;letter-spacing:.09em;text-transform:uppercase;color:var(--faint)}
+.tabs b{color:var(--ink);font-weight:600}.tabs b::before{content:"";display:block;width:18px;height:2px;background:var(--ink);margin:-15px auto 13px}
+
+.ph3{display:grid;grid-template-columns:repeat(3,1fr);margin-top:34px;border-top:1px solid var(--line)}
+.ph3 div{padding:14px 0 0;font-size:13px;color:var(--faint)}
+.ph3 b{display:block;font-size:22px;font-weight:300;color:var(--dim);margin-top:5px}
+.ph3 .on{color:var(--ink);box-shadow:0 -1px 0 var(--ink)}.ph3 .on b{color:var(--ink)}
+.hero2{text-align:center;margin-top:44px}
+.hero2 .big{font-size:128px;margin:14px 0 0}
+.keys{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:30px}
+.keys div{height:64px;border:1px solid var(--tick);border-radius:10px;display:grid;place-items:center;font-size:30px;font-weight:200}
+</style></head><body><div class="board">
+<div class="col"><div class="phone"><div class="wash"></div><div class="status"><span>23:41</span><i></i></div><div class="body"><div class="top"><div class="who">Alex<span>⌄</span></div><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></div>
+
+<div class="hero2"><div class="lab">Left side</div><div class="big">−5</div><div class="state">Cooling <span>· bed is at −3</span></div></div>
+<div class="keys"><div>−</div><div>+</div></div>
+<div class="ph3"><div>Bedtime<b>0</b></div><div class="on">Night<b>−5</b></div><div>Dawn<b>0</b></div></div>
+<div class="row" style="margin-top:26px"><div><div class="lab">Alarm</div><div class="v">06:30</div><p>Weekdays · in 6 h 49 min</p></div><div class="sw"></div></div>
+</div><div class="tabs"><b>Bed</b><span>Sleep</span></div><div class="home"></div></div>
+<p class="note"><b>Bed, top.</b> The number, minus, plus, the three phases, the alarm. Nothing else.</p></div>
+
+<div class="col"><div class="phone"><div class="status"><span>23:41</span><i></i></div><div class="body"><div class="top"><div class="who">Alex<span>⌄</span></div><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></div>
+
+<div class="row" style="border-top:0;margin-top:14px"><div><div class="lab">Alarm</div><div class="v">06:30</div><p>Weekdays · in 6 h 49 min</p></div><div class="sw"></div></div>
+<div class="row"><div><div class="lab">Elevation</div><div class="seg"><span>Flat</span><b>Sleep</b><span>Relax</span><span>Read</span></div></div><span class="ch">›</span></div>
+<div class="row"><div><div class="lab">Audio</div><div class="v" style="font-size:22px;font-weight:400">Brown noise</div><p>Starts at bedtime</p></div><div class="play"></div></div>
+<div class="li"><div>Bedtime</div><span>21:20 ›</span></div>
+<div class="li"><div>Nap</div><span>Start ›</span></div>
+<div class="li"><div>Cool fast</div><span>Start ›</span></div>
+<div class="li"><div>Away</div><div class="sw off"></div></div>
+</div><div class="tabs"><b>Bed</b><span>Sleep</span></div><div class="home"></div></div>
+<p class="note"><b>Bed, scrolled.</b> One plain list. Each row opens its own screen for the detail.</p></div>
+</div></body></html>
