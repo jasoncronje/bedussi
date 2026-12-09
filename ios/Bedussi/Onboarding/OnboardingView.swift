@@ -16,11 +16,15 @@ struct OnboardingView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                Text("Bedussi")
-                    .font(.numeral(56, weight: .semibold))
-                    .tracking(-1.5)
+                Image(.wordmark)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 208)
                     .foregroundStyle(Theme.ink)
-                    .padding(.top, 72)
+                    .accessibilityLabel("Bedussi")
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.top, 84)
+                    .padding(.bottom, 16)
                 Text("Sleep on your own network. Local control for the Eight Sleep Pod.")
                     .font(.title3)
                     .foregroundStyle(Theme.dim)
