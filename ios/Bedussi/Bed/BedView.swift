@@ -52,15 +52,19 @@ struct BedView: View {
     private func panels(now: Date, showsTools: Bool) -> some View {
         VStack(spacing: 12) {
             AlarmSection(snapshot: snapshot, profile: profile, now: now)
-            Panel {
-                SectionHeader(title: "Elevation", route: .elevation)
-                Hairline()
-                PresetPicker(snapshot: snapshot) { preset in
-                    store.send(.moveBase(head: preset.head, feet: preset.feet))
+            if !snapshot.presets.isEmpty {
+                Panel {
+                    SectionHeader(title: "Elevation", route: .elevation)
+                    Hairline()
+                    PresetPicker(snapshot: snapshot) { preset in
+                        store.send(.moveBase(head: preset.head, feet: preset.feet))
+                    }
+                    .padding(.vertical, 16)
                 }
-                .padding(.vertical, 16)
             }
-            AudioSection(snapshot: snapshot, profile: profile)
+            if !snapshot.soundscapes.isEmpty {
+                AudioSection(snapshot: snapshot, profile: profile)
+            }
             if showsTools {
                 toolsPanel(now: now)
             }
@@ -97,7 +101,7 @@ struct BedView: View {
                     store.send(.startNap(profileID: profile.id, minutes: 20))
                     starts += 1
                 }
-                .disabled(!profile.isRunning)
+                .disabled(!profile.isRunning || !store.canControl)
             }
         }
 
@@ -116,7 +120,7 @@ struct BedView: View {
                     store.send(.coolFast(profile.zone, minutes: 30))
                     starts += 1
                 }
-                .disabled(!profile.isRunning)
+                .disabled(!profile.isRunning || !store.canControl)
             }
         }
 

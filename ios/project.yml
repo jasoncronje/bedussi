@@ -30,9 +30,11 @@ targets:
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
-        NSLocalNetworkUsageDescription: Bedussi finds and controls your bed's hub on your home network.
-        NSBonjourServices:
-          - _bedussi._tcp
+        NSLocalNetworkUsageDescription: Bedussi talks to your bed's hub on your home network.
+        CFBundleURLTypes:
+          - CFBundleURLName: io.cronje.bedussi.pair
+            CFBundleURLSchemes:
+              - bedussi
         ITSAppUsesNonExemptEncryption: false
     settings:
       base:

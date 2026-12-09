@@ -1,53 +1,63 @@
 import SwiftUI
 
-/// Looks for a hub. Until pairing exists, the demo bed is the way in.
+/// Pairs with a hub from its QR code, or opens the demo bed.
 struct OnboardingView: View {
-    @AppStorage(SettingsKey.usesDemoHub) private var usesDemoHub = false
-    @State private var browser = HubBrowser()
+    @Environment(HubSession.self) private var session
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Spacer()
-            Text("Bedussi")
-                .font(.numeral(56))
-                .foregroundStyle(Theme.ink)
-            Text("Your bed, run from your own hub. No cloud, no account.")
-                .foregroundStyle(Theme.dim)
-                .padding(.top, 8)
-            Spacer()
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Bedussi")
+                    .font(.numeral(56, weight: .semibold))
+                    .tracking(-1.5)
+                    .foregroundStyle(Theme.ink)
+                    .padding(.top, 72)
+                Text("Your bed, run from your own hub.")
+                    .font(.title3)
+                    .foregroundStyle(Theme.dim)
+                    .padding(.top, 4)
 
-            Caps("Hubs nearby")
-                .padding(.bottom, 10)
-            if browser.hubNames.isEmpty {
-                Row(title: "Looking on this network…") {
-                    ProgressView()
+                SectionLabel("Pair with your bed")
+                Panel {
+                    Row(title: "1. Show the code", subtitle: "Run tools/hub/pair.sh on your Mac", showsLine: false)
+                    Row(title: "2. Scan it", subtitle: "Point this phone's camera at it")
+                    if session.isPairing {
+                        Row(title: "Pairing") {
+                            ProgressView()
+                        }
+                    }
                 }
-            } else {
-                ForEach(browser.hubNames, id: \.self) { name in
-                    Row(title: name, subtitle: "Pairing comes later")
+                PasteButton(payloadType: String.self) { strings in
+                    guard let url = strings.first.flatMap({ URL(string: $0.trimmingCharacters(in: .whitespacesAndNewlines)) }) else {
+                        session.pairingError = "That is not a Bedussi pairing code."
+                        return
+                    }
+                    Task { await session.pair(url) }
                 }
+                .labelStyle(.titleAndIcon)
+                .tint(Theme.key)
+                .padding(.top, 12)
+                .padding(.leading, 4)
+
+                Button {
+                    session.useDemo()
+                } label: {
+                    Text("Try the demo bed")
+                        .font(.headline)
+                        .foregroundStyle(Theme.background)
+                        .frame(maxWidth: .infinity, minHeight: 56)
+                        .background(Theme.ink, in: .rect(cornerRadius: 12))
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 40)
             }
-            Hairline()
-            Button {
-                usesDemoHub = true
-            } label: {
-                Text("Use the demo bed")
-                    .font(.headline)
-                    .foregroundStyle(Theme.background)
-                    .frame(maxWidth: .infinity, minHeight: 60)
-                    .background(Theme.ink, in: .rect(cornerRadius: 12))
-            }
-            .buttonStyle(.plain)
-            .padding(.top, 24)
+            .frame(maxWidth: 560)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 32)
+            .frame(maxWidth: .infinity)
         }
-        .padding(.horizontal, 20)
-        .padding(.bottom, 24)
-        .background(Theme.background)
-        .task {
-            browser.start()
-        }
-        .onDisappear {
-            browser.stop()
+        .background {
+            Ground(tint: Theme.cool)
         }
     }
 }

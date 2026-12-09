@@ -3,9 +3,12 @@ import SwiftUI
 
 /// Owns the connection to the hub and shows the tabs once the first state arrives.
 struct ConnectedView: View {
-    @State private var store = BedStore(
-        client: SimulatedHub(storageURL: URL.applicationSupportDirectory.appending(path: "demo-hub.json"))
-    )
+    @State private var store: BedStore
+    @Environment(HubSession.self) private var session
+
+    init(client: any HubClient) {
+        _store = State(initialValue: BedStore(client: client))
+    }
 
     var body: some View {
         @Bindable var store = store
@@ -14,9 +17,7 @@ struct ConnectedView: View {
             if let snapshot = store.snapshot {
                 MainView(snapshot: snapshot)
             } else {
-                ProgressView("Connecting to the hub…")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Theme.background)
+                waiting
             }
         }
         .environment(store)
@@ -27,6 +28,40 @@ struct ConnectedView: View {
             Button("OK") {}
         } message: {
             Text(store.errorMessage ?? "")
+        }
+    }
+
+    private var waiting: some View {
+        VStack(spacing: 16) {
+            switch store.connection {
+            case .unauthorized, .untrusted:
+                Text("This phone is no longer paired")
+                    .font(.title3.weight(.semibold))
+                Text(store.connection == .untrusted ? "The hub's certificate changed." : "The hub removed it.")
+                    .foregroundStyle(Theme.dim)
+                Button("Pair again") {
+                    session.leave()
+                }
+                .buttonStyle(ActionStyle())
+            case .offline(let reason):
+                Text("Can't reach the hub")
+                    .font(.title3.weight(.semibold))
+                Text(reason)
+                    .foregroundStyle(Theme.dim)
+                    .multilineTextAlignment(.center)
+                ProgressView()
+                Button("Forget this hub") {
+                    session.leave()
+                }
+                .buttonStyle(ActionStyle())
+            default:
+                ProgressView("Connecting to the hub")
+            }
+        }
+        .padding(32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background {
+            Ground(tint: .gray)
         }
     }
 }

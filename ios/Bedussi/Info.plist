@@ -18,16 +18,23 @@
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
 	<string>$(MARKETING_VERSION)</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>io.cronje.bedussi.pair</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>bedussi</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
-	<key>NSBonjourServices</key>
-	<array>
-		<string>_bedussi._tcp</string>
-	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Bedussi finds and controls your bed's hub on your home network.</string>
+	<string>Bedussi talks to your bed's hub on your home network.</string>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>UISupportedInterfaceOrientations</key>

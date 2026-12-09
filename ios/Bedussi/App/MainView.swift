@@ -8,6 +8,7 @@ struct MainView: View {
     @AppStorage(SettingsKey.profileID) private var profileID = ""
     @AppStorage(SettingsKey.ringProfileID) private var ringProfileID = ""
     @State private var tab = AppTab.bed
+    @State private var isAddingProfile = false
     @Environment(BedStore.self) private var store
 
     private var profile: Profile? {
@@ -60,10 +61,23 @@ struct MainView: View {
                 if ringProfileID.isEmpty { ringProfileID = profile.id.uuidString }
             }
         } else {
-            Text("This bed has no profiles.")
-                .foregroundStyle(Theme.dim)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Theme.background)
+            VStack(spacing: 16) {
+                Text("Who sleeps here?")
+                    .font(.title2.weight(.semibold))
+                Text("A profile is a name and a side of the bed.")
+                    .foregroundStyle(Theme.dim)
+                Button("Add profile") {
+                    isAddingProfile = true
+                }
+                .buttonStyle(ActionStyle())
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background {
+                Ground(tint: Theme.cool)
+            }
+            .sheet(isPresented: $isAddingProfile) {
+                ProfileEditor(snapshot: snapshot, profile: nil)
+            }
         }
     }
 }

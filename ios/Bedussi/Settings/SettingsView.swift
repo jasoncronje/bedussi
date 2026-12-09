@@ -7,7 +7,8 @@ struct SettingsView: View {
 
     @AppStorage(SettingsKey.temperatureUnit) private var unit = TemperatureUnit.scale
     @AppStorage(SettingsKey.profileID) private var profileID = ""
-    @AppStorage(SettingsKey.usesDemoHub) private var usesDemoHub = false
+    @State private var isPairing = false
+    @Environment(HubSession.self) private var session
     @State private var editing: Profile?
     @State private var isAdding = false
     @State private var isConfirmingLeave = false
@@ -50,14 +51,21 @@ struct SettingsView: View {
 
             SectionLabel("The bed")
             Panel {
-            Row(title: "Hub", subtitle: snapshot.hubVersion, showsLine: false) {
-                Text(snapshot.hubName)
+            Row(title: snapshot.hubName, subtitle: hubStatus, showsLine: false)
+            if !session.isDemo {
+                Button {
+                    isPairing = true
+                } label: {
+                    Row(title: "Pair another phone") {
+                        RowValue()
+                    }
+                }
             }
             Row(title: "Prime the water", subtitle: snapshot.hasWater ? nil : "The tank is empty") {
                 Button(snapshot.isPriming ? "Priming" : "Start") {
                     store.send(.prime)
                 }
-                .disabled(snapshot.isPriming)
+                .disabled(snapshot.isPriming || !store.canControl)
                 .buttonStyle(ActionStyle())
             }
             Button(role: .destructive) {
@@ -70,10 +78,13 @@ struct SettingsView: View {
             }
             .confirmationDialog("Leave this hub?", isPresented: $isConfirmingLeave, titleVisibility: .visible) {
                 Button("Leave", role: .destructive) {
-                    usesDemoHub = false
+                    Task {
+                        await store.unpair()
+                        session.leave()
+                    }
                 }
             } message: {
-                Text("The bed keeps running. This phone forgets it.")
+                Text("The bed keeps running. This phone forgets it and has to pair again.")
             }
             }
         }
@@ -81,9 +92,18 @@ struct SettingsView: View {
         .sheet(item: $editing) { profile in
             ProfileEditor(snapshot: snapshot, profile: profile)
         }
+        .sheet(isPresented: $isPairing) {
+            PairingCodeView()
+        }
         .sheet(isPresented: $isAdding) {
             ProfileEditor(snapshot: snapshot, profile: nil)
         }
+    }
+
+    private var hubStatus: String {
+        if session.isDemo { return "Demo bed" }
+        if store.isOffline { return "Offline" }
+        return store.isReadOnly ? "Read-only · Eight Sleep runs the bed" : "In control"
     }
 
     private func subtitle(_ profile: Profile) -> String {

@@ -18,7 +18,7 @@ struct TemperatureSection: View {
 
     private var shown: Int { pending ?? state.targetLevel }
     private var activePhase: NightPhase? { profile.target(at: now)?.phase }
-    private var canControl: Bool { profile.isRunning }
+    private var canControl: Bool { profile.isRunning && store.canControl }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -80,7 +80,11 @@ struct TemperatureSection: View {
 
     @ViewBuilder
     private var status: some View {
-        if profile.isPaused {
+        if store.isOffline {
+            Text("Hub offline")
+        } else if store.isReadOnly {
+            Text(state.isOn ? "Read-only · bed at \(unit.formatted(level: state.currentLevel))" : "Read-only · off")
+        } else if profile.isPaused {
             Text("Another profile has this side")
         } else if profile.isAway {
             Text("Away")
