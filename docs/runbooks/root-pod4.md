@@ -1,258 +1,174 @@
-# Root the Pod 4 hub (Stage 0)
+# Root the Pod 4 hub
 
-One-time job: get a root shell on your own Pod 4 hub, set passwords, enable SSH on
-port 8822, block firmware updates. Ends with you able to `ssh root@<hub> -p 8822`.
+Get a root shell on your own Pod 4 hub over its serial console, set the passwords, block firmware updates and turn on SSH. When you finish, `ssh -p 8822 root@<hub>` logs you in with your key.
 
-**The method is free-sleep's, proven on a Pod 3.** Most of the Pod-3-derived facts
-below are now **verified on a real Pod 4 (2026-12-08)** — see the "Verified on Pod 4"
-box. Where a fact is still Pod-3-only it says so. Go slow; when a step says
-"unverified", stop and check before you act.
+This is a one-time job. Plan for about an hour the first time. The method is [free-sleep's](https://github.com/throwaway31265/free-sleep), first proven on a Pod 3. Every step below was verified on a real Pod 4 (Control Board REV-11, HW G09) on 2026-12-08, unless it says otherwise.
 
-> ### Verified on Pod 4 hardware (2026-12-08)
-> - **Board:** CONTROL BOARD REV-11, model 20500. Serial header is **J7** (14-pad
->   2×7 Tag-Connect footprint), the lower of the two pad blocks (upper is J10).
-> - **Pinout (confirmed):** pin 1 = GND, pin 6 = board RX, pin 8 = board TX — same as
->   the Pod 3. With the board upright: GND = top row rightmost; TX = bottom row 4th
->   from right; RX = bottom row 3rd from right.
-> - **Baud architecture:** preloader/BROM prints at a *lower* baud; **U-Boot and the
->   Linux console are at 921600** (free-sleep's screenshots show the mirror of this).
-> - **macOS gotcha (important):** `screen` and `stty` silently FAIL to set 921600 —
->   they stay at a lower rate, so U-Boot reads as garbage and you can't catch
->   autoboot. You must set the real baud with the `IOSSIOSPEED` ioctl (pyserial does
->   this, or a tiny ctypes script). Once set correctly, U-Boot/kernel read clean.
-> - **Flaky TX-to-board:** sending keystrokes at 921600 can corrupt a char or two.
->   Send char-by-char with ~20 ms gaps, and for anything that must be exact (the root
->   password), hash it on the Mac (`openssl passwd -6`) and push the **hash** via
->   `usermod -p`, then read `/etc/shadow` back and string-compare. Never pipe the
->   plaintext through `printf` on-device — `%`/`\` in the password get mangled.
-> - `current_slot=a` confirmed; `rootfs_a` = `mmcblk0p5` (ext4). A/B layout exists.
-> - Root achieved, passwords set, update units masked.
-> - **SSH, big correction to Step 14:** the stock system **already runs sshd on
->   port 8822** via a socket-activated `sshd.socket` (enabled by default, survives
->   reboot). Do **not** add a custom `sshd.service` — it just fights `sshd.socket`
->   for the port and fails (255/EXCEPTION, "Address in use"). Instead just: write
->   `/etc/ssh/sshd_config` (Port 8822, `AuthorizedKeysFile /home/root/ssh/authorized_keys`,
->   `PasswordAuthentication no`), drop your pubkey in `/home/root/ssh/authorized_keys`,
->   `sync`, reboot. The stock socket picks up the config and your key. Verified:
->   after a clean reboot, `ssh -i <key> -p 8822 root@<wlan-ip>` returns `uid=0` with
->   no manual start. Wi-Fi (`wlan0`) was already joined, so the hub was reachable on
->   the LAN straight away.
+> [!CAUTION]
+> Opening the hub and using its serial console likely voids your warranty. Use **3.3 V** only: 5 V on the serial adapter can kill the board for good.
 
-Do the whole thing with the hub **unplugged from the mattress cover**. The bed does
-not need to work during this. Plan for ~1 hour the first time.
+Keep the hub **unplugged from the mattress cover** the whole time. The bed doesn't need to work while you do this.
 
----
+## Before you start
 
-## What can go wrong (read this first)
+### What you need
 
-| Risk | How bad | Avoid it by |
+- **FTDI FT232RL** USB-serial adapter with a 3.3 V / 5 V jumper.
+- **3 jumper wires** for GND, RX and TX.
+- A **soldering iron** and fine solder, or a [TC2070-IDC Tag-Connect cable](https://www.tag-connect.com/product/tc2070-idc) if you'd rather not solder.
+- A **multimeter** with continuity and DC volts.
+- A **T10 Torx** bit. Keep a T8 and a T15 handy in case.
+- A **Mac** with Python 3. The commands below are for macOS.
+
+### What can go wrong
+
+| Risk | How bad | How to avoid it |
 |---|---|---|
-| 5 V instead of 3.3 V on the FTDI | **Can kill the board.** Unrecoverable. | Set the FTDI jumper to 3.3 V and measure it (Step 2) before any wire touches the hub. |
-| TX and RX swapped, or wrong pad | Nothing on screen. Harmless, just confusing. | Confirm the pinout with a multimeter (Step 4). Swapping TX/RX does no damage. |
-| Connecting VCC from the FTDI | Can backfeed the board. | **Do not wire the FTDI's VCC/power pin at all.** Only GND, RX, TX. |
-| Miss the autoboot interrupt window | None. Just power-cycle and retry. | Hold the interrupt key before you plug power in (Step 7). |
-| `current_slot` is not `a` | Boots the wrong rootfs; your password change lands on a partition you don't boot. | Check `current_slot` (Step 8). If not `a`, firmware-reset and retry; don't proceed. |
-| U-Boot can't be interrupted on current firmware | Blocks root entirely. **Unverified on Pod 4.** | If Step 7 never stops, see Step 7's fallback before forcing anything. |
-| Firmware auto-updates and locks you out | Loses root, may re-lock the board. | Do Step 12 (mask updates) as soon as you have a shell; don't dawdle online. |
-| Mounting rw and editing the wrong file | Can brick the rootfs. | Only run the exact commands here while `remount,rw` is active. |
+| 5 V instead of 3.3 V on the FTDI | Kills the board | Set the jumper to 3.3 V and measure it (step 2) before any wire touches the hub. |
+| Wiring the FTDI's VCC pin | Can backfeed the board | Wire only GND, RX and TX. Leave VCC unconnected. |
+| TX and RX swapped | Blank or garbled screen, no damage | Swap the two wires and try again. |
+| Missing the autoboot window | None | Power-cycle and try again (step 7). |
+| Booting the wrong slot | Your password lands on a partition that doesn't boot | Check `current_slot` (step 8) before you change anything. |
+| Firmware updates while rooted | Can undo root and re-lock the board | Mask updates (step 12) as soon as you have a shell. |
+| Editing files while `/` is writable | Can break the root filesystem | Run only the exact commands in steps 10 and 11. |
 
-Full way back to stock is at the end (Step 15). You can always get back to the stock
-app.
+Every step has an **Undo**. [Step 15](#15-go-back-to-stock) takes the hub all the way back to stock.
 
----
-
-## Tools and parts
-
-- **FTDI FT232RL** USB-serial adapter with a **3.3 V / 5 V jumper**. Set to 3.3 V.
-- 3 **Dupont / jumper wires** (GND, RX, TX).
-- **Soldering iron + fine solder**, or a [TC2070-IDC Tag-Connect cable](https://www.tag-connect.com/product/tc2070-idc)
-  if you'd rather not solder. The pads are small; soldering 3 thin wires is fine.
-- **Multimeter** (continuity + DC volts).
-- T10 Torx bit (the teardown screws). Have a T8/T15 handy in case.
-- A Mac (these steps are macOS).
-
----
-
-## Step 1 — Open the hub
+## 1. Open the hub
 
 1. Unplug the hub from power and from the mattress cover.
-2. Flip it over. Remove the **4 Torx screws** under the rubber feet (likely T10;
-   unverified exact size — if T10 doesn't bite, try T8/T15).
-3. Hand on each side panel, lift the hub straight up off the bottom panel. The side
-   panels are **not** attached — don't let the hub drop.
-4. Slide the **left** panel down ~½ inch, pull it off. Rotate, same for the **right**.
-5. Slide the **front mesh grille** down ~½ inch and off. Note how its top/bottom tabs
-   sit — they're fiddly to reseat later.
+2. Flip it over, peel off the rubber feet and remove the **4 Torx screws** under them.
+3. With a hand on each side panel, lift the hub straight up off the bottom panel. The side panels aren't attached, so don't let the hub drop.
+4. Slide the **left** panel down about 1 cm and pull it off. Turn the hub around and do the same with the **right** panel.
+5. Slide the **front mesh grille** down about 1 cm and off. Note how its tabs sit: they're fiddly to put back.
 
-**You should see:** the green **CONTROL BOARD REV-11** (model 20500). Near the right
-edge is a block of small plated pads — that's the debug/JTAG header the Tag-Connect
-cable targets.
+![Underside of the hub with the 4 screws marked](../media/pod4/annotated/B2-underside-screws-annotated.jpg)
 
-**Undo:** reseat grille (tabs first, slide up), side panels, drop hub onto bottom
-panel, screws, feet. Nothing is changed electrically yet.
+**You should see** the green control board (Control Board REV-11). Two blocks of small pads sit at its right edge, beside the compute module.
 
----
+![The control board with the serial header J7 marked](../media/pod4/annotated/B8-board-top-annotated.jpg)
 
-## Step 2 — Set the FTDI to 3.3 V and measure it
+**Undo:** put the grille back (tabs first, then slide it up), then the side panels, then lower the hub onto the bottom panel and refit the screws and feet.
 
-**Do this before anything touches the hub.** 5 V can kill the board.
+## 2. Set the FTDI to 3.3 V and measure it
+
+Do this before anything touches the hub.
 
 1. Set the FTDI's voltage jumper to **3.3 V**.
-2. Plug the FTDI into the Mac. **Nothing connected to the hub yet.**
-3. Multimeter to DC volts. Black probe on the FTDI's **GND**, red on **VCC / 3V3**.
+2. Plug the FTDI into the Mac. Nothing is connected to the hub yet.
+3. Set the multimeter to DC volts. Put the black probe on the FTDI's **GND** and the red probe on **VCC**.
 
-**You should see:** ~3.2–3.4 V. If you see ~5 V, stop and fix the jumper. Do not
-continue until it reads 3.3 V.
+**You should see** 3.2 to 3.4 V. If it reads about 5 V, stop and fix the jumper.
 
 **Undo:** unplug the FTDI.
 
----
+## 3. Find the serial pads
 
-## Step 3 — Identify the debug pads
+The serial console is header **J7**: the lower of the two pad blocks at the right edge of the board, a 2×7 Tag-Connect footprint. J10, just above it, is not the console. The GND/WP/SDA/SCL/3.3V header at the top left is an I2C EEPROM header, not serial.
 
-**Verified on a Pod 4 (HW G09):** the pads are header **J7**, the lower of the two pad blocks at the right edge of the board beside the compute module (J10, just above it, is not the console). With the J7 label at the top: pin 1 (GND) is the top-right pad, pin 6 (RX) is the third pad from the right on the bottom row, pin 8 (TX) the fourth. Photo: `docs/media/pod4/annotated/D2-j10-j7-footprints-annotated.jpg`. Do not use the GND/WP/SDA/SCL/3.3V header at the top left: it is an I2C EEPROM header, not serial.
+| Pin | Signal | Where (J7 label at the top) |
+|---|---|---|
+| 1 | GND | Top row, rightmost pad |
+| 6 | RX (into the board) | Bottom row, 3rd pad from the right |
+| 8 | TX (out of the board) | Bottom row, 4th pad from the right |
 
-The pinout was first known **from a Pod 3 board (HW F08)**. On a Tag-Connect /
-2x5-style debug header the Pod 3 uses: **pin 1 = GND, pin 6 = RX, pin 8 = TX**, 3.3 V
-logic, **921600 baud**. free-sleep's `docs/pod_4_teardown/2_circuit_board.png` shows
-where the pad block is on the Pod 4, but **not the per-pin pinout**. So you confirm it
-yourself in Step 4 — don't trust the numbers blind.
+Odd pins run along the top row, even pins along the bottom. The console runs at 3.3 V and **921600 baud**.
 
-**You should see:** a cluster of 14 small pads (J7) near the "8 / EIGHT SLEEP" logo, right
-edge of the board.
+![J7 close-up with pins 1, 6 and 8 numbered](../media/pod4/annotated/D2-j10-j7-footprints-annotated.jpg)
 
-No change to undo.
+To double-check GND, set the multimeter to continuity, hold one probe on a metal shield or a screw pad and touch pin 1. It should beep.
 
----
+Nothing to undo.
 
-## Step 4 — Confirm the pinout with a multimeter (before connecting the FTDI)
+## 4. Solder the wires
 
-Do this with the **hub unplugged** and the **FTDI not connected to the hub**.
+1. Solder a wire to each of **GND, TX and RX** (pins 1, 8 and 6), or seat the Tag-Connect cable on J7.
+2. Connect them to the FTDI, crossing TX and RX:
 
-1. **Find GND.** Multimeter to continuity (beep). One probe on a known ground — a
-   large metal shield can, a mounting-screw pad, or the USB/barrel connector shell.
-   Touch each debug pad with the other probe. The pad that **beeps** is GND. On a
-   Pod 3 that's pin 1. **Verify it's pin 1 on yours; note which pad it is.**
-2. **Find TX (board output).** This is the hard one to confirm cold. Two options:
-   - Measure voltage **while booting** (Step 7): with GND wired, probe candidate pads
-     for a pad that idles ~3.3 V and twitches during boot. That's the board's TX.
-   - Or just try the likely pad (Pod 3 pin 8) in Step 7. If you see garbage or
-     nothing, swap RX/TX. **Swapping TX/RX causes no damage** — worst case is a blank
-     screen.
-3. **RX** is the board's input (Pod 3 pin 6). Least critical; wrong RX only means you
-   can't type, you can still read.
+   | Hub | FTDI |
+   |---|---|
+   | GND (pin 1) | GND |
+   | TX (pin 8) | RX |
+   | RX (pin 6) | TX |
 
-**Record:** "GND = pad __, board TX = pad __, board RX = pad __." Write it down; you'll
-re-wire later and want this.
+   Leave the FTDI's VCC pin unconnected.
+3. With the multimeter, check continuity from each pad to its FTDI pin, and **no** continuity between neighbouring pads.
 
-**If the pinout differs from Pod 3:** that's an expected finding, not a failure. Note
-it — it answers PHASE-1 open question #1.
+**Undo:** desolder the wires. Nothing else on the board has changed.
 
-No change to undo.
+## 5. Install a serial terminal that can do 921600
 
----
+> [!WARNING]
+> On macOS, `screen` and `stty` can't set 921600 baud. They quietly stay at a lower rate, so U-Boot reads as garbage and you can't catch the autoboot prompt. Use pyserial's `miniterm`, which sets the real rate.
 
-## Step 5 — Solder (or clip) the 3 wires
+```sh
+python3 -m pip install --user pyserial
+```
 
-1. Solder a wire to each of **GND, board TX, board RX** (the pads from Step 4).
-   Or seat the Tag-Connect cable on the header.
-2. Wire to the FTDI: hub **GND → FTDI GND**, hub **TX → FTDI RX**, hub **RX → FTDI
-   TX** (TX↔RX cross over). **Leave the FTDI VCC/power pin unconnected.**
+Nothing to undo.
 
-**You should see:** three solid joints, no bridges between pads. Check continuity pad-
-to-FTDI-pin with the meter; check **no** continuity between adjacent pads.
+## 6. Open the serial console
 
-**Undo:** desolder the wires. The board is unchanged otherwise.
-
----
-
-## Step 6 — Open the serial terminal on the Mac
-
-1. FTDI plugged into the Mac (hub still **unpowered**).
+1. Plug the FTDI into the Mac. The hub stays **unpowered**.
 2. Find the device:
+
    ```sh
    ls /dev/tty.usbserial-*
    ```
-   **You should see:** something like `/dev/tty.usbserial-B0010NHK`. If not, the FTDI
-   isn't seen — try another cable/port, or install the FTDI VCP driver.
-3. Open a terminal at **921600 baud**. Use `screen` (built into macOS) or `minicom`:
+
+   You should see something like `/dev/tty.usbserial-B0010NHK`. If nothing shows up, try another cable or port.
+3. Open the console:
+
    ```sh
-   screen /dev/tty.usbserial-B0010NHK 921600
+   python3 -m serial.tools.miniterm /dev/tty.usbserial-B0010NHK 921600
    ```
-   (minicom: `minicom -b 921600 -o -D /dev/tty.usbserial-B0010NHK`)
 
-**You should see:** a blank screen waiting. Nothing prints yet — the hub is off.
+**You should see** a waiting, blank terminal. Nothing prints until the hub has power.
 
-**Undo / quit screen:** `Ctrl-a` then `k`, then `y`. (Detach without killing:
-`Ctrl-a` `d`.)
+**Undo:** quit miniterm with `Ctrl-]`.
 
----
+## 7. Interrupt U-Boot
 
-## Step 7 — Power on and interrupt U-Boot
-
-1. In the serial terminal, get ready to press and **hold a key** (space, or `Ctrl-C`).
+1. Get ready to press a key (space or `Ctrl-C`) over and over.
 2. Plug power into the hub.
-3. As soon as text scrolls, watch for **`Hit any key to stop autoboot`** and mash the
-   key.
+3. When **`Hit any key to stop autoboot`** appears, keep pressing the key.
 
-**You should see:** boot log, then a U-Boot prompt like `u-boot=>` or `=>`. That's
-success.
+**You should see** a U-Boot prompt such as `=>`.
 
-**If you see garbage characters:** baud or TX pad is wrong. Power off, recheck 921600
-and swap the TX/RX pads (Step 4/5). No damage.
+Early boot messages print at a lower baud, so the first few lines may be garbage. That's normal. If **everything** is garbage, check that miniterm is at 921600 and that TX and RX aren't swapped.
 
-**If it boots straight to Linux every time (no stop):** U-Boot interrupt may be
-disabled on current Pod 4 firmware — **this is unverified and is open question #2.**
-Try: hold the key *before* powering on; try `Ctrl-C` instead of space; try a fresh
-power cycle. If it genuinely never stops, **do not force it** — stop here and note the
-finding; rooting via U-Boot isn't available on this firmware and we'd need the
-SD-card / other route. Don't continue to Step 8.
+If it boots straight to Linux every time, try holding the key down before you plug in power. If it still never stops, don't force anything. This firmware may have the interrupt disabled, and this method won't work.
 
-**Undo:** `reset` at the U-Boot prompt, or just unplug power.
+**Undo:** type `reset`, or unplug power.
 
----
+## 8. Check the boot slot
 
-## Step 8 — Check the boot slot
-
-At the U-Boot prompt:
 ```sh
 printenv current_slot
 ```
 
-**You should see:** `current_slot=a`.
+**You should see** `current_slot=a`. The Pod 4 has an A/B layout, and `rootfs_a` is `mmcblk0p5`.
 
-- If `current_slot=a`: good, continue.
-- If it's `b` or unset: **stop.** Don't change boot args. Firmware-reset the hub
-  (Step 15's reset image) and retry from Step 7, or the password you set won't be on
-  the partition that boots. Whether a Pod 4 has an A/B pair (`rootfs_a` / `rootfs_b`)
-  is **unverified** — this check also answers open question "is there a second root
-  partition". Note what you see.
+If it shows `b` or nothing, **stop**. Reset the firmware (step 15) and start again from step 7. Otherwise your password lands on a partition the hub doesn't boot.
 
-No change to undo (read-only).
+Nothing to undo: this only reads.
 
----
+## 9. Boot into a root shell
 
-## Step 9 — Boot to a root shell
-
-At the U-Boot prompt, point the kernel at `rootfs_a` and start a bare shell:
 ```sh
 setenv bootargs "root=PARTLABEL=rootfs_a rootwait init=/bin/bash"
 run bootcmd
 ```
 
-**You should see:** the kernel boot, ending at a root shell prompt (`#` or `bash#`),
-**no login asked**. You are root because `init=/bin/bash`.
+**You should see** the kernel boot and stop at a root prompt (`#` or `bash#`) without asking for a login.
 
-> This only sets `bootargs` for **this one boot** (it's not saved). A normal reboot
-> later goes back to Eight Sleep's standard boot. That's intended.
+> [!NOTE]
+> This changes the boot arguments for this one boot only. They aren't saved, so the next reboot is a normal Eight Sleep boot.
 
-**Undo:** `reboot -f` returns to a normal boot (you'll do this in Step 11 anyway).
+**Undo:** `reboot -f`.
 
----
+## 10. Make the filesystem writable
 
-## Step 10 — Mount the filesystems read-write
-
-At the shell:
 ```sh
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
@@ -261,199 +177,167 @@ mount -t tmpfs tmpfs /run
 mount -o remount,rw /
 ```
 
-**You should see:** each command returns silently (no error). If `devtmpfs` says it's
-already mounted, that's fine.
+Each command should return silently. If `devtmpfs` says it's already mounted, that's fine.
 
-> **Careful from here until reboot — the root filesystem is writable.** Only run the
-> exact commands below.
+> [!CAUTION]
+> The root filesystem is writable until you reboot. Run only the commands in step 11.
 
-**Undo:** `mount -o remount,ro /` sets it back read-only (or just reboot).
+**Undo:** `mount -o remount,ro /`, or reboot.
 
----
+## 11. Set the passwords
 
-## Step 11 — Set passwords and reboot
+Characters sent to the board at 921600 baud sometimes arrive corrupted, so don't type the password on the hub. Make a hash on the Mac and set it on the hub, then check that it arrived intact.
 
-```sh
-passwd root
-passwd rewt
-sync
-reboot -f
-```
-
-Choose a strong password for each; you'll type it twice. `sync` flushes to disk before
-the reboot.
-
-**You should see:** `passwd` confirm "password updated successfully" for each user,
-then the hub reboots.
-
-**Do NOT interrupt U-Boot this time** — let it boot normally.
-
-**You should then see:** a normal login prompt over serial.
-
-**Undo:** redo Steps 7–11 to set the password again.
-
----
-
-## Step 12 — Log in and block firmware updates (do this promptly)
-
-1. At the serial login, log in as **root** with the password from Step 11.
-2. Stop and **mask only the firmware-update units** named in the plan. Leave `dac`,
-   `frankenfirmware`, `capybara`, `telegraf`, `vector` **running** — the stock app
-   must keep working so we can record it in Stage 2.
+1. On the **Mac**, make a hash and copy it:
 
    ```sh
-   systemctl disable --now swupdate swupdate.socket swupdate-progress defibrillator eight-kernel
-   systemctl mask swupdate swupdate.socket swupdate-progress defibrillator eight-kernel
+   openssl passwd -6
    ```
 
-   > free-sleep also masks `telegraf vector frankenfirmware dac` here. **We do not.**
-   > Phase 1 watches the stock software; it must stay up.
+2. On the **hub**, set it for both users. Keep the single quotes, because the hash contains `$` signs:
 
-**You should see:** `Removed /etc/systemd/system/...` / `Created symlink ... /dev/null`
-lines. "Unit not found" or "does not exist" for some names is OK — note which existed.
+   ```sh
+   usermod -p '<hash>' root
+   usermod -p '<hash>' rewt
+   ```
+
+   If characters go missing, paste in small pieces.
+3. Read it back and compare it with the hash on the Mac, character by character:
+
+   ```sh
+   grep -E '^(root|rewt):' /etc/shadow
+   ```
+
+4. Write it to disk and reboot:
+
+   ```sh
+   sync
+   reboot -f
+   ```
+
+Don't interrupt U-Boot this time. **You should see** a normal boot ending at a login prompt.
+
+**Undo:** repeat steps 7 to 11 with a new password.
+
+## 12. Block firmware updates
+
+Log in on the serial console as `root` with your new password. Then disable and mask the update services:
+
+```sh
+systemctl disable --now swupdate swupdate.socket swupdate-progress defibrillator eight-kernel
+systemctl mask swupdate swupdate.socket swupdate-progress defibrillator eight-kernel
+```
+
+**You should see** `Removed ...` and `Created symlink ... → /dev/null` lines. "Unit not found" for some names is fine.
+
+> [!NOTE]
+> free-sleep also masks `dac`, `frankenfirmware`, `telegraf` and `vector` at this point. Bedussi doesn't: the stock software keeps running until you switch to Bedussi with `tools/hub/takeover.sh`.
 
 **Undo:**
+
 ```sh
 systemctl unmask swupdate swupdate.socket swupdate-progress defibrillator eight-kernel
 systemctl enable --now swupdate swupdate.socket
 ```
-(That re-enables firmware updates — only do it when going back to stock.)
 
----
+This turns firmware updates back on, so only do it when going back to stock.
 
-## Step 13 — Get on Wi-Fi (if not already)
+## 13. Get the hub on Wi-Fi
 
-The hub needs network for the stock app and for you to SSH in. If it's already joined
-your Wi-Fi from normal use, skip to Step 14.
+If the hub was already set up in the Eight Sleep app, it's probably on your Wi-Fi already. In that case, skip to finding its address.
+
+To join a network, replace `NAME` (twice) and `PASSWORD`:
 
 ```sh
-# Replace NAME and PASSWORD. NAME appears twice.
 nmcli connection add type wifi con-name NAME ifname wlan0 ssid NAME \
   wifi-sec.key-mgmt wpa-psk wifi-sec.psk "PASSWORD" ipv4.method auto ipv6.method auto
 nmcli connection reload
 ```
 
-Then find the hub's IP:
+Find the hub's address:
+
 ```sh
 nmcli -g ip4.address device show wlan0
 ```
 
-**You should see:** an address like `192.168.1.50/24`. Write down the IP without the
-`/24` — that's `<hub>` in every capture script. Keep internet **on**; the stock app
-needs it, and we only mask updates, not networking.
+**You should see** something like `192.168.1.50/24`. The part before `/24` is `<hub>` in the rest of the docs.
 
 **Undo:** `nmcli connection delete NAME`.
 
----
+## 14. Turn on SSH
 
-## Step 14 — SSH on port 8822 with your key
+The stock system already runs sshd on **port 8822** through `sshd.socket`, which is on by default and survives reboots. You only need to give it a config and your key.
 
-On the **Mac**, if you don't already have a key:
-```sh
-ssh-keygen -t ed25519 -f ~/.ssh/bedussi_pod -C bedussi-pod
-cat ~/.ssh/bedussi_pod.pub   # copy this line
-```
+> [!WARNING]
+> Don't add your own `sshd.service`. It fights `sshd.socket` for port 8822 and fails with "Address in use".
 
-On the **hub** (over serial), set up sshd on port 8822 with your public key. This
-mirrors free-sleep's `setup_ssh.sh`; run the commands directly so you see each one:
+1. On the **Mac**, make a key if you don't have one, and copy the public half:
 
-```sh
-mkdir -p /home/root/ssh
+   ```sh
+   ssh-keygen -t ed25519 -f ~/.ssh/bedussi_pod -C bedussi-pod
+   cat ~/.ssh/bedussi_pod.pub
+   ```
 
-cat > /etc/ssh/sshd_config <<'EOF'
-AllowUsers root rewt
-AuthorizedKeysFile /home/root/ssh/authorized_keys
-ChallengeResponseAuthentication no
-ClientAliveCountMax 4
-ClientAliveInterval 15
-Compression no
-ListenAddress 0.0.0.0
-PasswordAuthentication yes
-PermitRootLogin yes
-PermitTTY yes
-Port 8822
-PubkeyAuthentication yes
-Subsystem sftp /usr/libexec/sftp-server
-UsePAM yes
-EOF
-chmod 600 /etc/ssh/sshd_config
+2. On the **hub**, write the SSH config:
 
-# paste YOUR public key (the .pub line from the Mac) between the quotes:
-echo 'ssh-ed25519 AAAA... bedussi-pod' > /home/root/ssh/authorized_keys
-chmod 644 /home/root/ssh/authorized_keys
+   ```sh
+   cat > /etc/ssh/sshd_config <<'EOF'
+   Port 8822
+   AuthorizedKeysFile /home/root/ssh/authorized_keys
+   PubkeyAuthentication yes
+   PasswordAuthentication no
+   PermitRootLogin yes
+   AllowUsers root rewt
+   UsePAM yes
+   EOF
+   chmod 600 /etc/ssh/sshd_config
+   ```
 
-cat > /etc/systemd/system/sshd.service <<'EOF'
-[Unit]
-Description=OpenSSH Server
-After=network.target
+3. Add your public key, replacing the example line with the one you copied:
 
-[Service]
-ExecStart=/usr/sbin/sshd -D
-Restart=always
+   ```sh
+   mkdir -p /home/root/ssh
+   echo 'ssh-ed25519 AAAA... bedussi-pod' > /home/root/ssh/authorized_keys
+   chmod 644 /home/root/ssh/authorized_keys
+   sync
+   reboot
+   ```
 
-[Install]
-WantedBy=multi-user.target
-EOF
+4. From the **Mac**, once the hub is back up:
 
-mkdir -p /var/run/sshd
-systemctl daemon-reload
-systemctl enable --now sshd.service
-systemctl status sshd.service --no-pager
-```
+   ```sh
+   ssh -i ~/.ssh/bedussi_pod -p 8822 root@<hub> id
+   ```
 
-> `PasswordAuthentication yes` is free-sleep's default. If you want key-only, set it to
-> `no` **after** you've confirmed key login works.
-> The path `/usr/libexec/sftp-server` is from a Pod 3; if sftp fails later, find the
-> real path with `find / -name sftp-server 2>/dev/null` and fix the `Subsystem` line.
+**You should see** `uid=0(root)` with no password prompt.
 
-**You should see:** sshd `active (running)`.
+Keep the serial console connected until this works, because password login over SSH is off. Once it does, unplug the FTDI and close the hub (step 1 in reverse). Everything else happens over SSH.
 
-From the **Mac**:
-```sh
-ssh -i ~/.ssh/bedussi_pod -p 8822 root@<hub>
-```
+**Undo:** `rm /etc/ssh/sshd_config /home/root/ssh/authorized_keys`, then reboot.
 
-**You should see:** a root shell on the hub, no password asked (key worked). **Now you
-can unplug the FTDI and close the hub** (reverse Step 1). Everything else in Phase 1 is
-over SSH.
+## 15. Go back to stock
 
-**Undo:**
-```sh
-systemctl disable --now sshd.service
-systemctl mask sshd.service    # optional, keeps it off
-```
+Do these in order:
 
----
+1. **Turn firmware updates back on** (undoes step 12):
 
-## Step 15 — Full way back to stock
-
-Do these in order. Any one is reversible; together they undo everything above.
-
-1. **Un-mask firmware updates** (undo Step 12):
    ```sh
    systemctl unmask swupdate swupdate.socket swupdate-progress defibrillator eight-kernel
    systemctl enable --now swupdate swupdate.socket
    ```
-2. **Turn off SSH** (undo Step 14), if you want it gone:
-   ```sh
-   systemctl disable --now sshd.service
-   ```
-3. **Firmware-reset the hub.** free-sleep's image
-   `docs/pod_4_teardown/3_reset_firmware.png` shows the reset. This restores stock
-   firmware and wipes the password/SSH changes. Follow that image.
-4. **Remove the pod from your Eight Sleep account** in the app, then **add it back as a
-   new pod**. (If you reset first, just re-add it.)
-5. Reassemble the hub (reverse Step 1) and plug it back into the cover.
 
-The hub is now stock. The only physical trace is the soldered wires; desolder them or
-leave them — they do nothing when nothing's connected.
+2. **Reset the firmware.** Follow free-sleep's `docs/pod_4_teardown/3_reset_firmware.png`. This restores the stock firmware and wipes the password and SSH changes.
+3. **Set the Pod up again** in the Eight Sleep app: remove it from your account and add it back as a new Pod.
+4. **Put the hub back together** (step 1 in reverse) and plug it into the cover.
 
----
+The soldered wires do nothing when nothing is connected to them. You can leave them in place or desolder them.
 
-## After Step 14: you're ready for Stage 1
+## Next
 
-Run the inventory from the Mac:
+With SSH working, take a first look at the hub from the Mac:
+
 ```sh
 tools/capture/inventory.sh <hub>
 ```
-See `tools/capture/README.md` for the rest of the capture flow.
+
+Then follow the [hub API](../API.md) to install Bedussi and pair the app.

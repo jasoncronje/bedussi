@@ -53,3 +53,14 @@
   --sl-card-border: var(--sl-color-accent);
   --sl-card-bg: var(--sl-color-accent-low);
 }
+
+/* Photos in docs: keep them a readable size and give them a frame. */
+.sl-markdown-content img {
+  display: block;
+  max-height: 26rem;
+  width: auto;
+  max-width: 100%;
+  margin-inline: auto;
+  border-radius: 0.5rem;
+  border: 1px solid var(--sl-color-gray-5);
+}

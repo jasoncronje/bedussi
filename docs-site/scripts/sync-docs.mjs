@@ -9,7 +9,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const src = join(here, '../../docs');
 const out = join(here, '../src/content/docs');
 const base = '/bedussi/docs';
-const skipDirs = new Set(['media', 'brand']);
+const skipDirs = new Set(['brand']);
 const editBase = 'https://github.com/jasoncronje/bedussi/edit/main/docs/';
 
 const slug = (p) => p.replace(/\.md$/, '').split('/').map((s) => s.toLowerCase()).join('/');
@@ -22,6 +22,16 @@ function walk(dir) {
   });
 }
 
+// GitHub alerts (> [!WARNING]) -> Starlight asides (:::caution), so the same
+// file reads well on GitHub and on the site.
+const alertKinds = { NOTE: 'note', TIP: 'tip', IMPORTANT: 'note', WARNING: 'caution', CAUTION: 'danger' };
+function githubAlertsToAsides(text) {
+  return text.replace(/^> \[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\n((?:>.*\n?)*)/gm, (_, kind, body) => {
+    const inner = body.replace(/^> ?/gm, '').trimEnd();
+    return `:::${alertKinds[kind]}\n${inner}\n:::\n`;
+  });
+}
+
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 
@@ -30,6 +40,7 @@ for (const file of walk(src)) {
   const dest = join(out, rel);
   mkdirSync(dirname(dest), { recursive: true });
   if (!rel.endsWith('.md')) { cpSync(file, dest); continue; }
+  if (rel.startsWith('media/')) continue; // photo notes, not a page
 
   let text = readFileSync(file, 'utf8');
   if (!text.startsWith('---\n')) {
@@ -38,6 +49,7 @@ for (const file of walk(src)) {
     if (m) text = text.slice(m[0].length);
     text = `---\ntitle: ${JSON.stringify(title)}\neditUrl: ${editBase}${rel}\n---\n\n${text}`;
   }
+  text = githubAlertsToAsides(text);
   // [x](OTHER.md#part) -> [x](/bedussi/other/#part)
   text = text.replace(/\]\((?!https?:|#|\/)([^)\s#]+\.md)(#[^)]*)?\)/g, (_, target, hash = '') => {
     const resolved = posix.normalize(posix.join(posix.dirname(rel), target));
