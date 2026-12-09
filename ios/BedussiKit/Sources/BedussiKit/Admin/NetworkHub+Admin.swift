@@ -47,8 +47,8 @@ extension NetworkHub: HubAdmin {
             try Self.check(status: status, data: data)
             throw HubError.unreachable("The hub answered \(status).")
         }
-        let name = response.suggestedFilename.flatMap { $0.hasSuffix(".db") ? $0 : nil }
-            ?? "bedussi-\(Int(Date.now.timeIntervalSince1970)).db"
+        // The hub names the file by Unix time; a local date reads better in Files.
+        let name = "Bedussi \(Date.now.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day())).db"
         let folder = FileManager.default.temporaryDirectory.appending(path: "export", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let target = folder.appending(path: name)
