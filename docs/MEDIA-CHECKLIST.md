@@ -52,11 +52,11 @@ Several shots also answer open questions (marked **Answers:**). Take those even 
 
 ## D. Debug pads and pinout (steps 3–4)
 
-- [ ] **D1** The debug pad cluster, macro, with scale. **Answers:** pinout on a Pod 4 (open question 1).
+- [x] **D1** The debug pad cluster, macro, with scale. **Answers:** pinout on a Pod 4 (open question 1).
 - [x] **D2** The pad cluster with a little context around it, so people can find it on the board.
 - [ ] **D3** The continuity probe on the GND pad, with the meter visible.
 - [ ] **D4** If you probe TX while it boots: the meter on the TX pad reading about 3.3 V.
-- [ ] **D5** Your filled-in pinout ("GND = pad _, TX = pad _, RX = pad _"), as a photo of the note or a sketch. It becomes the guide's pinout diagram.
+- [x] **D5** Your filled-in pinout ("GND = pad _, TX = pad _, RX = pad _"), as a photo of the note or a sketch. It becomes the guide's pinout diagram.
 
 ## E. Wiring (step 5)
 

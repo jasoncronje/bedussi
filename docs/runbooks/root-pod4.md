@@ -80,7 +80,9 @@ continue until it reads 3.3 V.
 
 ## Step 3 — Identify the debug pads
 
-The known pinout is **from a Pod 3 board (HW F08)**, not a Pod 4. On a Tag-Connect /
+**Verified on a Pod 4 (HW G09):** the pads are header **J10**, right edge of the board beside the compute module. Pin 1 (GND) is the top-right pad with the J10 label at the top; pin 6 (RX) is the middle pad of the bottom row, pin 8 (TX) the next one to its left. Photo: `docs/media/pod4/annotated/D2-j10-j7-footprints-annotated.jpg`. Do not use the GND/WP/SDA/SCL/3.3V header at the top left: it is an I2C EEPROM header, not serial.
+
+The pinout was first known **from a Pod 3 board (HW F08)**. On a Tag-Connect /
 2x5-style debug header the Pod 3 uses: **pin 1 = GND, pin 6 = RX, pin 8 = TX**, 3.3 V
 logic, **921600 baud**. free-sleep's `docs/pod_4_teardown/2_circuit_board.png` shows
 where the pad block is on the Pod 4, but **not the per-pin pinout**. So you confirm it
