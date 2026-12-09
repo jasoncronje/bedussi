@@ -135,8 +135,10 @@ Stored in either mode; run only in control mode.
 | Command | Notes |
 |---|---|
 | `{"type":"setTimeZone","timeZone":"Europe/London"}` | IANA name; 400 if unknown. Nothing is scheduled until it is set. `NetworkHub` sets the phone's zone when the hub has none. |
-| `{"type":"saveProfile","profile":{...}}` | BedussiKit's `Profile` JSON, dates as Unix ms. Adds or replaces by `id` (any case). Levels and minutes are clamped; name 1–64 characters; at most 8 profiles and 16 alarms each. Fields the hub does not use (`base`, `audio`, `soundID`) are stored and returned as sent. Alarm `vibrationIntensity` is clamped to 1–100 and an unknown `vibrationPattern` becomes `rise`. The hub sets `isPaused`: a profile that takes a side pauses the other profile there. |
+| `{"type":"saveProfile","profile":{...}}` | BedussiKit's `Profile` JSON, dates as Unix ms. Adds or replaces by `id` (any case). Levels and minutes are clamped; name 1–64 characters; at most 8 profiles and 16 alarms each. Fields the hub does not use (`audio`, `soundID`) are stored and returned as sent. `base` is BedussiKit's `BaseAutomation`: `{"movesAtBedtime": true, "bedtimePresetID": "<preset id>", "flatAfterAlarm": true}`; each field may be left out (false, none), and other fields in it are kept. A profile without `base` never moves the Base. Alarm `vibrationIntensity` is clamped to 1–100 and an unknown `vibrationPattern` becomes `rise`. The hub sets `isPaused`: a profile that takes a side pauses the other profile there. |
 | `{"type":"deleteProfile","id":"<id>"}` | 404 unknown id. |
+| `{"type":"savePreset","preset":{"id":"<id>","name":"TV","head":30,"feet":10,"symbol":"tv"}}` | BedussiKit's `BasePreset`. Adds or replaces by `id` (any case). The bed's presets are shared by every profile. Head and feet are clamped to the Base's limits (45, 20); name 1–64 characters; at most 16 presets; `symbol` is optional; other fields are kept. **Either mode.** |
+| `{"type":"deletePreset","id":"<id>"}` | 404 unknown id. A profile whose bedtime preset is gone no longer moves the Base at bedtime. **Either mode.** |
 | `{"type":"cancelNap","profileId":"<id>"}` | Ends the nap timer; the side keeps running until the night or a command changes it. |
 | `{"type":"setDailyPrime","enabled":true,"time":{"minutes":840}}` | Daily prime, hub-wide. `time` is minutes after local midnight (BedussiKit's `TimeOfDay`). Off by default, 14:00. See [Daily prime](#daily-prime). |
 | `{"type":"setTapAction","zone":"left","gesture":"triple","action":{"type":"warmer","steps":1}}` | What a tap gesture does on a side (`both` sets both). `gesture`: `double`, `triple`, `quad`. No `action` (or `null`) clears it. See [Tap gestures](#tap-gestures). |
@@ -163,6 +165,8 @@ In control mode the hub runs each unpaused profile's night once a second, the wa
 - **Vibration.** An alarm with `vibrates` sends frank `5` / `6` (left / right) when it rings: hex CBOR `{"pl": vibrationIntensity, "du": 180, "pi": vibrationPattern, "tt": ring time in Unix seconds}`. frank vibrates for up to 3 minutes; `stopAlarm` ends it sooner. A vibration frank misses is retried for 2 minutes. Proven on the Pod on 2026-12-09 (left side, `pl` 50, `du` 10, `double`). Whether a tap on the bed stops it is not checked yet.
 - **No sound yet.** Alarms only vibrate (`playSound` works on its own).
 - **Away** switches the profile's sides off and skips its warm-ups.
+- **Base at bedtime.** At the bedtime of a running profile (not paused, not Away) with `base.movesAtBedtime`, the Base moves to the preset `base.bedtimePresetID` names. The Base is shared, so the last bedtime wins; two in the same second resolve to the later bedtime. Nothing moves if the preset is gone.
+- **Flat after the alarm.** When an alarm of a profile with `base.flatAfterAlarm` is over (it rang out after 3 minutes, a tap stopped it, or `stopAlarm`), the Base goes flat (0, 0). A snooze is not the end; the stop after it is. A failed Base move is logged, not retried. Bedtimes and alarms skipped by a restart or a clock jump do not move the Base later.
 - **Restarts.** After a restart the hub applies the current phase again and does not replay alarms from the gap. If frank misses a command, the hub retries every 10 s.
 - Schedules run only while the [clock](#clock) is trusted.
 
@@ -259,6 +263,8 @@ Open items are in [Daily prime notes](notes/daily-prime.md).
     "last": {"atMs": 1796853600000, "date": "2026-12-09", "outcome": "skipped", "reason": "the left side is on"}
   },
   "alarmRingingUntilMs": [null, null],
+  "presets": [{"id": "BED00000-0000-4000-8000-000000000001", "name": "Flat", "head": 0.0, "feet": 0.0, "symbol": "bed.double.fill"},
+              {"id": "BED00000-0000-4000-8000-000000000002", "name": "Sleep", "head": 8.0, "feet": 4.0, "symbol": "moon.fill"}],
   "taps": {
     "left": {"double": {"type": "stopAlarm"}, "triple": null, "quad": null},
     "right": {"double": {"type": "stopAlarm"}, "triple": null, "quad": null}
@@ -291,6 +297,7 @@ Every value can be `null` until the hub has seen its source (within ~10 s).
 | `coolFastUntilMs` | Left, right: Cool fast ends (Unix ms) | `[null, null]` |
 | `dailyPrime` | The setting, and `last`: `null` or the last day's result, `outcome` `ran`, `skipped` or `failed`, with `reason` unless it ran | Same, never runs |
 | `alarmRingingUntilMs` | Left, right: an alarm vibrates until (Unix ms) | `[null, null]` |
+| `presets` | The Base's presets (`schedule.json`). A hub starts with BedussiKit's built-ins (Flat, Sleep, Relax, Read, same fixed ids), so a profile saved against them finds them | Same |
 | `taps` | Tap actions per side ([Tap gestures](#tap-gestures)) | Same, not run |
 | `clock` | Whether schedules run, and why ([Clock](#clock)); `lastJumpMs` is the last jump's size (negative: back) | `null` |
 
@@ -309,6 +316,7 @@ Shadow-mode levels use a provisional calibration measured on 2026-12-08: 0 → 2
 | Active alarms | `alarmRingingUntilMs` (not mapped by the app yet) |
 | Tap settings | `taps` (no screen in the app yet; see [TAPS.md](TAPS.md)) |
 | Base | `base` |
+| `presets` | `presets` (the app still keeps its own on the phone; see [notes/base-presets.md](notes/base-presets.md)) |
 | Speaker, soundscapes | `speaker` (`connected` is the Base's audio sink; null before the first check) |
 | Everything else | Not on the hub yet; the app keeps its own values |
 

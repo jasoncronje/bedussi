@@ -25,7 +25,9 @@ use crate::control::{MANUAL_ON_SECONDS, Zone};
 use crate::files;
 use crate::taps::{Gesture, Tap, TapAction, TapSettings};
 
+pub mod presets;
 pub mod prime;
+pub use presets::{BaseAutomation, BaseMove, BasePreset};
 pub use prime::{Conditions, DailyPrime, Presence};
 
 const MINUTE_MS: i64 = 60_000;
@@ -161,6 +163,9 @@ pub struct Profile {
     /// A nap in progress ends here (Unix ms).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nap_ends_at: Option<f64>,
+    /// What the profile asks of the Base. Absent: nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<BaseAutomation>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -312,8 +317,9 @@ struct Ringing {
     until: i64,
 }
 
-/// What survives a restart: the profiles, the time zone and tap actions.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+/// What survives a restart: the profiles, the time zone, tap actions and
+/// the Base's presets.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Stored {
     pub time_zone: Option<String>,
@@ -323,6 +329,22 @@ pub struct Stored {
     /// The daily prime's setting and last result.
     #[serde(default, rename = "dailyPrime")]
     pub prime: prime::Stored,
+    /// The Base's presets, shared by the bed. A schedule saved before the
+    /// hub stored presets starts with the built-ins.
+    #[serde(default = "presets::built_in")]
+    pub presets: Vec<BasePreset>,
+}
+
+impl Default for Stored {
+    fn default() -> Self {
+        Stored {
+            time_zone: None,
+            profiles: Vec::new(),
+            taps: TapSettings::default(),
+            prime: prime::Stored::default(),
+            presets: presets::built_in(),
+        }
+    }
 }
 
 /// What the API shows of the schedule.
@@ -342,6 +364,8 @@ pub struct View {
     pub taps: TapSettings,
     /// The daily prime's setting and last result.
     pub daily_prime: prime::View,
+    /// The Base's presets, shared by the bed.
+    pub presets: Vec<BasePreset>,
 }
 
 pub struct Scheduler {
@@ -363,6 +387,8 @@ pub struct Scheduler {
     /// Snoozed alarms (alarm id, vibration due at `at_ms`).
     snoozes: Vec<(String, Buzz)>,
     prime_rt: prime::Runtime,
+    /// A Base move due, taken by `take_base_move`.
+    base_move: Option<BaseMove>,
     last_ms: i64,
     clock: Option<ClockView>,
 }
@@ -403,6 +429,7 @@ impl Scheduler {
             ringing: [None, None],
             snoozes: Vec::new(),
             prime_rt: prime::Runtime::default(),
+            base_move: None,
             last_ms: now_ms,
             clock: None,
         }
@@ -418,6 +445,7 @@ impl Scheduler {
             alarm_ringing_until_ms: self.ringing.clone().map(|r| r.map(|r| r.until)),
             taps: self.stored.taps,
             daily_prime: self.prime_view(),
+            presets: self.stored.presets.clone(),
         }
     }
 
@@ -572,6 +600,108 @@ impl Scheduler {
         self.save()
     }
 
+    // MARK: Base
+
+    fn preset(&self, id: &str) -> Option<&BasePreset> {
+        self.stored.presets.iter().find(|p| p.id.eq_ignore_ascii_case(id))
+    }
+
+    /// Adds a Base preset, or replaces the one with the same id.
+    pub fn save_preset(&mut self, preset: BasePreset) -> Result<(), String> {
+        let mut preset = preset.checked()?;
+        let found = self.stored.presets.iter().position(|p| p.id.eq_ignore_ascii_case(&preset.id));
+        if let Some(i) = found {
+            preset.id.clone_from(&self.stored.presets[i].id);
+            self.stored.presets[i] = preset;
+        } else {
+            if self.stored.presets.len() >= presets::MAX_PRESETS {
+                return Err(format!("the bed can have at most {} presets", presets::MAX_PRESETS));
+            }
+            self.stored.presets.push(preset);
+        }
+        self.save()
+    }
+
+    /// A profile whose bedtime preset is gone no longer moves the Base.
+    pub fn delete_preset(&mut self, id: &str) -> Result<(), String> {
+        let i = self
+            .stored
+            .presets
+            .iter()
+            .position(|p| p.id.eq_ignore_ascii_case(id))
+            .ok_or("no such preset")?;
+        self.stored.presets.remove(i);
+        self.save()
+    }
+
+    /// The Base move due, if any. The schedule asks for at most one at a
+    /// time; a later one replaces one not yet taken.
+    pub fn take_base_move(&mut self) -> Option<BaseMove> {
+        self.base_move.take()
+    }
+
+    /// At each running profile's bedtime the Base moves to its preset, if
+    /// the profile asks for that. When several bedtimes pass in one tick,
+    /// the last one wins, as it would a tick later.
+    fn run_bedtimes(&mut self, last: i64, now: i64, tz: &TimeZone) {
+        if now <= last {
+            return;
+        }
+        let Some(today) = local_date(now, tz) else { return };
+        let mut due: Option<(i64, BaseMove)> = None;
+        for p in self.stored.profiles.iter().filter(|p| p.is_running()) {
+            let Some(base) = p.base.as_ref().filter(|b| b.moves_at_bedtime) else { continue };
+            let Some(bedtime) = [0, -1]
+                .into_iter()
+                .filter_map(|o: i64| today.checked_add(o.days()).ok())
+                .filter_map(|d| p.night.bedtime.on(d, tz))
+                .find(|&b| b > last && b <= now)
+            else {
+                continue;
+            };
+            let preset = base.bedtime_preset_id.as_deref().and_then(|id| self.preset(id));
+            let Some(preset) = preset else {
+                eprintln!("bedussi-hub: bedtime of {:?}: its Base preset is gone", p.name);
+                continue;
+            };
+            if due.as_ref().is_none_or(|(b, _)| bedtime >= *b) {
+                let reason = presets::Reason::Bedtime { profile: p.name.clone(), preset: preset.name.clone() };
+                due = Some((bedtime, BaseMove { head: preset.head, feet: preset.feet, reason }));
+            }
+        }
+        if let Some((_, m)) = due {
+            self.base_move = Some(m);
+        }
+    }
+
+    /// An alarm is over (stopped, or it rang out): the Base goes flat if
+    /// its profile asks for that. A snooze is not the end.
+    fn alarm_over(&mut self, alarm: &str) {
+        let Some(p) = self.stored.profiles.iter().find(|p| p.alarms.iter().any(|a| a.id == alarm)) else {
+            return;
+        };
+        if p.base.as_ref().is_some_and(|b| b.flat_after_alarm) {
+            let reason = presets::Reason::AfterAlarm { profile: p.name.clone() };
+            self.base_move = Some(BaseMove { head: 0.0, feet: 0.0, reason });
+        }
+    }
+
+    /// Vibrations that rang out by `now` end their alarms.
+    fn run_ringing(&mut self, now: i64) {
+        let mut over: Vec<String> = Vec::new();
+        for slot in &mut self.ringing {
+            if slot.as_ref().is_some_and(|r| now >= r.until)
+                && let Some(r) = slot.take()
+                && !over.contains(&r.alarm)
+            {
+                over.push(r.alarm);
+            }
+        }
+        for alarm in over {
+            self.alarm_over(&alarm);
+        }
+    }
+
     // MARK: Alarms and taps
 
     fn ring(&mut self, alarm: String, buzz: Buzz) {
@@ -587,8 +717,13 @@ impl Scheduler {
     /// frank was told to stop all vibration (the app's `stopAlarm`). Pending
     /// snoozes are cancelled too.
     pub fn alarm_stopped(&mut self) {
-        self.ringing = [None, None];
-        self.snoozes.clear();
+        let mut over: Vec<String> = self.ringing.iter_mut().filter_map(|r| r.take().map(|r| r.alarm)).collect();
+        over.extend(self.snoozes.drain(..).map(|(a, _)| a));
+        over.sort();
+        over.dedup();
+        for alarm in over {
+            self.alarm_over(&alarm);
+        }
     }
 
     /// Runs a tap gesture's action. `target_level` is the side's set point
@@ -602,6 +737,7 @@ impl Scheduler {
                     TapAction::SnoozeAlarm { minutes } => Some(now + i64::from(minutes) * MINUTE_MS),
                     _ => None,
                 };
+                let mut over = false;
                 for side in Side::BOTH {
                     let Some(r) = self.ringing[side_index(side)].take() else { continue };
                     if now >= r.until {
@@ -611,6 +747,8 @@ impl Scheduler {
                         if let Some(at) = snooze {
                             let buzz = Buzz { seconds: BUZZ_SECONDS, at_ms: at, ..r.buzz };
                             self.snoozes.push((r.alarm, buzz));
+                        } else {
+                            over = true;
                         }
                     } else {
                         // Someone else's alarm: frank's stop has no side, so ring it again.
@@ -618,6 +756,9 @@ impl Scheduler {
                         let buzz = Buzz { seconds, at_ms: now, ..r.buzz.clone() };
                         self.ring(r.alarm, buzz);
                     }
+                }
+                if over {
+                    self.alarm_over(&alarm);
                 }
                 Some(TapEffect::StopAlarm)
             }
@@ -660,7 +801,9 @@ impl Scheduler {
             self.run_nights(now, &tz, limits, &mut out);
             changed |= self.run_alarms(last, now, &tz, limits, &mut out);
             changed |= self.run_naps(now, &tz, &mut out);
+            self.run_bedtimes(last, now, &tz);
         }
+        self.run_ringing(now);
         self.run_snoozes(now);
         if changed && let Err(e) = self.save() {
             eprintln!("bedussi-hub: {e}");
@@ -1260,5 +1403,203 @@ mod tests {
         let back = Scheduler::load(&dir, 0).unwrap();
         assert_eq!(back.view().time_zone.as_deref(), Some(TZ));
         assert_eq!(back.view().profiles, s.view().profiles);
+    }
+
+    // MARK: Base
+
+    const SLEEP: &str = "BED00000-0000-4000-8000-000000000002";
+    const RELAX: &str = "BED00000-0000-4000-8000-000000000003";
+
+    /// `jason` with Base automation: bedtime `minutes`, its preset `preset`.
+    fn with_base(zone: &str, id: &str, minutes: i32, preset: Option<&str>, flat: bool) -> Profile {
+        let mut p = jason(zone);
+        p.id = id.into();
+        p.alarms[0].id = format!("W-{id}");
+        p.night.bedtime.minutes = minutes;
+        p.base = Some(BaseAutomation {
+            moves_at_bedtime: preset.is_some(),
+            bedtime_preset_id: preset.map(str::to_lowercase),
+            flat_after_alarm: flat,
+            extra: Map::new(),
+        });
+        p
+    }
+
+    fn moved(s: &mut Scheduler) -> Option<(f64, f64)> {
+        s.take_base_move().map(|m| (m.head, m.feet))
+    }
+
+    #[test]
+    fn reads_the_apps_base_automation() {
+        let p = profile(
+            r#"{"id":"A1","name":"Alex","zone":"left","isPaused":false,"isAway":false,
+            "night":{"bedtime":{"minutes":1320},"bedtimeLevel":0,"nightLevel":-20,"dawnLevel":0,
+              "leadMinutes":30,"nightAfterMinutes":60,"dawnAfterMinutes":240,"offAfterAlarmMinutes":30,"fallbackMinutes":600},
+            "alarms":[],
+            "base":{"movesAtBedtime":true,"bedtimePresetID":"BED00000-0000-4000-8000-000000000002","flatAfterAlarm":true,"later":1}}"#,
+        );
+        let base = p.base.clone().unwrap();
+        assert!(base.moves_at_bedtime && base.flat_after_alarm);
+        assert_eq!(base.bedtime_preset_id.as_deref(), Some(SLEEP));
+        let out = serde_json::to_value(&p).unwrap();
+        assert_eq!(out["base"]["bedtimePresetID"], SLEEP);
+        assert_eq!(out["base"]["later"], 1);
+        // No `base` at all stays that way.
+        let mut bare = serde_json::to_value(jason("left")).unwrap();
+        bare.as_object_mut().unwrap().remove("base");
+        let back: Profile = serde_json::from_value(bare).unwrap();
+        assert!(back.base.is_none());
+        assert!(serde_json::to_value(&back).unwrap().get("base").is_none());
+    }
+
+    #[test]
+    fn a_schedule_from_before_presets_gets_the_built_ins() {
+        let old: Stored = serde_json::from_str(r#"{"timeZone":null,"profiles":[]}"#).unwrap();
+        assert_eq!(old.presets, presets::built_in());
+        assert_eq!(Stored::default().presets.len(), 4);
+        let none: Stored = serde_json::from_str(r#"{"timeZone":null,"profiles":[],"presets":[]}"#).unwrap();
+        assert!(none.presets.is_empty());
+    }
+
+    #[test]
+    fn saves_and_deletes_presets() {
+        let dir = files::test_dir("presets");
+        let mut s = Scheduler::load(&dir, 0).unwrap();
+        let preset = |id: &str, head: f64| -> BasePreset {
+            serde_json::from_value(serde_json::json!({"id": id, "name": " Tv ", "head": head, "feet": -3, "glow": 1}))
+                .unwrap()
+        };
+        s.save_preset(preset("P1", 60.0)).unwrap();
+        let p = s.view().presets[4].clone();
+        assert_eq!((p.name.as_str(), p.head, p.feet, p.extra["glow"].clone()), ("Tv", 45.0, 0.0, 1.into()));
+        // Same id in another case replaces it and keeps the stored id.
+        s.save_preset(preset("p1", 10.0)).unwrap();
+        assert_eq!(s.view().presets.len(), 5);
+        assert_eq!((s.view().presets[4].id.as_str(), s.view().presets[4].head), ("P1", 10.0));
+        assert!(s.save_preset(preset("", 10.0)).is_err());
+        s.delete_preset(&SLEEP.to_lowercase()).unwrap();
+        assert_eq!(s.delete_preset(SLEEP), Err("no such preset".into()));
+        let back = Scheduler::load(&dir, 0).unwrap();
+        assert_eq!(back.view().presets, s.view().presets);
+        assert_eq!(back.view().presets.len(), 4);
+        for i in 0..12 {
+            s.save_preset(preset(&format!("X{i}"), 1.0)).unwrap();
+        }
+        assert!(s.save_preset(preset("X99", 1.0)).is_err());
+    }
+
+    #[test]
+    fn the_base_moves_to_the_preset_at_bedtime() {
+        let mut s = scheduler(at(7, 21, 0));
+        s.save_profile(with_base("left", "A1", 1320, Some(SLEEP), false), LIMITS).unwrap();
+        run(&mut s, at(7, 21, 0), at(7, 21, 59));
+        assert_eq!(moved(&mut s), None);
+        s.tick(at(7, 22, 0), LIMITS);
+        assert_eq!(moved(&mut s), Some((8.0, 4.0)));
+        run(&mut s, at(7, 22, 1), at(8, 8, 0));
+        assert_eq!(moved(&mut s), None);
+        // A bedtime just after midnight, seen from the day before.
+        let mut s = scheduler(at(7, 23, 59));
+        s.save_profile(with_base("left", "A1", 0, Some(SLEEP), false), LIMITS).unwrap();
+        s.tick(at(8, 0, 0), LIMITS);
+        assert_eq!(moved(&mut s), Some((8.0, 4.0)));
+    }
+
+    #[test]
+    fn the_last_bedtime_wins() {
+        let mut s = scheduler(at(7, 21, 0));
+        s.save_profile(with_base("left", "A1", 1320, Some(SLEEP), false), LIMITS).unwrap();
+        s.save_profile(with_base("right", "B2", 1350, Some(RELAX), false), LIMITS).unwrap();
+        s.tick(at(7, 22, 0), LIMITS);
+        assert_eq!(moved(&mut s), Some((8.0, 4.0)));
+        s.tick(at(7, 22, 30), LIMITS);
+        assert_eq!(moved(&mut s), Some((25.0, 20.0)));
+        // Both bedtimes inside one tick: the later one.
+        let mut s = scheduler(at(7, 21, 0));
+        s.save_profile(with_base("right", "B2", 1350, Some(RELAX), false), LIMITS).unwrap();
+        s.save_profile(with_base("left", "A1", 1320, Some(SLEEP), false), LIMITS).unwrap();
+        s.tick(at(7, 23, 0), LIMITS);
+        assert_eq!(moved(&mut s), Some((25.0, 20.0)));
+    }
+
+    #[test]
+    fn no_bedtime_move_when_off_away_paused_or_without_a_preset() {
+        for (preset, away) in [(None, false), (Some(SLEEP), true), (Some("gone"), false)] {
+            let mut s = scheduler(at(7, 21, 0));
+            let mut p = with_base("left", "A1", 1320, preset, false);
+            p.is_away = away;
+            s.save_profile(p, LIMITS).unwrap();
+            s.tick(at(7, 22, 0), LIMITS);
+            assert_eq!(moved(&mut s), None, "{preset:?} away {away}");
+        }
+        // Paused: the partner took both sides.
+        let mut s = scheduler(at(7, 21, 0));
+        s.save_profile(with_base("left", "A1", 1320, Some(SLEEP), false), LIMITS).unwrap();
+        s.save_profile(with_base("both", "B2", 1380, None, false), LIMITS).unwrap();
+        s.tick(at(7, 22, 0), LIMITS);
+        assert_eq!(moved(&mut s), None);
+        // A deleted preset is gone for the profile too.
+        let mut s = scheduler(at(7, 21, 0));
+        s.save_profile(with_base("left", "A1", 1320, Some(SLEEP), false), LIMITS).unwrap();
+        s.delete_preset(SLEEP).unwrap();
+        s.tick(at(7, 22, 0), LIMITS);
+        assert_eq!(moved(&mut s), None);
+    }
+
+    #[test]
+    fn a_clock_jump_does_not_replay_a_bedtime() {
+        let mut s = scheduler(at(7, 21, 0));
+        s.save_profile(with_base("left", "A1", 1320, Some(SLEEP), false), LIMITS).unwrap();
+        s.tick(at(7, 21, 0), LIMITS);
+        s.clock_jumped(at(7, 23, 0) - at(7, 21, 0));
+        s.tick(at(7, 23, 0), LIMITS);
+        assert_eq!(moved(&mut s), None);
+    }
+
+    #[test]
+    fn flat_once_the_alarm_rings_out() {
+        let mut s = scheduler(at(8, 6, 58));
+        s.save_profile(with_base("left", "A1", 1320, None, true), LIMITS).unwrap();
+        run(&mut s, at(8, 6, 58), at(8, 7, 2));
+        assert_eq!(moved(&mut s), None);
+        s.tick(at(8, 7, 3), LIMITS);
+        assert_eq!(moved(&mut s), Some((0.0, 0.0)));
+        assert_eq!(s.view().alarm_ringing_until_ms, [None, None]);
+        run(&mut s, at(8, 7, 4), at(8, 8, 0));
+        assert_eq!(moved(&mut s), None);
+        // Without flatAfterAlarm it stays.
+        let mut s = scheduler(at(8, 6, 58));
+        s.save_profile(with_base("left", "A1", 1320, None, false), LIMITS).unwrap();
+        run(&mut s, at(8, 6, 58), at(8, 7, 10));
+        assert_eq!(moved(&mut s), None);
+    }
+
+    #[test]
+    fn flat_once_the_alarm_is_stopped_not_snoozed() {
+        let mut s = scheduler(at(8, 6, 58));
+        s.save_profile(with_base("both", "A1", 1320, None, true), LIMITS).unwrap();
+        s.tick(at(8, 7, 0), LIMITS);
+        s.alarm_stopped();
+        assert_eq!(moved(&mut s), Some((0.0, 0.0)));
+        // A tap stop ends it too; a snooze does not, until the app stops it.
+        let mut s = scheduler(at(8, 6, 58));
+        s.save_profile(with_base("left", "A1", 1320, None, true), LIMITS).unwrap();
+        s.set_tap_action(Zone::Left, Gesture::Triple, Some(TapAction::SnoozeAlarm { minutes: 9 })).unwrap();
+        s.tick(at(8, 7, 0), LIMITS);
+        s.tap(tap(Side::Left, Gesture::Triple), Some(0), at(8, 7, 1), LIMITS);
+        run(&mut s, at(8, 7, 2), at(8, 7, 9));
+        assert_eq!(moved(&mut s), None);
+        s.tick(at(8, 7, 10), LIMITS);
+        s.tap(tap(Side::Left, Gesture::Double), Some(0), at(8, 7, 11), LIMITS);
+        assert_eq!(moved(&mut s), Some((0.0, 0.0)));
+        // A snooze pending when the app stops the alarm.
+        let mut s = scheduler(at(8, 6, 58));
+        s.save_profile(with_base("left", "A1", 1320, None, true), LIMITS).unwrap();
+        s.set_tap_action(Zone::Left, Gesture::Triple, Some(TapAction::SnoozeAlarm { minutes: 9 })).unwrap();
+        s.tick(at(8, 7, 0), LIMITS);
+        s.tap(tap(Side::Left, Gesture::Triple), Some(0), at(8, 7, 1), LIMITS);
+        assert_eq!(moved(&mut s), None);
+        s.alarm_stopped();
+        assert_eq!(moved(&mut s), Some((0.0, 0.0)));
     }
 }

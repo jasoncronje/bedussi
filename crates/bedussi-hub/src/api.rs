@@ -440,6 +440,8 @@ fn command(app: &App, body: &[u8]) -> Reply {
         let result = match &cmd {
             Cmd::SaveProfile { profile } => Some(schedule.save_profile((**profile).clone(), limits)),
             Cmd::DeleteProfile { id } => Some(schedule.delete_profile(id)),
+            Cmd::SavePreset { preset } => Some(schedule.save_preset((**preset).clone())),
+            Cmd::DeletePreset { id } => Some(schedule.delete_preset(id)),
             Cmd::CancelNap { profile_id } => Some(schedule.cancel_nap(profile_id)),
             Cmd::SetTimeZone { time_zone } => Some(schedule.set_time_zone(time_zone)),
             Cmd::SetDailyPrime(setting) => Some(schedule.set_daily_prime(*setting, now)),
@@ -457,7 +459,7 @@ fn command(app: &App, body: &[u8]) -> Reply {
                 eprintln!("bedussi-hub: {}", describe(&cmd));
                 ok(&json!({"ok": true}))
             }
-            Err(e) if e == "no such profile" => err(404, &e),
+            Err(e) if e == "no such profile" || e == "no such preset" => err(404, &e),
             Err(e) => err(400, &e),
         };
     }
@@ -548,6 +550,8 @@ fn describe(cmd: &Cmd) -> String {
     match cmd {
         Cmd::SaveProfile { profile } => format!("saved profile {:?}", profile.name),
         Cmd::DeleteProfile { id } => format!("deleted profile {id}"),
+        Cmd::SavePreset { preset } => format!("saved Base preset {:?}", preset.name),
+        Cmd::DeletePreset { id } => format!("deleted Base preset {id}"),
         other => format!("command {other:?}"),
     }
 }
@@ -804,6 +808,17 @@ mod tests {
         assert_eq!(post(r#"{"type":"deleteProfile","id":"nope"}"#).0, 404);
         assert_eq!(post(r#"{"type":"startNap","profileId":"P1","minutes":20}"#).0, 409);
         assert_eq!(post(r#"{"type":"deleteProfile","id":"p1"}"#).0, 200);
+        // Base presets: the built-ins, then the app's own, in either mode.
+        let (_, state) = call(&a, "GET", "/v1/state", Some(&t), "");
+        assert_eq!(state["presets"].as_array().unwrap().len(), 4);
+        assert_eq!(state["presets"][1]["name"], "Sleep");
+        let preset = r#"{"type":"savePreset","preset":{"id":"P9","name":"TV","head":30,"feet":50,"symbol":"tv"}}"#;
+        assert_eq!(post(preset).0, 200);
+        let (_, state) = call(&a, "GET", "/v1/state", Some(&t), "");
+        assert_eq!(state["presets"][4]["feet"], 20.0);
+        assert_eq!(post(r#"{"type":"savePreset","preset":{"id":"P9","name":" ","head":1,"feet":1}}"#).0, 400);
+        assert_eq!(post(r#"{"type":"deletePreset","id":"nope"}"#).0, 404);
+        assert_eq!(post(r#"{"type":"deletePreset","id":"p9"}"#).0, 200);
     }
 
     #[test]

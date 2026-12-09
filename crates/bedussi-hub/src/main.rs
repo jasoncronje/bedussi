@@ -110,12 +110,13 @@ fn now_ms_i64() -> i64 {
 /// Control mode: moves the schedule along once a second and sends what it
 /// wants to frank. A failed send is retried every 10 seconds; frank keeps
 /// the side as it was meanwhile. While `clock` does not trust the wall
-/// clock, nothing scheduled runs (`crate::clock`).
+/// clock, nothing scheduled runs (`crate::clock`). Base moves go to `base`.
 fn spawn_scheduler(
     shared: Arc<api::Shared>,
     schedule: Arc<Mutex<schedule::Scheduler>>,
     tx: std::sync::mpsc::Sender<control::Request>,
     mut clock: clock::Guard,
+    base: Arc<base::Base>,
 ) {
     let control = Mutex::new(tx);
     let start = Instant::now();
@@ -123,7 +124,7 @@ fn spawn_scheduler(
         loop {
             thread::sleep(Duration::from_secs(1));
             let limits = shared.limits();
-            let (effects, tapped, buzzes, prime) = {
+            let (effects, tapped, buzzes, prime, base_move) = {
                 let mut s = schedule.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 let now = now_ms_i64();
                 let mono = i64::try_from(start.elapsed().as_millis()).unwrap_or(i64::MAX);
@@ -146,8 +147,11 @@ fn spawn_scheduler(
                 // No prime on a clock that is not trusted.
                 let prime = check.trusted && s.prime_due(now, &shared.prime_conditions());
                 api::publish(&shared, &s);
-                (effects, tapped, s.take_buzzes(), prime)
+                (effects, tapped, s.take_buzzes(), prime, s.take_base_move())
             };
+            if let Some(m) = base_move {
+                move_base(&shared, &base, m);
+            }
             if prime {
                 let result = api::run_frank(&control, vec![frank_proto::Command::Prime]).map_err(|(_, e)| e);
                 let mut s = schedule.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -187,6 +191,19 @@ fn spawn_scheduler(
                 thread::sleep(Duration::from_secs(9));
             }
         }
+    });
+}
+
+/// Moves the Base for the schedule on its own thread, since a move takes
+/// over a second. A move that fails is not retried: the Base may be gone.
+fn move_base(shared: &Arc<api::Shared>, base: &Arc<base::Base>, m: schedule::BaseMove) {
+    let (shared, base) = (shared.clone(), base.clone());
+    thread::spawn(move || match base.move_to(m.head, m.feet) {
+        Ok(()) => {
+            shared.update(|s| s.set_base_target(m.head, m.feet));
+            eprintln!("bedussi-hub: Base to head {}, feet {} ({:?})", m.head, m.feet, m.reason);
+        }
+        Err(e) => eprintln!("bedussi-hub: Base move {:?} failed: {e}", m.reason),
     });
 }
 
@@ -298,9 +315,10 @@ fn serve(args: &Args, identity: &tls::Identity, name: String) {
         .unwrap_or_else(|e| die(&format!("schedule in {}: {e}", args.dir.display())));
     api::publish(&shared, &schedule);
     let schedule = Arc::new(Mutex::new(schedule));
+    let base = Arc::new(base::Base::new());
     let control = (mode == Mode::Control).then(|| {
         let tx = control::spawn(args.socket.clone(), shared.clone());
-        spawn_scheduler(shared.clone(), schedule.clone(), tx.clone(), clock::Guard::load(&args.dir));
+        spawn_scheduler(shared.clone(), schedule.clone(), tx.clone(), clock::Guard::load(&args.dir), base.clone());
         Mutex::new(tx)
     });
     let devices = devices::Devices::load(&args.dir)
@@ -311,7 +329,6 @@ fn serve(args: &Args, identity: &tls::Identity, name: String) {
     let listener = TcpListener::bind(&args.listen)
         .unwrap_or_else(|e| die(&format!("listen {}: {e}", args.listen)));
     let port = listener.local_addr().map_or(args.port, |a| a.port());
-    let base = Arc::new(base::Base::new());
     base::spawn_watch(shared.clone(), base.clone());
     let speaker = Arc::new(speaker::Speaker::new(&args.dir));
     speaker::spawn_watch(shared.clone(), speaker.clone());
@@ -364,7 +381,7 @@ mod tests {
             "alarms":[]}}"#
         );
         schedule.save_profile(serde_json::from_str(&profile).unwrap(), (-100, 100)).unwrap();
-        spawn_scheduler(shared.clone(), Arc::new(Mutex::new(schedule)), tx, clock::Guard::new(None, None, 0));
+        spawn_scheduler(shared.clone(), Arc::new(Mutex::new(schedule)), tx, clock::Guard::new(None, None, 0), Arc::new(base::Base::new()));
 
         let fake = FakeFrank::with_state(FakeState { ack_reply: b"0".to_vec(), ..FakeState::default() });
         for _ in 0..50 {
@@ -402,7 +419,7 @@ mod tests {
         schedule
             .set_tap_action(control::Zone::Left, taps::Gesture::Triple, Some(taps::TapAction::Warmer { steps: 2 }))
             .unwrap();
-        spawn_scheduler(shared.clone(), Arc::new(Mutex::new(schedule)), tx, clock::Guard::new(None, None, 0));
+        spawn_scheduler(shared.clone(), Arc::new(Mutex::new(schedule)), tx, clock::Guard::new(None, None, 0), Arc::new(base::Base::new()));
 
         let mut state = FakeState { ack_reply: b"0".to_vec(), triple_tap: Some(TapCounts { left: 7, right: 0 }), ..FakeState::default() };
         state.left.target_level = -30;
@@ -458,7 +475,7 @@ mod tests {
         }
         fake.connect(&socket).unwrap();
         thread::sleep(Duration::from_millis(1500));
-        spawn_scheduler(shared.clone(), schedule.clone(), tx, clock::Guard::new(None, None, 0));
+        spawn_scheduler(shared.clone(), schedule.clone(), tx, clock::Guard::new(None, None, 0), Arc::new(base::Base::new()));
         let mut ran = None;
         for _ in 0..100 {
             let last = schedule.lock().unwrap().view().daily_prime.last;

@@ -20,7 +20,7 @@ use frank_proto::{AlarmPayload, Command, FrankConnection, Level, Settings, Side,
 use serde::{Deserialize, Serialize};
 
 use crate::api::Shared;
-use crate::schedule::{Buzz, DailyPrime, Effect, Profile, TapEffect};
+use crate::schedule::{BasePreset, Buzz, DailyPrime, Effect, Profile, TapEffect};
 use crate::taps::{Gesture, TapAction};
 
 pub const DAC_SOCKET: &str = "/persistent/deviceinfo/dac.sock";
@@ -80,6 +80,9 @@ pub enum Cmd {
     /// Adds a profile, or replaces the one with the same id.
     SaveProfile { profile: Box<Profile> },
     DeleteProfile { id: String },
+    /// Adds a Base preset, or replaces the one with the same id.
+    SavePreset { preset: Box<BasePreset> },
+    DeletePreset { id: String },
     #[serde(rename_all = "camelCase")]
     StartNap { profile_id: String, minutes: i32 },
     #[serde(rename_all = "camelCase")]
