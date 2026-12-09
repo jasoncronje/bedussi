@@ -8,7 +8,6 @@ struct MainView: View {
     @AppStorage(SettingsKey.profileID) private var profileID = ""
     @AppStorage(SettingsKey.ringProfileID) private var ringProfileID = ""
     @State private var tab = AppTab.bed
-    @State private var isSwitching = false
     @Environment(BedStore.self) private var store
 
     private var profile: Profile? {
@@ -37,31 +36,24 @@ struct MainView: View {
             TabView(selection: $tab) {
                 Tab(AppTab.bed.rawValue, systemImage: AppTab.bed.symbol, value: AppTab.bed) {
                     NavigationStack {
-                        BedView(snapshot: snapshot, profile: profile, isSwitching: $isSwitching)
+                        BedView(snapshot: snapshot, profile: profile)
                             .navigationDestination(for: Route.self) { destination($0, profile) }
                     }
                 }
                 Tab(AppTab.sleep.rawValue, systemImage: AppTab.sleep.symbol, value: AppTab.sleep) {
                     NavigationStack {
-                        SleepView(profile: profile, isSwitching: $isSwitching)
+                        SleepView(snapshot: snapshot, profile: profile)
                             .navigationDestination(for: Route.self) { destination($0, profile) }
                     }
                 }
             }
-            .overlay {
-                if isSwitching {
-                    ProfileSwitcher(snapshot: snapshot, current: profile, isShowing: $isSwitching)
-                        .transition(.opacity.combined(with: .move(edge: .top)))
-                }
-            }
-            .animation(.snappy(duration: 0.25), value: isSwitching)
             .overlay {
                 if let ringing {
                     AlarmRingingView(active: ringing, snapshot: snapshot)
                         .transition(.opacity)
                 }
             }
-            .animation(.default, value: ringing?.id)
+            .animation(.easeOut(duration: 0.4), value: ringing?.id)
             .onAppear {
                 // The first profile this phone shows is the one whose alarms ring here.
                 if profileID.isEmpty { profileID = profile.id.uuidString }

@@ -10,8 +10,8 @@ struct Caps: View {
 
     var body: some View {
         Text(text)
-            .font(.caption2.weight(.semibold))
-            .tracking(1)
+            .font(.caption.weight(.semibold))
+            .tracking(1.5)
             .textCase(.uppercase)
             .foregroundStyle(Theme.faint)
     }

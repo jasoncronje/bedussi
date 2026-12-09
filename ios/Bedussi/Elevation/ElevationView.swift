@@ -10,31 +10,30 @@ struct ElevationView: View {
 
     var body: some View {
         let base = snapshot.base
-        Screen {
-            ScreenHeader(title: "Elevation")
+        Screen(title: "Elevation") {
             BaseGlyph(head: base.head, feet: base.feet)
-                .stroke(Theme.elevation, style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
+                .stroke(Theme.ink, style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
                 .frame(height: 90)
-                .padding(.horizontal, 40)
-                .padding(.vertical, 24)
+                .padding(.horizontal, 48)
+                .padding(.top, 32)
                 .animation(.linear(duration: 1), value: base.head)
                 .animation(.linear(duration: 1), value: base.feet)
                 .accessibilityHidden(true)
+            Text(base.isMoving ? "Moving" : "Head \(Int(base.head))° · Feet \(Int(base.feet))°")
+                .font(.subheadline)
+                .monospacedDigit()
+                .foregroundStyle(Theme.dim)
+                .padding(.top, 16)
+                .padding(.bottom, 32)
             PresetPicker(snapshot: snapshot) { preset in
                 store.send(.moveBase(head: preset.head, feet: preset.feet))
             }
-            .padding(.bottom, 16)
+            .padding(.bottom, 24)
 
             angle("Head", base.targetHead, snapshot.baseLimits.maxHead) { store.send(.moveBase(head: $0, feet: base.targetFeet)) }
             angle("Feet", base.targetFeet, snapshot.baseLimits.maxFeet) { store.send(.moveBase(head: base.targetHead, feet: $0)) }
-            if base.isMoving {
-                Text("Moving…")
-                    .font(.footnote)
-                    .foregroundStyle(Theme.dim)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
 
-            SectionLabel("By itself")
+            SectionLabel("Automatic")
             Toggle(isOn: Binding(get: { profile.base.movesAtBedtime }, set: { isOn in
                 store.save(profile) {
                     $0.base.movesAtBedtime = isOn
@@ -43,47 +42,42 @@ struct ElevationView: View {
                     }
                 }
             })) {
-                Row(title: "At bedtime", subtitle: profile.base.movesAtBedtime ? profile.night.bedtime.text : nil, icon: "moon.fill", tint: Theme.nap)
+                Row(title: "Move at bedtime", showsLine: false)
             }
-            .overlay(alignment: .top) { Hairline() }
+            .tint(Theme.cool)
             if profile.base.movesAtBedtime {
                 Menu {
-                    ForEach(snapshot.presets) { preset in
-                        Button(preset.name) {
-                            store.save(profile) { $0.base.bedtimePresetID = preset.id }
+                    Picker("Moves to", selection: Binding(get: { profile.base.bedtimePresetID }, set: { id in store.save(profile) { $0.base.bedtimePresetID = id } })) {
+                        ForEach(snapshot.presets) { preset in
+                            Text(preset.name).tag(Optional(preset.id))
                         }
                     }
                 } label: {
-                    Row(title: "Moves to", icon: "arrow.up.right", tint: Theme.elevation) {
+                    Row(title: "Moves to") {
                         RowValue(snapshot.presets.first { $0.id == profile.base.bedtimePresetID }?.name ?? "Choose")
                     }
                 }
                 .buttonStyle(.plain)
             }
             Toggle(isOn: Binding(get: { profile.base.flatAfterAlarm }, set: { isOn in store.save(profile) { $0.base.flatAfterAlarm = isOn } })) {
-                Row(title: "Flat after the alarm", icon: "alarm.fill", tint: Theme.alarm)
+                Row(title: "Flat after the alarm")
             }
-            .overlay(alignment: .top) { Hairline() }
-
+            .tint(Theme.cool)
         }
-        .toggleStyle(FlatToggleStyle(tint: Theme.elevation))
     }
 
-    private func angle(_ name: String, _ value: Double, _ limit: Double, _ change: @escaping (Double) -> Void) -> some View {
-        VStack(spacing: 0) {
-            Hairline()
-            HStack(spacing: 14) {
-                Text(name)
-                    .foregroundStyle(Theme.ink)
-                    .frame(width: 46, alignment: .leading)
-                    .accessibilityHidden(true)
-                FlatSlider(label: name, value: value, range: 0...limit, tint: Theme.elevation, change: change)
-                Text("\(Int(value))°")
-                    .monospacedDigit()
-                    .foregroundStyle(Theme.dim)
-                    .frame(width: 36, alignment: .trailing)
-            }
-            .padding(.vertical, 6)
+    private func angle(_ name: String, _ value: Double, _ limit: Double, _ commit: @escaping (Double) -> Void) -> some View {
+        HStack(spacing: 16) {
+            Text(name)
+                .foregroundStyle(Theme.ink)
+                .frame(width: 48, alignment: .leading)
+                .accessibilityHidden(true)
+            CommitSlider(label: name, value: value, range: 0...limit, commit: commit)
+            Text("\(Int(value))°")
+                .monospacedDigit()
+                .foregroundStyle(Theme.dim)
+                .frame(width: 36, alignment: .trailing)
         }
+        .frame(minHeight: 56)
     }
 }

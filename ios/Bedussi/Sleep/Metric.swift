@@ -21,19 +21,10 @@ enum Metric: String, CaseIterable, Identifiable {
 
     var symbol: String {
         switch self {
-        case .heartRate: "heart.fill"
-        case .breathingRate: "lungs.fill"
+        case .heartRate: "heart"
+        case .breathingRate: "lungs"
         case .hrv: "waveform.path.ecg"
         case .bedTemperature: "thermometer.medium"
-        }
-    }
-
-    var tint: Color {
-        switch self {
-        case .heartRate: Theme.heart
-        case .breathingRate: Theme.elevation
-        case .hrv: Theme.audio
-        case .bedTemperature: Theme.warm
         }
     }
 

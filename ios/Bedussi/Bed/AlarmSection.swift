@@ -1,0 +1,66 @@
+import BedussiKit
+import SwiftUI
+
+/// The alarm that rings next, with its switch; or the snoozed one, with Stop.
+struct AlarmSection: View {
+    let snapshot: HubSnapshot
+    let profile: Profile
+    let now: Date
+
+    @Environment(BedStore.self) private var store
+
+    var body: some View {
+        let next = profile.nextAlarm(after: now)
+        let shown = next?.alarm ?? profile.alarms.first
+        let snoozed = snapshot.activeAlarms.first { $0.profileID == profile.id && !$0.isRinging }
+        VStack(spacing: 0) {
+            SectionHeader(title: "Alarm", route: .alarms)
+            if let snoozed, let until = snoozed.snoozedUntil {
+                HStack {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(until, format: .dateTime.hour().minute())
+                            .font(.numeral(44))
+                            .foregroundStyle(Theme.warm)
+                        Text("Snoozed")
+                            .font(.subheadline)
+                            .foregroundStyle(Theme.dim)
+                    }
+                    Spacer()
+                    Button("Stop") {
+                        store.send(.stopAlarm(id: snoozed.id))
+                    }
+                    .buttonStyle(.glass)
+                }
+            } else {
+                HStack {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(shown?.time.text ?? "None")
+                            .font(.numeral(44))
+                            .foregroundStyle(next == nil ? Theme.faint : Theme.ink)
+                        Text(subtitle(shown, next?.date))
+                            .font(.subheadline)
+                            .foregroundStyle(Theme.dim)
+                    }
+                    Spacer()
+                    if let shown {
+                        Toggle("Alarm at \(shown.time.text)", isOn: Binding(get: { shown.isEnabled }, set: { isOn in
+                            store.save(profile) { profile in
+                                if let index = profile.alarms.firstIndex(where: { $0.id == shown.id }) {
+                                    profile.alarms[index].isEnabled = isOn
+                                }
+                            }
+                        }))
+                        .labelsHidden()
+                        .tint(Theme.cool)
+                    }
+                }
+            }
+        }
+    }
+
+    private func subtitle(_ alarm: Alarm?, _ date: Date?) -> String {
+        guard let alarm else { return "Add one" }
+        guard let date else { return "\(alarm.daysText) · off" }
+        return "\(alarm.daysText) · \(Countdown.text(to: date, from: now))"
+    }
+}

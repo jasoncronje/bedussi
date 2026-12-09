@@ -1,7 +1,7 @@
 import BedussiKit
 import SwiftUI
 
-/// Seven letters. The days the alarm rings on are white and underlined.
+/// Seven letters. The days the alarm rings on are white with a dot under them.
 struct WeekdayRow: View {
     @Binding var weekdays: Set<Weekday>
 
@@ -12,19 +12,22 @@ struct WeekdayRow: View {
                 Button {
                     if isOn { weekdays.remove(day) } else { weekdays.insert(day) }
                 } label: {
-                    Text(Calendar.current.veryShortWeekdaySymbols[day.rawValue - 1])
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(isOn ? Theme.background : Theme.faint)
-                        .frame(width: 38, height: 38)
-                        .background(isOn ? Theme.alarm : Color.white.opacity(0.06), in: .rect(cornerRadius: Theme.corner))
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .animation(.bouncy(duration: 0.25), value: isOn)
-                        .contentShape(.rect)
+                    VStack(spacing: 6) {
+                        Text(Calendar.current.veryShortWeekdaySymbols[day.rawValue - 1])
+                            .font(.body.weight(isOn ? .semibold : .regular))
+                            .foregroundStyle(isOn ? Theme.ink : Theme.faint)
+                        Circle()
+                            .fill(isOn ? Theme.ink : .clear)
+                            .frame(width: 4, height: 4)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(day.name())
                 .accessibilityAddTraits(isOn ? .isSelected : [])
             }
         }
+        .sensoryFeedback(.selection, trigger: weekdays)
     }
 }

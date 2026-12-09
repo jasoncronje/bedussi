@@ -3,8 +3,8 @@ import SwiftUI
 
 /// One profile's nights: a week of days, time in bed, then what was measured.
 struct SleepView: View {
+    let snapshot: HubSnapshot
     let profile: Profile
-    @Binding var isSwitching: Bool
 
     @State private var selectedID: String?
     @Environment(BedStore.self) private var store
@@ -16,44 +16,41 @@ struct SleepView: View {
     var body: some View {
         let night = nights.first { $0.id == selectedID } ?? nights.last
         Screen {
-            ProfileHeader(profile: profile, isSwitching: $isSwitching)
             HStack(spacing: 0) {
                 ForEach(nights) { item in
                     let isOn = item.id == night?.id
                     Button {
                         selectedID = item.id
                     } label: {
-                        VStack(spacing: 6) {
-                            Capsule()
-                                .fill(isOn ? Theme.nap : Theme.line)
-                                .frame(width: 10, height: max(item.bedOut.timeIntervalSince(item.bedIn) / 3600 * 7, 8))
+                        VStack(spacing: 8) {
+                            Rectangle()
+                                .fill(isOn ? Theme.ink : Theme.line)
+                                .frame(width: 3, height: max(item.bedOut.timeIntervalSince(item.bedIn) / 3600 * 7, 8))
                                 .frame(height: 70, alignment: .bottom)
                             Text(item.bedOut, format: .dateTime.weekday(.narrow))
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(isOn ? Theme.ink : Theme.faint)
                         }
                         .frame(maxWidth: .infinity)
-                            .contentShape(.rect)
+                        .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(Text(item.bedOut, format: .dateTime.weekday(.wide).day().month()))
                     .accessibilityAddTraits(isOn ? .isSelected : [])
                 }
             }
-            .padding(.top, 6)
-            .animation(.snappy, value: night?.id)
+            .padding(.top, 16)
+            .animation(.smooth(duration: 0.35), value: night?.id)
+            .sensoryFeedback(.selection, trigger: night?.id)
 
             if let night {
                 let minutes = Int(night.bedOut.timeIntervalSince(night.bedIn) / 60)
-                Label("In bed", systemImage: "bed.double.fill")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Theme.nap)
-                    .padding(.top, 28)
+                Caps("In bed")
+                    .padding(.top, 40)
                 Text("\(minutes / 60):\(minutes % 60, format: .number.precision(.integerLength(2)))")
-                    .font(.system(size: 96, weight: .thin, design: .rounded))
+                    .font(.numeral(80))
                     .contentTransition(.numericText())
-                    .monospacedDigit()
-                    .tracking(-3)
+                    .animation(.snappy(duration: 0.25), value: minutes)
                     .minimumScaleFactor(0.5)
                     .lineLimit(1)
                     .foregroundStyle(Theme.ink)
@@ -62,28 +59,23 @@ struct SleepView: View {
                     .font(.subheadline)
                     .monospacedDigit()
                     .foregroundStyle(Theme.dim)
-                    .padding(.bottom, 30)
+                    .padding(.bottom, 40)
 
                 ForEach(Metric.allCases) { metric in
                     NavigationLink(value: Route.metric(metric, nightID: night.id)) {
-                        Row(title: metric.name, subtitle: metric.note, icon: metric.symbol, tint: metric.tint) {
+                        Row(title: metric.name, icon: metric.symbol) {
                             RowValue(metric.average(night).map(metric.text))
                         }
                     }
                     .buttonStyle(.plain)
                 }
-                Text("Uncalibrated. Not a medical device.")
-                    .font(.footnote)
-                    .foregroundStyle(Theme.faint)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.top, 20)
             } else {
-                Text("No nights yet.")
+                Text("No nights yet")
                     .foregroundStyle(Theme.dim)
-                    .padding(.top, 80)
+                    .padding(.top, 120)
             }
         }
-        .toolbarVisibility(.hidden, for: .navigationBar)
+        .modifier(ProfileToolbar(snapshot: snapshot, profile: profile))
         .task(id: profile.zone.profileSide) {
             await store.loadNights(for: profile.zone.profileSide)
         }

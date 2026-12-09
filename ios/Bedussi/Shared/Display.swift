@@ -29,16 +29,6 @@ extension Zone {
     }
 }
 
-extension Zone {
-    var symbol: String {
-        switch self {
-        case .left: "rectangle.lefthalf.filled"
-        case .right: "rectangle.righthalf.filled"
-        case .both: "rectangle.fill"
-        }
-    }
-}
-
 extension NightPhase {
     var name: String {
         switch self {
@@ -47,21 +37,6 @@ extension NightPhase {
         case .dawn: "Dawn"
         }
     }
-}
-
-extension NightPhase {
-    var symbol: String {
-        switch self {
-        case .bedtime: "bed.double.fill"
-        case .night: "moon.stars.fill"
-        case .dawn: "sunrise.fill"
-        }
-    }
-}
-
-extension Soundscape {
-    /// The colour-free symbol the hub gave, or a waveform.
-    var icon: String { symbol.isEmpty ? "waveform" : symbol }
 }
 
 extension TemperatureUnit {

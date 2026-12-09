@@ -8,23 +8,30 @@ struct MetricView: View {
     let night: NightSummary?
 
     var body: some View {
-        Screen {
-            ScreenHeader(title: metric.name)
+        Screen(title: metric.name) {
             if let night {
-                Label("Average", systemImage: metric.symbol)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(metric.tint)
-                    .padding(.top, 20)
-                Text(metric.average(night).map(metric.text) ?? "–")
-                    .font(.system(size: 56, weight: .thin, design: .rounded))
-                    .monospacedDigit()
+                let average = metric.average(night)
+                Caps("Average")
+                    .padding(.top, 32)
+                Text(average.map(metric.text) ?? "–")
+                    .font(.numeral(56))
                     .foregroundStyle(Theme.ink)
-                    .padding(.bottom, 28)
-                Chart(night.samples) { sample in
-                    LineMark(x: .value("Time", sample.time), y: .value(metric.name, metric.value(sample)))
-                        .foregroundStyle(metric.tint)
-                        .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                        .interpolationMethod(.catmullRom)
+                    .padding(.bottom, 32)
+                Chart {
+                    ForEach(night.samples) { sample in
+                        AreaMark(x: .value("Time", sample.time), y: .value(metric.name, metric.value(sample)))
+                            .foregroundStyle(LinearGradient(colors: [Theme.ink.opacity(0.14), Theme.ink.opacity(0)], startPoint: .top, endPoint: .bottom))
+                            .interpolationMethod(.catmullRom)
+                        LineMark(x: .value("Time", sample.time), y: .value(metric.name, metric.value(sample)))
+                            .foregroundStyle(Theme.ink)
+                            .lineStyle(StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                            .interpolationMethod(.catmullRom)
+                    }
+                    if let average {
+                        RuleMark(y: .value("Average", average))
+                            .foregroundStyle(Theme.faint)
+                            .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 4]))
+                    }
                 }
                 .chartYScale(domain: .automatic(includesZero: false))
                 .chartXAxis {
@@ -35,8 +42,6 @@ struct MetricView: View {
                 }
                 .chartYAxis {
                     AxisMarks(position: .leading) {
-                        AxisGridLine()
-                            .foregroundStyle(Theme.line)
                         AxisValueLabel()
                             .foregroundStyle(Theme.faint)
                     }
@@ -44,15 +49,15 @@ struct MetricView: View {
                 .frame(height: 240)
                 if let note = metric.note {
                     Text(note)
-                        .font(.footnote)
-                        .foregroundStyle(Theme.faint)
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.dim)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.top, 20)
+                        .padding(.top, 24)
                 }
             } else {
-                Text("That night is no longer here.")
+                Text("That night is no longer here")
                     .foregroundStyle(Theme.dim)
-                    .padding(.top, 80)
+                    .padding(.top, 120)
             }
         }
     }

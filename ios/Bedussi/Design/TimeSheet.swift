@@ -16,19 +16,26 @@ struct TimeSheet: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            ScreenHeader(title: title, leading: "Cancel", trailing: "Done") {
-                done(TimeOfDay(date: date))
-                dismiss()
-            }
+        NavigationStack {
             DatePicker(title, selection: $date, displayedComponents: .hourAndMinute)
                 .datePickerStyle(.wheel)
                 .labelsHidden()
-            Spacer(minLength: 0)
+                .navigationTitle(title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel", role: .cancel) {
+                            dismiss()
+                        }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") {
+                            done(TimeOfDay(date: date))
+                            dismiss()
+                        }
+                    }
+                }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .background(Theme.background)
-        .presentationDetents([.height(320)])
+        .presentationDetents([.height(340)])
     }
 }

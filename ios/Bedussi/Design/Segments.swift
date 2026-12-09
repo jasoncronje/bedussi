@@ -4,7 +4,6 @@ import SwiftUI
 struct Segments<Value: Hashable>: View {
     let options: [(value: Value, name: String)]
     let selection: Value?
-    var font: Font = .body
     let select: (Value) -> Void
 
     var body: some View {
@@ -15,9 +14,9 @@ struct Segments<Value: Hashable>: View {
                     select(option.value)
                 } label: {
                     Text(option.name)
-                        .font(font.weight(isOn ? .medium : .regular))
-                        .foregroundStyle(isOn ? Theme.ink : Theme.faint)
-                        .padding(.vertical, 8)
+                        .font(.callout.weight(isOn ? .semibold : .regular))
+                        .foregroundStyle(isOn ? Theme.ink : Theme.dim)
+                        .frame(minHeight: 44)
                         .overlay(alignment: .bottom) {
                             Rectangle()
                                 .fill(isOn ? Theme.ink : .clear)
@@ -32,5 +31,6 @@ struct Segments<Value: Hashable>: View {
                 }
             }
         }
+        .animation(.smooth(duration: 0.35), value: selection)
     }
 }

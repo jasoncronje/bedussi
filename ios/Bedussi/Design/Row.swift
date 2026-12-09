@@ -5,7 +5,6 @@ struct Row<Trailing: View>: View {
     let title: String
     var subtitle: String?
     var icon: String?
-    var tint = Theme.dim
     var showsLine = true
     @ViewBuilder var trailing: Trailing
 
@@ -17,9 +16,8 @@ struct Row<Trailing: View>: View {
             HStack(spacing: 12) {
                 if let icon {
                     Image(systemName: icon)
-                        .font(.body.weight(.medium))
-                        .foregroundStyle(tint)
-                        .frame(width: 28)
+                        .foregroundStyle(Theme.dim)
+                        .frame(width: 26)
                         .accessibilityHidden(true)
                 }
                 VStack(alignment: .leading, spacing: 3) {
@@ -28,7 +26,7 @@ struct Row<Trailing: View>: View {
                         .foregroundStyle(Theme.ink)
                     if let subtitle {
                         Text(subtitle)
-                            .font(.footnote)
+                            .font(.subheadline)
                             .foregroundStyle(Theme.dim)
                     }
                 }
@@ -36,15 +34,15 @@ struct Row<Trailing: View>: View {
                 trailing
                     .foregroundStyle(Theme.dim)
             }
-            .padding(.vertical, 15)
+            .frame(minHeight: 56)
             .contentShape(.rect)
         }
     }
 }
 
 extension Row where Trailing == EmptyView {
-    init(title: String, subtitle: String? = nil, icon: String? = nil, tint: Color = Theme.dim, showsLine: Bool = true) {
-        self.init(title: title, subtitle: subtitle, icon: icon, tint: tint, showsLine: showsLine) {
+    init(title: String, subtitle: String? = nil, icon: String? = nil, showsLine: Bool = true) {
+        self.init(title: title, subtitle: subtitle, icon: icon, showsLine: showsLine) {
             EmptyView()
         }
     }

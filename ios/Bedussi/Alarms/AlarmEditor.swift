@@ -8,7 +8,7 @@ struct AlarmEditor: View {
 
     @State private var alarm: Alarm
     @State private var date: Date
-    @State private var isPickingTime = false
+    @State private var isConfirmingDelete = false
     @AppStorage(SettingsKey.temperatureUnit) private var unit = TemperatureUnit.scale
     @Environment(BedStore.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -25,103 +25,114 @@ struct AlarmEditor: View {
     }
 
     var body: some View {
-        Screen {
-            ScreenHeader(title: "Alarm", leading: "Cancel", trailing: "Done") {
-                alarm.time = TimeOfDay(date: date)
-                store.save(profile) { profile in
-                    if let index = profile.alarms.firstIndex(where: { $0.id == alarm.id }) {
-                        profile.alarms[index] = alarm
-                    } else {
-                        profile.alarms.append(alarm)
-                    }
-                }
-                dismiss()
-            }
-            .padding(.top, 8)
-
-            Button {
-                isPickingTime.toggle()
-            } label: {
-                Text(TimeOfDay(date: date).text)
-                    .font(.system(size: 88, weight: .thin, design: .rounded))
-                    .monospacedDigit()
-                    .tracking(-3)
-                    .minimumScaleFactor(0.5)
-                    .lineLimit(1)
-                    .foregroundStyle(Theme.ink)
-            }
-            .buttonStyle(.plain)
-            .accessibilityHint("Changes the time")
-            .padding(.top, 24)
-            if isPickingTime || isNew {
+        NavigationStack {
+            Screen {
                 DatePicker("Time", selection: $date, displayedComponents: .hourAndMinute)
                     .datePickerStyle(.wheel)
                     .labelsHidden()
-            }
 
-            WeekdayRow(weekdays: $alarm.weekdays)
-                .padding(.top, 20)
-                .padding(.bottom, 22)
+                WeekdayRow(weekdays: $alarm.weekdays)
+                    .padding(.top, 8)
+                    .padding(.bottom, 24)
 
-            Toggle(isOn: Binding(get: { alarm.thermalWakeMinutes > 0 }, set: { alarm.thermalWakeMinutes = $0 ? 30 : 0 })) {
-                Row(title: "Warm the bed first", subtitle: alarm.thermalWakeMinutes > 0 ? "\(alarm.thermalWakeMinutes) min before" : nil, icon: "flame.fill", tint: Theme.warm)
-            }
-            .overlay(alignment: .top) { Hairline() }
-            if alarm.thermalWakeMinutes > 0 {
-                Row(title: "Warm to", icon: "thermometer.sun.fill", tint: Theme.warm) {
-                    HStack(spacing: 0) {
-                        Button {
-                            alarm.thermalWakeLevel = unit.stepped(level: alarm.thermalWakeLevel, by: -1, limits: snapshot.limits)
-                        } label: {
-                            Image(systemName: "minus")
+                Toggle(isOn: Binding(get: { alarm.thermalWakeMinutes > 0 }, set: { alarm.thermalWakeMinutes = $0 ? 30 : 0 })) {
+                    Row(title: "Warm the bed first")
+                }
+                .tint(Theme.cool)
+                if alarm.thermalWakeMinutes > 0 {
+                    Row(title: "Warm to") {
+                        HStack(spacing: 0) {
+                            GlassKey(symbol: "minus", label: "Cooler", size: 44, repeats: true) {
+                                alarm.thermalWakeLevel = unit.stepped(level: alarm.thermalWakeLevel, by: -1, limits: snapshot.limits)
+                            }
+                            Text(unit.formatted(level: alarm.thermalWakeLevel))
+                                .font(.numeral(28))
+                                .foregroundStyle(Theme.temperature(alarm.thermalWakeLevel))
+                                .contentTransition(.numericText(value: Double(alarm.thermalWakeLevel)))
+                                .animation(.snappy(duration: 0.25), value: alarm.thermalWakeLevel)
+                                .frame(width: 64)
+                            GlassKey(symbol: "plus", label: "Warmer", size: 44, repeats: true) {
+                                alarm.thermalWakeLevel = unit.stepped(level: alarm.thermalWakeLevel, by: 1, limits: snapshot.limits)
+                            }
                         }
-                        .accessibilityLabel("Cooler")
-                        Text(unit.formatted(level: alarm.thermalWakeLevel))
-                            .font(.title2.weight(.light))
-                            .monospacedDigit()
-                            .foregroundStyle(Theme.warm)
-                            .frame(width: 64)
-                        Button {
-                            alarm.thermalWakeLevel = unit.stepped(level: alarm.thermalWakeLevel, by: 1, limits: snapshot.limits)
-                        } label: {
-                            Image(systemName: "plus")
+                    }
+                    .frame(minHeight: 72)
+                    Menu {
+                        Picker("Starts", selection: $alarm.thermalWakeMinutes) {
+                            ForEach([15, 30, 45, 60], id: \.self) { minutes in
+                                Text("\(minutes) min before").tag(minutes)
+                            }
                         }
-                        .accessibilityLabel("Warmer")
+                    } label: {
+                        Row(title: "Starts") {
+                            RowValue("\(alarm.thermalWakeMinutes) min before")
+                        }
                     }
-                    .buttonStyle(KeyButtonStyle(height: 44))
-                    .frame(width: 152)
+                    .buttonStyle(.plain)
                 }
-            }
-            Toggle(isOn: $alarm.vibrates) {
-                Row(title: "Vibration", icon: "iphone.radiowaves.left.and.right", tint: Theme.alarm)
-            }
-            .overlay(alignment: .top) { Hairline() }
-            Menu {
-                Button("None") {
-                    alarm.soundID = nil
+                Toggle(isOn: $alarm.vibrates) {
+                    Row(title: "Vibration")
                 }
-                ForEach(snapshot.soundscapes) { sound in
-                    Button(sound.name) {
-                        alarm.soundID = sound.id
+                .tint(Theme.cool)
+                Menu {
+                    Picker("Sound", selection: $alarm.soundID) {
+                        Text("None").tag(String?.none)
+                        ForEach(snapshot.soundscapes) { sound in
+                            Text(sound.name).tag(String?.some(sound.id))
+                        }
                     }
-                }
-            } label: {
-                Row(title: "Sound", icon: "speaker.wave.2.fill", tint: Theme.audio) {
-                    RowValue(snapshot.soundscapes.first { $0.id == alarm.soundID }?.name ?? "None")
-                }
-            }
-            .buttonStyle(.plain)
-            if !isNew {
-                Button {
-                    store.save(profile) { $0.alarms.removeAll { $0.id == alarm.id } }
-                    dismiss()
                 } label: {
-                    Row(title: "Delete alarm", icon: "trash", tint: Theme.heart)
+                    Row(title: "Sound") {
+                        RowValue(snapshot.soundscapes.first { $0.id == alarm.soundID }?.name ?? "None")
+                    }
                 }
                 .buttonStyle(.plain)
+                if !isNew {
+                    Button {
+                        store.send(.previewAlarm(profileID: profile.id, id: alarm.id))
+                        dismiss()
+                    } label: {
+                        Row(title: "Try it")
+                    }
+                    .buttonStyle(.plain)
+                    Button(role: .destructive) {
+                        isConfirmingDelete = true
+                    } label: {
+                        Text("Delete alarm")
+                            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                            .overlay(alignment: .top) { Hairline() }
+                    }
+                    .confirmationDialog("Delete this alarm?", isPresented: $isConfirmingDelete, titleVisibility: .visible) {
+                        Button("Delete", role: .destructive) {
+                            store.save(profile) { $0.alarms.removeAll { $0.id == alarm.id } }
+                            dismiss()
+                        }
+                    }
+                }
+            }
+            .navigationTitle(isNew ? "New alarm" : "Alarm")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel", role: .cancel) {
+                        dismiss()
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done", action: save)
+                }
             }
         }
-        .toggleStyle(FlatToggleStyle(tint: Theme.alarm))
-        .presentationBackground(Theme.background)
+    }
+
+    private func save() {
+        alarm.time = TimeOfDay(date: date)
+        store.save(profile) { profile in
+            if let index = profile.alarms.firstIndex(where: { $0.id == alarm.id }) {
+                profile.alarms[index] = alarm
+            } else {
+                profile.alarms.append(alarm)
+            }
+        }
+        dismiss()
     }
 }

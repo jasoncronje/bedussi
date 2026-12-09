@@ -9,13 +9,13 @@ struct RowValue: View {
     }
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
             if let text {
                 Text(text)
                     .monospacedDigit()
             }
             Image(systemName: "chevron.right")
-                .font(.footnote)
+                .font(.footnote.weight(.semibold))
                 .foregroundStyle(Theme.faint)
                 .accessibilityHidden(true)
         }

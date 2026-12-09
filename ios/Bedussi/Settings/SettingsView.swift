@@ -10,17 +10,17 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.usesDemoHub) private var usesDemoHub = false
     @State private var editing: Profile?
     @State private var isAdding = false
+    @State private var isConfirmingLeave = false
     @Environment(BedStore.self) private var store
 
     var body: some View {
-        Screen {
-            ScreenHeader(title: "Settings")
+        Screen(title: "Settings") {
             SectionLabel("Profiles")
             ForEach(snapshot.profiles) { profile in
                 Button {
                     editing = profile
                 } label: {
-                    Row(title: profile.name, subtitle: subtitle(profile), icon: profile.zone.symbol, tint: Theme.cool) {
+                    Row(title: profile.name, subtitle: subtitle(profile), showsLine: profile.id != snapshot.profiles.first?.id) {
                         RowValue()
                     }
                 }
@@ -28,43 +28,47 @@ struct SettingsView: View {
             Button {
                 isAdding = true
             } label: {
-                Row(title: "Add profile", icon: "person.badge.plus")
+                Row(title: "Add profile")
             }
 
             SectionLabel("This phone")
             Menu {
-                ForEach(TemperatureUnit.allCases) { option in
-                    Button(option.name) {
-                        unit = option
+                Picker("Temperature", selection: $unit) {
+                    ForEach(TemperatureUnit.allCases) { option in
+                        Text(option.name).tag(option)
                     }
                 }
             } label: {
-                Row(title: "Temperature", icon: "thermometer.medium", tint: Theme.warm) {
+                Row(title: "Temperature", showsLine: false) {
                     RowValue(unit.name)
                 }
             }
 
             SectionLabel("The bed")
-            Row(title: "Hub", subtitle: snapshot.hubVersion, icon: "wifi", tint: Theme.elevation) {
+            Row(title: "Hub", subtitle: snapshot.hubVersion, showsLine: false) {
                 Text(snapshot.hubName)
             }
-            Row(title: "Pair another phone", subtitle: "Not built yet", icon: "qrcode")
-            Button {
-                store.send(.prime)
-            } label: {
-                Row(title: "Prime the water", subtitle: snapshot.hasWater ? nil : "The tank is empty", icon: "drop.fill", tint: Theme.cool) {
-                    Text(snapshot.isPriming ? "Priming…" : "Start")
+            Row(title: "Prime the water", subtitle: snapshot.hasWater ? nil : "The tank is empty") {
+                Button(snapshot.isPriming ? "Priming" : "Start") {
+                    store.send(.prime)
                 }
+                .disabled(snapshot.isPriming)
             }
-            .disabled(snapshot.isPriming)
-            Row(title: "Export data", subtitle: "Not built yet", icon: "square.and.arrow.up")
-            Button {
-                usesDemoHub = false
+            Button(role: .destructive) {
+                isConfirmingLeave = true
             } label: {
-                Row(title: "Leave this hub", icon: "rectangle.portrait.and.arrow.right", tint: Theme.heart)
+                Text("Leave this hub")
+                    .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                    .overlay(alignment: .top) { Hairline() }
+            }
+            .confirmationDialog("Leave this hub?", isPresented: $isConfirmingLeave, titleVisibility: .visible) {
+                Button("Leave", role: .destructive) {
+                    usesDemoHub = false
+                }
+            } message: {
+                Text("The bed keeps running. This phone forgets it.")
             }
         }
-        .buttonStyle(.plain)
         .sheet(item: $editing) { profile in
             ProfileEditor(snapshot: snapshot, profile: profile)
         }

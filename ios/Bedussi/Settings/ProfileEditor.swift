@@ -26,58 +26,67 @@ struct ProfileEditor: View {
     }
 
     var body: some View {
-        Screen {
-            ScreenHeader(title: "Profile", leading: "Cancel", trailing: "Done") {
-                store.send(.saveProfile(profile))
-                if isNew { profileID = profile.id.uuidString }
-                dismiss()
-            }
-            .padding(.top, 8)
-
-            Row(title: "Name", icon: "person.fill", tint: Theme.cool, showsLine: false) {
-                TextField("Name", text: $profile.name)
-                    .multilineTextAlignment(.trailing)
-                    .foregroundStyle(Theme.ink)
-                    .submitLabel(.done)
-            }
-            .padding(.top, 10)
-
-            SectionLabel("Sleeps on")
-            Hairline()
-            Segments(options: Zone.allCases.map { ($0, $0.name) }, selection: profile.zone) { profile.zone = $0 }
-                .padding(.vertical, 12)
-            if let takenBy {
-                Text("\(takenBy.name) is paused while you have \(profile.zone == .both ? "both sides" : "this side"), and comes back when you give it up.")
-                    .font(.footnote)
-                    .foregroundStyle(Theme.warm)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.bottom, 12)
-            }
-
-            Toggle(isOn: Binding(get: { ringProfileID == profile.id.uuidString }, set: { ringProfileID = $0 ? profile.id.uuidString : "" })) {
-                Row(title: "Alarms ring on this phone", icon: "alarm.fill", tint: Theme.alarm)
-            }
-            .toggleStyle(FlatToggleStyle(tint: Theme.alarm))
-            .overlay(alignment: .top) { Hairline() }
-
-            if !isNew, snapshot.profiles.count > 1 {
-                Button {
-                    isConfirmingDelete = true
-                } label: {
-                    Row(title: "Delete profile", icon: "trash", tint: Theme.heart)
+        NavigationStack {
+            Screen {
+                Row(title: "Name", showsLine: false) {
+                    TextField("Name", text: $profile.name)
+                        .multilineTextAlignment(.trailing)
+                        .foregroundStyle(Theme.ink)
+                        .submitLabel(.done)
                 }
-                .buttonStyle(.plain)
-                .confirmationDialog("Delete \(profile.name)?", isPresented: $isConfirmingDelete, titleVisibility: .visible) {
-                    Button("Delete", role: .destructive) {
-                        store.send(.deleteProfile(id: profile.id))
-                        if profileID == profile.id.uuidString { profileID = "" }
+                .padding(.top, 8)
+
+                SectionLabel("Sleeps on")
+                Segments(options: Zone.allCases.map { ($0, $0.name) }, selection: profile.zone) { profile.zone = $0 }
+                if let takenBy {
+                    Text("\(takenBy.name) pauses while you have \(profile.zone == .both ? "both sides" : "this side").")
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.dim)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 12)
+                }
+
+                Toggle(isOn: Binding(get: { ringProfileID == profile.id.uuidString }, set: { ringProfileID = $0 ? profile.id.uuidString : "" })) {
+                    Row(title: "Alarms ring on this phone", showsLine: false)
+                }
+                .tint(Theme.cool)
+                .padding(.top, 28)
+
+                if !isNew, snapshot.profiles.count > 1 {
+                    Button(role: .destructive) {
+                        isConfirmingDelete = true
+                    } label: {
+                        Text("Delete profile")
+                            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                            .overlay(alignment: .top) { Hairline() }
+                    }
+                    .confirmationDialog("Delete \(profile.name)?", isPresented: $isConfirmingDelete, titleVisibility: .visible) {
+                        Button("Delete", role: .destructive) {
+                            store.send(.deleteProfile(id: profile.id))
+                            if profileID == profile.id.uuidString { profileID = "" }
+                            dismiss()
+                        }
+                    } message: {
+                        Text("Its alarms and temperatures go with it.")
+                    }
+                }
+            }
+            .navigationTitle(isNew ? "New profile" : "Profile")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel", role: .cancel) {
                         dismiss()
                     }
-                } message: {
-                    Text("Its alarms and temperatures go with it.")
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") {
+                        store.send(.saveProfile(profile))
+                        if isNew { profileID = profile.id.uuidString }
+                        dismiss()
+                    }
+                    .disabled(profile.name.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
         }
-        .presentationBackground(Theme.background)
     }
 }

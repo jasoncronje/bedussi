@@ -11,8 +11,8 @@ struct SectionLabel: View {
     var body: some View {
         Caps(text)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 28)
-            .padding(.bottom, 10)
+            .padding(.top, 40)
+            .padding(.bottom, 12)
             .accessibilityAddTraits(.isHeader)
     }
 }

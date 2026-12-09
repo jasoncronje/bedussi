@@ -7,23 +7,24 @@ struct PresetPicker: View {
     let move: (BasePreset) -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 12) {
             ForEach(snapshot.presets.prefix(4)) { preset in
                 let isOn = preset.id == snapshot.currentPreset?.id
                 Button {
                     move(preset)
                 } label: {
-                    VStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 8) {
                         BaseGlyph(head: preset.head, feet: preset.feet)
-                            .stroke(isOn ? Theme.elevation : Theme.faint, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+                            .stroke(isOn ? Theme.ink : Theme.faint, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
                             .frame(width: 44, height: 26)
+                        Rectangle()
+                            .fill(isOn ? Theme.ink : Theme.line)
+                            .frame(height: 2)
                         Text(preset.name)
-                            .font(.footnote.weight(isOn ? .semibold : .regular))
+                            .font(.footnote)
                             .foregroundStyle(isOn ? Theme.ink : Theme.dim)
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 10)
-                    .background(isOn ? Theme.elevation.opacity(0.12) : .clear, in: .rect(cornerRadius: Theme.corner))
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
@@ -31,7 +32,7 @@ struct PresetPicker: View {
                 .accessibilityAddTraits(isOn ? .isSelected : [])
             }
         }
-        .animation(.snappy, value: snapshot.currentPreset?.id)
-        .sensoryFeedback(.impact, trigger: snapshot.currentPreset?.id)
+        .animation(.smooth(duration: 0.35), value: snapshot.currentPreset?.id)
+        .sensoryFeedback(.impact(weight: .light), trigger: snapshot.currentPreset?.id)
     }
 }

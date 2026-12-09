@@ -10,13 +10,11 @@ struct AlarmsView: View {
     @Environment(BedStore.self) private var store
 
     var body: some View {
-        Screen {
-            ScreenHeader(title: "Alarms", trailing: "Add alarm", trailingSymbol: "plus") {
-                editing = Alarm(soundID: snapshot.soundscapes.last?.id)
-            }
+        Screen(title: "Alarms") {
             if profile.alarms.isEmpty {
-                ContentUnavailableView("No alarms", systemImage: "alarm")
-                    .padding(.top, 60)
+                Text("No alarms")
+                    .foregroundStyle(Theme.dim)
+                    .padding(.top, 120)
             }
             ForEach(profile.alarms) { alarm in
                 VStack(spacing: 0) {
@@ -27,27 +25,13 @@ struct AlarmsView: View {
                         Button {
                             editing = alarm
                         } label: {
-                            VStack(alignment: .leading, spacing: 6) {
+                            VStack(alignment: .leading, spacing: 4) {
                                 Text(alarm.time.text)
-                                    .font(.largeTitle)
-                                    .fontDesign(.rounded)
-                                    .monospacedDigit()
+                                    .font(.numeral(44))
                                     .foregroundStyle(alarm.isEnabled ? Theme.ink : Theme.faint)
-                                HStack(spacing: 10) {
-                                    Text(alarm.daysText)
-                                    if alarm.thermalWakeMinutes > 0 {
-                                        Image(systemName: "flame.fill")
-                                            .foregroundStyle(alarm.isEnabled ? Theme.warm : Theme.faint)
-                                    }
-                                    if alarm.vibrates {
-                                        Image(systemName: "iphone.radiowaves.left.and.right")
-                                    }
-                                    if alarm.soundID != nil {
-                                        Image(systemName: "speaker.wave.2.fill")
-                                    }
-                                }
-                                .font(.footnote)
-                                .foregroundStyle(Theme.dim)
+                                Text(detail(alarm))
+                                    .font(.subheadline)
+                                    .foregroundStyle(Theme.dim)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .contentShape(.rect)
@@ -62,14 +46,25 @@ struct AlarmsView: View {
                             }
                         }))
                         .labelsHidden()
-                        .toggleStyle(FlatToggleStyle(tint: Theme.alarm))
+                        .tint(Theme.cool)
                     }
-                    .padding(.vertical, 15)
+                    .padding(.vertical, 16)
+                }
+            }
+        }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Add alarm", systemImage: "plus") {
+                    editing = Alarm(soundID: snapshot.soundscapes.last?.id)
                 }
             }
         }
         .sheet(item: $editing) { alarm in
             AlarmEditor(snapshot: snapshot, profile: profile, alarm: alarm)
         }
+    }
+
+    private func detail(_ alarm: Alarm) -> String {
+        alarm.thermalWakeMinutes > 0 ? "\(alarm.daysText) · warms first" : alarm.daysText
     }
 }
