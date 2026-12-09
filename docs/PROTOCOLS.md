@@ -38,7 +38,11 @@ UNIX stream, **ASCII `key = value`**, newline-separated, not CBOR.
 - **Thermal control** shows up here as state: `tgHeatLevelR = 0..N`
   (both sides on → non-zero; temp +3 → `= 3`; off → `= 0`). *(partial — the
   explicit SET message vs the status echo still to be separated.)*
-- Alarm is **not** on dac.sock; the buzz is on ttyS1 (see §1).
+- Setting an alarm in the Eight Sleep app sends nothing on dac.sock, and the
+  buzz itself is on ttyS1 (see §1). But dac.sock can start one: `5` (left) /
+  `6` (right) with hex CBOR `{pl, du, pi, tt}` vibrated the left side on
+  2026-12-09 (`pl` 50, `du` 10, `pi` "double", `tt` now; frank acked `0`).
+  `16 empty` acked `0` after it.
 - **Confirmed by driving frank ourselves** (cutover probe,
   `captures/2026-12-08/cutover/FINDINGS.md`): `dac` is the server, frank the
   client. Set frames are free-sleep's `<n>\n<arg>\n\n`, e.g. `11\n-20\n\n`

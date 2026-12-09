@@ -98,10 +98,30 @@ pub struct Alarm {
     /// 1 is Sunday, as in `Calendar`. Empty means once.
     pub weekdays: Vec<i8>,
     pub is_enabled: bool,
+    #[serde(default = "yes")]
+    pub vibrates: bool,
+    /// 1 to 100.
+    #[serde(default = "default_intensity")]
+    pub vibration_intensity: i32,
+    /// `double` or `rise`.
+    #[serde(default = "default_pattern")]
+    pub vibration_pattern: String,
     pub thermal_wake_minutes: i32,
     pub thermal_wake_level: i32,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn default_intensity() -> i32 {
+    50
+}
+
+fn default_pattern() -> String {
+    "rise".into()
 }
 
 impl Alarm {
@@ -217,6 +237,10 @@ impl Profile {
             a.weekdays.dedup();
             a.thermal_wake_minutes = a.thermal_wake_minutes.clamp(0, 120);
             a.thermal_wake_level = a.thermal_wake_level.clamp(min_level, max_level);
+            a.vibration_intensity = a.vibration_intensity.clamp(1, 100);
+            if !["double", "rise"].contains(&a.vibration_pattern.as_str()) {
+                a.vibration_pattern = default_pattern();
+            }
         }
         Ok(self)
     }
@@ -250,6 +274,21 @@ pub struct Effect {
     pub seconds: u32,
 }
 
+/// An alarm's vibration on one side, due at `at_ms`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Buzz {
+    pub side: Side,
+    pub intensity: i32,
+    pub pattern: String,
+    pub seconds: u32,
+    pub at_ms: i64,
+}
+
+/// How long an alarm vibrates. frank stops sooner when told to (`stopAlarm`).
+pub const BUZZ_SECONDS: u32 = 180;
+/// A buzz frank missed is retried for this long after the alarm rang.
+const BUZZ_RETRY_MS: i64 = 2 * MINUTE_MS;
+
 /// What survives a restart: the profiles and the time zone.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -280,6 +319,8 @@ pub struct Scheduler {
     cool_fast_until: [Option<i64>; 2],
     /// Effects frank did not take, sent again at the next tick.
     pending: [Option<Effect>; 2],
+    /// Vibrations due, taken by `take_buzzes`.
+    buzzes: Vec<Buzz>,
     last_ms: i64,
 }
 
@@ -315,6 +356,7 @@ impl Scheduler {
             warmups: HashMap::new(),
             cool_fast_until: [None; 2],
             pending: [None; 2],
+            buzzes: Vec::new(),
             last_ms: now_ms,
         }
     }
@@ -500,6 +542,17 @@ impl Scheduler {
         }
     }
 
+    /// Vibrations due since the last call.
+    pub fn take_buzzes(&mut self) -> Vec<Buzz> {
+        std::mem::take(&mut self.buzzes)
+    }
+
+    /// frank did not take `buzzes`; they are sent again while the alarm is recent.
+    pub fn buzz_failed(&mut self, buzzes: Vec<Buzz>, now: i64) {
+        self.buzzes
+            .extend(buzzes.into_iter().filter(|b| now - b.at_ms < BUZZ_RETRY_MS));
+    }
+
     fn run_cool_fast(&mut self, now: i64, tz: &TimeZone, out: &mut [Option<Effect>; 2], changed: &mut bool) {
         for side in Side::BOTH {
             let i = side_index(side);
@@ -566,8 +619,19 @@ impl Scheduler {
                 let alarm = &self.stored.profiles[pi].alarms[ai];
                 let Some(fire) = alarm.next_fire(last, tz) else { continue };
                 if fire <= now {
-                    // Rings: no vibration or sound on the hub yet.
+                    // Rings: vibration only; no sound on the hub yet.
                     eprintln!("bedussi-hub: alarm {} of {:?} is due", alarm.id, self.stored.profiles[pi].name);
+                    if alarm.vibrates {
+                        for &side in self.stored.profiles[pi].zone.sides() {
+                            self.buzzes.push(Buzz {
+                                side,
+                                intensity: alarm.vibration_intensity,
+                                pattern: alarm.vibration_pattern.clone(),
+                                seconds: BUZZ_SECONDS,
+                                at_ms: fire,
+                            });
+                        }
+                    }
                     self.warmups.remove(&alarm.id);
                     if alarm.weekdays.is_empty() {
                         self.stored.profiles[pi].alarms[ai].is_enabled = false;
@@ -812,6 +876,37 @@ mod tests {
         let (_, changed) = s.tick(at(8, 7, 0), LIMITS);
         assert!(changed);
         assert!(!s.stored.profiles[0].alarms[0].is_enabled);
+    }
+
+    #[test]
+    fn an_alarm_buzzes_its_sides_once() {
+        let mut s = scheduler(at(8, 6, 58));
+        s.save_profile(jason("both"), LIMITS).unwrap();
+        s.tick(at(8, 6, 59), LIMITS);
+        assert!(s.take_buzzes().is_empty());
+        s.tick(at(8, 7, 0), LIMITS);
+        let buzzes = s.take_buzzes();
+        assert_eq!(buzzes.len(), 2);
+        assert_eq!((buzzes[0].side, buzzes[1].side), (Side::Left, Side::Right));
+        assert_eq!((buzzes[0].intensity, buzzes[0].pattern.as_str()), (50, "rise"));
+        assert_eq!(buzzes[0].at_ms, at(8, 7, 0));
+        s.tick(at(8, 7, 1), LIMITS);
+        assert!(s.take_buzzes().is_empty());
+        // Missed by frank: retried for two minutes, then dropped.
+        s.buzz_failed(buzzes.clone(), at(8, 7, 1));
+        assert_eq!(s.take_buzzes().len(), 2);
+        s.buzz_failed(buzzes, at(8, 7, 2));
+        assert!(s.take_buzzes().is_empty());
+    }
+
+    #[test]
+    fn a_silent_alarm_does_not_buzz() {
+        let mut s = scheduler(at(8, 6, 58));
+        let mut p = jason("left");
+        p.alarms[0].vibrates = false;
+        s.save_profile(p, LIMITS).unwrap();
+        s.tick(at(8, 7, 0), LIMITS);
+        assert!(s.take_buzzes().is_empty());
     }
 
     #[test]

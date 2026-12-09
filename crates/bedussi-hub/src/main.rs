@@ -113,12 +113,22 @@ fn spawn_scheduler(
         loop {
             thread::sleep(Duration::from_secs(1));
             let limits = shared.limits();
-            let effects = {
+            let (effects, buzzes) = {
                 let mut s = schedule.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 let (effects, _) = s.tick(now_ms_i64(), limits);
                 api::publish(&shared, &s);
-                effects
+                (effects, s.take_buzzes())
             };
+            if !buzzes.is_empty() {
+                eprintln!("bedussi-hub: alarm: {buzzes:?}");
+                if let Err((_, e)) = api::run_frank(&control, control::buzz_commands(&buzzes)) {
+                    eprintln!("bedussi-hub: alarm could not reach frank: {e}; retrying");
+                    schedule
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .buzz_failed(buzzes, now_ms_i64());
+                }
+            }
             if effects.is_empty() {
                 continue;
             }

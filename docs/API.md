@@ -78,6 +78,7 @@ Direct control (control mode only; 409 in shadow mode):
 | `{"type":"setLevel","zone":"left","level":-20}` | `11` / `12` level | Clamped to the hub's `limits`. Does not switch the side on. Ends Cool fast there. |
 | `{"type":"setPower","zone":"both","isOn":true}` | `9` / `10` seconds | On = 12 hours (frank needs a duration). Off = 0. Ends Cool fast there. |
 | `{"type":"prime"}` | `13` | Starts priming. Not yet tried on hardware. |
+| `{"type":"stopAlarm"}` | `16 empty` | Stops a vibrating alarm. |
 | `{"type":"coolFast","zone":"left","minutes":10}` | level, duration | Coldest allowed level for 1–240 minutes, then the night's level, or off outside a night. |
 | `{"type":"startNap","profileId":"<id>","minutes":20}` | duration | Switches the profile's sides on at their level; off at the end unless a night runs. 404 unknown profile. |
 
@@ -86,7 +87,7 @@ Schedule (stored in either mode; run only in control mode):
 | Command | Notes |
 |---|---|
 | `{"type":"setTimeZone","timeZone":"America/Los_Angeles"}` | IANA name; 400 if unknown. Nothing is scheduled until it is set. `NetworkHub` sets the phone's zone when the hub has none. |
-| `{"type":"saveProfile","profile":{...}}` | BedussiKit's `Profile` JSON, dates as Unix ms. Adds or replaces by `id` (any case). Levels and minutes are clamped; name 1–64 characters; at most 8 profiles and 16 alarms each. Fields the hub does not use (`base`, `audio`, vibration) are stored and returned as sent. The hub sets `isPaused`: a profile that takes a side pauses the other profile there. |
+| `{"type":"saveProfile","profile":{...}}` | BedussiKit's `Profile` JSON, dates as Unix ms. Adds or replaces by `id` (any case). Levels and minutes are clamped; name 1–64 characters; at most 8 profiles and 16 alarms each. Fields the hub does not use (`base`, `audio`, `soundID`) are stored and returned as sent. Alarm `vibrationIntensity` is clamped to 1–100 and an unknown `vibrationPattern` becomes `rise`. The hub sets `isPaused`: a profile that takes a side pauses the other profile there. |
 | `{"type":"deleteProfile","id":"<id>"}` | 404 unknown id. |
 | `{"type":"cancelNap","profileId":"<id>"}` | Ends the nap timer; the side keeps running until the night or a command changes it. |
 
@@ -96,7 +97,7 @@ Schedule (stored in either mode; run only in control mode):
 | 409 | a direct-control command in shadow mode |
 | 400 | malformed command, bad profile or time zone |
 | 404 | unknown profile |
-| 501 | a `type` the hub does not handle yet (ringing alarms, Base, speaker) |
+| 501 | a `type` the hub does not handle yet (Base, speaker) |
 | 502 | frank not connected, or it refused a frame |
 | 504 | no answer from frank within 10 s |
 
@@ -113,9 +114,14 @@ the way BedussiKit's `SimulatedHub` does (`crates/bedussi-hub/src/schedule.rs`):
 - Each scheduled "on" tells frank to run until the night (or nap, or Cool
   fast) ends, so the bed still switches off on time if the hub stops.
 - An alarm with `thermalWakeMinutes` sets `thermalWakeLevel` that long before
-  it rings. A one-time alarm switches itself off once due. **Alarms do not
-  vibrate or play sound on the hub yet**: use another alarm while the hub
-  runs the bed.
+  it rings. A one-time alarm switches itself off once due.
+- An alarm with `vibrates` sends frank `5` / `6` (left / right) when it
+  rings: hex CBOR `{"pl": vibrationIntensity, "du": 180, "pi":
+  vibrationPattern, "tt": ring time in Unix seconds}`. frank vibrates for up
+  to 3 minutes; `stopAlarm` ends it sooner. A vibration frank misses is
+  retried for 2 minutes. Proven on the Pod on 2026-12-09 (left side,
+  `pl` 50, `du` 10, `double`). Whether a tap on the bed stops it is not
+  checked yet. **No sound**: the speaker is not driven yet.
 - Away switches the profile's sides off and skips its warm-ups.
 - After a restart the hub applies the current phase again and does not replay
   alarms from the gap. If frank misses a command, the hub retries every 10 s.

@@ -16,11 +16,11 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use frank_proto::{Command, FrankConnection, Level, Side};
+use frank_proto::{AlarmPayload, Command, FrankConnection, Level, Side, VibrationPattern};
 use serde::{Deserialize, Serialize};
 
 use crate::api::Shared;
-use crate::schedule::{Effect, Profile};
+use crate::schedule::{Buzz, Effect, Profile};
 
 pub const DAC_SOCKET: &str = "/persistent/deviceinfo/dac.sock";
 
@@ -58,6 +58,8 @@ pub enum Cmd {
     #[serde(rename_all = "camelCase")]
     SetPower { zone: Zone, is_on: bool },
     Prime,
+    /// Stops a vibrating alarm.
+    StopAlarm,
     /// Runs the zone at the coldest level for a while, then hands back to the night.
     #[serde(rename_all = "camelCase")]
     CoolFast { zone: Zone, minutes: i32 },
@@ -96,6 +98,23 @@ pub fn effect_commands(effects: &[Effect], min_level: i32, max_level: i32) -> Ve
     out
 }
 
+/// frank commands that start alarm vibrations.
+#[must_use]
+pub fn buzz_commands(buzzes: &[Buzz]) -> Vec<Command> {
+    buzzes
+        .iter()
+        .map(|b| Command::Alarm {
+            side: b.side,
+            payload: AlarmPayload::new(
+                i64::from(b.intensity.clamp(1, 100)),
+                i64::from(b.seconds),
+                VibrationPattern::parse(&b.pattern),
+                b.at_ms.div_euclid(1000),
+            ),
+        })
+        .collect()
+}
+
 /// The frank commands for a direct API command, after the hub's hard limits.
 /// Schedule commands have none.
 pub fn frank_commands(cmd: &Cmd, min_level: i32, max_level: i32) -> Result<Vec<Command>, String> {
@@ -115,6 +134,7 @@ pub fn frank_commands(cmd: &Cmd, min_level: i32, max_level: i32) -> Result<Vec<C
                 .collect()
         }
         Cmd::Prime => vec![Command::Prime],
+        Cmd::StopAlarm => vec![Command::AlarmClear],
         Cmd::Unsupported => return Err("not supported by the hub yet".into()),
         _ => Vec::new(),
     })
@@ -265,6 +285,18 @@ mod tests {
 
     fn cmd(json: &str) -> Cmd {
         serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn a_buzz_is_the_frame_that_vibrated_the_pod() {
+        // Sent by hand on 2026-12-09; the left side vibrated.
+        let buzz = Buzz { side: Side::Left, intensity: 50, pattern: "double".into(), seconds: 10, at_ms: 1_796_822_923_000 };
+        let frame = buzz_commands(&[buzz])[0].to_request().encode().unwrap();
+        assert_eq!(
+            String::from_utf8(frame).unwrap(),
+            "5\na462706c18326264750a62706966646f75626c656274741a6b19578b\n\n"
+        );
+        assert_eq!(frank_commands(&cmd(r#"{"type":"stopAlarm"}"#), -100, 100).unwrap(), vec![Command::AlarmClear]);
     }
 
     #[test]
