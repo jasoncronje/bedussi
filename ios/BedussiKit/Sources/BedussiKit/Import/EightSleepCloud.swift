@@ -216,7 +216,9 @@ extension ImportedNight {
             }
         }
         series.heartRate = points("heartRate")
-        series.hrv = points("hrv")
+        // `rmssd` is the series behind the HRV the Eight Sleep app shows. Its
+        // `hrv` series is another measure, with readings in the hundreds.
+        series.hrv = points("rmssd")
         let hourly = points("nemeanRespiratoryRate")
         series.breathingRate = hourly.isEmpty ? points("respiratoryRate") : hourly
         series.bedTempC = points("tempBedC")

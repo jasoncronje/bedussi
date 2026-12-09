@@ -185,6 +185,9 @@ extension NightSummary {
             samples: samples,
             source: .eightSleep
         )
+        reportedHeartRate = night.heartRate
+        reportedBreathingRate = night.breathingRate
+        reportedHRV = night.hrv
     }
 }
 

@@ -16,6 +16,11 @@ public struct NightSummary: Codable, Equatable, Sendable, Identifiable {
     public var samples: [VitalSample]
     /// Nil means the hub's own.
     public var source: NightSource?
+    /// The night's figures as the source reported them. They win over the
+    /// samples' averages: Eight Sleep's nightly HRV is not the mean of its series.
+    public var reportedHeartRate: Double?
+    public var reportedBreathingRate: Double?
+    public var reportedHRV: Double?
 
     public init(id: String, side: Side, bedIn: Date, bedOut: Date, samples: [VitalSample], source: NightSource? = nil) {
         self.id = id
@@ -32,9 +37,9 @@ public struct NightSummary: Codable, Equatable, Sendable, Identifiable {
         .seconds(bedOut.timeIntervalSince(bedIn))
     }
 
-    public var averageHeartRate: Double? { average(\.heartRate) }
-    public var averageBreathingRate: Double? { average(\.breathingRate) }
-    public var averageHRV: Double? { average(\.hrv) }
+    public var averageHeartRate: Double? { reportedHeartRate ?? average(\.heartRate) }
+    public var averageBreathingRate: Double? { reportedBreathingRate ?? average(\.breathingRate) }
+    public var averageHRV: Double? { reportedHRV ?? average(\.hrv) }
     public var averageBedTemperature: Double? { average(\.bedTemperature) }
 
     private func average(_ value: KeyPath<VitalSample, Double>) -> Double? {

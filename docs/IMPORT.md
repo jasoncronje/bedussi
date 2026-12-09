@@ -31,7 +31,7 @@ Defaults: you go to this phone's profile; the other sleeper to the profile on th
 | Series | Eight Sleep key | Interval |
 |---|---|---|
 | `heartRate` | `heartRate` | 5 min |
-| `hrv` | `hrv` | 5 min |
+| `hrv` | `rmssd` (Eight Sleep's own `hrv` series is another measure, in the hundreds) | 5 min |
 | `breathingRate` | `nemeanRespiratoryRate` (else `respiratoryRate`) | 1 h |
 | `bedTempC` | `tempBedC` | 1 h |
 | `roomTempC` | `tempRoomC` | 1 h |

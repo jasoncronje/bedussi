@@ -35,7 +35,8 @@ private nonisolated(unsafe) let trendDay: [String: Any] = [
             "stages": [["stage": "awake", "duration": 1410], ["stage": "deep", "duration": 1530]],
             "timeseries": [
                 "heartRate": [["2026-12-08T05:20:00.000Z", 82], ["2026-12-08T05:25:00.000Z", 81]],
-                "hrv": [["2026-12-08T05:20:00.000Z", 23.75]],
+                "hrv": [["2026-12-08T05:20:00.000Z", 824.3]],
+                "rmssd": [["2026-12-08T05:20:00.000Z", 23.75]],
                 "nemeanRespiratoryRate": [["2026-12-08T05:00:00.000Z", 15.1]],
                 "respiratoryRate": [["2026-12-08T05:19:30.000Z", 13.2]],
                 "tempBedC": [["2026-12-08T05:00:00.000Z", 27.4]],
@@ -112,6 +113,10 @@ private nonisolated(unsafe) let trendDay: [String: Any] = [
         #expect(summary.samples[1].hrv == 23.75)
         #expect(summary.samples[1].breathingRate == 15.1)
         #expect(summary.averageBedTemperature == 27.4)
+        // The night's own figures, as the Eight Sleep app shows them.
+        #expect(summary.averageHRV == 42.5)
+        #expect(summary.averageHeartRate == 70)
+        #expect(summary.averageBreathingRate == 13.2)
     }
 
     @Test func findsTheSleepersOnTheBed() {
