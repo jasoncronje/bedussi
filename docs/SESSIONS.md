@@ -108,5 +108,5 @@ free-sleep's `sleep_detector.py` ignores in-bed stretches under 1 minute, joins 
 
 ## Build status
 
-- Done: the session engine (`crates/bedussi-hub/src/sessions.rs`): debounce, joining, closing, data gaps, keep or drop, night or nap, wake date, settings, rebuild from readings. Tested against every example above. Not wired into the hub yet.
-- Left, in order: presence detection (raw capSense to in/out, see [PRESENCE.md](PRESENCE.md)); feeding the engine per bed mode; saving sessions and tracker state on the hub; API and app screens for sessions, settings, edits and rebuild.
+- Done: the session engine (`crates/bedussi-hub/src/sessions.rs`): debounce, joining, closing, data gaps, keep or drop, night or nap, wake date, settings, rebuild from readings. Tested against every example above. Wired into the hub with presence (`occupancy.rs`): live readings feed one tracker per side, or one for the bed in one-sleeper mode; tracker state survives restarts and closed sessions are appended to `sessions.jsonl` in the hub's state directory.
+- Left: a real bed-mode setting (the hub derives it from the profiles for now); sessions in SQLite instead of `sessions.jsonl`; API and app screens for sessions, settings, edits and rebuild.

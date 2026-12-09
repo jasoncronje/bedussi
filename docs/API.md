@@ -70,6 +70,7 @@ On iOS this means a `URLSessionDelegate` that handles `NSURLAuthenticationMethod
 | `GET /v1/events` | yes | SSE: `event: state` with the full state as `data`, on connect and after each change (at most 1/s); `: keepalive` every 15 s |
 | `POST /v1/commands` | yes | See [Commands](#commands) |
 | `POST /v1/pairing-codes` | yes | `{"code","shortCode","expiresMs","url"}`: a QR URL for another phone, using the `Host` the caller connected to |
+| `POST /v1/presence/calibrate` | yes | "Bed is empty, calibrate now". Body `{"side":"left"}`, `"right"` or `"both"` (empty body: both). Takes a baseline from each side's last 5 minutes, always accepted. The [presence object](#presence); 409 when a side has under 80 % of those 5 minutes with readings (nothing changes); 400 bad side |
 | `GET /v1/storage` | yes | `{"retentionDays":30,"stats":{"buckets","oldestMs","newestMs","fileBytes"}}`: the hub's SQLite store (see Storage) |
 | `GET /v1/export` | yes | The whole SQLite database as a download (`application/vnd.sqlite3`, `bedussi-<unix s>.db`), a consistent copy made with `VACUUM INTO` |
 | `GET /v1/devices` | yes | `{"devices":[{"id","name","createdMs","lastSeenMs"}],"you":"<your id>"}` |
@@ -330,6 +331,16 @@ Open items are in [Daily prime notes](notes/daily-prime.md).
     "right": {"double": {"type": "stopAlarm"}, "triple": null, "quad": null}
   },
   "clock": {"trusted": true, "reason": "ntp", "ntpSynced": true, "lastJumpMs": null, "lastJumpAtMs": null},
+  "presence": {
+    "uncalibrated": true,
+    "bedMode": "twoSleepers",
+    "left": {"state": "in", "why": "both", "atMs": 1796853600000, "capZ": 61.4, "piezoRange": 24350.0,
+             "calibration": {"takenAtMs": 1796810000000, "manual": false, "stale": false, "bedC": 27.12},
+             "lastRejected": null},
+    "right": {"state": "unknown", "why": "noBaseline", "atMs": 1796853600000, "capZ": null, "piezoRange": 3020.0,
+              "calibration": null, "lastRejected": null},
+    "sessions": {"left": {"inAt": 1796845200000, "inBedMs": 8400000, "exits": 0, "inBedNow": true}, "right": null, "bed": null}
+  },
   "meta": {
     "natsConnected": true,
     "lastMessageMs": 1796786728488,
@@ -360,8 +371,27 @@ Every value can be `null` until the hub has seen its source (within ~10 s).
 | `presets` | The Base's presets (`schedule.json`). A hub starts with BedussiKit's built-ins (Flat, Sleep, Relax, Read, same fixed ids), so a profile saved against them finds them | Same |
 | `taps` | Tap actions per side ([Tap gestures](#tap-gestures)) | Same, not run |
 | `clock` | Whether schedules run, and why ([Clock](#clock)); `lastJumpMs` is the last jump's size (negative: back) | `null` |
+| `presence` | In-bed detection and open sessions ([Presence](#presence)) | Same |
 
 Shadow-mode levels use a provisional calibration measured on 2026-12-08: 0 → 27.0 °C, +50 → 36.2, −50 → 21.0, −20 → 24.6 (0.184 °C per level warm, 0.12 cool).
+
+## Presence
+
+Calibrated in-bed detection ([PRESENCE.md](PRESENCE.md)), updated every 10 s. Metrics only: it never changes the bed. An SSE event goes out when a side's `state`, `why`, calibration or open session changes, not for every new `capZ`.
+
+| Field | Meaning |
+|---|---|
+| `uncalibrated` | `true` until Validation passes; show "uncalibrated" |
+| `bedMode` | `twoSleepers`, `leftOnly`, `rightOnly` or `oneSleeper`. From the profiles: any `both` profile is one sleeper, otherwise the sides with a profile; no profiles is two sleepers |
+| `left`, `right`.`state` | `in`, `out` or `unknown`. Unknown is a data gap, not out of bed |
+| `why` | `both` (in), `neither`, `capOnly` (load without pulse), `piezoOnly` (pulse without load), `noBaseline`, `noCap`, `noPiezo` (too few readings in the window) |
+| `atMs` | Start of the 10 s window the reading is for. `null` before the first |
+| `capZ`, `piezoRange` | The numbers behind it: summed capacitance z-score (threshold 50) and the range of per-second piezo means (threshold 10,000) |
+| `calibration` | The side's empty-bed baseline: when (`takenAtMs`), `manual`, `stale` (over 7 days old, still used), bed temperature then. `null` until the first |
+| `lastRejected` | The last automatic baseline the sanity guard refused since the hub started: `{"atMs","channel","movedStd"}`, `channel` `out`, `cen` or `in` |
+| `sessions` | Open sessions ([SESSIONS.md](SESSIONS.md)): `left`, `right` (two sleepers or one side) or `bed` (one sleeper), each `null` or `{"inAt","inBedMs","exits","inBedNow"}` |
+
+Files in the state directory: `presence.json` (baselines, last automatic try, trackers; written at most once a minute) and `sessions.jsonl` (one closed session per line: `who` `left`/`right`/`bed`, `kind` `night`/`nap`, `inAt`, `outAt`, `inBedMs`, `exits`, `exitMs`, `unknownMs`, `dataGap`). Calibration runs every 24 h per side (hourly until the first baseline) and logs to the journal.
 
 ## Mapping to the app's `HubSnapshot`
 

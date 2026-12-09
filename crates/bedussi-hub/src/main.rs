@@ -20,6 +20,7 @@ mod files;
 mod imports;
 mod level;
 mod nats;
+mod occupancy;
 mod schedule;
 mod sessions;
 mod state;
@@ -173,9 +174,9 @@ fn spawn_scheduler(
                 let mut s = schedule.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 s.prime_sent(now_ms_i64(), result);
                 api::publish(&shared, &s);
-                // Hook: once presence is calibrated, recalibrate each side
-                // here after a prime that ran (free-sleep: left at :00, right
-                // at :30 of the prime hour, from the last 6 hours of data).
+                // Presence calibrates once a day on its own thread
+                // (`spawn_presence`) and skips priming windows; free-sleep
+                // instead recalibrates right after a prime.
             }
             for effect in tapped {
                 eprintln!("bedussi-hub: tap: {effect:?}");
@@ -207,6 +208,43 @@ fn spawn_scheduler(
                 thread::sleep(Duration::from_secs(9));
             }
         }
+    });
+}
+
+/// Live presence: every 10 s, classifies the buckets the recorder closed,
+/// feeds the session trackers for the bed mode the profiles imply, runs the
+/// daily calibration when due and publishes the result in the state. Reads
+/// the schedule only for the profiles and time zone; never sends anything
+/// to frank.
+fn spawn_presence(
+    shared: Arc<api::Shared>,
+    recorder: Arc<store::Recorder>,
+    presence: Arc<Mutex<occupancy::Occupancy>>,
+    schedule: Arc<Mutex<schedule::Scheduler>>,
+) {
+    thread::spawn(move || loop {
+        thread::sleep(Duration::from_secs(10));
+        let now = now_ms_i64();
+        let buckets = recorder.drain(now);
+        let view = schedule.lock().unwrap_or_else(std::sync::PoisonError::into_inner).view();
+        let mode = occupancy::BedMode::from_zones(view.profiles.iter().map(|p| p.zone));
+        let mut o = presence.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        o.on_buckets(buckets, mode);
+        o.tick(now);
+        if o.auto_due(now) {
+            for line in o.auto_calibrate(now, occupancy::daytime(view.time_zone.as_deref())) {
+                eprintln!("bedussi-hub: presence calibration: {line}");
+            }
+            o.save_if_due(now, true);
+        }
+        o.save_if_due(now, false);
+        let next = o.view(now);
+        drop(o);
+        shared.update(|s| {
+            let changed = !s.presence.same_shape(&next);
+            s.presence = next;
+            changed
+        });
     });
 }
 
@@ -316,8 +354,19 @@ fn serve(args: &Args, identity: &tls::Identity, name: String) {
     );
     let recorder = Arc::new(store::Recorder::new(store.clone()));
     store::spawn_writer(recorder.clone(), store.clone());
+    let mut presence = occupancy::Occupancy::load(&args.dir, presence::Config::default());
+    match store.buckets(now_ms_i64() - 86_400_000, i64::MAX) {
+        Ok(day) => presence.seed(day),
+        Err(e) => eprintln!("bedussi-hub: loading the last day of buckets: {e}"),
+    }
+    shared.update(|s| {
+        s.presence = presence.view(now_ms_i64());
+        true
+    });
+    let presence = Arc::new(Mutex::new(presence));
 
     let reader = shared.clone();
+    let sink = recorder.clone();
     let nats_addr = args.nats.clone();
     let mut subjects: Vec<&str> = state::SUBJECTS.to_vec();
     subjects.extend(store::SUBJECTS.iter().filter(|s| !state::SUBJECTS.contains(s)));
@@ -325,7 +374,7 @@ fn serve(args: &Args, identity: &tls::Identity, name: String) {
         let mut delay = Duration::from_secs(1);
         loop {
             let err = nats::run(&nats_addr, &subjects, |m| {
-                recorder.push(&m.subject, &m.payload);
+                sink.push(&m.subject, &m.payload);
                 reader.update(|s| {
                     let first = !s.meta.nats_connected;
                     s.meta.nats_connected = true;
@@ -344,6 +393,7 @@ fn serve(args: &Args, identity: &tls::Identity, name: String) {
         .unwrap_or_else(|e| die(&format!("schedule in {}: {e}", args.dir.display())));
     api::publish(&shared, &schedule);
     let schedule = Arc::new(Mutex::new(schedule));
+    spawn_presence(shared.clone(), recorder.clone(), presence.clone(), schedule.clone());
     let base = Arc::new(base::Base::new());
     let speaker = Arc::new(speaker::Speaker::new(&args.dir));
     let control = (mode == Mode::Control).then(|| {
@@ -377,6 +427,7 @@ fn serve(args: &Args, identity: &tls::Identity, name: String) {
         base,
         speaker,
         store,
+        presence,
         dir: args.dir.clone(),
         port,
         fingerprint: identity.fingerprint(),

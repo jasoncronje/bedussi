@@ -125,6 +125,8 @@ pub struct App {
     pub base: Arc<crate::base::Base>,
     pub speaker: Arc<crate::speaker::Speaker>,
     pub store: Arc<crate::store::Store>,
+    /// Live presence, for the calibrate route.
+    pub presence: Arc<Mutex<crate::occupancy::Occupancy>>,
     pub dir: PathBuf,
     pub port: u16,
     pub fingerprint: String,
@@ -315,6 +317,7 @@ pub fn route(app: &App, req: &Request, now_ms: u64) -> Reply {
             }
         }
         ("POST", "/v1/commands") => command(app, &req.body),
+        ("POST", PRESENCE_CALIBRATE) => calibrate(app, &req.body, now_ms),
         ("POST", "/v1/pairing-codes") => match devices::create_code(&app.dir, now_ms) {
             Ok(new) => {
                 let host = req
@@ -349,11 +352,42 @@ pub fn route(app: &App, req: &Request, now_ms: u64) -> Reply {
         }
         (_, p) if p == IMPORTS || p.starts_with(IMPORTS_PROFILE) => imports_route(app, m, p, &req.query, &req.body),
         (_, p) if p == UPDATE || p.starts_with("/v1/update/") => update_route(app, m, p, &req.body, now_ms),
-        (_, "/v1/state" | "/v1/events" | "/v1/commands" | "/v1/pairing-codes" | "/v1/devices" | "/v1/storage" | "/v1/export") => {
+        (_, "/v1/state" | "/v1/events" | "/v1/commands" | "/v1/pairing-codes" | "/v1/devices" | "/v1/storage" | "/v1/export" | PRESENCE_CALIBRATE) => {
             err(405, "method not allowed")
         }
         _ => err(404, "not found"),
     }
+}
+
+const PRESENCE_CALIBRATE: &str = "/v1/presence/calibrate";
+
+/// "Bed is empty, calibrate now" (docs/PRESENCE.md, Calibration). Body
+/// `{"side": "left" | "right" | "both"}`; empty means both.
+fn calibrate(app: &App, body: &[u8], now_ms: u64) -> Reply {
+    let side = if body.iter().all(u8::is_ascii_whitespace) {
+        Some("both".to_owned())
+    } else {
+        serde_json::from_slice::<serde_json::Value>(body).ok().and_then(|v| v["side"].as_str().map(str::to_owned))
+    };
+    let sides: &[presence::Side] = match side.as_deref() {
+        Some("left") => &[presence::Side::Left],
+        Some("right") => &[presence::Side::Right],
+        Some("both") => &presence::Side::BOTH,
+        _ => return err(400, "expected {\"side\": \"left\" | \"right\" | \"both\"}"),
+    };
+    let now = i64::try_from(now_ms).unwrap_or(i64::MAX);
+    let mut o = lock(&app.presence);
+    if let Err(e) = o.calibrate_now(sides, now) {
+        return err(409, &e);
+    }
+    let view = o.view(now);
+    drop(o);
+    let reply = serde_json::to_string(&view).unwrap_or_default();
+    app.shared.update(|s| {
+        s.presence = view;
+        true
+    });
+    Reply::Json(200, reply)
 }
 
 fn authenticate(app: &App, req: &Request, now_ms: u64) -> Option<String> {
@@ -780,6 +814,7 @@ mod tests {
             base: Arc::new(crate::base::Base::new()),
             speaker: Arc::new(crate::speaker::Speaker::new(&dir)),
             store: Arc::new(crate::store::Store::open(&dir).unwrap()),
+            presence: Arc::new(Mutex::new(crate::occupancy::Occupancy::load(&dir, presence::Config::default()))),
             dir,
             port: 8790,
             fingerprint: "ab".repeat(32),
@@ -813,6 +848,35 @@ mod tests {
         let (c, v) = call(app, "POST", "/v1/pair", None, &format!(r#"{{"code":"{code}","deviceName":"phone"}}"#));
         assert_eq!(c, 200);
         v["token"].as_str().unwrap().to_owned()
+    }
+
+    #[test]
+    fn calibrate_now_route() {
+        let a = app(None);
+        let t = paired(&a);
+        let p = "/v1/presence/calibrate";
+        assert_eq!(call(&a, "POST", p, None, "").0, 401);
+        assert_eq!(call(&a, "GET", p, Some(&t), "").0, 405);
+        assert_eq!(call(&a, "POST", p, Some(&t), r#"{"side":"middle"}"#).0, 400);
+        let (c, v) = call(&a, "POST", p, Some(&t), "");
+        assert_eq!(c, 409, "{v}");
+        // Five empty minutes on the left, ending now (route time is 1 s).
+        let buckets = (-30..0)
+            .map(|k| {
+                let mut b = presence::bucket::Bucket::new(presence::Side::Left, k * 10_000, false);
+                b.add_cap([1000.0, 1200.0, 1500.0]);
+                b
+            })
+            .collect();
+        lock(&a.presence).seed(buckets);
+        assert_eq!(call(&a, "POST", p, Some(&t), r#"{"side":"right"}"#).0, 409);
+        let (c, v) = call(&a, "POST", p, Some(&t), r#"{"side":"left"}"#);
+        assert_eq!(c, 200, "{v}");
+        assert_eq!(v["left"]["calibration"]["manual"], true);
+        assert!(v["right"]["calibration"].is_null());
+        let (_, s) = call(&a, "GET", "/v1/state", Some(&t), "");
+        assert_eq!(s["presence"]["left"]["why"], "noCap");
+        assert_eq!(s["presence"]["uncalibrated"], true);
     }
 
     #[test]

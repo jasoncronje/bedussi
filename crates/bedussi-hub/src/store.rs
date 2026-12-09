@@ -40,7 +40,6 @@ fn side_index(s: Side) -> i64 {
     s.index() as i64
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // with Store::buckets
 fn side_from(i: i64) -> Side {
     if i == 0 { Side::Left } else { Side::Right }
 }
@@ -120,9 +119,8 @@ impl Store {
         tx.commit()
     }
 
-    /// Buckets with `from_ms <= start < to_ms`, in time order. For the
-    /// presence wiring (calibration, session rebuilds), which comes next.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// Buckets with `from_ms <= start < to_ms`, in time order (left before
+    /// right within a window). Presence loads the last day at start.
     pub fn buckets(&self, from_ms: i64, to_ms: i64) -> rusqlite::Result<Vec<Bucket>> {
         let conn = lock(&self.conn);
         let mut st = conn.prepare_cached(
@@ -185,16 +183,35 @@ pub fn copy_file(from: &Path, to: &Path) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// A window closes this long after it ends, so a record that arrives a
+/// little late still lands in it.
+pub const CLOSE_LAG_MS: i64 = 3_000;
+
+/// Closed buckets waiting for the database and for presence.
+struct Pending {
+    bucketer: Bucketer,
+    store: Vec<Bucket>,
+    presence: Vec<Bucket>,
+}
+
+impl Pending {
+    fn closed(&mut self, done: Vec<Bucket>) {
+        self.presence.extend(done.iter().cloned());
+        self.store.extend(done);
+    }
+}
+
 /// Turns the sensor stream into buckets and stores them.
 pub struct Recorder {
-    bucketer: Mutex<(Bucketer, Vec<Bucket>)>,
+    pending: Mutex<Pending>,
     store: Arc<Store>,
 }
 
 impl Recorder {
     #[must_use]
     pub fn new(store: Arc<Store>) -> Recorder {
-        Recorder { bucketer: Mutex::new((Bucketer::new(&Config::default()), Vec::new())), store }
+        let bucketer = Bucketer::new(&Config::default());
+        Recorder { pending: Mutex::new(Pending { bucketer, store: Vec::new(), presence: Vec::new() }), store }
     }
 
     /// One NATS message. Anything that is not a sensor record is ignored.
@@ -207,25 +224,35 @@ impl Recorder {
         if samples.is_empty() {
             return;
         }
-        let mut g = lock(&self.bucketer);
-        let (b, done) = &mut *g;
+        let mut g = lock(&self.pending);
+        let mut done = Vec::new();
         for s in samples {
-            b.push(s, done);
+            g.bucketer.push(s, &mut done);
         }
+        g.closed(done);
+    }
+
+    fn close(&self, now_ms: i64) -> MutexGuard<'_, Pending> {
+        let mut g = lock(&self.pending);
+        let mut done = Vec::new();
+        g.bucketer.tick(now_ms - CLOSE_LAG_MS, &mut done);
+        g.closed(done);
+        g
+    }
+
+    /// Closes finished windows and hands over the buckets closed since the
+    /// last call, for live presence. The database gets them too.
+    pub fn drain(&self, now_ms: i64) -> Vec<Bucket> {
+        std::mem::take(&mut self.close(now_ms).presence)
     }
 
     /// Closes finished windows and writes what is done. Returns how many.
     pub fn flush(&self, now_ms: i64) -> rusqlite::Result<usize> {
-        let done = {
-            let mut g = lock(&self.bucketer);
-            let (b, done) = &mut *g;
-            b.tick(now_ms, done);
-            std::mem::take(done)
-        };
+        let done = std::mem::take(&mut self.close(now_ms).store);
         let n = done.len();
         if let Err(e) = self.store.insert(&done) {
             // Keep them for the next try.
-            lock(&self.bucketer).1.splice(0..0, done);
+            lock(&self.pending).store.splice(0..0, done);
             return Err(e);
         }
         Ok(n)
@@ -317,7 +344,9 @@ mod tests {
             };
             r.push(subject, &bytes);
         }
+        let live = r.drain((start + 60) * 1000);
         let n = r.flush((start + 60) * 1000).unwrap();
+        assert_eq!(live.len(), n, "presence sees every bucket the store gets");
         assert!(n >= 4, "30 s of both sides makes at least 4 buckets, got {n}");
         let got = store.buckets(0, i64::MAX).unwrap();
         assert_eq!(got.len(), n);

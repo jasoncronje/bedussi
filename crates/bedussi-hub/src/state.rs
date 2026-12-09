@@ -18,6 +18,9 @@ pub struct HubState {
     /// Profiles, time zone and Cool fast, from the hub's scheduler.
     #[serde(flatten)]
     pub schedule: crate::schedule::View,
+    /// Calibrated in-bed detection per side, and open sessions
+    /// (`crate::occupancy`).
+    pub presence: crate::occupancy::View,
     pub meta: Meta,
     /// frank's last reported settings map, so a change can resend it whole.
     #[serde(skip)]
@@ -222,6 +225,7 @@ impl HubState {
                 ..Live::default()
             },
             schedule: crate::schedule::View::default(),
+            presence: crate::occupancy::View::default(),
             meta: Meta::default(),
             frank_settings: None,
             taps: Vec::new(),

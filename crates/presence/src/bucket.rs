@@ -75,17 +75,26 @@ impl Bucket {
 }
 
 /// Streams samples into buckets. Samples must come roughly in time order: a
-/// sample older than its side's open bucket is dropped.
+/// sample older than its side's open bucket, or for a window already closed,
+/// is dropped (so a late sample can't reopen a window as a second, partial
+/// bucket).
 #[derive(Debug, Clone)]
 pub struct Bucketer {
     window_ms: i64,
     open: [Option<Bucket>; 2],
+    /// Start of the last window closed per side.
+    closed: [i64; 2],
     priming: bool,
 }
 
 impl Bucketer {
     pub fn new(cfg: &Config) -> Self {
-        Bucketer { window_ms: cfg.window_ms(), open: [None, None], priming: false }
+        Bucketer { window_ms: cfg.window_ms(), open: [None, None], closed: [i64::MIN; 2], priming: false }
+    }
+
+    fn close(closed: &mut i64, b: Bucket, done: &mut Vec<Bucket>) {
+        *closed = b.start;
+        done.push(b);
     }
 
     /// Adds one sample. Buckets that are complete are appended to `done`.
@@ -104,11 +113,15 @@ impl Bucketer {
             Sample::Priming { .. } => unreachable!(),
         };
         let start = at.div_euclid(self.window_ms) * self.window_ms;
+        let closed = &mut self.closed[side.index()];
+        if start <= *closed {
+            return;
+        }
         let slot = &mut self.open[side.index()];
         match slot {
             Some(b) if start < b.start => return,
             Some(b) if start > b.start => {
-                done.push(slot.take().expect("open bucket"));
+                Self::close(closed, slot.take().expect("open bucket"), done);
             }
             _ => {}
         }
@@ -128,18 +141,18 @@ impl Bucketer {
     /// The hub calls this on a timer so a reading appears even when a side
     /// goes quiet.
     pub fn tick(&mut self, now: i64, done: &mut Vec<Bucket>) {
-        for slot in &mut self.open {
+        for (slot, closed) in self.open.iter_mut().zip(&mut self.closed) {
             if slot.as_ref().is_some_and(|b| b.start + self.window_ms <= now) {
-                done.push(slot.take().expect("open bucket"));
+                Self::close(closed, slot.take().expect("open bucket"), done);
             }
         }
     }
 
     /// Closes everything, for the end of a replay.
     pub fn flush(&mut self, done: &mut Vec<Bucket>) {
-        for slot in &mut self.open {
+        for (slot, closed) in self.open.iter_mut().zip(&mut self.closed) {
             if let Some(b) = slot.take() {
-                done.push(b);
+                Self::close(closed, b, done);
             }
         }
     }
@@ -169,5 +182,9 @@ mod tests {
         assert_eq!(done.len(), 3);
         assert_eq!((done[1].side, done[1].cap_n), (Side::Left, 1));
         assert_eq!((done[2].side, done[2].piezo_range()), (Side::Right, Some(0.0)));
+        // A late sample for a window closed by the tick doesn't reopen it.
+        b.push(Sample::Piezo { at: 9_000, side: Side::Right, mean: 1.0 }, &mut done);
+        b.tick(30_000, &mut done);
+        assert_eq!(done.len(), 3);
     }
 }
