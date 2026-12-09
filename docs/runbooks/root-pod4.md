@@ -17,7 +17,7 @@ Keep the hub **unplugged from the mattress cover** the whole time. The bed doesn
 - **3 jumper wires** for GND, RX and TX.
 - A **soldering iron** and fine solder, or a [TC2070-IDC Tag-Connect cable](https://www.tag-connect.com/product/tc2070-idc) if you'd rather not solder.
 - A **multimeter** with continuity and DC volts.
-- A **T10 Torx** bit. Keep a T8 and a T15 handy in case.
+- A **T20 Torx** bit.
 - A **Mac** with Python 3. The commands below are for macOS.
 
 ### What can go wrong
@@ -37,7 +37,7 @@ Every step has an **Undo**. [Step 15](#15-go-back-to-stock) takes the hub all th
 ## 1. Open the hub
 
 1. Unplug the hub from power and from the mattress cover.
-2. Flip it over, peel off the rubber feet and remove the **4 Torx screws** under them.
+2. Flip it over, peel off the rubber feet and remove the **4 T20 Torx screws** under them.
 3. With a hand on each side panel, lift the hub straight up off the bottom panel. The side panels aren't attached, so don't let the hub drop.
 4. Slide the **left** panel down about 1 cm and pull it off. Turn the hub around and do the same with the **right** panel.
 5. Slide the **front mesh grille** down about 1 cm and off. Note how its tabs sit: they're fiddly to put back.

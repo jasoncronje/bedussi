@@ -30,7 +30,7 @@ Several shots also answer open questions (marked **Answers:**). Take those even 
 
 - [ ] **B1** Underside with the rubber feet still on.
 - [x] **B2** Feet peeled back, showing the 4 screws.
-- [ ] **B3** The bit seated in a screw, with the bit's size marking visible. **Answers:** is it really T10?
+- [ ] **B3** The bit seated in a screw, with the bit's size marking visible. **Answers:** the bit size (T20, confirmed 2026-12-09).
 - [ ] **B4** Lifting the hub off the bottom panel.
 - [ ] **B5** A side panel half slid off, showing which way it slides.
 - [ ] **B6** The front grille's top and bottom tabs, close up. The runbook calls them fiddly to reseat.

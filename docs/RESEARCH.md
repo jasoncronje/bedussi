@@ -52,7 +52,7 @@ Unverified on a Pod 4: the exact chip, whether there is an A/B root partition (t
 
 From free-sleep's `INSTALLATION.md`:
 
-1. Open the hub: 4 Torx screws (probably T10) under the rubber feet, lift the hub off the bottom panel, slide each side panel down about half an inch and off, then the front grille.
+1. Open the hub: 4 T20 Torx screws under the rubber feet, lift the hub off the bottom panel, slide each side panel down about half an inch and off, then the front grille.
 2. Serial console: 3.3 V, 921600 baud. Pads: pin 1 GND, pin 6 RX, pin 8 TX. **Verified on our Pod 4 (HW G09)** on header J7; see section 3. free-sleep's `docs/pod_4_teardown/2_circuit_board.png` shows where the pads are on a Pod 4.
 3. Interrupt U-Boot, check `current_slot=a`, then:
    `setenv bootargs "root=PARTLABEL=rootfs_a rootwait init=/bin/bash"` and `run bootcmd`.
