@@ -11,6 +11,8 @@ Keep the hub **unplugged from the mattress cover** the whole time. The bed doesn
 
 ## Before you start
 
+Check [Compatibility](../compatibility.md) first: only the Pod 4 has been tested.
+
 ### What you need
 
 - **FTDI FT232RL** USB-serial adapter with a 3.3 V / 5 V jumper.
