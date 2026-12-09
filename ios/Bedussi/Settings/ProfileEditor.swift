@@ -79,6 +79,7 @@ struct ProfileEditor: View {
                 .padding(.top, 24)
             }
             .navigationTitle(isNew ? "New profile" : "Profile")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", role: .cancel) {

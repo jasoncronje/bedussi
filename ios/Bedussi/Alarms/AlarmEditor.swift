@@ -116,6 +116,7 @@ struct AlarmEditor: View {
                 }
             }
             .navigationTitle(isNew ? "New alarm" : "Alarm")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", role: .cancel) {

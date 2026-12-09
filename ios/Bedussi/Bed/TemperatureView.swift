@@ -10,8 +10,13 @@ struct TemperatureView: View {
     @State private var isPickingBedtime = false
     @Environment(BedStore.self) private var store
 
+    private var tint: Color {
+        let level = profile.target(at: .now)?.level ?? profile.night.nightLevel
+        return level > 0 ? Theme.warm : Theme.cool
+    }
+
     var body: some View {
-        Screen(title: "Temperature") {
+        Screen(title: "Temperature", tint: tint) {
             Panel {
             ForEach(NightPhase.allCases) { phase in
                 let level = profile.night[phase]

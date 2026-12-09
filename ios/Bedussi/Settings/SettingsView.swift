@@ -58,6 +58,7 @@ struct SettingsView: View {
                     store.send(.prime)
                 }
                 .disabled(snapshot.isPriming)
+                .buttonStyle(ActionStyle())
             }
             Button(role: .destructive) {
                 isConfirmingLeave = true

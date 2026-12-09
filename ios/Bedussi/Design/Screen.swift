@@ -1,20 +1,21 @@
 import SwiftUI
 
-/// The frame every screen sits in: the black ground, side margins, a scroll.
+/// The frame every screen sits in: the colour ground, side margins, a scroll.
 /// A title makes it a pushed screen: the system bar shows it and the tab bar hides.
 struct Screen<Content: View>: View {
     var title: String?
     /// Leaves the ground to the caller, for a screen that draws its own.
     var isClear = false
     var tint = Color.gray
+    var maxWidth: CGFloat = 560
     @ViewBuilder var content: Content
 
     var body: some View {
-        ScrollView {
+        let scroll = ScrollView {
             VStack(spacing: 0) {
                 content
             }
-            .frame(maxWidth: 560)
+            .frame(maxWidth: maxWidth)
             .padding(.horizontal, 16)
             .padding(.top, 8)
             .padding(.bottom, 32)
@@ -26,8 +27,13 @@ struct Screen<Content: View>: View {
                 Ground(tint: tint)
             }
         }
-        .navigationTitle(title ?? "")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarVisibility(title == nil ? .automatic : .hidden, for: .tabBar)
+        if let title {
+            scroll
+                .navigationTitle(title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbarVisibility(.hidden, for: .tabBar)
+        } else {
+            scroll
+        }
     }
 }

@@ -9,30 +9,32 @@ struct BedView: View {
     @State private var isPickingBedtime = false
     @State private var starts = 0
     @Environment(BedStore.self) private var store
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     private var state: SideState { snapshot.state(of: profile.zone) }
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 20)) { context in
-            Screen(isClear: true) {
-                VStack(spacing: 12) {
-                    TemperatureSection(profile: profile, state: state, limits: snapshot.limits, now: context.date)
-                        .padding(.bottom, 12)
-                    AlarmSection(snapshot: snapshot, profile: profile, now: context.date)
-                    Panel {
-                        SectionHeader(title: "Elevation", route: .elevation)
-                        Hairline()
-                        PresetPicker(snapshot: snapshot) { preset in
-                            store.send(.moveBase(head: preset.head, feet: preset.feet))
+            let isWide = sizeClass == .regular
+            Screen(isClear: true, maxWidth: isWide ? 920 : 560) {
+                if isWide {
+                    HStack(alignment: .top, spacing: 16) {
+                        VStack(spacing: 12) {
+                            TemperatureSection(profile: profile, state: state, limits: snapshot.limits, now: context.date)
+                            toolsPanel(now: context.date)
                         }
-                        .padding(.vertical, 16)
+                        .frame(maxWidth: .infinity)
+                        panels(now: context.date, showsTools: false)
+                            .frame(maxWidth: .infinity)
                     }
-                    AudioSection(snapshot: snapshot, profile: profile)
-                    Panel {
-                        tools(now: context.date)
+                    .padding(.top, 8)
+                } else {
+                    VStack(spacing: 24) {
+                        TemperatureSection(profile: profile, state: state, limits: snapshot.limits, now: context.date)
+                        panels(now: context.date, showsTools: true)
                     }
+                    .padding(.top, 8)
                 }
-                .padding(.top, 8)
             }
         }
         .background {
@@ -45,6 +47,31 @@ struct BedView: View {
                 store.save(profile) { $0.night.bedtime = time }
             }
         }
+    }
+
+    private func panels(now: Date, showsTools: Bool) -> some View {
+        VStack(spacing: 12) {
+            AlarmSection(snapshot: snapshot, profile: profile, now: now)
+            Panel {
+                SectionHeader(title: "Elevation", route: .elevation)
+                Hairline()
+                PresetPicker(snapshot: snapshot) { preset in
+                    store.send(.moveBase(head: preset.head, feet: preset.feet))
+                }
+                .padding(.vertical, 16)
+            }
+            AudioSection(snapshot: snapshot, profile: profile)
+            if showsTools {
+                toolsPanel(now: now)
+            }
+        }
+    }
+
+    private func toolsPanel(now: Date) -> some View {
+        Panel {
+            tools(now: now)
+        }
+        .buttonStyle(ActionStyle())
     }
 
     @ViewBuilder
@@ -94,7 +121,7 @@ struct BedView: View {
         }
 
         Toggle(isOn: Binding(get: { profile.isAway }, set: { isAway in store.save(profile) { $0.isAway = isAway } })) {
-            Row(title: "Away", subtitle: "Pauses temperature, alarms and audio", showsLine: false)
+            Row(title: "Away", subtitle: "Pauses everything", showsLine: false)
         }
         .tint(Theme.cool)
         .overlay(alignment: .top) {

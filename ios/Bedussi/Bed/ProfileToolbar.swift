@@ -50,6 +50,7 @@ struct ProfileToolbar: ViewModifier {
                     .accessibilityLabel("Settings")
                 }
             }
+            .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
             .sheet(isPresented: $isAdding) {
                 ProfileEditor(snapshot: snapshot, profile: nil)
             }

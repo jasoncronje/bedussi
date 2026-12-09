@@ -10,7 +10,7 @@ struct AlarmsView: View {
     @Environment(BedStore.self) private var store
 
     var body: some View {
-        Screen(title: "Alarms") {
+        Screen(title: "Alarms", tint: Theme.warm) {
             if profile.alarms.isEmpty {
                 Text("No alarms")
                     .foregroundStyle(Theme.dim)
