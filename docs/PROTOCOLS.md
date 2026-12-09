@@ -39,6 +39,13 @@ UNIX stream, **ASCII `key = value`**, newline-separated, not CBOR.
   (both sides on → non-zero; temp +3 → `= 3`; off → `= 0`). *(partial — the
   explicit SET message vs the status echo still to be separated.)*
 - Alarm is **not** on dac.sock; the buzz is on ttyS1 (see §1).
+- **Confirmed by driving frank ourselves** (cutover probe,
+  `captures/2026-12-08/cutover/FINDINGS.md`): `dac` is the server, frank the
+  client. Set frames are free-sleep's `<n>\n<arg>\n\n`, e.g. `11\n-20\n\n`
+  (left level) and `9\n600\n\n` (left on for 600 s); frank answers `0\n\n`.
+  The status reply carries `tgHeatLevelL/R`, `heatLevelL/R`, `heatTimeL/R`.
+- With no server on `dac.sock`, frank keeps the side on, the level and the
+  timer, and retries the socket every 20–30 s.
 
 ---
 

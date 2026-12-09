@@ -2,7 +2,7 @@
 //!
 //! **Provisional calibration**, from three points measured on a Pod 4 on
 //! 2026-12-08 (`captures/2026-12-08/nats/FINDINGS.md`): level 0 → 27.0 °C,
-//! +50 → 36.2 °C, −50 → 21.0 °C. The scale is not symmetric, so warm and cool
+//! +50 → 36.2 °C, −50 → 21.0 °C, and −20 → 24.6 °C from the cutover probe. The scale is not symmetric, so warm and cool
 //! levels get their own slope. Levels beyond ±50 are extrapolated.
 
 const ZERO_C: f64 = 27.0;
@@ -61,6 +61,8 @@ mod tests {
         assert_eq!(step_level(36.12), 50);
         assert_eq!(step_level(36.24), 50);
         assert_eq!(step_level(21.0), -50);
+        // Cutover probe: level -20 set directly over dac.sock.
+        assert_eq!(step_level(24.6), -20);
     }
 
     #[test]
