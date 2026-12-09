@@ -161,6 +161,31 @@ pub fn led_command(current: &Settings, level: i32) -> Command {
     Command::SetSettings(settings)
 }
 
+/// Where the last light level set through the hub is kept. frank forgets it
+/// at a reboot and comes back at 100.
+fn led_file(dir: &Path) -> PathBuf {
+    dir.join("led-brightness")
+}
+
+/// Remembers a light level the hub set, to put it back after a reboot.
+pub fn save_led(dir: &Path, level: i32) -> io::Result<()> {
+    crate::files::write_atomic(&led_file(dir), level.clamp(0, 100).to_string().as_bytes())
+}
+
+/// The light level the hub last set, if any.
+#[must_use]
+pub fn saved_led(dir: &Path) -> Option<i32> {
+    fs::read_to_string(led_file(dir)).ok()?.trim().parse().ok()
+}
+
+/// The command that puts the saved light level back, when frank reports a
+/// different one.
+#[must_use]
+pub fn restore_led(saved: Option<i32>, reported: &Settings) -> Option<Command> {
+    let level = saved?.clamp(0, 100);
+    (reported.led_brightness != Some(i64::from(level))).then(|| led_command(reported, level))
+}
+
 /// The frank commands for a direct API command, after the hub's hard limits.
 /// Schedule commands have none.
 pub fn frank_commands(cmd: &Cmd, min_level: i32, max_level: i32) -> Result<Vec<Command>, String> {
@@ -187,13 +212,14 @@ pub fn frank_commands(cmd: &Cmd, min_level: i32, max_level: i32) -> Result<Vec<C
 }
 
 /// Starts the control thread. Returns the channel the API sends commands on.
-pub fn spawn(socket: PathBuf, shared: Arc<Shared>) -> Sender<Request> {
+/// `dir` is the state directory, for the saved light level.
+pub fn spawn(socket: PathBuf, shared: Arc<Shared>, dir: PathBuf) -> Sender<Request> {
     let (tx, rx) = mpsc::channel();
-    thread::spawn(move || run(&socket, &shared, &rx));
+    thread::spawn(move || run(&socket, &shared, &dir, &rx));
     tx
 }
 
-fn run(socket: &Path, shared: &Shared, rx: &Receiver<Request>) {
+fn run(socket: &Path, shared: &Shared, dir: &Path, rx: &Receiver<Request>) {
     loop {
         let listener = match bind(socket) {
             Ok(l) => l,
@@ -208,7 +234,7 @@ fn run(socket: &Path, shared: &Shared, rx: &Receiver<Request>) {
             match listener.accept() {
                 Ok((stream, _)) => {
                     eprintln!("bedussi-hub: frank connected");
-                    let err = session(stream, shared, rx);
+                    let err = session(stream, shared, dir, rx);
                     shared.update(|s| s.set_frank_connected(false));
                     eprintln!("bedussi-hub: frank disconnected: {err}");
                 }
@@ -252,7 +278,7 @@ fn refuse_for(rx: &Receiver<Request>, wait: Duration, why: &str) {
     }
 }
 
-fn session(stream: UnixStream, shared: &Shared, rx: &Receiver<Request>) -> io::Error {
+fn session(stream: UnixStream, shared: &Shared, dir: &Path, rx: &Receiver<Request>) -> io::Error {
     if let Err(e) = stream
         .set_nonblocking(false)
         .and_then(|()| stream.set_read_timeout(Some(Duration::from_secs(5))))
@@ -261,9 +287,25 @@ fn session(stream: UnixStream, shared: &Shared, rx: &Receiver<Request>) -> io::E
         return e;
     }
     let mut conn = FrankConnection::new(stream);
+    // Once per connection, after frank first reports its settings: a
+    // rebooted frank is back at full light.
+    let mut led_checked = false;
     loop {
-        if let Err(e) = poll(&mut conn, shared) {
-            return e;
+        let settings = match poll(&mut conn, shared) {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        if let (false, Some(reported)) = (led_checked, settings) {
+            led_checked = true;
+            if let Some(cmd) = restore_led(saved_led(dir), &reported) {
+                eprintln!("bedussi-hub: frank reports light {:?}; putting back the saved level", reported.led_brightness);
+                if let Err(e) = run_commands(&mut conn, &[cmd]) {
+                    eprintln!("bedussi-hub: putting back the light level: {e}");
+                    if e.starts_with("frank:") {
+                        return io::Error::other("lost frank while setting the light");
+                    }
+                }
+            }
         }
         // Wait for a command until the next poll is due. After a command,
         // poll at once so the app sees the change.
@@ -301,16 +343,18 @@ fn run_commands(conn: &mut FrankConnection<UnixStream>, cmds: &[Command]) -> Res
     Ok(())
 }
 
-fn poll(conn: &mut FrankConnection<UnixStream>, shared: &Shared) -> io::Result<()> {
+/// Reads frank's status into the shared state. Returns the settings it
+/// reported, if any.
+fn poll(conn: &mut FrankConnection<UnixStream>, shared: &Shared) -> io::Result<Option<Settings>> {
     match conn.device_status() {
         Ok(status) => {
             shared.update(|s| s.apply_status(&status, crate::now_ms()));
-            Ok(())
+            Ok(status.settings)
         }
         Err(frank_proto::ClientError::Io(e)) => Err(e),
         Err(e) => {
             eprintln!("bedussi-hub: unreadable status from frank: {e}");
-            Ok(())
+            Ok(None)
         }
     }
 }
@@ -338,6 +382,23 @@ mod tests {
         let current = Settings { version: Some(1), gain_left: Some(400), gain_right: Some(410), led_brightness: Some(60), ..Settings::default() };
         let Command::SetSettings(sent) = led_command(&current, 150) else { panic!() };
         assert_eq!(sent, Settings { led_brightness: Some(100), ..current });
+    }
+
+    #[test]
+    fn the_saved_light_level_comes_back() {
+        let dir = crate::files::test_dir("led");
+        assert_eq!(saved_led(&dir), None);
+        let rebooted = Settings { version: Some(1), gain_left: Some(400), led_brightness: Some(100), ..Settings::default() };
+        // Never set through the hub: frank's level stands.
+        assert_eq!(restore_led(saved_led(&dir), &rebooted), None);
+        save_led(&dir, 10).unwrap();
+        assert_eq!(saved_led(&dir), Some(10));
+        let Some(Command::SetSettings(sent)) = restore_led(saved_led(&dir), &rebooted) else { panic!() };
+        assert_eq!(sent, Settings { led_brightness: Some(10), ..rebooted.clone() });
+        // Already there: nothing to send.
+        assert_eq!(restore_led(Some(10), &Settings { led_brightness: Some(10), ..rebooted }), None);
+        save_led(&dir, 250).unwrap();
+        assert_eq!(saved_led(&dir), Some(100));
     }
 
     #[test]

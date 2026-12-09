@@ -344,7 +344,7 @@ fn serve(args: &Args, identity: &tls::Identity, name: String) {
     let base = Arc::new(base::Base::new());
     let speaker = Arc::new(speaker::Speaker::new(&args.dir));
     let control = (mode == Mode::Control).then(|| {
-        let tx = control::spawn(args.socket.clone(), shared.clone());
+        let tx = control::spawn(args.socket.clone(), shared.clone(), args.dir.clone());
         let alarm_sound = speaker::spawn_alarm(shared.clone(), speaker.clone());
         spawn_scheduler(
             shared.clone(),
@@ -405,7 +405,7 @@ mod tests {
         let dir = files::test_dir("e2e");
         let socket = PathBuf::from(format!("/tmp/bedussi-hub-e2e-{}.sock", std::process::id()));
         let shared = api::Shared::new(state::HubState::new("pod".into(), Mode::Control));
-        let tx = control::spawn(socket.clone(), shared.clone());
+        let tx = control::spawn(socket.clone(), shared.clone(), dir.clone());
 
         let now = now_ms_i64();
         let minute_of_day = (now / 60_000).rem_euclid(1440);
@@ -451,7 +451,7 @@ mod tests {
         let dir = files::test_dir("e2e-tap");
         let socket = PathBuf::from(format!("/tmp/bedussi-hub-tap-{}.sock", std::process::id()));
         let shared = api::Shared::new(state::HubState::new("pod".into(), Mode::Control));
-        let tx = control::spawn(socket.clone(), shared.clone());
+        let tx = control::spawn(socket.clone(), shared.clone(), dir.clone());
         let mut schedule = schedule::Scheduler::load(&dir, now_ms_i64()).unwrap();
         schedule
             .set_tap_action(control::Zone::Left, taps::Gesture::Triple, Some(taps::TapAction::Warmer { steps: 2 }))
@@ -492,7 +492,7 @@ mod tests {
         let dir = files::test_dir("e2e-prime");
         let socket = PathBuf::from(format!("/tmp/bedussi-hub-e2e-prime-{}.sock", std::process::id()));
         let shared = api::Shared::new(state::HubState::new("pod".into(), Mode::Control));
-        let tx = control::spawn(socket.clone(), shared.clone());
+        let tx = control::spawn(socket.clone(), shared.clone(), dir.clone());
 
         let now = now_ms_i64();
         let minutes = i32::try_from((now / 60_000).rem_euclid(1440)).unwrap();

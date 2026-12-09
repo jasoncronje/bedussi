@@ -604,6 +604,11 @@ fn command(app: &App, body: &[u8]) -> Reply {
     };
     match run_frank(control, cmds) {
         Ok(()) => {
+            if let Cmd::SetLedBrightness { level } = cmd {
+                if let Err(e) = control::save_led(&app.dir, level) {
+                    eprintln!("bedussi-hub: cannot save the light level: {e}");
+                }
+            }
             eprintln!("bedussi-hub: {} done", describe(&cmd));
             ok(&json!({"ok": true}))
         }
