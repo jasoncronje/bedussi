@@ -16,7 +16,7 @@ DEVICE="${1:-}"
 ENV_FILE="${BEDUSSI_SIGNING_ENV:-.env.signing}"
 [[ -f "$ENV_FILE" ]] || fail "missing $ENV_FILE (copy .env.signing.example)"
 
-UDID="$(xcrun devicectl list devices 2>/dev/null | awk -v d="$DEVICE" '$0 ~ d && /physical/ && /available/ { for (i = 1; i <= NF; i++) if ($i ~ /^[0-9A-F]{8}-[0-9A-F]{16}$/) print $i }' | head -1)"
+UDID="$(xcrun devicectl list devices 2>/dev/null | awk -v d="$DEVICE" '$0 ~ d && /physical/ && /available|connected/ { for (i = 1; i <= NF; i++) if ($i ~ /^[0-9A-F]{8}-[0-9A-F]{16}$/) print $i }' | head -1)"
 [[ -n "$UDID" ]] || fail "$DEVICE isn't available: it must be unlocked, trusted, with Developer Mode on."
 
 op="$HOME/.local/bin/op-agents"
