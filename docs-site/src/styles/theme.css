@@ -12,4 +12,44 @@
   --sl-color-accent: #2f66c4;
   --sl-color-accent-high: #1a2f55;
   --sl-color-white: #0b0f18;
+  --sl-color-black: #ffffff;
+  --sl-color-gray-5: hsl(224, 6%, 77%);
+  --sl-color-gray-6: hsl(224, 20%, 94%);
+}
+
+/* Wordmark is wide and heavy: keep it modest in the header. */
+.site-title img {
+  height: 1.375rem;
+  width: auto;
+}
+
+/* Splash hero: the brand's navy ground behind the mark. */
+.hero {
+  position: relative;
+  isolation: isolate;
+}
+.hero::before {
+  content: '';
+  position: absolute;
+  inset: -2rem -50vw;
+  z-index: -1;
+  background: radial-gradient(60% 80% at 75% 50%, #22324f 0%, transparent 70%);
+}
+:root[data-theme='light'] .hero::before {
+  background: radial-gradient(60% 80% at 75% 50%, #dbe4f3 0%, transparent 70%);
+}
+.hero > img {
+  width: min(55%, 14rem);
+  justify-self: center;
+}
+@media (min-width: 50rem) {
+  .hero > img {
+    width: min(70%, 15rem);
+  }
+}
+
+/* One accent for every card icon instead of Starlight's rotating colours. */
+.card {
+  --sl-card-border: var(--sl-color-accent);
+  --sl-card-bg: var(--sl-color-accent-low);
 }

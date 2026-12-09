@@ -9,7 +9,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 const src = join(here, '../../docs');
 const out = join(here, '../src/content/docs');
 const base = '/bedussi/docs';
-const skipDirs = new Set(['media']);
+const skipDirs = new Set(['media', 'brand']);
+const editBase = 'https://github.com/jasoncronje/bedussi/edit/main/docs/';
 
 const slug = (p) => p.replace(/\.md$/, '').split('/').map((s) => s.toLowerCase()).join('/');
 
@@ -35,7 +36,7 @@ for (const file of walk(src)) {
     const m = text.match(/^# (.+)\n+/);
     const title = m ? m[1].trim() : rel;
     if (m) text = text.slice(m[0].length);
-    text = `---\ntitle: ${JSON.stringify(title)}\n---\n\n${text}`;
+    text = `---\ntitle: ${JSON.stringify(title)}\neditUrl: ${editBase}${rel}\n---\n\n${text}`;
   }
   // [x](OTHER.md#part) -> [x](/bedussi/other/#part)
   text = text.replace(/\]\((?!https?:|#|\/)([^)\s#]+\.md)(#[^)]*)?\)/g, (_, target, hash = '') => {
@@ -45,4 +46,6 @@ for (const file of walk(src)) {
   });
   writeFileSync(dest, text);
 }
+// The home page lives here, not in docs/, because it uses Starlight components.
+cpSync(join(here, '../src/home.mdx'), join(out, 'index.mdx'));
 console.log(`synced docs -> ${relative(process.cwd(), out)}`);

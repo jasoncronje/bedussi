@@ -1,0 +1,59 @@
+---
+title: Local control for the Eight Sleep Pod
+description: Run the Eight Sleep Pod from its own hub and an iPhone app. No cloud, no account, no subscription.
+template: splash
+editUrl: false
+hero:
+  title: Your bed, on your own network.
+  tagline: Bedussi runs the Eight Sleep Pod from its own hub and a native iPhone app. No cloud, no account, no subscription, no telemetry.
+  image:
+    dark: ../../assets/mark-dark.svg
+    light: ../../assets/mark-light.svg
+  actions:
+    - text: Root the hub
+      link: /bedussi/docs/runbooks/root-pod4/
+      icon: right-arrow
+    - text: Read the plan
+      link: /bedussi/docs/prd/
+      variant: minimal
+    - text: GitHub
+      link: https://github.com/jasoncronje/bedussi
+      icon: external
+      variant: minimal
+---
+
+import { Aside, Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+<Aside type="caution" title="Built for one bed">
+Bedussi needs root on the hub, which means opening it and using its serial console. That likely voids your warranty. It targets a Pod 4 hub with a Pod 5 Base and comes with no support. To undo it, reset the firmware and set the Pod up again in the Eight Sleep app.
+</Aside>
+
+## Why
+
+<CardGrid>
+  <Card title="Local" icon="laptop">
+    The hub runs the bed and keeps its data. Nothing leaves your network.
+  </Card>
+  <Card title="Paired, not open" icon="approve-check">
+    Phones pair by QR code. Every request is encrypted and pinned to the hub's certificate.
+  </Card>
+  <Card title="Small" icon="seti:rust">
+    One Rust program on the hub, instead of several runtimes.
+  </Card>
+  <Card title="Safe to stop" icon="rocket">
+    If Bedussi stops, the bed keeps its state. Eight Sleep's software goes back with one script.
+  </Card>
+</CardGrid>
+
+## Start here
+
+<CardGrid>
+  <LinkCard title="Root the Pod 4 hub" description="Get a root shell over the serial console and enable SSH." href="/bedussi/docs/runbooks/root-pod4/" />
+  <LinkCard title="Hub API" description="The HTTPS API the app talks to, and its shadow and control modes." href="/bedussi/docs/api/" />
+  <LinkCard title="Decoded protocols" description="How the hub talks to the pumps, the Base and the speaker." href="/bedussi/docs/protocols/" />
+  <LinkCard title="The plan" description="What v1 does, what it doesn't, and how we'll know it works." href="/bedussi/docs/prd/" />
+</CardGrid>
+
+## Credits
+
+Bedussi builds on the protocol work and root method of [free-sleep](https://github.com/throwaway31265/free-sleep). It is an independent project, not affiliated with or endorsed by Eight Sleep. Eight Sleep and Pod are trademarks of their owner. MIT licensed.
