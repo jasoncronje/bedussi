@@ -31,6 +31,7 @@ targets:
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
         NSLocalNetworkUsageDescription: Bedussi talks to your bed's hub on your home network.
+        NSCameraUsageDescription: Bedussi uses the camera to scan your hub's pairing code.
         CFBundleURLTypes:
           - CFBundleURLName: io.cronje.bedussi.pair
             CFBundleURLSchemes:

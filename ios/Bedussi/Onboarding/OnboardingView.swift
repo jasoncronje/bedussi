@@ -3,6 +3,15 @@ import SwiftUI
 /// Pairs with a hub from its QR code, or opens the demo bed.
 struct OnboardingView: View {
     @Environment(HubSession.self) private var session
+    @State private var isScanning = false
+
+    private func pair(_ text: String) {
+        guard let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+            session.pairingError = "That is not a Bedussi pairing code."
+            return
+        }
+        Task { await session.pair(url) }
+    }
 
     var body: some View {
         ScrollView {
@@ -20,36 +29,50 @@ struct OnboardingView: View {
                 SectionLabel("Pair with your bed")
                 Panel {
                     Row(title: "1. Show the code", subtitle: "Run tools/hub/pair.sh on your Mac", showsLine: false)
-                    Row(title: "2. Scan it", subtitle: "Point this phone's camera at it")
+                    Row(title: "2. Scan it with this phone")
                     if session.isPairing {
                         Row(title: "Pairing") {
                             ProgressView()
                         }
                     }
                 }
-                PasteButton(payloadType: String.self) { strings in
-                    guard let url = strings.first.flatMap({ URL(string: $0.trimmingCharacters(in: .whitespacesAndNewlines)) }) else {
-                        session.pairingError = "That is not a Bedussi pairing code."
-                        return
-                    }
-                    Task { await session.pair(url) }
-                }
-                .labelStyle(.titleAndIcon)
-                .tint(Theme.key)
-                .padding(.top, 12)
-                .padding(.leading, 4)
-
                 Button {
-                    session.useDemo()
+                    isScanning = true
                 } label: {
-                    Text("Try the demo bed")
+                    Label("Scan code", systemImage: "qrcode.viewfinder")
                         .font(.headline)
                         .foregroundStyle(Theme.background)
                         .frame(maxWidth: .infinity, minHeight: 56)
                         .background(Theme.ink, in: .rect(cornerRadius: 12))
                 }
                 .buttonStyle(.plain)
-                .padding(.top, 40)
+                .disabled(session.isPairing)
+                .padding(.top, 16)
+                HStack {
+                    Text("Have the link instead?")
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.dim)
+                    Spacer()
+                    PasteButton(payloadType: String.self) { strings in
+                        pair(strings.first ?? "")
+                    }
+                    .labelStyle(.titleAndIcon)
+                    .tint(Theme.key)
+                }
+                .padding(.top, 16)
+                .padding(.horizontal, 4)
+
+                Button {
+                    session.useDemo()
+                } label: {
+                    Text("Try the demo bed")
+                        .font(.headline)
+                        .foregroundStyle(Theme.ink)
+                        .frame(maxWidth: .infinity, minHeight: 56)
+                        .background(Theme.key, in: .rect(cornerRadius: 12))
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 32)
             }
             .frame(maxWidth: 560)
             .padding(.horizontal, 16)
@@ -58,6 +81,11 @@ struct OnboardingView: View {
         }
         .background {
             Ground(tint: Theme.cool)
+        }
+        .sheet(isPresented: $isScanning) {
+            ScanSheet { text in
+                pair(text)
+            }
         }
     }
 }

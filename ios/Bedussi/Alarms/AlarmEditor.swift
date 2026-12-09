@@ -103,6 +103,7 @@ struct AlarmEditor: View {
                     } label: {
                         Text("Delete alarm")
                             .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                            .contentShape(.rect)
                             .overlay(alignment: .top) { Hairline() }
                     }
                     .confirmationDialog("Delete this alarm?", isPresented: $isConfirmingDelete, titleVisibility: .visible) {

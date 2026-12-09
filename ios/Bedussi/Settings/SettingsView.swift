@@ -74,6 +74,7 @@ struct SettingsView: View {
                 Text("Leave this hub")
                     .foregroundStyle(.red)
                     .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                            .contentShape(.rect)
                     .overlay(alignment: .top) { Hairline() }
             }
             .confirmationDialog("Leave this hub?", isPresented: $isConfirmingLeave, titleVisibility: .visible) {

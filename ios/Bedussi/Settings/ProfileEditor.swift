@@ -63,6 +63,7 @@ struct ProfileEditor: View {
                     } label: {
                         Text("Delete profile")
                             .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                            .contentShape(.rect)
                             .overlay(alignment: .top) { Hairline() }
                     }
                     .confirmationDialog("Delete \(profile.name)?", isPresented: $isConfirmingDelete, titleVisibility: .visible) {
