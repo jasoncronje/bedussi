@@ -65,6 +65,20 @@ impl Shared {
         lock(&self.inner).0.frank_settings.clone()
     }
 
+    /// Tap gestures frank reported since the last call.
+    pub fn take_taps(&self) -> Vec<crate::taps::Tap> {
+        std::mem::take(&mut lock(&self.inner).0.taps)
+    }
+
+    /// A side's set point as frank last reported it.
+    pub fn target_level(&self, side: frank_proto::Side) -> Option<i32> {
+        let g = lock(&self.inner);
+        match side {
+            frank_proto::Side::Left => g.0.live.left.target_level,
+            frank_proto::Side::Right => g.0.live.right.target_level,
+        }
+    }
+
     pub fn limits(&self) -> (i32, i32) {
         let g = lock(&self.inner);
         (g.0.limits.min_level, g.0.limits.max_level)
@@ -330,6 +344,7 @@ fn command(app: &App, body: &[u8]) -> Reply {
             Cmd::DeleteProfile { id } => Some(schedule.delete_profile(id)),
             Cmd::CancelNap { profile_id } => Some(schedule.cancel_nap(profile_id)),
             Cmd::SetTimeZone { time_zone } => Some(schedule.set_time_zone(time_zone)),
+            Cmd::SetTapAction { zone, gesture, action } => Some(schedule.set_tap_action(*zone, *gesture, *action)),
             _ => None,
         };
         if result.is_some() {
@@ -366,6 +381,10 @@ fn command(app: &App, body: &[u8]) -> Reply {
             Cmd::StartNap { profile_id, minutes } => schedule.start_nap(profile_id, *minutes, now),
             Cmd::SetLevel { zone, .. } | Cmd::SetPower { zone, .. } => {
                 schedule.manual(*zone);
+                Ok(Vec::new())
+            }
+            Cmd::StopAlarm => {
+                schedule.alarm_stopped();
                 Ok(Vec::new())
             }
             _ => Ok(Vec::new()),

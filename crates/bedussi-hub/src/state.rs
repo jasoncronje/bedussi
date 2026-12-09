@@ -22,6 +22,11 @@ pub struct HubState {
     /// frank's last reported settings map, so a change can resend it whole.
     #[serde(skip)]
     pub frank_settings: Option<Settings>,
+    /// Tap gestures not yet handled by the scheduler.
+    #[serde(skip)]
+    pub taps: Vec<crate::taps::Tap>,
+    #[serde(skip)]
+    tap_detector: crate::taps::TapDetector,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -195,6 +200,8 @@ impl HubState {
             schedule: crate::schedule::View::default(),
             meta: Meta::default(),
             frank_settings: None,
+            taps: Vec::new(),
+            tap_detector: crate::taps::TapDetector::default(),
         }
     }
 
@@ -232,11 +239,19 @@ impl HubState {
             self.frank_settings = Some(settings.clone());
         }
         self.live.frank.connected = Some(true);
+        for tap in self.tap_detector.read(st) {
+            eprintln!("bedussi-hub: {:?} tap on the {} side", tap.gesture, tap.side);
+            self.taps.push(tap);
+        }
         self.finish(before, now_ms)
     }
 
     pub fn set_frank_connected(&mut self, connected: bool) -> bool {
         let before = self.live.clone();
+        if !connected {
+            self.tap_detector.forget();
+            self.taps.clear();
+        }
         self.live.frank.connected = Some(connected);
         self.finish(before, crate::now_ms())
     }
@@ -421,6 +436,29 @@ mod tests {
         assert_eq!(s.live.frank.connected, Some(true));
         assert!(!s.apply_status(&st, 13));
         assert!(s.set_frank_connected(false));
+    }
+
+    #[test]
+    fn frank_status_taps_reach_the_queue() {
+        use frank_proto::TapCounts;
+        use frank_proto::fake::FakeState;
+        let mut fake = FakeState { double_tap: Some(TapCounts { left: 4, right: 2 }), ..FakeState::default() };
+        let mut s = HubState::new("eight-pod".into(), Mode::Control);
+        s.apply_status(&fake.status(), 1);
+        assert!(s.taps.is_empty(), "first reading is a baseline");
+        fake.double_tap = Some(TapCounts { left: 5, right: 2 });
+        s.apply_status(&fake.status(), 2);
+        assert_eq!(s.taps.len(), 1);
+        assert_eq!(s.taps[0].side, frank_proto::Side::Left);
+        // frank restarts: counters start again from zero.
+        s.taps.clear();
+        s.set_frank_connected(false);
+        fake.double_tap = Some(TapCounts { left: 0, right: 0 });
+        s.apply_status(&fake.status(), 3);
+        fake.double_tap = Some(TapCounts { left: 0, right: 1 });
+        s.apply_status(&fake.status(), 4);
+        assert_eq!(s.taps.len(), 1);
+        assert_eq!(s.taps[0].side, frank_proto::Side::Right);
     }
 
     #[test]

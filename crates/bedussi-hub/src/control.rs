@@ -20,7 +20,8 @@ use frank_proto::{AlarmPayload, Command, FrankConnection, Level, Settings, Side,
 use serde::{Deserialize, Serialize};
 
 use crate::api::Shared;
-use crate::schedule::{Buzz, Effect, Profile};
+use crate::schedule::{Buzz, Effect, Profile, TapEffect};
+use crate::taps::{Gesture, TapAction};
 
 pub const DAC_SOCKET: &str = "/persistent/deviceinfo/dac.sock";
 
@@ -72,6 +73,15 @@ pub enum Cmd {
     StartNap { profile_id: String, minutes: i32 },
     #[serde(rename_all = "camelCase")]
     CancelNap { profile_id: String },
+    /// What a tap gesture does on a side (`both` sets both). No `action`
+    /// (or null) clears it.
+    #[serde(rename_all = "camelCase")]
+    SetTapAction {
+        zone: Zone,
+        gesture: Gesture,
+        #[serde(default)]
+        action: Option<TapAction>,
+    },
     /// The bed's IANA time zone, for schedules.
     #[serde(rename_all = "camelCase")]
     SetTimeZone { time_zone: String },
@@ -115,6 +125,15 @@ pub fn buzz_commands(buzzes: &[Buzz]) -> Vec<Command> {
             ),
         })
         .collect()
+}
+
+/// frank commands for a tap's effect.
+#[must_use]
+pub fn tap_commands(effect: TapEffect) -> Vec<Command> {
+    match effect {
+        TapEffect::StopAlarm => vec![Command::AlarmClear],
+        TapEffect::SetLevel { side, level } => vec![Command::TempLevel { side, level: Level::clamped(level) }],
+    }
 }
 
 /// frank's settings command with the light changed. The rest of the map is
@@ -328,6 +347,15 @@ mod tests {
             Cmd::SetPower { zone: Zone::Both, is_on: true }
         );
         assert_eq!(cmd(r#"{"type":"prime"}"#), Cmd::Prime);
+        assert_eq!(
+            cmd(r#"{"type":"setTapAction","zone":"right","gesture":"triple","action":{"type":"cooler","steps":2}}"#),
+            Cmd::SetTapAction { zone: Zone::Right, gesture: Gesture::Triple, action: Some(TapAction::Cooler { steps: 2 }) }
+        );
+        assert_eq!(
+            cmd(r#"{"type":"setTapAction","zone":"left","gesture":"double"}"#),
+            Cmd::SetTapAction { zone: Zone::Left, gesture: Gesture::Double, action: None }
+        );
+        assert!(serde_json::from_str::<Cmd>(r#"{"type":"setTapAction","zone":"left","gesture":"single"}"#).is_err());
         assert_eq!(cmd(r#"{"type":"moveBase","head":10}"#), Cmd::Unsupported);
         assert!(serde_json::from_str::<Cmd>(r#"{"type":"setLevel","zone":"middle","level":1}"#).is_err());
         assert!(serde_json::from_str::<Cmd>(r#"{"zone":"left"}"#).is_err());
@@ -353,5 +381,8 @@ mod tests {
         assert_eq!(wire(&Cmd::SetPower { zone: Zone::Left, is_on: true }, -100, 100), ["9\n43200\n\n"]);
         assert_eq!(wire(&Cmd::Prime, -100, 100), ["13\nempty\n\n"]);
         assert!(frank_commands(&Cmd::Unsupported, -100, 100).is_err());
+        let frames = |e| tap_commands(e).iter().map(|c| String::from_utf8(c.to_request().encode().unwrap()).unwrap()).collect::<Vec<_>>();
+        assert_eq!(frames(TapEffect::SetLevel { side: Side::Right, level: -30 }), ["12\n-30\n\n"]);
+        assert_eq!(frames(TapEffect::StopAlarm), ["16\nempty\n\n"]);
     }
 }

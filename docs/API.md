@@ -78,7 +78,7 @@ Direct control (control mode only; 409 in shadow mode):
 | `{"type":"setLevel","zone":"left","level":-20}` | `11` / `12` level | Clamped to the hub's `limits`. Does not switch the side on. Ends Cool fast there. |
 | `{"type":"setPower","zone":"both","isOn":true}` | `9` / `10` seconds | On = 12 hours (frank needs a duration). Off = 0. Ends Cool fast there. |
 | `{"type":"prime"}` | `13` | Starts priming. Not yet tried on hardware. |
-| `{"type":"stopAlarm"}` | `16 empty` | Stops a vibrating alarm. |
+| `{"type":"stopAlarm"}` | `16 empty` | Stops a vibrating alarm on both sides, and cancels snoozes. |
 | `{"type":"setLedBrightness","level":30}` | `8` settings | Hub light, 0–100. Resends frank's last reported settings map with `lb` changed; 502 until frank has reported one. `frank.ledBrightness` in the state shows the value. |
 | `{"type":"coolFast","zone":"left","minutes":10}` | level, duration | Coldest allowed level for 1–240 minutes, then the night's level, or off outside a night. |
 | `{"type":"startNap","profileId":"<id>","minutes":20}` | duration | Switches the profile's sides on at their level; off at the end unless a night runs. 404 unknown profile. |
@@ -91,6 +91,7 @@ Schedule (stored in either mode; run only in control mode):
 | `{"type":"saveProfile","profile":{...}}` | BedussiKit's `Profile` JSON, dates as Unix ms. Adds or replaces by `id` (any case). Levels and minutes are clamped; name 1–64 characters; at most 8 profiles and 16 alarms each. Fields the hub does not use (`base`, `audio`, `soundID`) are stored and returned as sent. Alarm `vibrationIntensity` is clamped to 1–100 and an unknown `vibrationPattern` becomes `rise`. The hub sets `isPaused`: a profile that takes a side pauses the other profile there. |
 | `{"type":"deleteProfile","id":"<id>"}` | 404 unknown id. |
 | `{"type":"cancelNap","profileId":"<id>"}` | Ends the nap timer; the side keeps running until the night or a command changes it. |
+| `{"type":"setTapAction","zone":"left","gesture":"triple","action":{"type":"warmer","steps":1}}` | What a tap gesture does on a side (`both` sets both). `gesture`: `double`, `triple`, `quad`. No `action` (or `null`) clears it. See Tap gestures. |
 
 | Reply | When |
 |---|---|
@@ -127,6 +128,36 @@ the way BedussiKit's `SimulatedHub` does (`crates/bedussi-hub/src/schedule.rs`):
 - After a restart the hub applies the current phase again and does not replay
   alarms from the gap. If frank misses a command, the hub retries every 10 s.
 
+## Tap gestures
+
+Control mode only. frank's status has three counters, `doubleTap`,
+`tripleTap` and `quadTap`, each `{"l":n,"r":n}`
+(`crates/bedussi-hub/src/taps.rs`). Each poll (1 s) the hub compares them
+with the last reading: a counter that went up is one gesture on that side,
+however much it rose. A counter seen for the first time, lower than before
+(frank restarted), missing, or read after frank reconnects is a new
+baseline, not a tap. The action runs within about a second.
+
+Actions, per side and gesture (`taps` in the state):
+
+| Action | Does |
+|---|---|
+| `{"type":"warmer","steps":1}` | Set point up by `steps` × 10 levels (1–10 steps), clamped to `limits`. Like `setLevel`: does not switch the side on, ends Cool fast, holds until the night's next phase. Nothing if frank has not reported a set point or it is already at the limit. |
+| `{"type":"cooler","steps":1}` | The same, down. |
+| `{"type":"stopAlarm"}` | Stops the alarm vibrating on this side (frank `16`). Nothing if none rings there. |
+| `{"type":"snoozeAlarm","minutes":9}` | Stops it and rings it again (3 minutes) after `minutes` (1–30). Nothing if none rings there. |
+
+Default: a double tap stops a ringing alarm; triple and quad do nothing.
+frank's stop has no side, so stopping one person's alarm would also stop
+the partner's: the hub rings the partner's again at once for the rest of
+its 3 minutes. An alarm on a `both` profile stops on both sides. Tap
+actions are stored in `schedule.json` and kept in shadow mode, where
+Eight Sleep's software handles taps.
+
+**Unverified on the Pod:** that a tap moves the counters, and whether a
+tap also stops frank's own vibration. Until checked on the bed, treat this
+as untested hardware behaviour.
+
 ## State object
 
 ```json
@@ -151,6 +182,11 @@ the way BedussiKit's `SimulatedHub` does (`crates/bedussi-hub/src/schedule.rs`):
   "timeZone": "America/Los_Angeles",
   "profiles": [ { "id": "...", "name": "Alex", "zone": "left", "isPaused": false, "...": "BedussiKit Profile" } ],
   "coolFastUntilMs": [null, null],
+  "alarmRingingUntilMs": [null, null],
+  "taps": {
+    "left": {"double": {"type": "stopAlarm"}, "triple": null, "quad": null},
+    "right": {"double": {"type": "stopAlarm"}, "triple": null, "quad": null}
+  },
   "meta": {
     "natsConnected": true,
     "lastMessageMs": 1796786728488,
@@ -176,6 +212,8 @@ Every value can be `null` until the hub has seen its source (within ~10 s).
 | `frank.connected` | frank is on the hub's `dac.sock` | `null` |
 | `timeZone`, `profiles` | the hub's schedule (`schedule.json`) | same, not run |
 | `coolFastUntilMs` | left, right: Cool fast ends (Unix ms) | `[null, null]` |
+| `alarmRingingUntilMs` | left, right: an alarm vibrates until (Unix ms) | `[null, null]` |
+| `taps` | tap actions per side (Tap gestures) | same, not run |
 
 Shadow-mode levels use a provisional calibration measured on 2026-12-08:
 0 → 27.0 °C, +50 → 36.2, −50 → 21.0, −20 → 24.6 (0.184 °C per level warm,
@@ -191,8 +229,11 @@ Shadow-mode levels use a provisional calibration measured on 2026-12-08:
 | `isPriming`, `hasWater` | `water.isPriming`, `water.hasWater` |
 | `profiles` | `profiles`, when the hub has any |
 | `left/right.coolFastUntil` | `coolFastUntilMs` |
-| everything else (active alarms, Base, speaker) | not on the hub yet; the app keeps its own values |
+| active alarms | `alarmRingingUntilMs` (not mapped by the app yet) |
+| tap settings | `taps` (no screen in the app yet; `docs/TAPS.md`) |
+| everything else (Base, speaker) | not on the hub yet; the app keeps its own values |
 
+`setTapAction` has no `HubClient` call yet.
 `HubClient.send`: `setLevel`, `setPower`, `coolFast`, `prime`,
 `saveProfile`, `deleteProfile`, `startNap` and `cancelNap` map to the
 commands above; the rest throw `HubError.rejected` without a request.

@@ -4,8 +4,8 @@
 //! This is the temperature part of BedussiKit's `SimulatedHub` (and of
 //! `Profile`, `NightPlan` and `Alarm` there), ported so both behave alike:
 //! a three-phase night by the clock, the warm-up before an alarm, Cool fast,
-//! naps and Away. Alarms do not vibrate or play sound yet; they only end the
-//! night and warm the bed.
+//! naps and Away. Alarms vibrate (no sound yet), end the night and warm the
+//! bed. Tap gestures run their side's action here too (`crate::taps`).
 //!
 //! Times are wall-clock times in the bed's time zone, which the app sets.
 //! Without one nothing is scheduled. Instants are Unix milliseconds.
@@ -22,6 +22,7 @@ use serde_json::{Map, Value};
 
 use crate::control::{MANUAL_ON_SECONDS, Zone};
 use crate::files;
+use crate::taps::{Gesture, Tap, TapAction, TapSettings};
 
 const MINUTE_MS: i64 = 60_000;
 const MAX_PROFILES: usize = 8;
@@ -289,12 +290,32 @@ pub const BUZZ_SECONDS: u32 = 180;
 /// A buzz frank missed is retried for this long after the alarm rang.
 const BUZZ_RETRY_MS: i64 = 2 * MINUTE_MS;
 
-/// What survives a restart: the profiles and the time zone.
+/// What a tap asks frank to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TapEffect {
+    /// frank's `ALARM_CLEAR`. It has no side, so a partner's alarm that
+    /// should keep ringing comes back through `take_buzzes`.
+    StopAlarm,
+    /// A manual level change on one side, within the limits.
+    SetLevel { side: Side, level: i32 },
+}
+
+/// A vibration in progress on one side.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Ringing {
+    alarm: String,
+    buzz: Buzz,
+    until: i64,
+}
+
+/// What survives a restart: the profiles, the time zone and tap actions.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Stored {
     pub time_zone: Option<String>,
     pub profiles: Vec<Profile>,
+    #[serde(default)]
+    pub taps: TapSettings,
 }
 
 /// What the API shows of the schedule.
@@ -305,6 +326,10 @@ pub struct View {
     pub profiles: Vec<Profile>,
     /// Per side, left then right: Cool fast runs until here (Unix ms).
     pub cool_fast_until_ms: [Option<i64>; 2],
+    /// Per side, left then right: an alarm vibrates until here (Unix ms).
+    pub alarm_ringing_until_ms: [Option<i64>; 2],
+    /// What each tap gesture does, per side.
+    pub taps: TapSettings,
 }
 
 pub struct Scheduler {
@@ -321,6 +346,10 @@ pub struct Scheduler {
     pending: [Option<Effect>; 2],
     /// Vibrations due, taken by `take_buzzes`.
     buzzes: Vec<Buzz>,
+    /// Per side: the alarm vibrating there.
+    ringing: [Option<Ringing>; 2],
+    /// Snoozed alarms (alarm id, vibration due at `at_ms`).
+    snoozes: Vec<(String, Buzz)>,
     last_ms: i64,
 }
 
@@ -357,6 +386,8 @@ impl Scheduler {
             cool_fast_until: [None; 2],
             pending: [None; 2],
             buzzes: Vec::new(),
+            ringing: [None, None],
+            snoozes: Vec::new(),
             last_ms: now_ms,
         }
     }
@@ -367,6 +398,8 @@ impl Scheduler {
             time_zone: self.stored.time_zone.clone(),
             profiles: self.stored.profiles.clone(),
             cool_fast_until_ms: self.cool_fast_until,
+            alarm_ringing_until_ms: self.ringing.clone().map(|r| r.map(|r| r.until)),
+            taps: self.stored.taps,
         }
     }
 
@@ -514,6 +547,88 @@ impl Scheduler {
         self.save()
     }
 
+    pub fn set_tap_action(&mut self, zone: Zone, gesture: Gesture, action: Option<TapAction>) -> Result<(), String> {
+        for &side in zone.sides() {
+            self.stored.taps.set(side, gesture, action);
+        }
+        self.save()
+    }
+
+    // MARK: Alarms and taps
+
+    fn ring(&mut self, alarm: String, buzz: Buzz) {
+        let until = buzz.at_ms + i64::from(buzz.seconds) * 1000;
+        self.ringing[side_index(buzz.side)] = Some(Ringing { alarm, buzz: buzz.clone(), until });
+        self.buzzes.push(buzz);
+    }
+
+    fn ringing_on(&self, side: Side, now: i64) -> Option<&Ringing> {
+        self.ringing[side_index(side)].as_ref().filter(|r| now < r.until)
+    }
+
+    /// frank was told to stop all vibration (the app's `stopAlarm`). Pending
+    /// snoozes are cancelled too.
+    pub fn alarm_stopped(&mut self) {
+        self.ringing = [None, None];
+        self.snoozes.clear();
+    }
+
+    /// Runs a tap gesture's action. `target_level` is the side's set point
+    /// as frank last reported it. Returns what frank should do, if anything.
+    pub fn tap(&mut self, tap: Tap, target_level: Option<i32>, now: i64, limits: (i32, i32)) -> Option<TapEffect> {
+        let action = self.stored.taps.get(tap)?;
+        match action {
+            TapAction::StopAlarm | TapAction::SnoozeAlarm { .. } => {
+                let alarm = self.ringing_on(tap.side, now)?.alarm.clone();
+                let snooze = match action {
+                    TapAction::SnoozeAlarm { minutes } => Some(now + i64::from(minutes) * MINUTE_MS),
+                    _ => None,
+                };
+                for side in Side::BOTH {
+                    let Some(r) = self.ringing[side_index(side)].take() else { continue };
+                    if now >= r.until {
+                        continue;
+                    }
+                    if r.alarm == alarm {
+                        if let Some(at) = snooze {
+                            let buzz = Buzz { seconds: BUZZ_SECONDS, at_ms: at, ..r.buzz };
+                            self.snoozes.push((r.alarm, buzz));
+                        }
+                    } else {
+                        // Someone else's alarm: frank's stop has no side, so ring it again.
+                        let seconds = u32::try_from((r.until - now).div_euclid(1000)).unwrap_or(1).max(1);
+                        let buzz = Buzz { seconds, at_ms: now, ..r.buzz.clone() };
+                        self.ring(r.alarm, buzz);
+                    }
+                }
+                Some(TapEffect::StopAlarm)
+            }
+            TapAction::Warmer { .. } | TapAction::Cooler { .. } => {
+                let current = target_level?;
+                let level = (current + action.level_change()?).clamp(limits.0, limits.1);
+                if level == current {
+                    return None;
+                }
+                self.manual(match tap.side {
+                    Side::Left => Zone::Left,
+                    Side::Right => Zone::Right,
+                });
+                Some(TapEffect::SetLevel { side: tap.side, level })
+            }
+        }
+    }
+
+    fn run_snoozes(&mut self, now: i64) {
+        let (due, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.snoozes)
+            .into_iter()
+            .partition(|(_, b)| b.at_ms <= now);
+        self.snoozes = later;
+        for (alarm, buzz) in due {
+            eprintln!("bedussi-hub: snoozed alarm {alarm} rings again");
+            self.ring(alarm, buzz);
+        }
+    }
+
     // MARK: Time
 
     /// Moves the schedule to `now`. Returns what frank should do, at most
@@ -528,6 +643,7 @@ impl Scheduler {
             changed |= self.run_alarms(last, now, &tz, limits, &mut out);
             changed |= self.run_naps(now, &tz, &mut out);
         }
+        self.run_snoozes(now);
         if changed && let Err(e) = self.save() {
             eprintln!("bedussi-hub: {e}");
         }
@@ -622,16 +738,14 @@ impl Scheduler {
                     // Rings: vibration only; no sound on the hub yet.
                     eprintln!("bedussi-hub: alarm {} of {:?} is due", alarm.id, self.stored.profiles[pi].name);
                     if alarm.vibrates {
+                        let id = alarm.id.clone();
+                        let (intensity, pattern) = (alarm.vibration_intensity, alarm.vibration_pattern.clone());
                         for &side in self.stored.profiles[pi].zone.sides() {
-                            self.buzzes.push(Buzz {
-                                side,
-                                intensity: alarm.vibration_intensity,
-                                pattern: alarm.vibration_pattern.clone(),
-                                seconds: BUZZ_SECONDS,
-                                at_ms: fire,
-                            });
+                            let buzz = Buzz { side, intensity, pattern: pattern.clone(), seconds: BUZZ_SECONDS, at_ms: fire };
+                            self.ring(id.clone(), buzz);
                         }
                     }
+                    let alarm = &self.stored.profiles[pi].alarms[ai];
                     self.warmups.remove(&alarm.id);
                     if alarm.weekdays.is_empty() {
                         self.stored.profiles[pi].alarms[ai].is_enabled = false;
@@ -907,6 +1021,127 @@ mod tests {
         s.save_profile(p, LIMITS).unwrap();
         s.tick(at(8, 7, 0), LIMITS);
         assert!(s.take_buzzes().is_empty());
+    }
+
+    fn tap(side: Side, gesture: Gesture) -> Tap {
+        Tap { side, gesture }
+    }
+
+    #[test]
+    fn a_double_tap_stops_a_ringing_alarm_and_nothing_else() {
+        let mut s = scheduler(at(8, 6, 58));
+        s.save_profile(jason("left"), LIMITS).unwrap();
+        let double = tap(Side::Left, Gesture::Double);
+        // Before the alarm: nothing to stop, and no temperature change.
+        assert_eq!(s.tap(double, Some(0), at(8, 6, 59), LIMITS), None);
+        s.tick(at(8, 7, 0), LIMITS);
+        assert_eq!(s.take_buzzes().len(), 1);
+        assert_eq!(s.view().alarm_ringing_until_ms, [Some(at(8, 7, 3)), None]);
+        // The other side's tap does not stop it.
+        assert_eq!(s.tap(tap(Side::Right, Gesture::Double), Some(0), at(8, 7, 1), LIMITS), None);
+        assert_eq!(s.tap(double, Some(0), at(8, 7, 1), LIMITS), Some(TapEffect::StopAlarm));
+        assert_eq!(s.view().alarm_ringing_until_ms, [None, None]);
+        assert_eq!(s.tap(double, Some(0), at(8, 7, 2), LIMITS), None);
+        // After the vibration has run out there is nothing to stop.
+        let mut s = scheduler(at(8, 6, 58));
+        s.save_profile(jason("left"), LIMITS).unwrap();
+        s.tick(at(8, 7, 0), LIMITS);
+        assert_eq!(s.tap(double, Some(0), at(8, 7, 3), LIMITS), None);
+    }
+
+    #[test]
+    fn a_tap_stop_rings_a_partners_alarm_again() {
+        let mut s = scheduler(at(8, 6, 58));
+        s.save_profile(jason("left"), LIMITS).unwrap();
+        let mut partner = jason("right");
+        partner.id = "B2".into();
+        partner.alarms[0].id = "W2".into();
+        s.save_profile(partner, LIMITS).unwrap();
+        s.tick(at(8, 7, 0), LIMITS);
+        assert_eq!(s.take_buzzes().len(), 2);
+        let now = at(8, 7, 1);
+        assert_eq!(s.tap(tap(Side::Left, Gesture::Double), Some(0), now, LIMITS), Some(TapEffect::StopAlarm));
+        let again = s.take_buzzes();
+        assert_eq!(again.len(), 1);
+        assert_eq!((again[0].side, again[0].seconds, again[0].at_ms), (Side::Right, 120, now));
+        assert_eq!(s.view().alarm_ringing_until_ms, [None, Some(at(8, 7, 3))]);
+    }
+
+    #[test]
+    fn a_both_sides_alarm_stops_on_both() {
+        let mut s = scheduler(at(8, 6, 58));
+        s.save_profile(jason("both"), LIMITS).unwrap();
+        s.tick(at(8, 7, 0), LIMITS);
+        s.take_buzzes();
+        assert_eq!(s.tap(tap(Side::Right, Gesture::Double), None, at(8, 7, 1), LIMITS), Some(TapEffect::StopAlarm));
+        assert!(s.take_buzzes().is_empty());
+        assert_eq!(s.view().alarm_ringing_until_ms, [None, None]);
+    }
+
+    #[test]
+    fn snooze_rings_again_later() {
+        let mut s = scheduler(at(8, 6, 58));
+        s.save_profile(jason("left"), LIMITS).unwrap();
+        s.set_tap_action(Zone::Left, Gesture::Triple, Some(TapAction::SnoozeAlarm { minutes: 9 })).unwrap();
+        s.tick(at(8, 7, 0), LIMITS);
+        s.take_buzzes();
+        assert_eq!(s.tap(tap(Side::Left, Gesture::Triple), Some(0), at(8, 7, 1), LIMITS), Some(TapEffect::StopAlarm));
+        run(&mut s, at(8, 7, 2), at(8, 7, 9));
+        assert!(s.take_buzzes().is_empty());
+        s.tick(at(8, 7, 10), LIMITS);
+        let again = s.take_buzzes();
+        assert_eq!((again.len(), again[0].at_ms, again[0].seconds), (1, at(8, 7, 10), BUZZ_SECONDS));
+        // The app's stop cancels a pending snooze.
+        assert_eq!(s.tap(tap(Side::Left, Gesture::Triple), Some(0), at(8, 7, 11), LIMITS), Some(TapEffect::StopAlarm));
+        s.alarm_stopped();
+        run(&mut s, at(8, 7, 12), at(8, 7, 30));
+        assert!(s.take_buzzes().is_empty());
+    }
+
+    #[test]
+    fn temperature_taps_stay_within_limits_and_hold_until_the_next_phase() {
+        let mut s = scheduler(at(7, 22, 10));
+        s.save_profile(jason("left"), LIMITS).unwrap();
+        s.set_tap_action(Zone::Both, Gesture::Triple, Some(TapAction::Warmer { steps: 2 })).unwrap();
+        s.set_tap_action(Zone::Left, Gesture::Quad, Some(TapAction::Cooler { steps: 1 })).unwrap();
+        let limits = (-50, 30);
+        assert_eq!(s.tick(at(7, 22, 10), limits).0.len(), 1);
+        let warmer = tap(Side::Left, Gesture::Triple);
+        let cooler = tap(Side::Left, Gesture::Quad);
+        assert_eq!(s.tap(warmer, Some(0), at(7, 22, 11), limits), Some(TapEffect::SetLevel { side: Side::Left, level: 20 }));
+        assert_eq!(s.tap(warmer, Some(20), at(7, 22, 11), limits), Some(TapEffect::SetLevel { side: Side::Left, level: 30 }));
+        assert_eq!(s.tap(warmer, Some(30), at(7, 22, 11), limits), None, "already at the limit");
+        assert_eq!(s.tap(cooler, Some(-45), at(7, 22, 11), limits), Some(TapEffect::SetLevel { side: Side::Left, level: -50 }));
+        assert_eq!(s.tap(cooler, None, at(7, 22, 11), limits), None, "unknown set point");
+        assert_eq!(s.tap(tap(Side::Right, Gesture::Quad), Some(0), at(7, 22, 11), limits), None, "unset on the right");
+        // The night leaves the tapped level alone until Night at 23:00.
+        assert!(run(&mut s, at(7, 22, 12), at(7, 22, 59)).is_empty());
+        assert_eq!(s.tick(at(7, 23, 0), limits).0[0].level, Some(-20));
+    }
+
+    #[test]
+    fn a_temperature_tap_ends_cool_fast() {
+        let mut s = scheduler(at(8, 1, 0));
+        s.set_tap_action(Zone::Right, Gesture::Double, Some(TapAction::Warmer { steps: 1 })).unwrap();
+        s.cool_fast(Zone::Right, 10, at(8, 1, 0), LIMITS);
+        assert!(s.tap(tap(Side::Right, Gesture::Double), Some(-100), at(8, 1, 1), LIMITS).is_some());
+        assert_eq!(s.view().cool_fast_until_ms, [None, None]);
+    }
+
+    #[test]
+    fn tap_actions_are_stored() {
+        let dir = files::test_dir("taps");
+        let mut s = Scheduler::load(&dir, 0).unwrap();
+        assert_eq!(s.view().taps, TapSettings::default());
+        s.set_tap_action(Zone::Right, Gesture::Double, None).unwrap();
+        s.set_tap_action(Zone::Left, Gesture::Quad, Some(TapAction::Cooler { steps: 3 })).unwrap();
+        let back = Scheduler::load(&dir, 0).unwrap().view().taps;
+        assert_eq!(back.right.double, None);
+        assert_eq!(back.left.double, Some(TapAction::StopAlarm));
+        assert_eq!(back.left.quad, Some(TapAction::Cooler { steps: 3 }));
+        // A schedule.json from before taps existed loads with the defaults.
+        let old: Stored = serde_json::from_str(r#"{"timeZone":null,"profiles":[]}"#).unwrap();
+        assert_eq!(old.taps, TapSettings::default());
     }
 
     #[test]

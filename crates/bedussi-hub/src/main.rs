@@ -17,6 +17,7 @@ mod level;
 mod nats;
 mod schedule;
 mod state;
+mod taps;
 mod tls;
 
 use std::fs;
@@ -113,12 +114,24 @@ fn spawn_scheduler(
         loop {
             thread::sleep(Duration::from_secs(1));
             let limits = shared.limits();
-            let (effects, buzzes) = {
+            let (effects, tapped, buzzes) = {
                 let mut s = schedule.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                let (effects, _) = s.tick(now_ms_i64(), limits);
+                let now = now_ms_i64();
+                let (effects, _) = s.tick(now, limits);
+                let tapped: Vec<_> = shared
+                    .take_taps()
+                    .into_iter()
+                    .filter_map(|t| s.tap(t, shared.target_level(t.side), now, limits))
+                    .collect();
                 api::publish(&shared, &s);
-                (effects, s.take_buzzes())
+                (effects, tapped, s.take_buzzes())
             };
+            for effect in tapped {
+                eprintln!("bedussi-hub: tap: {effect:?}");
+                if let Err((_, e)) = api::run_frank(&control, control::tap_commands(effect)) {
+                    eprintln!("bedussi-hub: tap could not reach frank: {e}");
+                }
+            }
             if !buzzes.is_empty() {
                 eprintln!("bedussi-hub: alarm: {buzzes:?}");
                 if let Err((_, e)) = api::run_frank(&control, control::buzz_commands(&buzzes)) {
@@ -326,5 +339,47 @@ mod tests {
         let left = left.expect("frank never got the bedtime level");
         // About 10 hours: from bedtime to the fallback end.
         assert!((35_900..=36_000).contains(&left.seconds_remaining), "{}", left.seconds_remaining);
+    }
+
+    /// A tap counted by a fake frank reaches the bed: a triple tap set to
+    /// "warmer by 2" raises the left side from -30 to -10.
+    #[test]
+    fn a_tap_reaches_frank() {
+        use frank_proto::TapCounts;
+        let dir = files::test_dir("e2e-tap");
+        let socket = PathBuf::from(format!("/tmp/bedussi-hub-tap-{}.sock", std::process::id()));
+        let shared = api::Shared::new(state::HubState::new("pod".into(), Mode::Control));
+        let tx = control::spawn(socket.clone(), shared.clone());
+        let mut schedule = schedule::Scheduler::load(&dir, now_ms_i64()).unwrap();
+        schedule
+            .set_tap_action(control::Zone::Left, taps::Gesture::Triple, Some(taps::TapAction::Warmer { steps: 2 }))
+            .unwrap();
+        spawn_scheduler(shared.clone(), Arc::new(Mutex::new(schedule)), tx);
+
+        let mut state = FakeState { ack_reply: b"0".to_vec(), triple_tap: Some(TapCounts { left: 7, right: 0 }), ..FakeState::default() };
+        state.left.target_level = -30;
+        let fake = FakeFrank::with_state(state);
+        for _ in 0..50 {
+            if socket.exists() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        fake.connect(&socket).unwrap();
+        // Let the hub take its baseline reading, then tap.
+        thread::sleep(Duration::from_millis(2500));
+        assert_eq!(fake.state().left.target_level, -30);
+        fake.state().triple_tap = Some(TapCounts { left: 8, right: 0 });
+        let mut level = -30;
+        for _ in 0..50 {
+            level = fake.state().left.target_level;
+            if level != -30 {
+                break;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        let _ = std::fs::remove_file(&socket);
+        assert_eq!(level, -10);
+        assert_eq!(fake.state().right.target_level, 0);
     }
 }

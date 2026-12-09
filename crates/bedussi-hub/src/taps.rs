@@ -1,0 +1,252 @@
+//! Tap gestures on the bed (control mode).
+//!
+//! frank's `DEVICE_STATUS` carries three counters, `doubleTap`, `tripleTap`
+//! and `quadTap`, each `{"l":n,"r":n}`. A counter that goes up is a gesture
+//! on that side; the hub runs the action set for that side and gesture.
+//! The idea comes from free-sleep (`frankenMonitor.ts`, MIT).
+//!
+//! Unverified on the Pod: that a tap moves the counters at all, and whether
+//! a tap stops frank's own vibration.
+
+use frank_proto::{DeviceStatus, Side, TapCounts};
+use serde::{Deserialize, Serialize};
+
+/// Levels per temperature step: the app's −10..+10 scale × 10.
+pub const LEVELS_PER_STEP: i32 = 10;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Gesture {
+    Double,
+    Triple,
+    Quad,
+}
+
+impl Gesture {
+    pub const ALL: [Gesture; 3] = [Gesture::Double, Gesture::Triple, Gesture::Quad];
+
+    fn counts(self, st: &DeviceStatus) -> Option<TapCounts> {
+        match self {
+            Gesture::Double => st.double_tap,
+            Gesture::Triple => st.triple_tap,
+            Gesture::Quad => st.quad_tap,
+        }
+    }
+
+    fn index(self) -> usize {
+        match self {
+            Gesture::Double => 0,
+            Gesture::Triple => 1,
+            Gesture::Quad => 2,
+        }
+    }
+}
+
+/// One gesture on one side.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Tap {
+    pub side: Side,
+    pub gesture: Gesture,
+}
+
+/// Turns counter readings into taps. A counter seen for the first time, or
+/// lower than before (frank restarted), is a reset, not a tap. A counter
+/// missing from a reading is forgotten, so its return is a reset too.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TapDetector {
+    last: [Option<TapCounts>; 3],
+}
+
+impl TapDetector {
+    /// The taps since the last reading. A counter that rose by more than one
+    /// within a poll still counts once, so a glitch cannot run an action
+    /// several times.
+    pub fn read(&mut self, st: &DeviceStatus) -> Vec<Tap> {
+        let mut taps = Vec::new();
+        for gesture in Gesture::ALL {
+            let now = gesture.counts(st);
+            let before = std::mem::replace(&mut self.last[gesture.index()], now);
+            let (Some(before), Some(now)) = (before, now) else { continue };
+            for side in Side::BOTH {
+                if now.get(side) > before.get(side) {
+                    taps.push(Tap { side, gesture });
+                }
+            }
+        }
+        taps
+    }
+
+    /// frank went away: the next reading starts fresh.
+    pub fn forget(&mut self) {
+        self.last = [None; 3];
+    }
+}
+
+/// What a gesture does. JSON `{"type": ..., ...}`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum TapAction {
+    /// Raises the side's set point by `steps` (1–10), within the hub's limits.
+    Warmer { steps: i32 },
+    /// Lowers the side's set point by `steps` (1–10), within the hub's limits.
+    Cooler { steps: i32 },
+    /// Stops a ringing alarm. Does nothing when none rings on that side.
+    StopAlarm,
+    /// Stops a ringing alarm and rings it again after `minutes` (1–30).
+    /// Does nothing when none rings on that side.
+    SnoozeAlarm { minutes: i32 },
+}
+
+impl TapAction {
+    #[must_use]
+    pub fn checked(self) -> TapAction {
+        match self {
+            TapAction::Warmer { steps } => TapAction::Warmer { steps: steps.clamp(1, 10) },
+            TapAction::Cooler { steps } => TapAction::Cooler { steps: steps.clamp(1, 10) },
+            TapAction::SnoozeAlarm { minutes } => TapAction::SnoozeAlarm { minutes: minutes.clamp(1, 30) },
+            TapAction::StopAlarm => TapAction::StopAlarm,
+        }
+    }
+
+    /// The level change, for temperature actions.
+    #[must_use]
+    pub fn level_change(self) -> Option<i32> {
+        match self {
+            TapAction::Warmer { steps } => Some(steps * LEVELS_PER_STEP),
+            TapAction::Cooler { steps } => Some(-steps * LEVELS_PER_STEP),
+            _ => None,
+        }
+    }
+}
+
+fn stop_alarm() -> Option<TapAction> {
+    Some(TapAction::StopAlarm)
+}
+
+/// One side's gestures. `null` is no action. A double tap stops a ringing
+/// alarm unless set otherwise.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SideTaps {
+    #[serde(default = "stop_alarm")]
+    pub double: Option<TapAction>,
+    #[serde(default)]
+    pub triple: Option<TapAction>,
+    #[serde(default)]
+    pub quad: Option<TapAction>,
+}
+
+impl Default for SideTaps {
+    fn default() -> Self {
+        SideTaps { double: stop_alarm(), triple: None, quad: None }
+    }
+}
+
+impl SideTaps {
+    fn slot(&mut self, gesture: Gesture) -> &mut Option<TapAction> {
+        match gesture {
+            Gesture::Double => &mut self.double,
+            Gesture::Triple => &mut self.triple,
+            Gesture::Quad => &mut self.quad,
+        }
+    }
+}
+
+/// Tap actions per side, stored with the schedule (`schedule.json`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TapSettings {
+    #[serde(default)]
+    pub left: SideTaps,
+    #[serde(default)]
+    pub right: SideTaps,
+}
+
+impl TapSettings {
+    fn side(&mut self, side: Side) -> &mut SideTaps {
+        match side {
+            Side::Left => &mut self.left,
+            Side::Right => &mut self.right,
+        }
+    }
+
+    #[must_use]
+    pub fn get(mut self, tap: Tap) -> Option<TapAction> {
+        *self.side(tap.side).slot(tap.gesture)
+    }
+
+    pub fn set(&mut self, side: Side, gesture: Gesture, action: Option<TapAction>) {
+        *self.side(side).slot(gesture) = action.map(TapAction::checked);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn status(double: Option<(i64, i64)>, triple: Option<(i64, i64)>) -> DeviceStatus {
+        let c = |(left, right)| TapCounts { left, right };
+        DeviceStatus { double_tap: double.map(c), triple_tap: triple.map(c), ..DeviceStatus::default() }
+    }
+
+    fn tap(side: Side, gesture: Gesture) -> Tap {
+        Tap { side, gesture }
+    }
+
+    #[test]
+    fn a_rising_counter_is_a_tap_on_its_side() {
+        let mut d = TapDetector::default();
+        assert!(d.read(&status(Some((3, 7)), Some((0, 0)))).is_empty(), "first reading is a baseline");
+        assert!(d.read(&status(Some((3, 7)), Some((0, 0)))).is_empty());
+        assert_eq!(d.read(&status(Some((4, 7)), Some((0, 0)))), [tap(Side::Left, Gesture::Double)]);
+        assert_eq!(
+            d.read(&status(Some((4, 8)), Some((1, 0)))),
+            [tap(Side::Right, Gesture::Double), tap(Side::Left, Gesture::Triple)]
+        );
+        // A jump of several counts once.
+        assert_eq!(d.read(&status(Some((4, 11)), Some((1, 0)))), [tap(Side::Right, Gesture::Double)]);
+    }
+
+    #[test]
+    fn resets_are_not_taps() {
+        let mut d = TapDetector::default();
+        d.read(&status(Some((5, 5)), None));
+        // frank restarted: counters drop to zero, then count again.
+        assert!(d.read(&status(Some((0, 0)), None)).is_empty());
+        assert_eq!(d.read(&status(Some((1, 0)), None)), [tap(Side::Left, Gesture::Double)]);
+        // A counter appearing for the first time is a baseline.
+        assert!(d.read(&status(Some((1, 0)), Some((9, 9)))).is_empty());
+        // A counter that vanishes and comes back is a baseline again.
+        assert!(d.read(&status(None, Some((9, 9)))).is_empty());
+        assert!(d.read(&status(Some((6, 6)), Some((9, 9)))).is_empty());
+        // frank reconnects.
+        d.forget();
+        assert!(d.read(&status(Some((7, 7)), Some((10, 10)))).is_empty());
+        assert_eq!(d.read(&status(Some((7, 8)), Some((10, 10)))), [tap(Side::Right, Gesture::Double)]);
+    }
+
+    #[test]
+    fn settings_default_to_stopping_an_alarm_with_a_double_tap() {
+        let s = TapSettings::default();
+        assert_eq!(s.get(tap(Side::Left, Gesture::Double)), Some(TapAction::StopAlarm));
+        assert_eq!(s.get(tap(Side::Right, Gesture::Triple)), None);
+        // Missing fields take the defaults; an explicit null clears.
+        let s: TapSettings = serde_json::from_str(r#"{"left":{"double":null,"quad":{"type":"warmer","steps":2}}}"#).unwrap();
+        assert_eq!(s.left.double, None);
+        assert_eq!(s.left.quad, Some(TapAction::Warmer { steps: 2 }));
+        assert_eq!(s.right, SideTaps::default());
+        let json = serde_json::to_value(TapSettings::default()).unwrap();
+        assert_eq!(json["left"]["double"]["type"], "stopAlarm");
+        assert!(json["left"]["triple"].is_null());
+    }
+
+    #[test]
+    fn set_clamps_amounts() {
+        let mut s = TapSettings::default();
+        s.set(Side::Right, Gesture::Triple, Some(TapAction::Cooler { steps: 40 }));
+        s.set(Side::Right, Gesture::Quad, Some(TapAction::SnoozeAlarm { minutes: 0 }));
+        assert_eq!(s.right.triple, Some(TapAction::Cooler { steps: 10 }));
+        assert_eq!(s.right.quad, Some(TapAction::SnoozeAlarm { minutes: 1 }));
+        assert_eq!(TapAction::Cooler { steps: 2 }.level_change(), Some(-20));
+    }
+}
