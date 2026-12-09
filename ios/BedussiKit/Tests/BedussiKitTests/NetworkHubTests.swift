@@ -200,6 +200,11 @@ import Testing
         #expect(tones.alarmSounds.map(\.id) == ["awaken", "chimes"])
         #expect(tones.soundName("awaken") == "Awaken")
         #expect(tones.soundName("ocean") == "Ocean")
+        let custom = try applied(#"{"speaker":{"connected":true,"volume":30,"soundscapes":[{"id":"chimes","name":"Chimes","symbol":"bell"}],"alarmTones":[{"id":"awaken","name":"Awaken","symbol":"sunrise"},{"id":"custom-1a","name":"Birds","symbol":"music.note","custom":true}]}}"#)
+        #expect(custom.alarmSounds.map(\.id) == ["awaken", "chimes"])
+        #expect(custom.customTones == [Soundscape(id: "custom-1a", name: "Birds", symbol: "music.note", isCustom: true)])
+        #expect(custom.soundName("custom-1a") == "Birds")
+
         // A hub from before alarm tones lists none.
         #expect(playing.alarmTones.isEmpty)
         #expect(away.alarmTones.isEmpty)

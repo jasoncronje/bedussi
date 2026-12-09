@@ -74,9 +74,15 @@ public struct HubSnapshot: Codable, Equatable, Sendable {
         self[zone.profileSide]
     }
 
-    /// What an alarm can play: the alarm tones, then Chimes.
+    /// What an alarm can play: the built-in alarm tones, then Chimes.
+    /// Custom tones are apart, in `customTones`.
     public var alarmSounds: [Soundscape] {
-        alarmTones + soundscapes.filter { $0.id == "chimes" }
+        alarmTones.filter { !$0.isCustom } + soundscapes.filter { $0.id == "chimes" }
+    }
+
+    /// Alarm tones added from a phone.
+    public var customTones: [Soundscape] {
+        alarmTones.filter(\.isCustom)
     }
 
     /// A sound's name from either list, if the hub lists it.

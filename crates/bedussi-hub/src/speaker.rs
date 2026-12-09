@@ -164,6 +164,9 @@ pub struct SoundInfo {
     pub id: String,
     pub name: String,
     pub symbol: String,
+    /// A tone added from a phone, which can be renamed or deleted.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub custom: bool,
 }
 
 #[must_use]
@@ -182,35 +185,69 @@ fn infos(list: &[Sound]) -> Vec<SoundInfo> {
             id: s.id.to_owned(),
             name: s.name.to_owned(),
             symbol: s.symbol.to_owned(),
+            custom: false,
         })
         .collect()
 }
 
+/// What plays: a built-in sound, or a custom tone's file.
+pub struct Track {
+    pub id: String,
+    pub name: String,
+    /// lavfi source and filter, for a generated sound.
+    lavfi: Option<(&'static str, &'static str)>,
+    /// A recording, looped.
+    file: Option<PathBuf>,
+}
+
+impl Track {
+    /// `sounds` holds the alarm tones' files.
+    #[must_use]
+    pub fn of(sound: &Sound, sounds: &Path) -> Track {
+        Track {
+            id: sound.id.to_owned(),
+            name: sound.name.to_owned(),
+            lavfi: sound.file.is_empty().then_some((sound.source, sound.filter)),
+            file: (!sound.file.is_empty()).then(|| tone_path(sounds, sound)),
+        }
+    }
+
+    fn custom(tone: &crate::tones::Tone, file: PathBuf) -> Track {
+        Track { id: tone.id.clone(), name: tone.name.clone(), lavfi: None, file: Some(file) }
+    }
+
+    /// A recording whose file is missing cannot play.
+    fn playable(&self) -> bool {
+        self.file.as_ref().is_none_or(|f| f.exists())
+    }
+}
+
 /// ffmpeg arguments: raw s16le stereo 44.1 kHz on stdout, faded in, and
 /// for a timer, cut at `seconds` with a fade out.
-/// `sounds` holds the alarm tones' files.
 #[must_use]
-pub fn ffmpeg_args(sound: &Sound, sounds: &Path, seconds: Option<u32>) -> Vec<String> {
-    stream_args(sound, sounds, seconds, FADE_IN_S, FADE_OUT_S)
+pub fn ffmpeg_args(track: &Track, seconds: Option<u32>) -> Vec<String> {
+    stream_args(track, seconds, FADE_IN_S, FADE_OUT_S)
 }
 
 /// ffmpeg arguments for an alarm ringing `seconds` more: a slow rise from
 /// silence, so it wakes rather than startles, and a short fade at the end.
 #[must_use]
-pub fn alarm_args(sound: &Sound, sounds: &Path, seconds: u32) -> Vec<String> {
+pub fn alarm_args(track: &Track, seconds: u32) -> Vec<String> {
     // A short preview rises over a quarter of its time, so it is heard.
     let fade_in = ALARM_FADE_IN_S.min(seconds / 4).max(1);
-    stream_args(sound, sounds, Some(seconds), fade_in, ALARM_FADE_OUT_S)
+    stream_args(track, Some(seconds), fade_in, ALARM_FADE_OUT_S)
 }
 
-fn stream_args(sound: &Sound, sounds: &Path, seconds: Option<u32>, fade_in: u32, fade_out: u32) -> Vec<String> {
+fn stream_args(track: &Track, seconds: Option<u32>, fade_in: u32, fade_out: u32) -> Vec<String> {
     let mut chain: Vec<String> = Vec::new();
-    if !sound.file.is_empty() {
-        // The tones are 48 kHz; the stream is 44.1 kHz.
+    if track.file.is_some() {
+        // The built-in tones are 48 kHz; the stream is 44.1 kHz.
         chain.push("aresample=44100".to_owned());
     }
-    if !sound.filter.is_empty() {
-        chain.push(sound.filter.to_owned());
+    if let Some((_, filter)) = track.lavfi
+        && !filter.is_empty()
+    {
+        chain.push(filter.to_owned());
     }
     chain.push(format!("afade=t=in:d={fade_in}"));
     if let Some(s) = seconds {
@@ -218,13 +255,17 @@ fn stream_args(sound: &Sound, sounds: &Path, seconds: Option<u32>, fade_in: u32,
         chain.push(format!("afade=t=out:st={}:d={d}", s - d));
     }
     let mut args: Vec<String> = ["-hide_banner", "-nostats", "-loglevel", "error"].map(String::from).to_vec();
-    if sound.file.is_empty() {
-        args.extend(["-f", "lavfi", "-i"].map(String::from));
-        args.push(format!("{}:sample_rate=44100", sound.source));
-    } else {
-        // Loops the recording for as long as it plays.
-        args.extend(["-stream_loop", "-1", "-i"].map(String::from));
-        args.push(tone_path(sounds, sound).to_string_lossy().into_owned());
+    match (&track.file, track.lavfi) {
+        (Some(file), _) => {
+            // Loops the recording for as long as it plays.
+            args.extend(["-stream_loop", "-1", "-i"].map(String::from));
+            args.push(file.to_string_lossy().into_owned());
+        }
+        (None, Some((source, _))) => {
+            args.extend(["-f", "lavfi", "-i"].map(String::from));
+            args.push(format!("{source}:sample_rate=44100"));
+        }
+        (None, None) => {}
     }
     args.extend(["-af".to_owned(), chain.join(",")]);
     if let Some(s) = seconds {
@@ -391,6 +432,8 @@ pub struct Speaker {
     path: PathBuf,
     /// The alarm tones' files.
     sounds: PathBuf,
+    /// Tones added from a phone.
+    pub tones: crate::tones::Tones,
     inner: Mutex<Inner>,
 }
 
@@ -420,8 +463,10 @@ impl Speaker {
         if let Err(e) = write_tones(&sounds) {
             eprintln!("bedussi-hub: alarm tones not written to {}: {e}", sounds.display());
         }
+        let tones = crate::tones::Tones::new(&sounds);
         Speaker {
             path,
+            tones,
             sounds,
             inner: Mutex::new(Inner {
                 volume: saved.volume.clamp(0, 100),
@@ -477,14 +522,35 @@ impl Speaker {
         self.start(id, seconds, now_ms)
     }
 
+    /// A built-in sound or a custom tone.
+    fn track(&self, id: &str) -> Option<Track> {
+        if let Some(s) = sound(id) {
+            return Some(Track::of(s, &self.sounds));
+        }
+        self.tones.get(id).map(|(t, file)| Track::custom(&t, file))
+    }
+
+    /// The alarm tones, built in then custom.
+    #[must_use]
+    pub fn alarm_tones(&self) -> Vec<SoundInfo> {
+        let mut list = alarm_tones();
+        list.extend(self.tones.list().into_iter().map(|t| SoundInfo {
+            id: t.id,
+            name: t.name,
+            symbol: "music.note".into(),
+            custom: true,
+        }));
+        list
+    }
+
     fn start(&self, id: &str, seconds: Option<u32>, now_ms: u64) -> Result<(), String> {
-        let sound = sound(id).ok_or_else(|| format!("unknown sound {id:?}"))?;
+        let sound = self.track(id).ok_or_else(|| format!("unknown sound {id:?}"))?;
         let sink = ensure_sink()?;
         let mut g = lock(&self.inner);
         // Chosen over a ringing alarm: the alarm's sound is done, and what
         // it interrupted stays off.
         g.before_alarm = None;
-        Self::spawn(&mut g, sound, &sink, ffmpeg_args(sound, &self.sounds, seconds), seconds, false, None, now_ms)?;
+        Self::spawn(&mut g, &sound, &sink, ffmpeg_args(&sound, seconds), seconds, false, None, now_ms)?;
         self.save(&g);
         Ok(())
     }
@@ -492,7 +558,7 @@ impl Speaker {
     /// Replaces what plays with `args` piped into pacat.
     fn spawn(
         g: &mut Inner,
-        sound: &Sound,
+        sound: &Track,
         sink: &str,
         args: Vec<String>,
         seconds: Option<u32>,
@@ -515,7 +581,7 @@ impl Speaker {
             return Err("ffmpeg: no output".into());
         };
         let pacat = pulse("pacat")
-            .args(pacat_args(own_volume.unwrap_or(g.volume), sound.name, sink))
+            .args(pacat_args(own_volume.unwrap_or(g.volume), &sound.name, sink))
             .stdin(pcm)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -529,7 +595,7 @@ impl Speaker {
             }
         };
         g.playing = Some(Playing {
-            id: sound.id.to_owned(),
+            id: sound.id.clone(),
             stops_at_ms: seconds.map(|s| now_ms + u64::from(s) * 1000),
             alarm,
             own_volume: own_volume.is_some(),
@@ -593,7 +659,7 @@ impl Speaker {
         }
         let volume = w.volume.map_or_else(|| "the speaker's volume".to_owned(), |v| format!("volume {v}"));
         eprintln!("bedussi-hub: alarm {} sounds {} for {seconds} s at {volume}", w.alarm, sound.id);
-        let result = Self::spawn(&mut g, sound, &sink, alarm_args(sound, &self.sounds, seconds), Some(seconds), true, w.volume, now_ms);
+        let result = Self::spawn(&mut g, &sound, &sink, alarm_args(&sound, seconds), Some(seconds), true, w.volume, now_ms);
         if result.is_err() {
             g.alarm = None;
         }
@@ -603,11 +669,10 @@ impl Speaker {
 
     /// The sound an alarm with `id` plays: [`CHIMES`] for an unknown id or a
     /// tone whose file is missing.
-    fn alarm_sound(&self, id: &str) -> &'static Sound {
-        sound(id)
-            .filter(|s| s.file.is_empty() || tone_path(&self.sounds, s).exists())
-            .or_else(|| sound(CHIMES))
-            .unwrap_or(&SOUNDS[0])
+    fn alarm_sound(&self, id: &str) -> Track {
+        self.track(id)
+            .filter(Track::playable)
+            .unwrap_or_else(|| Track::of(sound(CHIMES).unwrap_or(&SOUNDS[0]), &self.sounds))
     }
 
     /// Stops an alarm's sound and plays again what it interrupted.
@@ -676,7 +741,7 @@ impl Speaker {
             playing_id: g.playing.as_ref().map(|p| p.id.clone()),
             stops_at_ms: g.playing.as_ref().and_then(|p| p.stops_at_ms),
             soundscapes: soundscapes(),
-            alarm_tones: alarm_tones(),
+            alarm_tones: self.alarm_tones(),
         }
     }
 }
@@ -751,32 +816,32 @@ mod tests {
 
     #[test]
     fn a_timer_cuts_and_fades() {
-        let a = ffmpeg_args(sound("brown-noise").unwrap(), Path::new("/s"), Some(1800)).join(" ");
+        let a = ffmpeg_args(&Track::of(sound("brown-noise").unwrap(), Path::new("/s")), Some(1800)).join(" ");
         assert!(a.contains("-i anoisesrc=color=brown:amplitude=0.5:sample_rate=44100"), "{a}");
         assert!(a.contains("-af afade=t=in:d=3,afade=t=out:st=1790:d=10 -t 1800"), "{a}");
         assert!(a.ends_with("-ac 2 -f s16le -"), "{a}");
-        let b = ffmpeg_args(sound("ocean").unwrap(), Path::new("/s"), None).join(" ");
+        let b = ffmpeg_args(&Track::of(sound("ocean").unwrap(), Path::new("/s")), None).join(" ");
         assert!(b.contains("-af lowpass=f=1200,volume="), "{b}");
         assert!(!b.contains(" -t "), "{b}");
         // A timer shorter than the fade fades over all of it.
-        let c = ffmpeg_args(sound("white-noise").unwrap(), Path::new("/s"), Some(4)).join(" ");
+        let c = ffmpeg_args(&Track::of(sound("white-noise").unwrap(), Path::new("/s")), Some(4)).join(" ");
         assert!(c.contains("afade=t=out:st=0:d=4"), "{c}");
     }
 
     #[test]
     fn an_alarm_rises_slowly_and_ends_on_time() {
-        let a = alarm_args(sound(CHIMES).unwrap(), Path::new("/s"), 180).join(" ");
+        let a = alarm_args(&Track::of(sound(CHIMES).unwrap(), Path::new("/s")), 180).join(" ");
         assert!(a.contains("-i aevalsrc=exprs=0.3*("), "{a}");
         assert!(a.contains(":sample_rate=44100 -af afade=t=in:d=30,afade=t=out:st=178:d=2 -t 180"), "{a}");
         // A preview of a few seconds rises quickly.
-        let p = alarm_args(sound(CHIMES).unwrap(), Path::new("/s"), 10).join(" ");
+        let p = alarm_args(&Track::of(sound(CHIMES).unwrap(), Path::new("/s")), 10).join(" ");
         assert!(p.contains("afade=t=in:d=2,afade=t=out:st=8:d=2 -t 10"), "{p}");
         assert!(soundscapes().iter().any(|s| s.id == CHIMES && s.symbol == "bell"));
     }
 
     #[test]
     fn an_alarm_tone_loops_its_file() {
-        let a = alarm_args(sound("awaken").unwrap(), Path::new("/d/sounds"), 180).join(" ");
+        let a = alarm_args(&Track::of(sound("awaken").unwrap(), Path::new("/d/sounds")), 180).join(" ");
         assert!(a.contains("-stream_loop -1 -i /d/sounds/awaken.ogg -af aresample=44100,afade=t=in:d=30,afade=t=out:st=178:d=2 -t 180"), "{a}");
         assert!(!a.contains("lavfi"), "{a}");
         assert!(a.ends_with("-ac 2 -f s16le -"), "{a}");
@@ -808,7 +873,7 @@ mod tests {
         write_tones(&dir).unwrap();
         for s in SOUNDS.iter().chain(ALARM_TONES) {
             let seconds = if s.file.is_empty() { 1 } else { 12 };
-            let Ok(out) = Command::new("ffmpeg").args(ffmpeg_args(s, &dir, Some(seconds))).stderr(Stdio::piped()).output() else {
+            let Ok(out) = Command::new("ffmpeg").args(ffmpeg_args(&Track::of(s, &dir), Some(seconds))).stderr(Stdio::piped()).output() else {
                 return;
             };
             assert!(out.status.success(), "{}: {}", s.id, String::from_utf8_lossy(&out.stderr));

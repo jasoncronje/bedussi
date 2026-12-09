@@ -30,6 +30,7 @@ mod schedule;
 mod sessions;
 mod state;
 mod taps;
+mod tones;
 mod tls;
 mod update;
 

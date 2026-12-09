@@ -216,6 +216,41 @@ public actor NetworkHub: HubClient {
         try Self.check(status: status, data: data)
     }
 
+    // MARK: Custom tones
+
+    public func addTone(_ audio: Data, name: String) async throws -> Soundscape {
+        var request = request("v1/sounds", method: "POST")
+        request.url?.append(queryItems: [URLQueryItem(name: "name", value: name)])
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        request.httpBody = audio
+        // The hub converts the file before it answers.
+        request.timeoutInterval = 120
+        let (data, status) = try await Self.perform(request, session: session, trust: trust)
+        if status == 404 || status == 405 { throw HubError.notFound("custom tones; update the hub first") }
+        if status == 413 { throw HubError.rejected("That file is too large: a tone can be at most 25 MB.") }
+        try Self.check(status: status, data: data)
+        guard let reply = try? JSONDecoder().decode(WireSound.self, from: data) else {
+            throw HubError.unreachable("The hub sent a reply this app doesn't understand.")
+        }
+        return reply.sound
+    }
+
+    public func renameTone(id: String, name: String) async throws {
+        var request = request("v1/sounds/\(id)", method: "PATCH")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(["name": name])
+        let (data, status) = try await Self.perform(request, session: session, trust: trust)
+        try Self.check(status: status, data: data)
+    }
+
+    public func removeTone(id: String) async throws {
+        let request = request("v1/sounds/\(id)", method: "DELETE")
+        let (data, status) = try await Self.perform(request, session: session, trust: trust)
+        // Already gone counts as removed.
+        if status == 404 { return }
+        try Self.check(status: status, data: data)
+    }
+
     // MARK: Eight Sleep import
 
     /// Stores one profile's nights on the hub, replacing any of the same
@@ -494,6 +529,10 @@ public actor NetworkHub: HubClient {
             throw HubError.rejected(text ?? "The hub answered \(status).")
         }
     }
+}
+
+private struct WireSound: Decodable {
+    var sound: Soundscape
 }
 
 private struct WireImport: Encodable {

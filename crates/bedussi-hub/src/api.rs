@@ -381,6 +381,7 @@ pub fn route(app: &App, req: &Request, now_ms: u64) -> Reply {
         (_, p) if p == LABELS || p == LABELS_TEXT || p.starts_with(LABELS_ONE) => labels_route(app, m, p, &req.query, &req.body, &device, now_ms),
         (_, p) if p == IMPORTS || p.starts_with(IMPORTS_PROFILE) => imports_route(app, m, p, &req.query, &req.body),
         (_, p) if p == UPDATE || p.starts_with("/v1/update/") => update_route(app, m, p, &req.body, now_ms),
+        (_, p) if p == SOUNDS || p.starts_with(SOUNDS_ONE) => sounds_route(app, m, p, &req.body),
         ("GET", LOGS) => logs(app, &req.query, now_ms),
         ("POST", RESTART) => restart(app, now_ms),
         (_, "/v1/state" | "/v1/events" | "/v1/commands" | "/v1/pairing-codes" | "/v1/devices" | "/v1/storage" | "/v1/export" | PRESENCE_CALIBRATE | MQTT | LOGS | RESTART) => {
@@ -604,6 +605,74 @@ fn upload<R: Read>(app: &App, req: &Request, body: R, len: u64, now_ms: u64) -> 
     }
     let _one = lock(&app.update_lock);
     update_reply(crate::update::receive(&app.dir, body.take(len), len, now_ms), 200)
+}
+
+const SOUNDS: &str = "/v1/sounds";
+const SOUNDS_ONE: &str = "/v1/sounds/";
+
+fn tone_reply(app: &App, r: Result<serde_json::Value, crate::tones::Fail>) -> Reply {
+    match r {
+        Ok(v) => {
+            crate::speaker::show(&app.shared, &app.speaker);
+            ok(&v)
+        }
+        Err((code, e)) => err(code, &e),
+    }
+}
+
+fn tone_json(t: &crate::tones::Tone) -> serde_json::Value {
+    json!({"sound": {"id": t.id, "name": t.name, "symbol": "music.note", "custom": true}})
+}
+
+/// Renames or deletes a custom tone (`tones.rs`). Adding one streams the
+/// file (`upload_tone`).
+fn sounds_route(app: &App, m: &str, path: &str, body: &[u8]) -> Reply {
+    let tones = &app.speaker.tones;
+    let Some(id) = path.strip_prefix(SOUNDS_ONE).filter(|id| !id.is_empty()) else {
+        return err(405, "method not allowed");
+    };
+    match m {
+        "PATCH" => {
+            let name = serde_json::from_slice::<serde_json::Value>(body)
+                .ok()
+                .and_then(|v| v["name"].as_str().map(str::to_owned));
+            let Some(name) = name else {
+                return err(400, "expected {\"name\": ...}");
+            };
+            tone_reply(app, tones.rename(id, &name).map(|t| tone_json(&t)))
+        }
+        "DELETE" => tone_reply(app, tones.remove(id).map(|()| json!({"ok": true}))),
+        _ => err(405, "method not allowed"),
+    }
+}
+
+/// Decodes `%XX` in a query value. `+` stays a plus: Foundation sends a
+/// space as `%20` and leaves `+` as it is.
+fn query_unescape(s: &str) -> Option<String> {
+    let mut out = Vec::with_capacity(s.len());
+    let mut bytes = s.bytes();
+    while let Some(b) = bytes.next() {
+        match b {
+            b'%' => {
+                let hex = [bytes.next()?, bytes.next()?];
+                out.push(u8::from_str_radix(std::str::from_utf8(&hex).ok()?, 16).ok()?);
+            }
+            _ => out.push(b),
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// `POST /v1/sounds?name=...`, the audio streamed from the connection.
+/// Checks the token before reading any of the body.
+fn upload_tone<R: Read>(app: &App, req: &Request, body: R, len: u64, now_ms: u64) -> Reply {
+    if authenticate(app, req, now_ms).is_none() {
+        return err(401, "unauthorized");
+    }
+    let Some(name) = query_param(&req.query, "name").and_then(query_unescape) else {
+        return err(400, "expected ?name=");
+    };
+    tone_reply(app, app.speaker.tones.add(&name, body, len).map(|t| tone_json(&t)))
 }
 
 const LABELS: &str = "/v1/presence/labels";
@@ -962,6 +1031,9 @@ fn handle(tcp: TcpStream, cfg: Arc<ServerConfig>, app: &App) -> io::Result<()> {
             Ok((req, len)) if req.method == "PUT" && req.path == UPDATE_PACKAGE => {
                 Some(upload(app, &req, &mut r, len, crate::now_ms()))
             }
+            Ok((req, len)) if req.method == "POST" && req.path == SOUNDS => {
+                Some(upload_tone(app, &req, &mut r, len, crate::now_ms()))
+            }
             Ok((_, len)) if len > MAX_BODY_BYTES as u64 => Some(err(413, "body too large")),
             Ok((mut req, len)) => {
                 req.body = vec![0; usize::try_from(len).unwrap_or(0)];
@@ -1126,6 +1198,63 @@ pub(crate) mod tests {
         assert_eq!(c, 200);
         assert_eq!(v["lines"].as_array().unwrap().len(), 0);
         assert_eq!(v["journalError"], "no journal here");
+    }
+
+    fn tone_request(bearer: Option<&str>, query: &str) -> Request {
+        Request {
+            method: "POST".into(),
+            path: SOUNDS.into(),
+            bearer: bearer.map(Into::into),
+            host: None,
+            query: query.into(),
+            body: Vec::new(),
+        }
+    }
+
+    fn json_of(r: Reply) -> (u16, serde_json::Value) {
+        match r {
+            Reply::Json(c, b) => (c, serde_json::from_str(&b).unwrap()),
+            _ => panic!("not json"),
+        }
+    }
+
+    #[test]
+    fn sounds_routes() {
+        assert_eq!(query_unescape("C++%20birds%20%C3%A9").as_deref(), Some("C++ birds é"));
+        assert_eq!(query_unescape("bad%2"), None);
+        let a = app(None);
+        let t = paired(&a);
+        let audio = b"not audio";
+        assert_eq!(json_of(upload_tone(&a, &tone_request(None, "name=x"), &audio[..], 9, 1000)).0, 401);
+        assert_eq!(json_of(upload_tone(&a, &tone_request(Some(&t), ""), &audio[..], 9, 1000)).0, 400);
+        assert_eq!(call(&a, "GET", "/v1/sounds", Some(&t), "").0, 405);
+        assert_eq!(call(&a, "PATCH", "/v1/sounds/custom-x", Some(&t), r#"{"name":"y"}"#).0, 404);
+        assert_eq!(call(&a, "PATCH", "/v1/sounds/custom-x", Some(&t), "{}").0, 400);
+        assert_eq!(call(&a, "DELETE", "/v1/sounds/custom-x", Some(&t), "").0, 404);
+        assert_eq!(call(&a, "DELETE", "/v1/sounds/custom-x", None, "").0, 401);
+
+        // A real upload, when ffmpeg is installed.
+        let wav = a.dir.join("in.wav");
+        let made = std::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i", "sine=f=660:d=2"])
+            .arg(&wav)
+            .status()
+            .is_ok_and(|s| s.success());
+        if !made {
+            return;
+        }
+        let bytes = std::fs::read(&wav).unwrap();
+        let (c, v) = json_of(upload_tone(&a, &tone_request(Some(&t), "name=Wake%20up"), &bytes[..], bytes.len() as u64, 1000));
+        assert_eq!(c, 200, "{v}");
+        assert_eq!(v["sound"]["name"], "Wake up");
+        assert_eq!(v["sound"]["custom"], true);
+        let id = v["sound"]["id"].as_str().unwrap().to_owned();
+        let tones = a.speaker.view(None).alarm_tones;
+        assert!(tones.iter().any(|s| s.id == id && s.custom));
+        let (c, v) = call(&a, "PATCH", &format!("/v1/sounds/{id}"), Some(&t), r#"{"name":"Rise and shine"}"#);
+        assert_eq!((c, v["sound"]["name"].as_str()), (200, Some("Rise and shine")));
+        assert_eq!(call(&a, "DELETE", &format!("/v1/sounds/{id}"), Some(&t), "").0, 200);
+        assert!(!a.speaker.view(None).alarm_tones.iter().any(|s| s.custom));
     }
 
     #[test]

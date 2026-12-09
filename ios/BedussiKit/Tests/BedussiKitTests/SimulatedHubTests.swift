@@ -14,6 +14,20 @@ import Testing
         return (hub, profile)
     }
 
+    @Test func customTonesAreAddedRenamedAndRemoved() async throws {
+        let (hub, _) = try await makeHub()
+        let tone = try await hub.addTone(Data([1, 2, 3]), name: "Birds")
+        #expect(tone.isCustom)
+        #expect(await hub.snapshot.customTones.map(\.name) == ["Birds"])
+        #expect(await hub.snapshot.alarmSounds.allSatisfy { !$0.isCustom })
+        try await hub.renameTone(id: tone.id, name: "Birdsong")
+        #expect(await hub.snapshot.soundName(tone.id) == "Birdsong")
+        try await hub.removeTone(id: tone.id)
+        #expect(await hub.snapshot.customTones.isEmpty)
+        await #expect(throws: HubError.self) { try await hub.renameTone(id: "awaken", name: "x") }
+        await #expect(throws: HubError.self) { try await hub.addTone(Data(), name: "x") }
+    }
+
     @Test func levelIsClampedToTheLimits() async throws {
         let (hub, _) = try await makeHub()
         try await hub.apply(.setLevel(.left, level: 500), now: date(7, 12))

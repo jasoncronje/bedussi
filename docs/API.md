@@ -69,6 +69,9 @@ On iOS this means a `URLSessionDelegate` that handles `NSURLAuthenticationMethod
 | `GET /v1/state` | yes | The [state object](#state-object) |
 | `GET /v1/events` | yes | SSE: `event: state` with the full state as `data`, on connect and after each change (at most 1/s); `: keepalive` every 15 s |
 | `POST /v1/commands` | yes | See [Commands](#commands) |
+| `POST /v1/sounds?name=<name>` | yes | Adds a custom alarm tone. The body is the audio file itself (any `Content-Type`; MP3, M4A/AAC, ALAC, WAV, FLAC, Ogg, Opus, CAF), streamed, at most 25 MB. `name` is percent-encoded, 1–40 printable characters. The hub keeps the first 3 minutes as mono 44.1 kHz FLAC, levelled to about −20 dB mean (peaks at most −1 dB). `{"sound":{"id":"custom-1a2b3c4d","name","symbol":"music.note","custom":true}}`; it is listed in `speaker.alarmTones` at once. 400 bad name or no playable audio, 409 when 20 custom tones exist, 413 too large. Either mode |
+| `PATCH /v1/sounds/<id>` | yes | Renames a custom tone: `{"name":"..."}`. The same reply as adding; 404 unknown id |
+| `DELETE /v1/sounds/<id>` | yes | Deletes a custom tone. `{"ok":true}`; 404 unknown id. Alarms that play it ring `chimes` |
 | `POST /v1/pairing-codes` | yes | `{"code","shortCode","expiresMs","url"}`: a QR URL for another phone, using the `Host` the caller connected to |
 | `POST /v1/presence/calibrate` | yes | "Bed is empty, calibrate now". Body `{"side":"left"}`, `"right"` or `"both"` (empty body: both). Takes a baseline from each side's last 5 minutes, always accepted. The [presence object](#presence); 409 when a side has under 80 % of those 5 minutes with readings (nothing changes); 400 bad side |
 | `GET /v1/storage` | yes | `{"retentionDays":30,"stats":{"buckets","oldestMs","newestMs","fileBytes"}}`: the hub's SQLite store (see Storage) |
@@ -344,7 +347,8 @@ Open items are in [Daily prime notes](notes/daily-prime.md).
                              {"id": "bounce", "name": "Bounce", "symbol": "circle.dotted"},
                              {"id": "gallop", "name": "Gallop", "symbol": "hare"},
                              {"id": "sway", "name": "Sway", "symbol": "wind"},
-                             {"id": "platinum", "name": "Platinum", "symbol": "sparkles"}]},
+                             {"id": "platinum", "name": "Platinum", "symbol": "sparkles"},
+                             {"id": "custom-1a2b3c4d", "name": "Birdsong", "symbol": "music.note", "custom": true}]},
   "timeZone": "Europe/London",
   "profiles": [ { "id": "...", "name": "Alex", "zone": "left", "isPaused": false, "...": "BedussiKit Profile" } ],
   "profileConflicts": [],

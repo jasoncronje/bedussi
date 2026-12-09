@@ -89,6 +89,32 @@ public actor SimulatedHub: HubClient {
         labels.removeAll { $0.id == id }
     }
 
+    // MARK: Custom tones (the demo keeps only their names)
+
+    public func addTone(_ audio: Data, name: String) throws -> Soundscape {
+        guard !audio.isEmpty else { throw HubError.rejected("that file has no audio the hub can play") }
+        let tone = Soundscape(id: "custom-\(UUID().uuidString.prefix(8).lowercased())", name: name, symbol: "music.note", isCustom: true)
+        stored.snapshot.alarmTones.append(tone)
+        changed()
+        return tone
+    }
+
+    public func renameTone(id: String, name: String) throws {
+        guard let i = stored.snapshot.alarmTones.firstIndex(where: { $0.id == id && $0.isCustom }) else {
+            throw HubError.notFound("that tone")
+        }
+        stored.snapshot.alarmTones[i].name = name
+        changed()
+    }
+
+    public func removeTone(id: String) throws {
+        guard stored.snapshot.alarmTones.contains(where: { $0.id == id && $0.isCustom }) else {
+            throw HubError.notFound("that tone")
+        }
+        stored.snapshot.alarmTones.removeAll { $0.id == id }
+        changed()
+    }
+
     // MARK: Commands
 
     /// Applies one command at a given time. Public so tests can drive the clock.

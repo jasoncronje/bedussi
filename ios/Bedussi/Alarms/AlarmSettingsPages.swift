@@ -58,6 +58,10 @@ struct AlarmSoundPage: View {
                     Row(title: "No speaker", subtitle: "Sounds show here when the Base speaker is connected.")
                 }
             }
+            if !snapshot.alarmSounds.isEmpty {
+                SectionLabel("Your tones")
+                CustomTonesPanel(tones: snapshot.customTones, fallbackID: snapshot.alarmSounds.first?.id, soundID: $alarm.soundID)
+            }
             if alarm.soundID != nil {
                 Panel {
                     let volume = alarm.soundVolume(speaker: snapshot.speaker.volume)
@@ -93,11 +97,12 @@ struct AlarmSoundPage: View {
         }
     }
 
-    /// The alarm tones and Chimes, plus the alarm's own sound if it is
-    /// another (a sleep sound chosen before there were tones).
+    /// The built-in tones and Chimes, plus the alarm's own sound if it is
+    /// another and not a custom tone (a sleep sound chosen before there
+    /// were tones, or a deleted custom tone).
     private var choices: [Soundscape] {
         var list = snapshot.alarmSounds
-        if let id = alarm.soundID, !list.contains(where: { $0.id == id }) {
+        if let id = alarm.soundID, !list.contains(where: { $0.id == id }), !snapshot.customTones.contains(where: { $0.id == id }) {
             list.append(Soundscape(id: id, name: snapshot.soundName(id) ?? id.capitalized, symbol: "speaker.wave.2"))
         }
         return list
