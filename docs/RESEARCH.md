@@ -33,7 +33,18 @@ Confirmed on a Pod 3 only; assumed similar on a Pod 4:
 - Microcontroller UARTs: `/dev/ttymxc0` (thermal board, 38400 baud) and `/dev/ttymxc2` (sensor board, 115200 baud). Only `frank` uses these.
 - The Linux users are `root` and `rewt`. SSH listens on port 8822 once keys are in place.
 
-Unverified on a Pod 4: the chip, whether there is an A/B root partition (the U-Boot steps mention `current_slot=a` and `rootfs_a`, which suggests there is), and whether `btmon` or `hcidump` are installed.
+Seen on our Pod 4 hub (photos, 2026-12-08). This contradicts the Pod 3 list above:
+
+- Bottom label: Pod 4, model 10504, date code 2024-10-26, 110–240 V AC, 400 W.
+- Main board: "Control Board 830-00067-00 REV-11", sticker model 20500, HW G09. (free-sleep's pinout photo is HW F08.)
+- Compute module: a removable card in a SO-DIMM-style slot, labelled "i350 SOM Module, model 830-00065-00". i350 is MediaTek's name for the chip now sold as Genio 350 (MT8365, 4× Cortex-A53, aarch64). This is an inference from the name; the chip itself is under the module or a shield and has not been photographed.
+- Wi-Fi and Bluetooth: MediaTek MT7663BSN on the module.
+- Not an i.MX, so the UARTs are probably not `/dev/ttymxc*`. The device names in this file come from a Pod 3 and must be re-checked with `inventory.sh`.
+- The flash chip is not visible from the top. Its size is still unknown.
+- 5-pin header at the top left of the main board, labelled GND, WP, SDA, SCL, 3.3V. That is an I2C EEPROM write header, **not the serial console**. Do not wire the FTDI adapter to it.
+- J10 (2×5 pads) and J7 (2×7 pads): unpopulated footprints whose hole pattern matches Tag-Connect TC2050 and TC2070 legged cables. J10 is probably the 10-pad debug connector that free-sleep's "pin 1 GND, pin 6 RX, pin 8 TX" refers to, and J7 is probably a microcontroller programming port. Both unverified: confirm with a meter before wiring.
+
+Unverified on a Pod 4: the exact chip, whether there is an A/B root partition (the U-Boot steps mention `current_slot=a` and `rootfs_a`, which suggests there is), and whether `btmon` or `hcidump` are installed.
 
 ## 4. Root method
 
