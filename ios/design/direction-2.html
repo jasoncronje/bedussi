@@ -1,0 +1,1151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Bedussi — Tonight</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --page-bg: #e7e5e4;
+    --screen-bg: #141615;
+    --panel-bg: rgba(32, 34, 34, 0.60);
+    --bed-bg: #2c2e2c;
+    --tabbar-bg: rgba(18, 20, 20, 0.93);
+    --island-bg: #000000;
+
+    --ink-primary: #f7f7f5;
+    --ink-white: #ffffff;
+    --ink-secondary: #8c8f8d;
+    --ink-preset-active: #969b98;
+    --ink-caption: #939894;
+    --ink-duration: #939995;
+    --ink-status: #929794;
+    --ink-muted: #888888;
+    --ink-stepper: #8b8f8b;
+    --ink-inactive-tab: #8f9491;
+
+    --ctrl-stepper: #272929;
+    --ctrl-chip: #393d3a;
+    --ctrl-chip-label: #aeb3af;
+    --ctrl-chip-active: #5b625e;
+    --ctrl-wave-track: #252827;
+    --ctrl-wave-played: #656b68;
+    --ctrl-tab-icon: #171919;
+
+    --bed-outline: #b5b7b5;
+    --pillow-outline: #8f928f;
+
+    --timeline-track: #242625;
+    --timeline-ring: #383b39;
+    --timeline-time: #bdc0bd;
+    --timeline-label: #969b98;
+
+    --base-line: #b5b9b4;
+    --base-angle: #bfc3bf;
+
+    --metric-figure: #b5b7b5;
+    --metric-wave: #737774;
+  }
+
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html, body {
+    min-height: 100%;
+    background-color: var(--page-bg);
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    color: var(--ink-primary);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 40px 24px;
+    overflow-x: hidden;
+  }
+
+  /* Phone Hardware Frame */
+  .phone-stage {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    animation: phoneSettle 900ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    transform-origin: center center;
+  }
+
+  @keyframes phoneSettle {
+    0% {
+      opacity: 0;
+      transform: translateY(24px) rotate(0deg);
+    }
+    100% {
+      opacity: 1;
+      transform: translateY(0) rotate(-0.8deg);
+    }
+  }
+
+  .phone-frame {
+    position: relative;
+    width: 420px;
+    height: 930px;
+    background: #0d0e0d;
+    border-radius: 54px;
+    padding: 14px;
+    box-shadow:
+      0 20px 30px rgba(0, 0, 0, 0.25),
+      0 0 0 1px rgba(255, 255, 255, 0.08) inset,
+      0 0 0 2px #1a1c1b;
+  }
+
+  /* Side Hardware Buttons */
+  .side-btn-left-1,
+  .side-btn-left-2,
+  .side-btn-right {
+    position: absolute;
+    background: #1a1c1b;
+    border-radius: 2px;
+  }
+  .side-btn-left-1 {
+    left: -3px;
+    top: 165px;
+    width: 3px;
+    height: 46px;
+  }
+  .side-btn-left-2 {
+    left: -3px;
+    top: 225px;
+    width: 3px;
+    height: 46px;
+  }
+  .side-btn-right {
+    right: -3px;
+    top: 190px;
+    width: 3px;
+    height: 70px;
+  }
+
+  /* Screen */
+  .phone-screen {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    background-color: var(--screen-bg);
+    border-radius: 42px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* Subtle teal glow low on the left */
+  .phone-screen::before {
+    content: "";
+    position: absolute;
+    left: -80px;
+    bottom: 120px;
+    width: 320px;
+    height: 320px;
+    background: radial-gradient(circle, rgba(36, 74, 72, 0.30) 0%, rgba(36, 74, 72, 0) 70%);
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  /* Scrollable Column */
+  .screen-scroll {
+    position: relative;
+    z-index: 1;
+    flex: 1;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 0 12px 20px 12px;
+    scrollbar-width: none;
+  }
+  .screen-scroll::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* Status Bar */
+  .status-bar {
+    position: relative;
+    height: 95px;
+    padding: 22px 16px 0 16px;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    flex-shrink: 0;
+  }
+
+  .dynamic-island-top {
+    position: absolute;
+    top: 10px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 132px;
+    height: 34px;
+    background: var(--island-bg);
+    border-radius: 20px;
+    z-index: 10;
+  }
+
+  .status-time {
+    font-size: 17px;
+    font-weight: 400;
+    letter-spacing: -0.5px;
+    color: var(--ink-muted);
+    margin-left: 12px;
+    line-height: 1;
+  }
+
+  .status-icons {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--ink-status);
+  }
+
+  /* Panels */
+  .panel {
+    background: var(--panel-bg);
+    border-radius: 24px;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+    margin-bottom: 12px;
+    opacity: 0;
+    transform: translateY(8px);
+    animation: panelIn 500ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+
+  @keyframes panelIn {
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  .panel:nth-child(2) { animation-delay: 200ms; }
+  .panel:nth-child(3) { animation-delay: 260ms; }
+  .panel:nth-child(4) { animation-delay: 320ms; }
+  .panel:nth-child(5) { animation-delay: 380ms; }
+  .panel:nth-child(6) { animation-delay: 440ms; }
+  .panel:nth-child(7) { animation-delay: 500ms; }
+  .panel:nth-child(8) { animation-delay: 560ms; }
+  .panel:nth-child(9) { animation-delay: 620ms; }
+
+  /* Header Panel */
+  .header-panel {
+    height: 96px;
+    padding: 22px;
+    display: flex;
+    align-items: center;
+  }
+  .section-title {
+    font-size: 27px;
+    font-weight: 400;
+    letter-spacing: -0.7px;
+    color: var(--ink-primary);
+  }
+
+  /* Bed View Panel */
+  .bed-panel {
+    height: 268px;
+    background: var(--bed-bg);
+    padding: 10px 10px 14px 10px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+
+  .side-tabs {
+    display: flex;
+    gap: 4px;
+  }
+
+  .side-tab {
+    position: relative;
+    height: 32px;
+    padding: 3px 12px;
+    border-radius: 25px;
+    border: none;
+    background: transparent;
+    font-family: inherit;
+    font-size: 20px;
+    font-weight: 400;
+    letter-spacing: -0.5px;
+    color: var(--ink-inactive-tab);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: color 220ms ease-in-out, background 220ms ease-in-out;
+  }
+
+  .side-tab.active {
+    background: linear-gradient(180deg, #4a4d4b 0%, #191b1a 100%);
+    color: var(--ink-primary);
+  }
+
+  .side-tab.active::after {
+    content: "";
+    position: absolute;
+    left: 12px;
+    bottom: 4px;
+    width: 22px;
+    height: 2px;
+    background: var(--ink-white);
+    border-radius: 1px;
+    transform-origin: left center;
+    animation: underlineDraw 400ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+
+  @keyframes underlineDraw {
+    from { transform: scaleX(0); }
+    to { transform: scaleX(1); }
+  }
+
+  .bed-illustration {
+    width: 100%;
+    height: 204px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  /* Temperature Panel */
+  .temp-panel {
+    position: relative;
+    height: 169px;
+    padding: 30px 22px 22px 22px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .unit-toggle {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 10px;
+  }
+
+  .unit-pill {
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 400;
+    padding: 2px 8px;
+    border-radius: 30px;
+    border: none;
+    cursor: pointer;
+    background: #161918;
+    color: var(--ink-secondary);
+    transition: background 150ms ease, color 150ms ease;
+  }
+
+  .unit-pill.active {
+    background: var(--ink-white);
+    color: #161918;
+  }
+
+  .temp-readout {
+    font-size: 46px;
+    font-weight: 400;
+    letter-spacing: -2px;
+    line-height: 1.05;
+    background: linear-gradient(135deg, #0761ae 0%, #40b8bd 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    text-align: center;
+    transition: opacity 300ms ease;
+  }
+
+  .temp-readout.is-off {
+    background: none;
+    color: var(--ink-secondary);
+    font-size: 36px;
+    letter-spacing: -1px;
+  }
+
+  .temp-caption {
+    margin-top: 4px;
+    font-size: 12px;
+    font-weight: 400;
+    background: linear-gradient(135deg, #0761ae 0%, #40b8bd 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  .temp-caption.is-off {
+    background: none;
+    color: var(--ink-secondary);
+  }
+
+  .stepper-btn {
+    position: absolute;
+    top: 58px;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    border: none;
+    background: var(--ctrl-stepper);
+    color: var(--ink-stepper);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background 150ms ease, transform 120ms ease;
+  }
+  .stepper-btn:hover {
+    background: var(--ctrl-chip);
+  }
+  .stepper-btn:active {
+    transform: scale(0.94);
+  }
+  .stepper-minus { left: 16px; }
+  .stepper-plus { right: 16px; }
+
+  /* Timeline Panel */
+  .timeline-panel {
+    position: relative;
+    height: 228px;
+    padding: 30px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 24px;
+  }
+
+  .timeline-col {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+
+  .timeline-track {
+    position: absolute;
+    left: 15px;
+    top: 0;
+    bottom: 0;
+    width: 1px;
+    background: var(--timeline-track);
+    z-index: 0;
+  }
+
+  .timeline-node {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .node-circle {
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    background: var(--screen-bg);
+    border: 1px solid var(--timeline-ring);
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .node-dot {
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: var(--timeline-label);
+  }
+
+  .node-text {
+    display: flex;
+    flex-direction: column;
+    line-height: 1.2;
+  }
+
+  .node-time {
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--timeline-time);
+  }
+
+  .node-label {
+    font-size: 9px;
+    font-weight: 400;
+    color: var(--timeline-label);
+    margin-top: 2px;
+  }
+
+  /* Base Position Panel */
+  .base-panel {
+    height: 307px;
+    padding: 22px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+
+  .panel-title {
+    font-size: 20px;
+    font-weight: 400;
+    color: var(--ink-primary);
+  }
+
+  .base-diagram {
+    position: relative;
+    height: 165px;
+    border-radius: 16px;
+    background: linear-gradient(180deg, #25484b 0%, #174860 100%);
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .base-angle-label {
+    position: absolute;
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--base-angle);
+  }
+
+  .preset-chips {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 5px;
+  }
+
+  .preset-chip {
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 400;
+    padding: 7px 12px;
+    border-radius: 25px;
+    border: none;
+    background: var(--ctrl-chip);
+    color: var(--ctrl-chip-label);
+    cursor: pointer;
+    text-align: center;
+    transition: background 180ms ease, color 180ms ease;
+  }
+
+  .preset-chip.active {
+    background: var(--ctrl-chip-active);
+    color: var(--ink-preset-active);
+  }
+
+  /* Sound Panel */
+  .sound-panel {
+    height: 148px;
+    padding: 22px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+
+  .waveform-wrap {
+    position: relative;
+    height: 44px;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+  }
+
+  .waveform-times {
+    display: flex;
+    justify-content: space-between;
+    font-size: 8px;
+    color: var(--ink-muted);
+    margin-bottom: 4px;
+  }
+
+  .waveform-track {
+    position: relative;
+    height: 28px;
+    background: var(--ctrl-wave-track);
+    border-radius: 6px;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 4px;
+  }
+
+  .waveform-played {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 55%;
+    background: var(--ctrl-wave-played);
+    opacity: 0.65;
+    transition: width 800ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .wave-tick {
+    position: relative;
+    z-index: 1;
+    width: 1px;
+    background: var(--ink-muted);
+    opacity: 0.7;
+  }
+
+  .sound-controls {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .sound-left {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .play-btn {
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    border: none;
+    background: var(--ctrl-stepper);
+    color: var(--ink-white);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background 150ms ease;
+  }
+  .play-btn:hover {
+    background: var(--ctrl-chip);
+  }
+
+  .sound-name {
+    font-size: 16px;
+    font-weight: 400;
+    color: var(--ink-primary);
+  }
+
+  .sound-duration {
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--ink-duration);
+  }
+
+  /* Metrics Panel */
+  .metrics-panel {
+    padding: 23px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 18px;
+  }
+
+  .metric-item {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .metric-figure {
+    font-size: 20px;
+    font-weight: 400;
+    letter-spacing: -0.5px;
+    color: var(--metric-figure);
+  }
+
+  .metric-caption {
+    margin-top: 3px;
+    font-size: 10px;
+    font-weight: 400;
+    color: var(--ink-caption);
+  }
+
+  .metric-wave {
+    margin-top: 6px;
+    height: 22px;
+    width: 83px;
+  }
+
+  /* Bottom Tab Bar */
+  .tab-bar-wrap {
+    position: relative;
+    z-index: 5;
+    height: 116px;
+    padding: 14px 20px 16px 20px;
+    background: var(--tabbar-bg);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .tab-bar-pill {
+    width: 100%;
+    height: 76px;
+    background: rgba(255, 255, 255, 0.08);
+    border-radius: 30px;
+    padding: 0 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .tab-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    background: none;
+    border: none;
+    cursor: pointer;
+    color: var(--ctrl-tab-icon);
+    transition: color 150ms ease;
+  }
+
+  .tab-item.active,
+  .tab-item:hover {
+    color: var(--ink-secondary);
+  }
+
+  .tab-label {
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--ink-primary);
+  }
+
+  /* Responsive */
+  @media (max-width: 900px) {
+    .phone-frame {
+      width: min(90vw, 440px);
+      height: min(195vw, 930px);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .phone-stage,
+    .panel,
+    .side-tab.active::after {
+      animation: none !important;
+      opacity: 1 !important;
+      transform: none !important;
+    }
+    .phone-stage {
+      transform: rotate(-0.8deg) !important;
+    }
+  }
+</style>
+</head>
+<body>
+
+  <div class="phone-stage">
+    <div class="phone-frame">
+      <div class="side-btn-left-1"></div>
+      <div class="side-btn-left-2"></div>
+      <div class="side-btn-right"></div>
+
+      <div class="phone-screen">
+        <!-- Status Bar -->
+        <div class="status-bar">
+          <div class="dynamic-island-top" aria-hidden="true"></div>
+          <span class="status-time">9:41</span>
+          <div class="status-icons" aria-hidden="true">
+            <!-- Apple Silhouette -->
+            <svg width="13" height="15" viewBox="0 0 14 17" fill="#ffffff">
+              <path d="M11.6 8.9c0-2 1.6-3 1.7-3.1-1-1.4-2.4-1.6-2.9-1.6-1.2-.1-2.4.7-3 .7-.6 0-1.6-.7-2.6-.7-1.3 0-2.6.8-3.3 2-.1.2-1.4 2.5-.3 5.7.6 1.6 1.5 3.4 2.6 3.4 1 0 1.4-.6 2.6-.6 1.2 0 1.5.6 2.6.6 1.1 0 1.9-1.6 2.5-3.2.8-1.2 1.1-2.3 1.1-2.4-.1 0-2-.8-2-2.8zM9.6 3.1c.5-.7.9-1.6.8-2.6-.8 0-1.7.5-2.3 1.2-.5.6-.9 1.5-.8 2.5.9.1 1.8-.4 2.3-1.1z"/>
+            </svg>
+            <!-- Signal Bars -->
+            <svg width="16" height="12" viewBox="0 0 16 12" fill="currentColor">
+              <rect x="0" y="9" width="2.5" height="3" rx="0.8"/>
+              <rect x="4" y="6.5" width="2.5" height="5.5" rx="0.8"/>
+              <rect x="8" y="3.5" width="2.5" height="8.5" rx="0.8"/>
+              <rect x="12" y="0" width="2.5" height="12" rx="0.8"/>
+            </svg>
+            <!-- Wi-Fi -->
+            <svg width="15" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M5 12.55a11 11 0 0 1 14.08 0"/>
+              <path d="M8.5 16.05a6 6 0 0 1 7 0"/>
+              <circle cx="12" cy="20" r="1" fill="currentColor"/>
+            </svg>
+            <!-- Battery -->
+            <svg width="22" height="12" viewBox="0 0 24 12" fill="none" stroke="currentColor" stroke-width="1.5">
+              <rect x="1" y="1" width="19" height="10" rx="2.5"/>
+              <rect x="3" y="3" width="14" height="6" rx="1" fill="currentColor" stroke="none"/>
+              <path d="M22 4v4" stroke-linecap="round"/>
+            </svg>
+          </div>
+        </div>
+
+        <!-- Scrollable Content -->
+        <div class="screen-scroll">
+          <!-- Header -->
+          <div class="panel header-panel">
+            <h1 class="section-title">Tonight</h1>
+          </div>
+
+          <!-- Bed View -->
+          <div class="panel bed-panel">
+            <div class="side-tabs" role="tablist" aria-label="Bed side">
+              <button class="side-tab active" data-side="jason" role="tab" aria-selected="true">Alex</button>
+              <button class="side-tab" data-side="sam" role="tab" aria-selected="false">
+                Sam
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="6 9 12 15 18 9"/>
+                </svg>
+              </button>
+            </div>
+            <div class="bed-illustration" aria-label="Top-down diagram of the Bedussi smart bed">
+              <svg width="100%" height="190" viewBox="0 0 360 190" fill="none">
+                <!-- Left Pillow -->
+                <rect x="44" y="14" width="126" height="50" rx="12" stroke="#8f928f" stroke-width="1"/>
+                <!-- Right Pillow -->
+                <rect x="190" y="14" width="126" height="50" rx="12" stroke="#8f928f" stroke-width="1"/>
+                <!-- Mattress -->
+                <rect x="28" y="76" width="304" height="104" rx="16" stroke="#b5b7b5" stroke-width="1"/>
+                <!-- Centre Seam -->
+                <line x1="180" y1="76" x2="180" y2="180" stroke="#b5b7b5" stroke-width="1"/>
+              </svg>
+            </div>
+          </div>
+
+          <!-- Temperature -->
+          <div class="panel temp-panel">
+            <div class="unit-toggle">
+              <button class="unit-pill active" id="unit-c">°C</button>
+              <button class="unit-pill" id="unit-f">°F</button>
+            </div>
+            <div class="temp-readout" id="temp-readout">24.5°</div>
+            <div class="temp-caption" id="temp-caption">Cooling from 26.0°</div>
+
+            <button class="stepper-btn stepper-minus" id="temp-minus" aria-label="Decrease temperature">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round">
+                <line x1="5" y1="12" x2="19" y2="12"/>
+              </svg>
+            </button>
+            <button class="stepper-btn stepper-plus" id="temp-plus" aria-label="Increase temperature">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round">
+                <line x1="12" y1="5" x2="12" y2="19"/>
+                <line x1="5" y1="12" x2="19" y2="12"/>
+              </svg>
+            </button>
+          </div>
+
+          <!-- Timeline -->
+          <div class="panel timeline-panel">
+            <div class="timeline-col">
+              <div class="timeline-track"></div>
+              <div class="timeline-node">
+                <div class="node-circle"><div class="node-dot"></div></div>
+                <div class="node-text">
+                  <span class="node-time">22:00</span>
+                  <span class="node-label">Bedtime 27.0°</span>
+                </div>
+              </div>
+              <div class="timeline-node">
+                <div class="node-circle"><div class="node-dot"></div></div>
+                <div class="node-text">
+                  <span class="node-time">23:30</span>
+                  <span class="node-label">Deep sleep 23.0°</span>
+                </div>
+              </div>
+              <div class="timeline-node">
+                <div class="node-circle"><div class="node-dot"></div></div>
+                <div class="node-text">
+                  <span class="node-time">05:30</span>
+                  <span class="node-label">Warm up 29.0°</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="timeline-col">
+              <div class="timeline-track"></div>
+              <div class="timeline-node">
+                <div class="node-circle"><div class="node-dot"></div></div>
+                <div class="node-text">
+                  <span class="node-time">06:30</span>
+                  <span class="node-label">Alarm</span>
+                </div>
+              </div>
+              <div class="timeline-node">
+                <div class="node-circle"><div class="node-dot"></div></div>
+                <div class="node-text">
+                  <span class="node-time">06:30</span>
+                  <span class="node-label">Thermal wake</span>
+                </div>
+              </div>
+              <div class="timeline-node">
+                <div class="node-circle"><div class="node-dot"></div></div>
+                <div class="node-text">
+                  <span class="node-time">06:30</span>
+                  <span class="node-label">Vibration</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Base Position -->
+          <div class="panel base-panel">
+            <h2 class="panel-title">Base position</h2>
+            <div class="base-diagram">
+              <svg width="100%" height="100%" viewBox="0 0 320 165" fill="none">
+                <!-- Baseline -->
+                <line x1="40" y1="130" x2="280" y2="130" stroke="#b5b9b4" stroke-width="1" stroke-opacity="0.45"/>
+                <!-- Head & Feet Lines -->
+                <line id="base-head-line" x1="40" y1="130" x2="180" y2="96" stroke="#b5b9b4" stroke-width="1.5" stroke-linecap="round"/>
+                <line id="base-feet-line" x1="180" y1="96" x2="275" y2="118" stroke="#b5b9b4" stroke-width="1.5" stroke-linecap="round"/>
+                <!-- Angle Arcs -->
+                <path d="M 80 130 A 40 40 0 0 0 78 120" stroke="#b5b9b4" stroke-width="1"/>
+                <path d="M 218 105 A 30 30 0 0 1 215 113" stroke="#b5b9b4" stroke-width="1"/>
+              </svg>
+              <span class="base-angle-label" id="head-angle" style="left: 92px; top: 94px;">Head 8°</span>
+              <span class="base-angle-label" id="feet-angle" style="right: 44px; top: 88px;">Feet 4°</span>
+            </div>
+            <div class="preset-chips">
+              <button class="preset-chip" data-head="0" data-feet="0">Flat</button>
+              <button class="preset-chip active" data-head="8" data-feet="4">Sleep</button>
+              <button class="preset-chip" data-head="32" data-feet="8">Read</button>
+              <button class="preset-chip" data-head="18" data-feet="16">Relax</button>
+            </div>
+          </div>
+
+          <!-- Sound -->
+          <div class="panel sound-panel">
+            <h2 class="panel-title">Sound</h2>
+            <div class="waveform-wrap">
+              <div class="waveform-times">
+                <span>0:00</span>
+                <span>1:00</span>
+              </div>
+              <div class="waveform-track" id="waveform-track">
+                <div class="waveform-played" id="waveform-played"></div>
+              </div>
+            </div>
+            <div class="sound-controls">
+              <div class="sound-left">
+                <button class="play-btn" id="play-btn" aria-label="Pause Rain">
+                  <svg id="play-icon" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" style="display:none;">
+                    <polygon points="6 4 20 12 6 20 6 4"/>
+                  </svg>
+                  <svg id="pause-icon" width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
+                    <rect x="6" y="4" width="4" height="16" rx="1"/>
+                    <rect x="14" y="4" width="4" height="16" rx="1"/>
+                  </svg>
+                </button>
+                <span class="sound-name">Rain</span>
+              </div>
+              <span class="sound-duration">28 min</span>
+            </div>
+          </div>
+
+          <!-- Last Night Header -->
+          <div class="panel header-panel">
+            <h2 class="section-title">Last night</h2>
+          </div>
+
+          <!-- Metrics -->
+          <div class="panel metrics-panel">
+            <div class="metric-item">
+              <span class="metric-figure">7 h 42 min</span>
+              <span class="metric-caption">In bed</span>
+              <svg class="metric-wave" viewBox="0 0 83 22" fill="none">
+                <path d="M1 14 L12 10 L23 16 L34 6 L45 15 L56 9 L67 13 L82 11" stroke="#737774" stroke-width="1" stroke-linecap="round"/>
+              </svg>
+            </div>
+            <div class="metric-item">
+              <span class="metric-figure">56 bpm</span>
+              <span class="metric-caption">Heart rate (avg)</span>
+              <svg class="metric-wave" viewBox="0 0 83 22" fill="none">
+                <path d="M1 12 L14 12 L22 4 L30 19 L38 11 L52 12 L64 7 L82 12" stroke="#737774" stroke-width="1" stroke-linecap="round"/>
+              </svg>
+            </div>
+            <div class="metric-item">
+              <span class="metric-figure">13.8 /min</span>
+              <span class="metric-caption">Breathing (avg)</span>
+              <svg class="metric-wave" viewBox="0 0 83 22" fill="none">
+                <path d="M1 15 Q14 5, 27 14 T54 13 T82 12" stroke="#737774" stroke-width="1" stroke-linecap="round"/>
+              </svg>
+            </div>
+            <div class="metric-item">
+              <span class="metric-figure">Uncalibrated</span>
+              <span class="metric-caption">Sleep stages</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Bottom Tab Bar -->
+        <div class="tab-bar-wrap">
+          <div class="tab-bar-pill" role="navigation" aria-label="Main">
+            <button class="tab-item active">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+              </svg>
+              <span class="tab-label">Tonight</span>
+            </button>
+            <button class="tab-item">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 10V2"/>
+                <path d="m4.93 10.93 1.41 1.41"/>
+                <path d="M2 18h2"/>
+                <path d="M20 18h2"/>
+                <path d="m19.07 10.93-1.41 1.41"/>
+                <path d="M22 22H2"/>
+                <path d="M16 18a4 4 0 0 0-8 0"/>
+              </svg>
+              <span class="tab-label">Routine</span>
+            </button>
+            <button class="tab-item">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M2 4v16"/>
+                <path d="M2 8h18a2 2 0 0 1 2 2v10"/>
+                <path d="M2 17h20"/>
+                <path d="M6 8v9"/>
+              </svg>
+              <span class="tab-label">Sleep</span>
+            </button>
+            <button class="tab-item">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="3"/>
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+              </svg>
+              <span class="tab-label">Settings</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+  (function() {
+    // Generate waveform ticks
+    const waveTrack = document.getElementById('waveform-track');
+    const heights = [6, 12, 9, 18, 14, 22, 10, 16, 20, 12, 8, 17, 21, 13, 9, 15, 19, 11, 7, 14, 18, 12, 10, 16, 20, 14, 8, 13, 17, 11, 9, 15];
+    heights.forEach(h => {
+      const tick = document.createElement('div');
+      tick.className = 'wave-tick';
+      tick.style.height = h + 'px';
+      waveTrack.appendChild(tick);
+    });
+
+    // State
+    let activeSide = 'jason';
+    let unit = 'C';
+    const sides = {
+      jason: { on: true, targetC: 24.5, currentC: 26.0 },
+      sam: { on: false, targetC: 22.0, currentC: 23.5 }
+    };
+
+    const readoutEl = document.getElementById('temp-readout');
+    const captionEl = document.getElementById('temp-caption');
+
+    function formatTemp(c) {
+      if (unit === 'C') return c.toFixed(1) + '°';
+      return ((c * 9 / 5) + 32).toFixed(0) + '°';
+    }
+
+    function renderTemp() {
+      const s = sides[activeSide];
+      if (!s.on) {
+        readoutEl.textContent = 'Off';
+        readoutEl.classList.add('is-off');
+        captionEl.textContent = 'Tap + to turn on';
+        captionEl.classList.add('is-off');
+      } else {
+        readoutEl.classList.remove('is-off');
+        captionEl.classList.remove('is-off');
+        readoutEl.textContent = formatTemp(s.targetC);
+        const dir = s.targetC < s.currentC ? 'Cooling' : (s.targetC > s.currentC ? 'Warming' : 'Holding');
+        captionEl.textContent = dir === 'Holding' ? `At ${formatTemp(s.currentC)}` : `${dir} from ${formatTemp(s.currentC)}`;
+      }
+    }
+
+    // Side tabs
+    document.querySelectorAll('.side-tab').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.side-tab').forEach(b => {
+          b.classList.remove('active');
+          b.setAttribute('aria-selected', 'false');
+        });
+        btn.classList.add('active');
+        btn.setAttribute('aria-selected', 'true');
+        activeSide = btn.dataset.side;
+        renderTemp();
+      });
+    });
+
+    // Unit toggle
+    document.getElementById('unit-c').addEventListener('click', () => {
+      unit = 'C';
+      document.getElementById('unit-c').classList.add('active');
+      document.getElementById('unit-f').classList.remove('active');
+      renderTemp();
+    });
+    document.getElementById('unit-f').addEventListener('click', () => {
+      unit = 'F';
+      document.getElementById('unit-f').classList.add('active');
+      document.getElementById('unit-c').classList.remove('active');
+      renderTemp();
+    });
+
+    // Steppers
+    document.getElementById('temp-minus').addEventListener('click', () => {
+      const s = sides[activeSide];
+      s.on = true;
+      s.targetC = Math.max(13, +(s.targetC - 0.5).toFixed(1));
+      renderTemp();
+    });
+    document.getElementById('temp-plus').addEventListener('click', () => {
+      const s = sides[activeSide];
+      s.on = true;
+      s.targetC = Math.min(43, +(s.targetC + 0.5).toFixed(1));
+      renderTemp();
+    });
+
+    // Base presets
+    const headAngleEl = document.getElementById('head-angle');
+    const feetAngleEl = document.getElementById('feet-angle');
+    const headLine = document.getElementById('base-head-line');
+    const feetLine = document.getElementById('base-feet-line');
+
+    document.querySelectorAll('.preset-chip').forEach(chip => {
+      chip.addEventListener('click', () => {
+        document.querySelectorAll('.preset-chip').forEach(c => c.classList.remove('active'));
+        chip.classList.add('active');
+        const h = Number(chip.dataset.head);
+        const f = Number(chip.dataset.feet);
+        headAngleEl.textContent = `Head ${h}°`;
+        feetAngleEl.textContent = `Feet ${f}°`;
+        const apexY = 130 - (h * 2.2);
+        const feetY = 130 - (f * 1.6);
+        headLine.setAttribute('y2', apexY);
+        feetLine.setAttribute('y1', apexY);
+        feetLine.setAttribute('y2', feetY);
+      });
+    });
+
+    // Play / Pause
+    let playing = true;
+    const playBtn = document.getElementById('play-btn');
+    const playIcon = document.getElementById('play-icon');
+    const pauseIcon = document.getElementById('pause-icon');
+    playBtn.addEventListener('click', () => {
+      playing = !playing;
+      playIcon.style.display = playing ? 'none' : 'block';
+      pauseIcon.style.display = playing ? 'block' : 'none';
+      playBtn.setAttribute('aria-label', playing ? 'Pause Rain' : 'Play Rain');
+    });
+  })();
+</script>
+</body>
+</html>
