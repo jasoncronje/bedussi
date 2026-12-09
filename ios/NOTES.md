@@ -37,7 +37,7 @@ Updated 2026-12-08.
 
 ## Next step
 
-Alex pairs his phone. Then alarms that ring on the phone, sleep history from the hub, and a device list.
+The owner pairs a phone. Then alarms that ring on the phone, sleep history from the hub, and a device list.
 
 ## Manual pairing (2026-12-09)
 

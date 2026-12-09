@@ -1,6 +1,6 @@
 # UX review of the build at 4c7465b
 
-Written 2026-12-08 from a read-only review of the source (nobody saw it running). Alex's verdict on that build: icons cheesy and forced, hates the temperature layout, not premium. Nothing here is implemented yet. The temperature layout (A, B or C in `mockups/g-temperature.png`) is waiting on Alex.
+Written 2026-12-08 from a read-only review of the source (nobody saw it running). The owner's verdict on that build: icons cheesy and forced, hates the temperature layout, not premium. Nothing here is implemented yet. The temperature layout (A, B or C in `mockups/g-temperature.png`) is waiting on Alex.
 
 ## Why it reads as cheap
 
@@ -48,7 +48,7 @@ Shared: light condensed numerals, no gradient or glow; minus and plus change the
 
 ## Order of work
 
-1. Temperature section (after Alex picks), with fixes 1 to 4.
+1. Temperature section (after the owner picks), with fixes 1 to 4.
 2. Strip the decorative icons and the palette.
 3. Remove the constant motion; add the still wash.
 4. System navigation bar on Bed and Sleep; delete the custom switcher and header.

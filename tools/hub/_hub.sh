@@ -1,5 +1,7 @@
 # Shared by the tools/hub scripts. Source it.
-HUB="${HUB:-192.168.1.50}"
+# The hub's address: $HUB, else tools/hub/.hub-address (git-ignored, one line).
+HUB="${HUB:-$(cat "$(dirname "${BASH_SOURCE[0]}")/.hub-address" 2>/dev/null)}"
+: "${HUB:?set HUB or write the hub address to tools/hub/.hub-address}"
 KEY="${KEY:-$HOME/.ssh/bedussi_pod}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 ssh_hub() { ssh -i "$KEY" -p 8822 -o ConnectTimeout=10 "root@$HUB" "$@"; }

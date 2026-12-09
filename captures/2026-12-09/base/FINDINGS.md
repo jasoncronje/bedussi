@@ -3,7 +3,7 @@
 Bed in Bedussi control mode (dac stopped); Capybara still running.
 
 ## Recording 1: the Eight Sleep app (`base-app-20261209.btsnoop.gz`, not in git)
-`btmon -w` on the hub, 06:13–06:20 PST. Alex tapped, in order: Flat, head
+`btmon -w` on the hub, 06:13–06:20 PST. The owner tapped, in order: Flat, head
 10, 20, 30, max, Flat, feet 10, 20, max (20), Flat. Head max on the app is
 not known yet.
 
