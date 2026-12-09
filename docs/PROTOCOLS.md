@@ -55,21 +55,51 @@ UNIX stream, **ASCII `key = value`**, newline-separated, not CBOR.
 
 ## 3. Base — BLE / GATT (not SPP)
 
-Base "B12" (`YY:YY:YY:YY:YY:YY`). Control characteristic **ATT handle 0x000a**.
-- App → Base: **Write Request**, 20-byte value.
-- Base → App: **Handle Value Notification** on 0x000a (status/feedback).
+The hub is the GATT client and the only thing that talks to the Base. The
+Base is LE device `XX:XX:XX:XX:XX:XX` ("QMS2-272-4:<serial>"), service `ffe0`,
+characteristic **`ffe1`** (ATT handle **0x000a**, BlueZ
+`/org/bluez/hci0/dev_XX_XX_XX_XX_XX_XX/service0008/char0009`, write + notify).
+`YY:YY:YY:YY:YY:YY` "B12" is the Base's classic-Bluetooth speaker (§4).
+- Hub → Base: Write Request, 20 bytes. Base → hub: notification, 20 bytes.
+- The **Eight Sleep app does not reach the Base directly**: it connects to the
+  hub over BLE (the iPhone writes ~96-byte encrypted values to the hub's own
+  GATT server, handle 0x001f) and Capybara turns them into Base frames. So the
+  app still moves the Base while Bedussi runs the bed (dac stopped).
 
 ```
-ff ff ff ff 01 00  TT  14  b0 b1 b2 b3 b4 b5 b6 b7 b8 b9  CS  04
+ff ff ff ff 01 00  TT  14  p0 p1 p2 p3 p4 p5 p6 p7 p8 p9  SS SS
 ```
-- `ffffffff 0100` fixed header; `TT` = frame type (0x19/0x21/0x22/0x23);
-  `14` fixed; trailing `04` terminator.
-- `CS` = **sum of all bytes before CS, mod 256.** ✅ verified (all 15 frames).
-- **`TT=0x21` = motion.** The 2nd LE16 after `14` is the moved-axis target:
-  head→40 = 1393, head→0 = 0, feet→20 = 740 (≈30–37 units/°, scale differs by
-  axis). *(partial — needs clean single-axis steps to pin per-degree scale and
-  the axis-select/other field.)*
-- `TT=0x22`/`0x19` with payload `a0 00…` alternating = idle keepalive/status.
+- `ffffffff 0100` fixed header; `TT` kind; `14` fixed.
+- `SS SS` = **sum of the 18 bytes before it, u16 little-endian.** Most frames
+  sum to `0x04xx`, so the last byte looked like a fixed `04` terminator; head
+  moves past ~30 sum to `0x05xx` (`…1205`). ✅ all captured frames.
+
+| Frame | Direction | Meaning |
+|---|---|---|
+| `22 a0` | hub → Base | status poll: every 10 s idle, every 1 s while moving |
+| `19 a0` / `19 b0` | hub → Base | keepalive (`b0` around moves) |
+| `23 0f AX` | hub → Base | before a move of axis `AX` |
+| `21 SP AX TT TT` | hub → Base | move axis `AX` to target `TTTT` (u16 LE); `SP` 0x28–0x3e, usually 0x32, meaning unknown |
+| `22 FL FF FF HH HH FF FF HH HH FL` | Base → hub | position: feet, head, feet again, head again (u16 LE); the copies differ by a few units while moving; `FL` 00 idle, 22/44/55/66/88/99/aa moving |
+
+Axis `06` = head, `05` = feet. A move sends both axes (the other to its
+target or 0). Flat = both to 0.
+
+Raw target per app value (2026-12-09 tapped values; 2026-12-08 head 40):
+
+| App | Head | Feet |
+|---|---|---|
+| 10 | 277 | 350 |
+| 20 | 533 | 700 / 740 |
+| 30 | 920 | — |
+| 40 | 1393 | — |
+| max | 1608 | 740 (max 20) |
+
+Head is not linear in the app's value. The hub moved the Base itself on
+2026-12-09 by writing `23 0f 06`, `19 b0`, `21 32 05 0000`, `19 b0`,
+`21 32 06 1501` through BlueZ D-Bus (`GattCharacteristic1.WriteValue`, type
+`request`) while Capybara stayed connected: the head rose to 277, then went
+back to 0 the same way. Captures and decoder: `captures/2026-12-09/base/`.
 
 ---
 
@@ -84,7 +114,7 @@ PCM from an in-memory `memfd` → PulseAudio A2DP-encodes → Base speaker.
 ---
 
 ## Still open / to capture
-- Per-degree Base scale + axis-select field (clean single-axis step capture).
+- Base: the app value at head max, what the `21` speed byte and the `22` flags mean.
 - dac.sock SET-temp message vs status echo.
 - B4/B5/B6 bit meanings on the ttyS 0x40 frame.
 - Raw sensor NATS stream (`raw.*` on 127.0.0.1:4222) over a real sleep session.

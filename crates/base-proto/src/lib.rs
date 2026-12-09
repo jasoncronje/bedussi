@@ -1,29 +1,33 @@
 //! Codec for the Eight Sleep adjustable **Base** over BLE / GATT.
 //!
-//! The app controls the Base by writing a fixed-shape 20-byte value to the
-//! control characteristic (ATT handle `0x000a`). The Base reports position
-//! back as a Handle Value Notification using the same frame on the same
-//! characteristic. This crate builds and parses that frame and verifies its
-//! checksum.
-//!
-//! Frame layout (20 bytes):
+//! The hub is the GATT client: it writes 20-byte frames to the Base's
+//! characteristic `0000ffe1` (ATT handle `0x000a`, BlueZ path
+//! `…/service0008/char0009`) and the Base answers with notifications of the
+//! same shape on the same handle.
 //!
 //! ```text
-//! ff ff ff ff 01 00  TT  14  <10-byte payload>  CS  04
-//! └──── header ────┘ kind fix └── payload ────┘ sum  end
+//! ff ff ff ff 01 00  TT  14  <10-byte payload>  SS SS
+//! └──── header ────┘ kind fix └── payload ────┘ sum, u16 LE
 //! ```
 //!
-//! * `ff ff ff ff 01 00` — fixed header.
-//! * `TT` — frame kind (`0x19`, `0x21`, `0x22`, `0x23` seen).
-//! * `14` — fixed separator.
-//! * 10-byte payload — kind-specific (motion axes for `0x21`).
-//! * `CS` — checksum: the low byte of the sum of every preceding byte.
-//! * `04` — terminator.
+//! The last two bytes are the sum of the 18 bytes before them, little-endian.
+//! Most frames sum to `0x04xx`, which is why the last byte looked like a fixed
+//! `0x04` terminator in the first capture; head moves past about 30 sum to
+//! `0x05xx`.
 //!
-//! The checksum and frame shape are verified against every frame captured on
-//! real hardware (2026-12-08); see the tests. Payload *semantics* beyond the
-//! motion axes are not yet fully decoded, so the typed accessors are marked
-//! provisional and the raw payload is always exposed.
+//! What each frame does, from captures of the Eight Sleep app on 2026-12-08
+//! and 2026-12-09, and a move the hub sent itself on 2026-12-09:
+//!
+//! | Frame | Direction | Meaning |
+//! |---|---|---|
+//! | `22 a0` | hub → Base | status poll, every second while moving, every 10 s idle |
+//! | `19 a0` / `19 b0` | hub → Base | keepalive (`b0` around moves) |
+//! | `23 0f <axis>` | hub → Base | sent before a move of `axis` |
+//! | `21 <speed> <axis> <target u16 LE>` | hub → Base | move `axis` to `target` |
+//! | `22 <flags> <feet> <head> <feet> <head> <flags>` | Base → hub | position report, u16 LE each |
+//!
+//! Axis `06` is the head, `05` the feet. The app always sends both axes for a
+//! move, the other one usually to its current target or 0.
 
 #![no_std]
 
@@ -39,92 +43,89 @@ pub const HEADER: [u8; 6] = [0xff, 0xff, 0xff, 0xff, 0x01, 0x00];
 /// The fixed separator byte that follows the kind byte.
 pub const SEPARATOR: u8 = 0x14;
 
-/// The fixed terminator byte.
-pub const TERMINATOR: u8 = 0x04;
+/// The speed byte the Eight Sleep app sends most often (`0x32`). It sent
+/// `0x28` to `0x3e`; what the byte changes is not known yet.
+pub const DEFAULT_SPEED: u8 = 0x32;
 
-/// Frame kinds observed on the wire.
-///
-/// `0x21` carries motion/position; `0x19`/`0x22`/`0x23` appear as status and
-/// idle keepalive traffic. Any other value is still representable via
-/// [`Frame::kind`] — this enum is a convenience, not an exhaustive contract.
+/// A frame: kind byte and payload. Header, separator and sum are fixed or derived.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(u8)]
-pub enum Kind {
-    /// Status / keepalive variant seen at idle.
-    Status19 = 0x19,
-    /// Motion / position frame: payload carries the axis targets.
-    Motion = 0x21,
-    /// Status / keepalive variant seen at idle (high count).
-    Status22 = 0x22,
-    /// Status variant.
-    Status23 = 0x23,
+pub struct Frame {
+    /// The kind byte (`TT`).
+    pub kind: u8,
+    /// The 10 payload bytes.
+    pub payload: [u8; PAYLOAD_LEN],
 }
 
-impl Kind {
-    /// Map a raw kind byte to a known [`Kind`], if recognised.
+/// Why a 20-byte value is not a Base frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DecodeError {
+    /// The value was not [`FRAME_LEN`] bytes.
+    Length {
+        /// The length found.
+        got: usize,
+    },
+    /// The first six bytes were not [`HEADER`].
+    BadHeader,
+    /// The byte after the kind was not [`SEPARATOR`].
+    BadSeparator {
+        /// The byte found where `0x14` was expected.
+        got: u8,
+    },
+    /// The trailing sum did not match.
+    BadChecksum {
+        /// The sum carried in the frame.
+        got: u16,
+        /// The sum of the preceding bytes.
+        want: u16,
+    },
+}
+
+/// The sum of `bytes`, as carried in the last two bytes of a frame.
+#[must_use]
+pub fn checksum(bytes: &[u8]) -> u16 {
+    bytes.iter().fold(0u16, |sum, &b| sum.wrapping_add(u16::from(b)))
+}
+
+/// A motor axis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Axis {
+    Head,
+    Feet,
+}
+
+impl Axis {
+    /// The axis byte on the wire.
     #[must_use]
-    pub const fn from_byte(b: u8) -> Option<Self> {
+    pub const fn byte(self) -> u8 {
+        match self {
+            Axis::Head => 0x06,
+            Axis::Feet => 0x05,
+        }
+    }
+
+    /// The axis for a wire byte.
+    #[must_use]
+    pub const fn from_byte(b: u8) -> Option<Axis> {
         match b {
-            0x19 => Some(Self::Status19),
-            0x21 => Some(Self::Motion),
-            0x22 => Some(Self::Status22),
-            0x23 => Some(Self::Status23),
+            0x06 => Some(Axis::Head),
+            0x05 => Some(Axis::Feet),
             _ => None,
         }
     }
 }
 
-/// A decoded Base control frame.
+/// A position report from the Base (`22` from the Base), raw motor units.
+/// Each axis is reported twice; the two copies differ by a few units while
+/// moving (perhaps two actuators) and agree once stopped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Frame {
-    /// The frame kind byte (`TT`). See [`Kind`] for known values.
-    pub kind: u8,
-    /// The 10-byte kind-specific payload.
-    pub payload: [u8; PAYLOAD_LEN],
-}
-
-/// Why a byte slice is not a valid Base frame.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DecodeError {
-    /// The slice was not exactly [`FRAME_LEN`] bytes.
-    Length {
-        /// The length that was given.
-        got: usize,
-    },
-    /// The fixed [`HEADER`] did not match.
-    BadHeader,
-    /// The fixed [`SEPARATOR`] byte (`0x14`) was wrong.
-    BadSeparator {
-        /// The byte found where `0x14` was expected.
-        got: u8,
-    },
-    /// The fixed [`TERMINATOR`] byte (`0x04`) was wrong.
-    BadTerminator {
-        /// The byte found where `0x04` was expected.
-        got: u8,
-    },
-    /// The checksum byte did not match the computed sum.
-    BadChecksum {
-        /// The checksum carried in the frame.
-        got: u8,
-        /// The checksum computed over the preceding bytes.
-        want: u8,
-    },
-}
-
-/// Compute the Base frame checksum: the low byte of the sum of `bytes`.
-///
-/// In a full frame this is taken over every byte before the checksum itself
-/// (i.e. header through payload, indices `0..FRAME_LEN - 2`).
-#[must_use]
-pub fn checksum(bytes: &[u8]) -> u8 {
-    let mut sum: u8 = 0;
-    let mut i = 0;
-    while i < bytes.len() {
-        sum = sum.wrapping_add(bytes[i]);
-        i += 1;
-    }
-    sum
+pub struct Position {
+    /// First payload byte. `00` idle; `22`, `44`, `55`, `66`, `88`, `99`,
+    /// `aa` seen while moving. Not decoded.
+    pub flags: u8,
+    pub feet: u16,
+    pub head: u16,
+    pub feet_2: u16,
+    pub head_2: u16,
 }
 
 impl Frame {
@@ -134,7 +135,73 @@ impl Frame {
         Self { kind, payload }
     }
 
-    /// Serialize this frame to its 20-byte on-wire form, including checksum.
+    const fn short(kind: u8, a: u8, b: u8) -> Self {
+        let mut payload = [0u8; PAYLOAD_LEN];
+        payload[0] = a;
+        payload[1] = b;
+        Self { kind, payload }
+    }
+
+    /// Status poll (`22 a0`).
+    #[must_use]
+    pub const fn poll() -> Self {
+        Self::short(0x22, 0xa0, 0)
+    }
+
+    /// Keepalive sent around moves (`19 b0`).
+    #[must_use]
+    pub const fn keepalive() -> Self {
+        Self::short(0x19, 0xb0, 0)
+    }
+
+    /// Sent before moving `axis` (`23 0f <axis>`).
+    #[must_use]
+    pub const fn prepare(axis: Axis) -> Self {
+        Self::short(0x23, 0x0f, axis.byte())
+    }
+
+    /// Move `axis` to `target`, raw motor units (0 is flat).
+    #[must_use]
+    pub const fn move_to(axis: Axis, target: u16, speed: u8) -> Self {
+        let t = target.to_le_bytes();
+        let mut payload = [0u8; PAYLOAD_LEN];
+        payload[0] = speed;
+        payload[1] = axis.byte();
+        payload[2] = t[0];
+        payload[3] = t[1];
+        Self { kind: 0x21, payload }
+    }
+
+    /// For a move frame: the axis and target.
+    #[must_use]
+    pub const fn as_move(&self) -> Option<(Axis, u16)> {
+        if self.kind != 0x21 {
+            return None;
+        }
+        match Axis::from_byte(self.payload[1]) {
+            Some(axis) => Some((axis, u16::from_le_bytes([self.payload[2], self.payload[3]]))),
+            None => None,
+        }
+    }
+
+    /// For a `22` frame from the Base: the positions. A poll from the hub
+    /// (`22 a0` and zeros) also parses; tell them apart by direction.
+    #[must_use]
+    pub const fn as_position(&self) -> Option<Position> {
+        if self.kind != 0x22 {
+            return None;
+        }
+        let p = &self.payload;
+        Some(Position {
+            flags: p[0],
+            feet: u16::from_le_bytes([p[1], p[2]]),
+            head: u16::from_le_bytes([p[3], p[4]]),
+            feet_2: u16::from_le_bytes([p[5], p[6]]),
+            head_2: u16::from_le_bytes([p[7], p[8]]),
+        })
+    }
+
+    /// Serialize this frame to its 20-byte on-wire form.
     #[must_use]
     pub fn encode(&self) -> [u8; FRAME_LEN] {
         let mut out = [0u8; FRAME_LEN];
@@ -142,16 +209,16 @@ impl Frame {
         out[6] = self.kind;
         out[7] = SEPARATOR;
         out[8..8 + PAYLOAD_LEN].copy_from_slice(&self.payload);
-        out[FRAME_LEN - 2] = checksum(&out[0..FRAME_LEN - 2]);
-        out[FRAME_LEN - 1] = TERMINATOR;
+        let sum = checksum(&out[0..FRAME_LEN - 2]).to_le_bytes();
+        out[FRAME_LEN - 2] = sum[0];
+        out[FRAME_LEN - 1] = sum[1];
         out
     }
 
     /// Parse and validate a 20-byte frame.
     ///
     /// # Errors
-    /// Returns a [`DecodeError`] if the length, header, separator, terminator
-    /// or checksum does not match.
+    /// Returns a [`DecodeError`] if the length, header, separator or sum is wrong.
     pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
         if bytes.len() != FRAME_LEN {
             return Err(DecodeError::Length { got: bytes.len() });
@@ -162,48 +229,14 @@ impl Frame {
         if bytes[7] != SEPARATOR {
             return Err(DecodeError::BadSeparator { got: bytes[7] });
         }
-        if bytes[FRAME_LEN - 1] != TERMINATOR {
-            return Err(DecodeError::BadTerminator {
-                got: bytes[FRAME_LEN - 1],
-            });
-        }
         let want = checksum(&bytes[0..FRAME_LEN - 2]);
-        let got = bytes[FRAME_LEN - 2];
+        let got = u16::from_le_bytes([bytes[FRAME_LEN - 2], bytes[FRAME_LEN - 1]]);
         if got != want {
             return Err(DecodeError::BadChecksum { got, want });
         }
         let mut payload = [0u8; PAYLOAD_LEN];
         payload.copy_from_slice(&bytes[8..8 + PAYLOAD_LEN]);
-        Ok(Self {
-            kind: bytes[6],
-            payload,
-        })
-    }
-
-    /// The recognised [`Kind`] of this frame, if any.
-    #[must_use]
-    pub const fn kind(&self) -> Option<Kind> {
-        Kind::from_byte(self.kind)
-    }
-
-    /// **Provisional.** For a motion (`0x21`) frame, the first payload field as
-    /// a little-endian `u16`.
-    ///
-    /// Head-only moves changed this field. The raw-unit → degrees scale has not
-    /// been captured yet, so this is the raw axis value, not an angle.
-    #[must_use]
-    pub const fn axis_a_raw(&self) -> u16 {
-        u16::from_le_bytes([self.payload[0], self.payload[1]])
-    }
-
-    /// **Provisional.** For a motion (`0x21`) frame, the second payload field as
-    /// a little-endian `u16`.
-    ///
-    /// Feet moves and the "Sleep" preset changed this field. Scale uncaptured;
-    /// this is the raw axis value, not an angle.
-    #[must_use]
-    pub const fn axis_b_raw(&self) -> u16 {
-        u16::from_le_bytes([self.payload[2], self.payload[3]])
+        Ok(Self { kind: bytes[6], payload })
     }
 }
 
@@ -211,8 +244,7 @@ impl Frame {
 mod tests {
     use super::*;
 
-    /// Every frame captured from real hardware on 2026-12-08 (base btsnoop).
-    /// These are the exact 20-byte GATT values seen on handle 0x000a.
+    /// Frames captured from real hardware (2026-12-08 and 2026-12-09).
     const CAPTURED: &[&str] = &[
         "ffffffff01002214a0000000000000000000d304",
         "ffffffff01001914a0000000000000000000ca04",
@@ -229,82 +261,66 @@ mod tests {
         "ffffffff0100211432067105000000000000e004",
         "ffffffff01002114320500000000000000006904",
         "ffffffff0100211430062e010000000000009704",
+        // Sums past 0x04ff: the last byte is 05, not a terminator.
+        "ffffffff010021143c069a040000000000001205",
+        "ffffffff010021143606c1020000000000003105",
+        "ffffffff01002214660000480000004800002905",
     ];
 
     fn unhex(s: &str) -> [u8; FRAME_LEN] {
         let mut out = [0u8; FRAME_LEN];
-        let b = s.as_bytes();
-        let mut i = 0;
-        while i < FRAME_LEN {
-            let hi = (b[i * 2] as char).to_digit(16).unwrap() as u8;
-            let lo = (b[i * 2 + 1] as char).to_digit(16).unwrap() as u8;
-            out[i] = (hi << 4) | lo;
-            i += 1;
+        for (i, byte) in out.iter_mut().enumerate() {
+            *byte = u8::from_str_radix(&s[i * 2..i * 2 + 2], 16).unwrap();
         }
         out
-    }
-
-    #[test]
-    fn decodes_every_captured_frame() {
-        for s in CAPTURED {
-            let raw = unhex(s);
-            Frame::decode(&raw).unwrap_or_else(|e| panic!("decode {s}: {e:?}"));
-        }
     }
 
     #[test]
     fn round_trips_every_captured_frame() {
         for s in CAPTURED {
             let raw = unhex(s);
-            let f = Frame::decode(&raw).unwrap();
+            let f = Frame::decode(&raw).unwrap_or_else(|e| panic!("decode {s}: {e:?}"));
             assert_eq!(f.encode(), raw, "re-encode mismatch for {s}");
         }
     }
 
     #[test]
-    fn checksum_matches_captured() {
-        for s in CAPTURED {
-            let raw = unhex(s);
-            assert_eq!(checksum(&raw[0..FRAME_LEN - 2]), raw[FRAME_LEN - 2]);
-        }
+    fn builds_the_frames_that_moved_the_base() {
+        // Sent by the hub on 2026-12-09: the head rose to 277 and came back.
+        assert_eq!(Frame::prepare(Axis::Head).encode(), unhex("ffffffff010023140f0600000000000000004904"));
+        assert_eq!(Frame::keepalive().encode(), unhex("ffffffff01001914b0000000000000000000da04"));
+        assert_eq!(Frame::poll().encode(), unhex("ffffffff01002214a0000000000000000000d304"));
+        assert_eq!(
+            Frame::move_to(Axis::Feet, 0, DEFAULT_SPEED).encode(),
+            unhex("ffffffff01002114320500000000000000006904")
+        );
+        let up = Frame::move_to(Axis::Head, 277, DEFAULT_SPEED);
+        assert_eq!(up.encode(), unhex("ffffffff01002114320615010000000000008004"));
+        assert_eq!(up.as_move(), Some((Axis::Head, 277)));
     }
 
     #[test]
-    fn motion_frames_are_kind_0x21() {
-        let m = Frame::decode(&unhex("ffffffff010021143c067105000000000000ea04")).unwrap();
-        assert_eq!(m.kind(), Some(Kind::Motion));
-        assert_eq!(m.axis_a_raw(), 0x063c);
-        assert_eq!(m.axis_b_raw(), 0x0571);
+    fn reads_positions() {
+        let f = Frame::decode(&unhex("ffffffff0100221466000015010000150100c504")).unwrap();
+        assert_eq!(
+            f.as_position(),
+            Some(Position { flags: 0x66, feet: 0, head: 277, feet_2: 0, head_2: 277 })
+        );
+        assert_eq!(f.as_move(), None);
     }
 
     #[test]
-    fn rejects_bad_checksum() {
-        let mut raw = unhex("ffffffff01002214a0000000000000000000d304");
+    fn rejects_bad_frames() {
+        let good = unhex("ffffffff01002214a0000000000000000000d304");
+        let mut raw = good;
         raw[FRAME_LEN - 2] ^= 0xff;
-        assert!(matches!(
-            Frame::decode(&raw),
-            Err(DecodeError::BadChecksum { .. })
-        ));
-    }
-
-    #[test]
-    fn rejects_bad_header_and_terminator() {
-        let mut raw = unhex("ffffffff01002214a0000000000000000000d304");
-        raw[0] = 0x00;
+        assert!(matches!(Frame::decode(&raw), Err(DecodeError::BadChecksum { .. })));
+        let mut raw = good;
+        raw[0] = 0;
         assert_eq!(Frame::decode(&raw), Err(DecodeError::BadHeader));
-        let mut raw = unhex("ffffffff01002214a0000000000000000000d304");
-        raw[FRAME_LEN - 1] = 0x00;
-        assert!(matches!(
-            Frame::decode(&raw),
-            Err(DecodeError::BadTerminator { got: 0x00 })
-        ));
-    }
-
-    #[test]
-    fn rejects_wrong_length() {
-        assert!(matches!(
-            Frame::decode(&[0u8; 10]),
-            Err(DecodeError::Length { got: 10 })
-        ));
+        let mut raw = good;
+        raw[7] = 0;
+        assert_eq!(Frame::decode(&raw), Err(DecodeError::BadSeparator { got: 0 }));
+        assert_eq!(Frame::decode(&good[..19]), Err(DecodeError::Length { got: 19 }));
     }
 }
