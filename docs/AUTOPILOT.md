@@ -98,9 +98,17 @@ Dawn counts from whichever started Night.
 
 A verdict of "awake" is not silence: while the service says awake (reading, on a phone), Bedtime holds for as long as it takes. The 45-minute timer runs only when the service says nothing.
 
+### Waking in the night
+
+Waking never changes the temperature at that moment and never sends the night back to Bedtime. It only delays Dawn:
+
+- A wake of 10 minutes or more pauses the Dawn timer until the sleeper is asleep again. Shorter wakes are ignored: brief stirrings happen all night and are the easiest thing to misread.
+- The total pause is capped at 60 minutes a night.
+- **Why pause:** Night is the cool phase that supports deep sleep, which depends on time actually asleep.
+- **Why cap:** the body clock does not shift when someone lies awake, and Dawn still has to arrive before the alarm.
+
 ## Open questions
 
-- What happens on waking in the night (a bathroom trip, lying awake).
 - Whether Autopilot also changes the phase levels, or only their timing.
 - The hub's limits: band around the schedule, rate of change, behaviour on an empty bed.
 - A general decision model (hosted) as the policy layer: at most a shadow experiment that logs what it would have done.
