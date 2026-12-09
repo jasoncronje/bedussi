@@ -1,0 +1,78 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Bedussi E: Bed</title><style>
+:root{--canvas:oklch(0.15 0.004 260);--bg:oklch(0.125 0.01 258);--line:oklch(1 0 0 / .1);--tick:oklch(1 0 0 / .28);--ink:oklch(0.97 0.004 250);--dim:oklch(0.72 0.012 255);--faint:oklch(0.54 0.012 255);--cool:oklch(0.76 0.12 232);--warm:oklch(0.8 0.13 62)}
+*{box-sizing:border-box;margin:0}
+body{background:var(--canvas);font-family:-apple-system,"SF Pro Text",system-ui,sans-serif;color:var(--ink);padding:40px;font-variant-numeric:tabular-nums}
+.board{display:flex;gap:40px;align-items:flex-start}.col{width:390px}
+.note{margin-top:18px;font-size:14px;line-height:1.45;color:oklch(0.66 0.008 90)}.note b{color:oklch(0.96 0.005 90);font-weight:600}
+.phone{width:390px;height:844px;border-radius:54px;position:relative;overflow:hidden;outline:1px solid oklch(0.32 0.006 260);background:var(--bg)}
+.wash{position:absolute;inset:0 0 auto 0;height:360px;background:linear-gradient(180deg,oklch(0.3 0.09 240 / .5),transparent)}
+.status{position:absolute;inset:0 0 auto 0;height:54px;display:flex;justify-content:space-between;align-items:flex-end;padding:0 34px 8px;font-size:15px;font-weight:600}
+.status i{width:26px;height:12px;border:1.5px solid oklch(1 0 0 / .7);border-radius:4px;position:relative}
+.status i::after{content:"";position:absolute;inset:1.5px 6px 1.5px 1.5px;background:oklch(1 0 0 / .7);border-radius:1.5px}
+.home{position:absolute;left:50%;bottom:8px;width:134px;height:5px;margin-left:-67px;border-radius:3px;background:oklch(1 0 0 / .55)}
+.body{position:absolute;inset:62px 0 0 0;padding:0 16px}
+.top{display:flex;justify-content:space-between;align-items:center;height:40px}
+.who{font-size:17px;font-weight:600}.who span{color:var(--faint);font-weight:400;margin-left:6px}
+.lab{font-size:11px;font-weight:600;letter-spacing:.09em;text-transform:uppercase;color:var(--faint)}
+.hero{display:flex;justify-content:space-between;align-items:flex-end;margin-top:22px}
+.big{font-size:112px;font-weight:200;line-height:.86;letter-spacing:-.045em;margin-left:-4px}
+.state{font-size:15px;color:var(--cool);margin-top:12px}.state span{color:var(--dim)}
+.pm{display:flex;gap:8px}
+.pm div{width:60px;height:60px;border:1px solid var(--tick);border-radius:10px;display:grid;place-items:center;font-size:28px;font-weight:200}
+svg text{font:500 10px -apple-system,system-ui,sans-serif;letter-spacing:.04em;fill:var(--faint)}
+.scale{display:block;margin-top:22px;overflow:visible}
+.night{display:block;margin-top:26px;overflow:visible}
+.row{display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--line);padding:15px 0}
+.row .v{font-size:28px;font-weight:300;letter-spacing:-.02em;line-height:1;margin-top:7px}
+.row p{font-size:13px;color:var(--dim);margin-top:6px}.row p b{color:var(--warm);font-weight:500}
+.sw{width:44px;height:26px;border-radius:13px;background:var(--ink);position:relative;flex:none}
+.sw::after{content:"";position:absolute;top:3px;right:3px;width:20px;height:20px;border-radius:10px;background:var(--bg)}
+.sw.off{background:none;border:1px solid var(--tick)}.sw.off::after{right:auto;left:2px;top:2px;background:var(--faint)}
+.seg{display:flex;gap:22px;margin-top:9px;font-size:17px;color:var(--faint)}
+.seg b{color:var(--ink);font-weight:500;box-shadow:0 7px 0 -5px var(--ink)}
+.ch{color:var(--faint);font-size:18px;font-weight:300}
+.sec{margin-top:26px;padding-bottom:10px}
+.li{display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--line);padding:15px 0;font-size:17px}
+.li small{display:block;font-size:13px;color:var(--dim);margin-top:3px}.li span{color:var(--dim)}
+.play{width:0;height:0;border-left:15px solid var(--ink);border-top:9px solid transparent;border-bottom:9px solid transparent}
+.vol{height:2px;background:var(--tick);margin:2px 0 16px;position:relative}
+.vol::before{content:"";position:absolute;inset:0 58% 0 0;background:var(--ink)}
+.vol::after{content:"";position:absolute;left:42%;top:-5px;width:2px;height:12px;background:var(--ink)}
+.tabs{position:absolute;inset:auto 0 0 0;height:84px;border-top:1px solid var(--line);background:oklch(0.125 0.01 258 / .92);display:grid;grid-template-columns:1fr 1fr;padding-top:14px;text-align:center;font-size:11px;font-weight:600;letter-spacing:.09em;text-transform:uppercase;color:var(--faint)}
+.tabs b{color:var(--ink);font-weight:600}.tabs b::before{content:"";display:block;width:18px;height:2px;background:var(--ink);margin:-15px auto 13px}
+</style></head><body><div class="board">
+<div class="col"><div class="phone"><div class="wash"></div><div class="status"><span>23:41</span><i></i></div><div class="body"><div class="top"><div class="who">Alex<span>⌄</span></div><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></div>
+<div class="hero"><div><div class="lab">Left side · Night</div><div class="big" style="margin-top:14px">−5</div></div><div class="pm"><div>−</div><div>+</div></div></div>
+<div class="state">Cooling <span>· bed is at −3</span></div>
+<svg class="scale" width="358" height="34" viewBox="0 0 358 34"><line x1="9" y1="0" x2="9" y2="14" stroke="var(--tick)" stroke-width="1.5"/><line x1="26" y1="5" x2="26" y2="14" stroke="var(--tick)" stroke-width="1"/><line x1="43" y1="5" x2="43" y2="14" stroke="var(--tick)" stroke-width="1"/><line x1="60" y1="5" x2="60" y2="14" stroke="var(--tick)" stroke-width="1"/><line x1="77" y1="5" x2="77" y2="14" stroke="var(--tick)" stroke-width="1"/><line x1="94" y1="0" x2="94" y2="14" stroke="var(--cool)" stroke-width="1.5"/><line x1="111" y1="5" x2="111" y2="14" stroke="var(--cool)" stroke-width="1"/><line x1="128" y1="5" x2="128" y2="14" stroke="var(--cool)" stroke-width="1"/><line x1="145" y1="5" x2="145" y2="14" stroke="var(--tick)" stroke-width="1"/><line x1="162" y1="5" x2="162" y2="14" stroke="var(--tick)" stroke-width="1"/><line x1="179" y1="0" x2="179" y2="14" stroke="var(--tick)" stroke-width="1.5"/><line x1="196" y1="5" x2="196" y2="14" stroke="var(--tick)" stroke-width="1"/><line x1="213" y1="5" x2="213" y2="14" stroke="var(--tick)" stroke-width="1"/><line x1="230" y1="5" x2="230" y2="14" stroke="var(--tick)" stroke-width="1"/><line x1="247" y1="5" x2="247" y2="14" stroke="var(--tick)" stroke-width="1"/><line x1="264" y1="0" x2="264" y2="14" stroke="var(--tick)" stroke-width="1.5"/><line x1="281" y1="5" x2="281" y2="14" stroke="var(--tick)" stroke-width="1"/><line x1="298" y1="5" x2="298" y2="14" stroke="var(--tick)" stroke-width="1"/><line x1="315" y1="5" x2="315" y2="14" stroke="var(--tick)" stroke-width="1"/><line x1="332" y1="5" x2="332" y2="14" stroke="var(--tick)" stroke-width="1"/><line x1="349" y1="0" x2="349" y2="14" stroke="var(--tick)" stroke-width="1.5"/><path d="M94 -1 l4 -6 h-8 z" fill="var(--ink)" transform="translate(0,8)"/><circle cx="128" cy="19" r="2" fill="var(--cool)"/><text x="9" y="30" text-anchor="middle">−10</text><text x="94" y="30" text-anchor="middle">−5</text><text x="179" y="30" text-anchor="middle">0</text><text x="264" y="30" text-anchor="middle">+5</text><text x="349" y="30" text-anchor="middle">+10</text></svg><svg class="night" width="358" height="118" viewBox="0 0 358 118">
+<defs><linearGradient id="f" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="oklch(0.74 0.13 235 / .28)"/><stop offset="1" stop-color="oklch(0.74 0.13 235 / 0)"/></linearGradient></defs>
+<line x1="0" y1="52" x2="358" y2="52" stroke="var(--line)" stroke-dasharray="2 4"/>
+<path d="M45 52 H195 V82 H45 Z" fill="url(#f)" transform="translate(0,0) scale(1,-1) translate(0,-134)"/>
+<path d="M0 52 H33 C39 52 39 82 45 82 H189 C195 82 195 52 201 52 H326" fill="none" stroke="var(--dim)" stroke-width="1.5"/>
+<path d="M39 67 C40 76 41 82 45 82 H189 C193 82 194 76 195 67" fill="none" stroke="var(--cool)" stroke-width="2"/>
+<path d="M326 52 C338 52 338 28 350 28 H358" fill="none" stroke="var(--warm)" stroke-width="2"/>
+<line x1="92" y1="14" x2="92" y2="96" stroke="var(--ink)" stroke-width="1"/>
+<circle cx="92" cy="82" r="4" fill="var(--bg)" stroke="var(--ink)" stroke-width="2"/>
+<text x="92" y="9" text-anchor="middle" fill="var(--ink)">NOW</text>
+<text x="0" y="44" fill="var(--dim)">0</text><text x="112" y="74" fill="var(--cool)">−5</text><text x="210" y="44" fill="var(--dim)">0</text><text x="358" y="20" text-anchor="end" fill="var(--warm)">+4</text>
+<g fill="var(--faint)"><text x="0" y="114">21:20</text><text x="39" y="114">22:20</text><text x="195" y="114" text-anchor="middle">02:20</text><text x="358" y="114" text-anchor="end">06:30</text></g>
+<g stroke="var(--line)"><line x1="39" y1="96" x2="39" y2="102"/><line x1="195" y1="96" x2="195" y2="102"/><line x1="0" y1="96" x2="358" y2="96"/></g>
+</svg>
+<div class="row" style="margin-top:22px"><div><div class="lab">Alarm</div><div class="v">06:30</div><p>Weekdays · warms to <b>+4</b> from 06:00 · vibration</p></div><div class="sw"></div></div>
+<div class="row"><div><div class="lab">Elevation</div><div class="seg"><span>Flat</span><b>Sleep</b><span>Relax</span><span>Read</span></div></div><span class="ch">›</span></div>
+</div><div class="tabs"><b>Bed</b><span>Sleep</span></div><div class="home"></div></div>
+<p class="note"><b>Bed, top.</b> No cards. The number, a −10 to +10 scale showing where the bed is against where it is going, and tonight drawn as one line with now on it. Tap a phase on the line to change it.</p></div>
+
+<div class="col"><div class="phone"><div class="status"><span>23:41</span><i></i></div><div class="body"><div class="top"><div class="who">Alex<span>⌄</span></div><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></div>
+<div class="row" style="border-top:0;margin-top:14px"><div><div class="lab">Elevation</div><div class="seg"><span>Flat</span><b>Sleep</b><span>Relax</span><span>Read</span></div></div><span class="ch">›</span></div>
+<div class="row"><div><div class="lab">Audio</div><div class="v" style="font-size:22px;font-weight:400">Brown noise</div><p>Starts at bedtime · stops after 30 min</p></div><div class="play"></div></div>
+<div class="vol"></div>
+<div class="sec"><div class="lab">Now</div></div>
+<div class="li"><div>Nap<small>20 min, then your alarm</small></div><span>Start ›</span></div>
+<div class="li"><div>Cool fast<small>−10 for 30 min</small></div><span>Start ›</span></div>
+<div class="sec"><div class="lab">Every night</div></div>
+<div class="li"><div>Bedtime</div><span>21:20 ›</span></div>
+<div class="li"><div>Away<small>Pauses temperature, alarm and audio</small></div><div class="sw off"></div></div>
+</div><div class="tabs"><b>Bed</b><span>Sleep</span></div><div class="home"></div></div>
+<p class="note"><b>Bed, scrolled.</b> Rows on hairlines instead of tiles. One weight of line, one corner radius, white for what is on, blue and amber only for temperature.</p></div>
+</div></body></html>
