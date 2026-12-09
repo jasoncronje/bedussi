@@ -5,7 +5,6 @@ struct GlassKey: View {
     let symbol: String
     let label: String
     var size: CGFloat = 64
-    var repeats = false
     let action: () -> Void
 
     var body: some View {
@@ -15,10 +14,10 @@ struct GlassKey: View {
                 .contentTransition(.symbolEffect(.replace))
                 .foregroundStyle(Theme.ink)
                 .frame(width: size, height: size)
+                .contentShape(.rect)
         }
         .buttonStyle(KeyPressStyle())
-        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 12))
-        .buttonRepeatBehavior(repeats ? .enabled : .disabled)
+        .glassEffect(.regular, in: .rect(cornerRadius: 12))
         .accessibilityLabel(label)
     }
 }

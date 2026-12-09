@@ -22,7 +22,7 @@ struct TemperatureView: View {
                 let level = profile.night[phase]
                 Row(title: phase.name, subtitle: starts(phase), showsLine: phase != .bedtime) {
                     HStack(spacing: 0) {
-                        GlassKey(symbol: "minus", label: "\(phase.name) cooler", size: 44, repeats: true) {
+                        GlassKey(symbol: "minus", label: "\(phase.name) cooler", size: 44) {
                             step(phase, -1)
                         }
                         Text(unit.formatted(level: level))
@@ -31,7 +31,7 @@ struct TemperatureView: View {
                             .contentTransition(.numericText(value: Double(level)))
                             .animation(.snappy(duration: 0.25), value: level)
                             .frame(width: 64)
-                        GlassKey(symbol: "plus", label: "\(phase.name) warmer", size: 44, repeats: true) {
+                        GlassKey(symbol: "plus", label: "\(phase.name) warmer", size: 44) {
                             step(phase, 1)
                         }
                     }

@@ -14,6 +14,7 @@ struct TemperatureSection: View {
     /// The level tapped to but not yet sent, so fast taps are not lost.
     @State private var pending: Int?
     @State private var limitHits = 0
+    @State private var isConfirmingOff = false
     @Environment(BedStore.self) private var store
 
     private var shown: Int { pending ?? state.targetLevel }
@@ -23,21 +24,37 @@ struct TemperatureSection: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                GlassKey(symbol: "minus", label: "Cooler", size: 68, repeats: true) {
+                GlassKey(symbol: "minus", label: "Cooler", size: 68) {
                     step(-1)
                 }
-                Text(state.isOn ? unit.formatted(level: shown) : "Off")
-                    .font(.numeral(state.isOn ? 112 : 72, weight: .semibold))
-                    .tracking(-3)
-                    .frame(height: 124)
-                    .minimumScaleFactor(0.5)
-                    .lineLimit(1)
-                    .foregroundStyle(state.isOn ? Theme.ink : Theme.dim)
-                    .contentTransition(.numericText(value: Double(shown)))
-                    .animation(.snappy(duration: 0.25), value: shown)
-                    .frame(maxWidth: .infinity)
-                    .accessibilityLabel(state.isOn ? "Temperature \(unit.formatted(level: shown))" : "Temperature off")
-                GlassKey(symbol: "plus", label: "Warmer", size: 68, repeats: true) {
+                Button {
+                    if state.isOn {
+                        isConfirmingOff = true
+                    } else {
+                        setPower(true)
+                    }
+                } label: {
+                    Text(state.isOn ? unit.formatted(level: shown) : "Off")
+                        .font(.numeral(state.isOn ? 112 : 72, weight: .semibold))
+                        .tracking(-3)
+                        .frame(height: 124)
+                        .minimumScaleFactor(0.5)
+                        .lineLimit(1)
+                        .foregroundStyle(state.isOn ? Theme.ink : Theme.dim)
+                        .contentTransition(.numericText(value: Double(shown)))
+                        .animation(.snappy(duration: 0.25), value: shown)
+                        .frame(maxWidth: .infinity)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(state.isOn ? "Temperature \(unit.formatted(level: shown))" : "Temperature off")
+                .accessibilityHint(state.isOn ? "Turns the bed off" : "Turns the bed on")
+                .confirmationDialog("Turn the bed off?", isPresented: $isConfirmingOff, titleVisibility: .visible) {
+                    Button("Turn off", role: .destructive) {
+                        setPower(false)
+                    }
+                }
+                GlassKey(symbol: "plus", label: "Warmer", size: 68) {
                     step(1)
                 }
             }
@@ -72,9 +89,17 @@ struct TemperatureSection: View {
             try? await Task.sleep(for: .milliseconds(300))
             guard !Task.isCancelled else { return }
             commit(level)
+            // If the hub never reports this level, stop showing it.
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled else { return }
+            pending = nil
         }
         .onChange(of: state.targetLevel) {
-            pending = nil
+            // Only the hub confirming the latest tap ends the wait. An older
+            // confirmation must not throw away taps made since.
+            if state.targetLevel == pending {
+                pending = nil
+            }
         }
     }
 
@@ -89,7 +114,7 @@ struct TemperatureSection: View {
         } else if profile.isAway {
             Text("Away")
         } else if !state.isOn {
-            Text("Tap + to turn on")
+            Text("Tap to turn on")
         } else if let until = state.coolFastUntil {
             Text("Cool fast · until \(until, format: .dateTime.hour().minute())")
         } else if state.currentLevel == state.targetLevel {

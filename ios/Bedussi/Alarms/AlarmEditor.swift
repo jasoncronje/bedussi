@@ -43,7 +43,7 @@ struct AlarmEditor: View {
                 if alarm.thermalWakeMinutes > 0 {
                     Row(title: "Warm to") {
                         HStack(spacing: 0) {
-                            GlassKey(symbol: "minus", label: "Cooler", size: 44, repeats: true) {
+                            GlassKey(symbol: "minus", label: "Cooler", size: 44) {
                                 alarm.thermalWakeLevel = unit.stepped(level: alarm.thermalWakeLevel, by: -1, limits: snapshot.limits)
                             }
                             Text(unit.formatted(level: alarm.thermalWakeLevel))
@@ -52,7 +52,7 @@ struct AlarmEditor: View {
                                 .contentTransition(.numericText(value: Double(alarm.thermalWakeLevel)))
                                 .animation(.snappy(duration: 0.25), value: alarm.thermalWakeLevel)
                                 .frame(width: 64)
-                            GlassKey(symbol: "plus", label: "Warmer", size: 44, repeats: true) {
+                            GlassKey(symbol: "plus", label: "Warmer", size: 44) {
                                 alarm.thermalWakeLevel = unit.stepped(level: alarm.thermalWakeLevel, by: 1, limits: snapshot.limits)
                             }
                         }
