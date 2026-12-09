@@ -86,8 +86,19 @@ logic, **921600 baud**. free-sleep's `docs/pod_4_teardown/2_circuit_board.png` s
 where the pad block is on the Pod 4, but **not the per-pin pinout**. So you confirm it
 yourself in Step 4 — don't trust the numbers blind.
 
-**You should see:** a cluster of ~10 small pads near the "8 / EIGHT SLEEP" logo, right
-edge of the board.
+**You should see:** two pad blocks near the "8 / EIGHT SLEEP" logo, right edge of the
+board. The upper one, **J10**, has 10 pads (2×5): not this one. The lower one, **J7**,
+has 14 pads (2×7). It's the same J7 Tag-Connect TC2070 footprint the Pod 3 uses, so
+that's the serial header.
+
+**Best guess for the Pod 4 pads** (worked out from free-sleep's Pod 3 photo, unverified).
+Pod 3 numbering is IDC-style: odd pins in one row, even pins in the other, with pin 1 at
+the end that has **two** small alignment holes. On the Pod 4, with the board upright as
+in free-sleep's photo, that's the **right** end of J7:
+
+- **Pin 1 (GND):** top row, rightmost pad.
+- **Pin 6 (board RX):** bottom row, 3rd pad from the right.
+- **Pin 8 (board TX):** bottom row, 4th pad from the right (the middle one).
 
 No change to undo.
 
