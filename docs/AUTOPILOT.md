@@ -1,0 +1,99 @@
+# Autopilot
+
+Design notes for automatic overnight adjustments driven by the bed's own sensors. Not built yet: it is deferred from v1 (see [DEFERRED.md](DEFERRED.md)). This page records what has been decided and what is still open.
+
+Started 2026-12-09.
+
+## What it is
+
+Autopilot changes the bed during the night based on what the sensors show, without anyone touching the app.
+
+- **First:** temperature, per side.
+- **Later:** head elevation and alarm timing. The design must leave room for both.
+
+## Autopilot and sleep stages are different things
+
+They share one sensor pipeline, then split:
+
+| | Sleep stages | Autopilot |
+|---|---|---|
+| Kind | Classifier, read-only | Controller, acts on the bed |
+| Output | Wake / light / deep / REM per stretch of night | A target temperature |
+| When | Best after the night, with hindsight | Live |
+| A mistake costs | A wrong chart | A chilled or woken sleeper |
+
+Shared pipeline: piezo and capacitance data → heartbeat times, breathing, movement, presence.
+
+Autopilot can use stages as one input but does not have to wait for them.
+
+## How stages are estimated
+
+Without EEG there is no formula. Stages are estimated from heartbeat, breathing and movement by a trained model:
+
+1. Piezo → heartbeat times, breathing, movement.
+2. Per 30 seconds: heart rate variability, breathing regularity, movement, time of night.
+3. A model labels each stretch, then smooths across the night.
+
+Bed sensors reach about kappa 0.5–0.6 against a sleep lab. Deep sleep is the weakest stage for everyone.
+
+Starting points to evaluate (not yet tried here):
+
+- **SleepECG** (Python): pretrained stage models that take only heartbeat times.
+- **Walch `sleep_classifiers`**: Apple Watch motion and heart rate, with open code and data.
+- **NeuroKit2, HeartPy**: heartbeat and breathing features.
+- **Cole-Kripke, Sadeh**: formulas for sleep/wake only, from movement.
+- **MESA, SHHS**: public sleep-lab nights for pretraining.
+
+Accuracy is limited by clean heartbeat detection from the piezo and by calibration nights, not by compute.
+
+## Decisions
+
+### Inference runs off the hub, in Python
+
+- A small Python service on a machine in the owner's home network, in a container. It sits next to the planned data logger service.
+- **Why:** accuracy first. Python sleep tools can be used as they are, and logic can be retuned on old nights without a hub update.
+- **Why at home, not a hosted API:** raw heartbeat data stays in the house, and it works without internet.
+- Speed is not a concern: water takes minutes to change temperature, so seconds of inference never matter.
+- This changes the PRD's "everything stays on the hub" for this feature. Data still does not leave the home network.
+
+### The hub sends raw sensor data
+
+- Raw piezo and capacitance, about 230 MB a night.
+- **Why:** the logger needs raw data anyway, and all signal processing then lives in one place that is easy to change.
+- Once the logic is settled, it can be ported back onto the hub.
+
+### The hub has the final say
+
+The service only advises. The hub owns the bed.
+
+- The service returns a suggested target temperature.
+- The hub checks it against its own limits (how far from the schedule, how fast it may change, whether anyone is in bed) and applies at most what the limits allow.
+- If the service is silent or unreachable, the hub returns to the schedule.
+- **Why:** a bug or crash in the service at 3 am must not be able to chill or wake anyone.
+
+Example: the service wrongly suggests maximum cold. With a limit of ±3 around the schedule, the hub applies −3 at most.
+
+The exact limits are still open (see below).
+
+## Open questions
+
+- Inputs for the first version: start on presence, bed temperature, movement and heart rate, or wait for calibrated stages. Leaning: start without stages.
+- Does Autopilot nudge around the scheduled phase temperatures, or replace schedules.
+- The hub's limits: band around the schedule, rate of change, behaviour on an empty bed.
+- A general decision model (hosted) as the policy layer: at most a shadow experiment that logs what it would have done.
+- How a manual change during the night interacts with Autopilot.
+- What "better sleep" means, and how nights are compared to show Autopilot helps.
+- Whether the service and the data logger are one program or two.
+- How the hub delivers raw data to the service.
+
+## What it takes to match Eight Sleep
+
+Likely reachable for one calibrated sleeper; not as a general product, because they have far more labelled nights on this sensor.
+
+1. Heartbeat detection from the piezo, checked against the Polar H10 (within 2 bpm).
+2. 30+ nights wearing the Apple Watch, some with the H10.
+3. A model pretrained on public sleep-lab data, then tuned on those nights.
+4. Eight Sleep's own scores for the same nights as the benchmark.
+5. A measure of better sleep and A/B nights, since stages alone do not prove temperature changes help.
+
+The reference is the Apple Watch, which is itself imperfect. Pass marks are in [DEFERRED.md](DEFERRED.md).

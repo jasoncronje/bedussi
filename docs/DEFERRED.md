@@ -8,6 +8,7 @@ Things we decided to leave out of v1. Each entry says what it is, why it waits, 
 - **Why deferred:** it depends on sleep metrics that have not been validated yet.
 - **Unblocked by:** metrics passing the [PRD](PRD.md)'s accuracy targets on held-out nights.
 - **v1 instead:** manual per-side temperature and weekly schedules with timed temperature phases.
+- **Design notes:** [AUTOPILOT.md](AUTOPILOT.md).
 
 ## Bed control driven by presence
 
