@@ -13,8 +13,6 @@
 //! [`Tracker`] runs both. Bed modes (which side's presence feeds which
 //! tracker) are the caller's job, as is presence detection itself.
 
-// Not wired into the hub until presence detection exists.
-#![cfg_attr(not(test), allow(dead_code))]
 
 use jiff::Timestamp;
 use jiff::civil;
@@ -71,6 +69,8 @@ impl Settings {
     }
 
     /// Rejects values the rules can't work with.
+    // For the settings API, still to come.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn validate(&self) -> Result<(), String> {
         if !(1..=24 * 60).contains(&self.shortest_minutes) {
             return Err("shortest session must be 1 min to 24 h".into());
@@ -118,6 +118,10 @@ pub struct Session {
     /// Time with no data inside the session (not in bed, not an exit).
     pub unknown_ms: i64,
     pub data_gap: bool,
+    /// The in-bed stretches, `[start, end]` in Unix ms, in time order.
+    /// Empty for sessions saved before stretches were kept.
+    #[serde(default)]
+    pub stretches: Vec<[i64; 2]>,
 }
 
 impl Session {
@@ -204,6 +208,9 @@ struct Open {
     exit_ms: i64,
     unknown_ms: i64,
     data_gap: bool,
+    /// Finished stretches. Older tracker state has none.
+    #[serde(default)]
+    stretches: Vec<[i64; 2]>,
 }
 
 /// The time since the last stretch ended.
@@ -251,6 +258,7 @@ impl Builder {
                 if let Some(o) = &mut self.open {
                     o.in_bed_ms += c.at - since;
                     o.last_out = c.at;
+                    o.stretches.push([since, c.at]);
                 }
                 self.away = Some(Away { since: c.at, saw_out: false, saw_unknown: false });
             }
@@ -326,13 +334,14 @@ impl Builder {
             exit_ms: o.exit_ms,
             unknown_ms: o.unknown_ms,
             data_gap: o.data_gap,
+            stretches: o.stretches,
         });
     }
 }
 
 impl Open {
     fn new(at: i64) -> Self {
-        Self { in_at: at, last_out: at, in_bed_ms: 0, exits: 0, exit_ms: 0, unknown_ms: 0, data_gap: false }
+        Self { in_at: at, last_out: at, in_bed_ms: 0, exits: 0, exit_ms: 0, unknown_ms: 0, data_gap: false, stretches: Vec::new() }
     }
 }
 
@@ -387,6 +396,8 @@ impl Tracker {
 /// Builds sessions from a run of readings (a rebuild from raw history).
 /// Returns the closed sessions and the tracker, whose open session (if
 /// any) is still going at the end of the readings.
+// For rebuilds, still to come.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn rebuild(s: &Settings, readings: impl IntoIterator<Item = (i64, bool)>) -> (Vec<Session>, Tracker) {
     let mut t = Tracker::default();
     let mut done = Vec::new();
@@ -449,6 +460,10 @@ mod tests {
         assert_eq!(n.in_at, hm(23, 0) * M);
         assert_eq!(n.out_at, (d + hm(7, 0)) * M);
         assert_eq!((n.exits, n.exit_ms), (1, 8 * M));
+        assert_eq!(
+            n.stretches,
+            vec![[hm(23, 0) * M, (d + hm(2, 10)) * M], [(d + hm(2, 18)) * M, (d + hm(7, 0)) * M]]
+        );
         assert_eq!(n.in_bed_ms, 7 * H + 52 * M);
         assert!(!n.data_gap);
     }
@@ -624,6 +639,7 @@ mod tests {
             exit_ms: 0,
             unknown_ms: 0,
             data_gap: false,
+            stretches: Vec::new(),
         };
         assert_eq!(n.date(&tz), Some(civil::date(2026, 12, 8)));
     }

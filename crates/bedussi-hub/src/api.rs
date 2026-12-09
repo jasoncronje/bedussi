@@ -352,6 +352,7 @@ pub fn route(app: &App, req: &Request, now_ms: u64) -> Reply {
                 Err(e) => err(500, &e.to_string()),
             }
         }
+        (_, p) if p == SESSIONS || p.starts_with(SESSIONS_ONE) || p == METRICS => metrics_route(app, m, p, &req.query),
         (_, p) if p == LABELS || p == LABELS_TEXT || p.starts_with(LABELS_ONE) => labels_route(app, m, p, &req.query, &req.body, &device, now_ms),
         (_, p) if p == IMPORTS || p.starts_with(IMPORTS_PROFILE) => imports_route(app, m, p, &req.query, &req.body),
         (_, p) if p == UPDATE || p.starts_with("/v1/update/") => update_route(app, m, p, &req.body, now_ms),
@@ -363,6 +364,88 @@ pub fn route(app: &App, req: &Request, now_ms: u64) -> Reply {
 }
 
 const PRESENCE_CALIBRATE: &str = "/v1/presence/calibrate";
+const SESSIONS: &str = "/v1/sessions";
+const SESSIONS_ONE: &str = "/v1/sessions/";
+const METRICS: &str = "/v1/metrics";
+
+/// A query parameter as a number; Err when present but not one.
+fn num_param(query: &str, name: &str) -> Result<Option<i64>, Reply> {
+    query_param(query, name)
+        .map(|v| v.parse::<i64>().map_err(|_| err(400, &format!("{name} must be a whole number"))))
+        .transpose()
+}
+
+/// Sessions, one session with its windows, and the 10 s metrics series
+/// (`history.rs`, `metrics.rs`, docs/API.md). Read-only; all uncalibrated.
+fn metrics_route(app: &App, m: &str, path: &str, query: &str) -> Reply {
+    use crate::history::{Filter, MAX_LIMIT, Who};
+    use crate::metrics::MAX_RANGE_MS;
+    if m != "GET" {
+        return err(405, "method not allowed");
+    }
+    let side = match query_param(query, "side") {
+        None => None,
+        Some(v) => match Who::parse(v) {
+            Some(w) => Some(w),
+            None => return err(400, "side must be left, right or bed"),
+        },
+    };
+    let (from_ms, to_ms) = match (num_param(query, "fromMs"), num_param(query, "toMs")) {
+        (Ok(a), Ok(b)) => (a, b),
+        (Err(e), _) | (_, Err(e)) => return e,
+    };
+    if path == METRICS {
+        let (Some(from), Some(to)) = (from_ms, to_ms) else { return err(400, "fromMs and toMs are required") };
+        if to <= from || to - from > MAX_RANGE_MS {
+            return err(400, &format!("toMs must be after fromMs, at most {} h later", MAX_RANGE_MS / 3_600_000));
+        }
+        let side = match side {
+            Some(Who::Bed) => return err(400, "side must be left or right (or left out for both)"),
+            s => s.and_then(Who::side),
+        };
+        return match app.store.series(side, from, to) {
+            Ok(points) => ok(&json!({"uncalibrated": true, "windowSecs": 10, "points": points})),
+            Err(e) => err(500, &e.to_string()),
+        };
+    }
+    if path == SESSIONS {
+        let date = |name: &str| -> Result<Option<String>, Reply> {
+            query_param(query, name)
+                .map(|v| {
+                    v.parse::<jiff::civil::Date>()
+                        .map(|d| d.to_string())
+                        .map_err(|_| err(400, &format!("{name} must be a date, YYYY-MM-DD")))
+                })
+                .transpose()
+        };
+        let (from_date, to_date) = match (date("from"), date("to")) {
+            (Ok(a), Ok(b)) => (a, b),
+            (Err(e), _) | (_, Err(e)) => return e,
+        };
+        let limit = match num_param(query, "limit") {
+            Ok(l) => l.map_or(100, |l| usize::try_from(l).unwrap_or(0).clamp(1, MAX_LIMIT)),
+            Err(e) => return e,
+        };
+        let f = Filter { who: side, from_ms, to_ms, from_date, to_date, limit };
+        return match app.store.sessions(&f) {
+            Ok(list) => ok(&json!({"sessions": list})),
+            Err(e) => err(500, &e.to_string()),
+        };
+    }
+    let Ok(id) = path[SESSIONS_ONE.len()..].parse::<i64>() else { return err(404, "no such session") };
+    let s = match app.store.session(id) {
+        Ok(Some(s)) => s,
+        Ok(None) => return err(404, "no such session"),
+        Err(e) => return err(500, &e.to_string()),
+    };
+    // The whole night, exits included, so the app can draw it; capped like
+    // the series route.
+    let to = s.out_ms.min(s.in_ms + MAX_RANGE_MS);
+    match app.store.series(s.who.side(), s.in_ms, to) {
+        Ok(points) => ok(&json!({"session": s, "windowSecs": 10, "points": points})),
+        Err(e) => err(500, &e.to_string()),
+    }
+}
 
 /// "Bed is empty, calibrate now" (docs/PRESENCE.md, Calibration). Body
 /// `{"side": "left" | "right" | "both"}`; empty means both.
@@ -1157,6 +1240,68 @@ mod tests {
         assert_eq!(call(&a, "POST", "/v1/presence/labels.txt", Some(&t), "").0, 405);
         let (_, v) = call(&a, "GET", "/v1/presence/labels", Some(&t), "");
         assert_eq!(v["labels"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn sessions_and_metrics_routes() {
+        use crate::history::Who;
+        use crate::sessions::{Kind, Session};
+        let a = app(None);
+        let t = paired(&a);
+        assert_eq!(call(&a, "GET", "/v1/sessions", None, "").0, 401);
+        let t0 = 1_796_800_000_000_i64;
+        let mut b = presence::bucket::Bucket::new(presence::Side::Left, t0, false);
+        b.temp_n = 2;
+        b.temp_sum = 61.0;
+        a.store.insert(&[b, presence::bucket::Bucket::new(presence::Side::Right, t0, false)]).unwrap();
+        let v = vitals::Vitals { hr: Some(58.04), hr_quality: 0.712, ..Default::default() };
+        a.store.insert_vitals(&[crate::metrics::Row { side: presence::Side::Left, start: t0, vitals: v }]).unwrap();
+        let s = Session {
+            kind: Kind::Nap,
+            in_at: t0,
+            out_at: t0 + 1_200_000,
+            in_bed_ms: 1_200_000,
+            exits: 0,
+            exit_ms: 0,
+            unknown_ms: 0,
+            data_gap: false,
+            stretches: vec![[t0, t0 + 1_200_000]],
+        };
+        let id = a.store.add_session(Who::Left, &s, &jiff::tz::TimeZone::UTC).unwrap().unwrap();
+
+        let (c, v) = call(&a, "GET", "/v1/sessions?side=left&from=2026-12-01", Some(&t), "");
+        assert_eq!(c, 200, "{v}");
+        let list = v["sessions"].as_array().unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0]["kind"], "nap");
+        assert_eq!(list[0]["summary"]["hr"]["avg"], 58.0);
+        assert_eq!(list[0]["uncalibrated"], true);
+        assert_eq!(call(&a, "GET", "/v1/sessions?side=right", Some(&t), "").1["sessions"].as_array().unwrap().len(), 0);
+        assert_eq!(call(&a, "GET", "/v1/sessions?to=2026-01-01", Some(&t), "").1["sessions"].as_array().unwrap().len(), 0);
+        for bad in ["?side=middle", "?from=yesterday", "?fromMs=abc", "?limit=x"] {
+            assert_eq!(call(&a, "GET", &format!("/v1/sessions{bad}"), Some(&t), "").0, 400, "{bad}");
+        }
+
+        let (c, v) = call(&a, "GET", &format!("/v1/sessions/{id}"), Some(&t), "");
+        assert_eq!(c, 200, "{v}");
+        assert_eq!(v["session"]["id"], id);
+        let pts = v["points"].as_array().unwrap();
+        assert_eq!(pts.len(), 1, "left only: {v}");
+        assert_eq!((pts[0]["hr"].as_f64(), pts[0]["hrQuality"].as_f64(), pts[0]["bedTemp"].as_f64()), (Some(58.0), Some(0.71), Some(30.5)));
+        assert_eq!(call(&a, "GET", "/v1/sessions/999", Some(&t), "").0, 404);
+        assert_eq!(call(&a, "GET", "/v1/sessions/x", Some(&t), "").0, 404);
+
+        let q = format!("/v1/metrics?fromMs={t0}&toMs={}", t0 + 10_000);
+        let (c, v) = call(&a, "GET", &q, Some(&t), "");
+        assert_eq!(c, 200, "{v}");
+        let pts = v["points"].as_array().unwrap();
+        assert_eq!(pts.len(), 2);
+        assert_eq!((pts[1]["side"].as_str(), pts[1]["hr"].is_null(), pts[1]["bedTemp"].is_null()), (Some("right"), true, true));
+        assert_eq!(call(&a, "GET", &format!("{q}&side=right"), Some(&t), "").1["points"].as_array().unwrap().len(), 1);
+        assert_eq!(call(&a, "GET", &format!("{q}&side=bed"), Some(&t), "").0, 400);
+        assert_eq!(call(&a, "GET", "/v1/metrics?fromMs=0", Some(&t), "").0, 400);
+        assert_eq!(call(&a, "GET", &format!("/v1/metrics?fromMs=0&toMs={}", 200_000_000), Some(&t), "").0, 400);
+        assert_eq!(call(&a, "POST", "/v1/sessions", Some(&t), "").0, 405);
     }
 
     #[test]

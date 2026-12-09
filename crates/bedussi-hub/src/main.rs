@@ -17,9 +17,11 @@ mod clock;
 mod control;
 mod devices;
 mod files;
+mod history;
 mod imports;
 mod labels;
 mod level;
+mod metrics;
 mod nats;
 mod occupancy;
 mod schedule;
@@ -212,16 +214,22 @@ fn spawn_scheduler(
     });
 }
 
+/// The bed's time zone, for session dates. UTC until one is set.
+fn bed_tz(name: Option<&str>) -> jiff::tz::TimeZone {
+    name.and_then(|n| jiff::tz::db().get(n).ok()).unwrap_or(jiff::tz::TimeZone::UTC)
+}
+
 /// Live presence: every 10 s, classifies the buckets the recorder closed,
-/// feeds the session trackers for the bed mode the profiles imply, runs the
-/// daily calibration when due and publishes the result in the state. Reads
-/// the schedule only for the profiles and time zone; never sends anything
-/// to frank.
+/// feeds the session trackers for the bed mode the profiles imply, stores
+/// sessions that close, runs the daily calibration when due and publishes
+/// the result in the state. Reads the schedule only for the profiles and
+/// time zone; never sends anything to frank.
 fn spawn_presence(
     shared: Arc<api::Shared>,
     recorder: Arc<store::Recorder>,
     presence: Arc<Mutex<occupancy::Occupancy>>,
     schedule: Arc<Mutex<schedule::Scheduler>>,
+    store: Arc<store::Store>,
 ) {
     thread::spawn(move || loop {
         thread::sleep(Duration::from_secs(10));
@@ -230,8 +238,18 @@ fn spawn_presence(
         let view = schedule.lock().unwrap_or_else(std::sync::PoisonError::into_inner).view();
         let mode = occupancy::BedMode::from_profiles(&view.profiles);
         let mut o = presence.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        o.on_buckets(buckets, mode);
-        o.tick(now);
+        let mut closed = o.on_buckets(buckets, mode);
+        closed.extend(o.tick(now));
+        if !closed.is_empty() {
+            // The vitals of a closing session are long in the database: a
+            // session closes 15 min or more after its last stretch.
+            let tz = bed_tz(view.time_zone.as_deref());
+            for c in &closed {
+                if let Err(e) = store.add_session(c.who, &c.session, &tz) {
+                    eprintln!("bedussi-hub: storing a {} session: {e}", c.who.name());
+                }
+            }
+        }
         if o.auto_due(now) {
             for line in o.auto_calibrate(now, occupancy::daytime(view.time_zone.as_deref())) {
                 eprintln!("bedussi-hub: presence calibration: {line}");
@@ -393,8 +411,13 @@ fn serve(args: &Args, identity: &tls::Identity, name: String) {
     let schedule = schedule::Scheduler::load(&args.dir, now_ms_i64())
         .unwrap_or_else(|e| die(&format!("schedule in {}: {e}", args.dir.display())));
     api::publish(&shared, &schedule);
+    match history::import_jsonl(&store, &args.dir, &bed_tz(schedule.view().time_zone.as_deref())) {
+        Ok(0) => {}
+        Ok(n) => eprintln!("bedussi-hub: moved {n} sessions from sessions.jsonl into the database"),
+        Err(e) => eprintln!("bedussi-hub: importing sessions.jsonl: {e}"),
+    }
     let schedule = Arc::new(Mutex::new(schedule));
-    spawn_presence(shared.clone(), recorder.clone(), presence.clone(), schedule.clone());
+    spawn_presence(shared.clone(), recorder.clone(), presence.clone(), schedule.clone(), store.clone());
     let base = Arc::new(base::Base::new());
     let speaker = Arc::new(speaker::Speaker::new(&args.dir));
     let control = (mode == Mode::Control).then(|| {

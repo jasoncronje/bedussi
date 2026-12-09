@@ -8,7 +8,10 @@
 //! exported.
 //!
 //! The sensor stream feeds a [`Recorder`]; buckets are written in one
-//! transaction a minute to keep card writes few.
+//! transaction a minute to keep card writes few. The recorder also runs the
+//! vitals engine on the raw piezo and stores heart rate, breathing and HRV
+//! for every window with a pulse (`metrics.rs`). Closed sessions live in the
+//! same file (`history.rs`).
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -18,6 +21,8 @@ use std::time::Duration;
 use presence::bucket::{Bucket, Bucketer};
 use presence::{Config, Side};
 use rusqlite::{Connection, params};
+
+use crate::metrics;
 
 /// How long buckets are kept.
 pub const RETENTION_DAYS: i64 = 30;
@@ -82,6 +87,8 @@ impl Store {
              ) WITHOUT ROWID;",
         )?;
         crate::labels::init(&conn)?;
+        crate::metrics::init(&conn)?;
+        crate::history::init(&conn)?;
         Ok(Store { path, conn: Mutex::new(conn) })
     }
 
@@ -145,9 +152,11 @@ impl Store {
         rows.collect()
     }
 
-    /// Drops buckets older than the retention window. Returns how many.
+    /// Drops buckets and vitals older than the retention window. Returns
+    /// how many buckets. Sessions are kept forever (PRD 5.8).
     pub fn prune(&self, now_ms: i64) -> rusqlite::Result<usize> {
         let cut = now_ms - RETENTION_DAYS * DAY_MS;
+        self.prune_vitals(cut)?;
         lock(&self.conn).execute("DELETE FROM buckets WHERE start_ms < ?1", params![cut])
     }
 
@@ -193,21 +202,34 @@ pub fn copy_file(from: &Path, to: &Path) -> rusqlite::Result<()> {
 /// little late still lands in it.
 pub const CLOSE_LAG_MS: i64 = 3_000;
 
-/// Closed buckets waiting for the database and for presence.
+/// Closed buckets waiting for the database and for presence, and the
+/// vitals engine.
 struct Pending {
     bucketer: Bucketer,
     store: Vec<Bucket>,
     presence: Vec<Bucket>,
+    engine: vitals::Engine,
+    vitals: Vec<metrics::Row>,
+    window_ms: i64,
+    pulse: f64,
 }
 
 impl Pending {
     fn closed(&mut self, done: Vec<Bucket>) {
+        // Vitals only where the side shows a pulse: every in-bed window
+        // does, and an empty bed (almost) never.
+        for b in &done {
+            if b.piezo_range().is_some_and(|r| r >= self.pulse) {
+                let vitals = self.engine.compute(b.side, b.start + self.window_ms);
+                self.vitals.push(metrics::Row { side: b.side, start: b.start, vitals });
+            }
+        }
         self.presence.extend(done.iter().cloned());
         self.store.extend(done);
     }
 }
 
-/// Turns the sensor stream into buckets and stores them.
+/// Turns the sensor stream into buckets and vitals and stores them.
 pub struct Recorder {
     pending: Mutex<Pending>,
     store: Arc<Store>,
@@ -216,8 +238,17 @@ pub struct Recorder {
 impl Recorder {
     #[must_use]
     pub fn new(store: Arc<Store>) -> Recorder {
-        let bucketer = Bucketer::new(&Config::default());
-        Recorder { pending: Mutex::new(Pending { bucketer, store: Vec::new(), presence: Vec::new() }), store }
+        let cfg = Config::default();
+        let pending = Pending {
+            bucketer: Bucketer::new(&cfg),
+            store: Vec::new(),
+            presence: Vec::new(),
+            engine: vitals::Engine::new(vitals::Config::default()),
+            vitals: Vec::new(),
+            window_ms: cfg.window_ms(),
+            pulse: cfg.piezo_range_threshold,
+        };
+        Recorder { pending: Mutex::new(pending), store }
     }
 
     /// One NATS message. Anything that is not a sensor record is ignored.
@@ -235,7 +266,10 @@ impl Recorder {
         for s in samples {
             g.bucketer.push(s, &mut done);
         }
+        // Windows this record closed are computed before its samples go
+        // into the engine, so they end where the window ends.
         g.closed(done);
+        g.engine.push(&rec);
     }
 
     fn close(&self, now_ms: i64) -> MutexGuard<'_, Pending> {
@@ -252,13 +286,23 @@ impl Recorder {
         std::mem::take(&mut self.close(now_ms).presence)
     }
 
-    /// Closes finished windows and writes what is done. Returns how many.
+    /// Closes finished windows and writes what is done. Returns how many
+    /// buckets.
     pub fn flush(&self, now_ms: i64) -> rusqlite::Result<usize> {
-        let done = std::mem::take(&mut self.close(now_ms).store);
+        let (done, vitals) = {
+            let mut g = self.close(now_ms);
+            (std::mem::take(&mut g.store), std::mem::take(&mut g.vitals))
+        };
         let n = done.len();
         if let Err(e) = self.store.insert(&done) {
             // Keep them for the next try.
-            lock(&self.pending).store.splice(0..0, done);
+            let mut g = lock(&self.pending);
+            g.store.splice(0..0, done);
+            g.vitals.splice(0..0, vitals);
+            return Err(e);
+        }
+        if let Err(e) = self.store.insert_vitals(&vitals) {
+            lock(&self.pending).vitals.splice(0..0, vitals);
             return Err(e);
         }
         Ok(n)
@@ -357,6 +401,42 @@ mod tests {
         let got = store.buckets(0, i64::MAX).unwrap();
         assert_eq!(got.len(), n);
         assert!(got.iter().any(|b| b.cap_n > 0 && b.piezo_n > 0));
+    }
+
+    /// Windows with a pulse get vitals rows; quiet windows don't.
+    #[test]
+    fn the_recorder_stores_vitals_where_there_is_a_pulse() {
+        use raw_sensor::{Number, PiezoDual, Record, RecordKind};
+        let dir = files::test_dir("recorder-vitals");
+        let store = Arc::new(Store::open(&dir).unwrap());
+        let r = Recorder::new(store.clone());
+        let start = 1_765_000_000_i64;
+        for s in 0..60_i64 {
+            // Left swings slowly (a range far over the pulse threshold);
+            // right is flat.
+            let left: Vec<i32> = (0..500)
+                .map(|i| {
+                    let t = s as f64 + f64::from(i) / 500.0;
+                    (1_000_000.0 + 200_000.0 * (t * 0.6).sin()) as i32
+                })
+                .collect();
+            let rec = Record {
+                ts: Some(Number::from(start + s)),
+                seq: None,
+                kind: RecordKind::PiezoDual(PiezoDual { left1: Some(left), right1: Some(vec![1_000_000; 500]), ..Default::default() }),
+                extra: Vec::new(),
+            };
+            r.push("rawmem.sens.piezo", &rec.encode(&raw_sensor::Options::default()));
+        }
+        r.flush((start + 70) * 1000).unwrap();
+        let pts = store.series(None, 0, i64::MAX).unwrap();
+        assert!(pts.len() >= 10, "{pts:?}");
+        assert!(pts.iter().filter(|p| p.side == Side::Left).all(|p| p.hr_quality.is_some()), "{pts:?}");
+        assert!(pts.iter().filter(|p| p.side == Side::Right).all(|p| p.hr_quality.is_none()), "{pts:?}");
+        // Pruned with the buckets.
+        store.prune((start + 70) * 1000 + 31 * DAY_MS).unwrap();
+        let n: i64 = store.conn().query_row("SELECT count(*) FROM vitals", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 0);
     }
 
     impl Store {

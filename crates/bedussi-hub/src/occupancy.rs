@@ -10,15 +10,15 @@
 //!
 //! What survives a restart is in `presence.json`: one baseline per side (the
 //! empty-bed sweep showed no temperature bands are needed), the last
-//! automatic try and rejection, and the trackers. Closed sessions are
-//! appended to `sessions.jsonl`.
+//! automatic try and rejection, and the trackers. Closed sessions go back to
+//! the caller, which stores them (`history.rs`).
 //!
 //! Presence is metrics only: nothing here heats, cools, primes or moves
 //! anything.
 
 use std::collections::VecDeque;
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write as _};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use presence::bucket::Bucket;
@@ -28,6 +28,7 @@ use presence::{Config, Side};
 use serde::{Deserialize, Serialize};
 
 use crate::control::Zone;
+use crate::history::Who;
 use crate::sessions::{Live, Session, Settings, Tracker};
 
 const DAY_MS: i64 = 86_400_000;
@@ -199,13 +200,10 @@ impl View {
     }
 }
 
-/// A session that closed, as written to `sessions.jsonl`.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+/// A session that closed.
+#[derive(Debug, Clone, PartialEq)]
 pub struct Closed {
-    /// `left`, `right` or `bed` (one sleeper).
-    pub who: &'static str,
-    #[serde(flatten)]
+    pub who: Who,
     pub session: Session,
 }
 
@@ -213,7 +211,6 @@ pub struct Occupancy {
     cfg: Config,
     settings: Settings,
     path: PathBuf,
-    sessions_path: PathBuf,
     stored: Stored,
     dirty: bool,
     saved_ms: i64,
@@ -238,7 +235,6 @@ impl Occupancy {
             cfg,
             settings: Settings::default(),
             path,
-            sessions_path: dir.join("sessions.jsonl"),
             stored,
             dirty: false,
             saved_ms: 0,
@@ -272,7 +268,7 @@ impl Occupancy {
     }
 
     /// Classifies buckets just closed and feeds the trackers. Returns the
-    /// sessions that closed (also appended to `sessions.jsonl`).
+    /// sessions that closed.
     pub fn on_buckets(&mut self, buckets: Vec<Bucket>, mode: BedMode) -> Vec<Closed> {
         self.set_mode(mode);
         let mut readings: Vec<Reading> = Vec::new();
@@ -300,20 +296,20 @@ impl Occupancy {
             match mode {
                 BedMode::TwoSleepers => {
                     if let Some(v) = pair[0] {
-                        closed.extend(t.left.push(&s, at, v).into_iter().map(|s| ("left", s)));
+                        closed.extend(t.left.push(&s, at, v).into_iter().map(|s| (Who::Left, s)));
                     }
                     if let Some(v) = pair[1] {
-                        closed.extend(t.right.push(&s, at, v).into_iter().map(|s| ("right", s)));
+                        closed.extend(t.right.push(&s, at, v).into_iter().map(|s| (Who::Right, s)));
                     }
                 }
                 BedMode::LeftOnly => {
                     if let Some(v) = pair[0] {
-                        closed.extend(t.left.push(&s, at, v).into_iter().map(|s| ("left", s)));
+                        closed.extend(t.left.push(&s, at, v).into_iter().map(|s| (Who::Left, s)));
                     }
                 }
                 BedMode::RightOnly => {
                     if let Some(v) = pair[1] {
-                        closed.extend(t.right.push(&s, at, v).into_iter().map(|s| ("right", s)));
+                        closed.extend(t.right.push(&s, at, v).into_iter().map(|s| (Who::Right, s)));
                     }
                 }
                 BedMode::OneSleeper => {
@@ -327,7 +323,7 @@ impl Occupancy {
                         None
                     };
                     if let Some(v) = v {
-                        closed.extend(t.bed.push(&s, at, v).into_iter().map(|s| ("bed", s)));
+                        closed.extend(t.bed.push(&s, at, v).into_iter().map(|s| (Who::Bed, s)));
                     }
                 }
             }
@@ -355,46 +351,30 @@ impl Occupancy {
     pub fn tick(&mut self, now: i64) -> Vec<Closed> {
         let s = self.settings;
         let t = &mut self.stored.trackers;
-        let mut closed: Vec<(&'static str, Session)> = Vec::new();
+        let mut closed: Vec<(Who, Session)> = Vec::new();
         match t.mode {
             BedMode::TwoSleepers => {
-                closed.extend(t.left.tick(&s, now).into_iter().map(|s| ("left", s)));
-                closed.extend(t.right.tick(&s, now).into_iter().map(|s| ("right", s)));
+                closed.extend(t.left.tick(&s, now).into_iter().map(|s| (Who::Left, s)));
+                closed.extend(t.right.tick(&s, now).into_iter().map(|s| (Who::Right, s)));
             }
-            BedMode::LeftOnly => closed.extend(t.left.tick(&s, now).into_iter().map(|s| ("left", s))),
-            BedMode::RightOnly => closed.extend(t.right.tick(&s, now).into_iter().map(|s| ("right", s))),
-            BedMode::OneSleeper => closed.extend(t.bed.tick(&s, now).into_iter().map(|s| ("bed", s))),
+            BedMode::LeftOnly => closed.extend(t.left.tick(&s, now).into_iter().map(|s| (Who::Left, s))),
+            BedMode::RightOnly => closed.extend(t.right.tick(&s, now).into_iter().map(|s| (Who::Right, s))),
+            BedMode::OneSleeper => closed.extend(t.bed.tick(&s, now).into_iter().map(|s| (Who::Bed, s))),
         }
         self.log_closed(closed)
     }
 
-    fn log_closed(&mut self, closed: Vec<(&'static str, Session)>) -> Vec<Closed> {
+    fn log_closed(&mut self, closed: Vec<(Who, Session)>) -> Vec<Closed> {
         let closed: Vec<Closed> = closed.into_iter().map(|(who, session)| Closed { who, session }).collect();
-        if closed.is_empty() {
-            return closed;
-        }
-        self.dirty = true;
-        let mut lines = String::new();
         for c in &closed {
+            self.dirty = true;
             eprintln!(
                 "bedussi-hub: presence: {} {:?} closed, {} min in bed, {} exits",
-                c.who,
+                c.who.name(),
                 c.session.kind,
                 c.session.in_bed_ms / 60_000,
                 c.session.exits
             );
-            if let Ok(l) = serde_json::to_string(c) {
-                lines.push_str(&l);
-                lines.push('\n');
-            }
-        }
-        let wrote = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.sessions_path)
-            .and_then(|mut f| f.write_all(lines.as_bytes()));
-        if let Err(e) = wrote {
-            eprintln!("bedussi-hub: {}: {e}", self.sessions_path.display());
         }
         closed
     }
@@ -649,11 +629,10 @@ mod tests {
         // Out for an hour: the nap closes and is logged.
         closed.extend(feed(&mut o, both(6000, 9600, [1000.0; 2], [500.0; 2]), BedMode::TwoSleepers));
         assert_eq!(closed.len(), 1, "{closed:?}");
-        assert_eq!(closed[0].who, "left");
+        assert_eq!(closed[0].who, Who::Left);
         assert_eq!(closed[0].session.kind, crate::sessions::Kind::Nap);
         assert_eq!(closed[0].session.in_bed_ms, 2400 * 1000);
-        let log = fs::read_to_string(dir.join("sessions.jsonl")).unwrap();
-        assert!(log.contains("\"who\":\"left\"") && log.contains("\"kind\":\"nap\""), "{log}");
+        assert_eq!(closed[0].session.stretches, vec![[3600 * 1000, 6000 * 1000]]);
 
         // Survives a restart.
         o.save_if_due(9600 * 1000, true);
@@ -672,7 +651,7 @@ mod tests {
         closed.extend(feed(&mut o, both(2400, 4200, [1000.0, 1100.0], [500.0, 50_000.0]), BedMode::OneSleeper));
         closed.extend(feed(&mut o, both(4200, 7200, [1000.0; 2], [500.0; 2]), BedMode::OneSleeper));
         assert_eq!(closed.len(), 1, "{closed:?}");
-        assert_eq!(closed[0].who, "bed");
+        assert_eq!(closed[0].who, Who::Bed);
         assert_eq!(closed[0].session.exits, 0);
         assert_eq!(closed[0].session.in_bed_ms, 3600 * 1000);
     }
