@@ -36,7 +36,7 @@ Checks to make on the way, each one closing an open question:
 
 Run `tools/capture/inventory.sh` over SSH. It only reads. It records:
 
-- Hardware and OS: `/proc/cpuinfo`, memory, disks and free space, `/etc/rat_version`, kernel version, device label.
+- Hardware and OS: `/proc/cpuinfo`, memory, disks and free space, flash chip size, maker and wear (`/sys/block/mmcblk*`), `/etc/rat_version`, kernel version, device label.
 - Programs: process tree with command lines, systemd units and their unit files, listening sockets, Unix sockets, open files of `frank`, `dac` and `capybara`.
 - Radios: Bluetooth adapters, paired and connected devices, Wi-Fi state, USB devices, serial ports in use.
 - Eight Sleep's files: listings of `/opt/eight`, `/home/dac/app`, `/persistent`, `/deviceinfo`, with sizes and hashes, not contents.
@@ -74,11 +74,9 @@ One Cargo workspace. Every crate lives in `crates/<name>` and is picked up autom
 | `crates/raw-sensor` | Decoder for RAW files and NATS `raw` messages into typed records. | No |
 | `tools/capture/` | Shell scripts that run on the hub or from the Mac: inventory, captures, pull. | To run, not to write |
 | `docs/runbooks/root-pod4.md` | Step-by-step root guide with a check and an undo for every step. | To follow |
+| `crates/bedussi-observe` | On the hub: records raw sensor data (NATS and/or RAW files) into rotating RAW files, read-only, within a disk cap and a free-space floor. On the Mac: decodes `capture-frank.sh` strace logs and summarises recordings. Includes the static aarch64 musl build (rustup target + `rust-lld`) and a systemd unit. | To run, not to write |
 
-Later, not part of the first dispatch because it builds on the two crates:
-
-- `crates/bedussi-observe`: a program for the hub that records `dac.sock` traffic and raw sensor data into rotating files, using the two crates.
-- A cross-compile setup for the hub (aarch64, static musl build). Which tool to use is not decided.
+`dac.sock` traffic is recorded by `capture-frank.sh` (strace on `frank`), not by `bedussi-observe`, which only decodes those logs.
 
 ## Rules for the code
 
@@ -91,7 +89,7 @@ Later, not part of the first dispatch because it builds on the two crates:
 
 ## Open questions phase 1 must close
 
-1. Debug pad pinout on a Pod 4.
+1. ~~Debug pad pinout on a Pod 4.~~ Answered: header J7 (the lower 14-pad footprint), pin 1 GND, pin 6 RX, pin 8 TX, same as the Pod 3 (see RESEARCH.md §3).
 2. Whether U-Boot can be interrupted on current firmware.
 3. Which program drives the Base and speaker, and over which transport.
 4. How audio reaches the speaker and where sound files live.
@@ -108,4 +106,6 @@ Done and merged into `main` on 2026-12-08:
 2. `raw-sensor` crate.
 3. Capture toolkit and root runbook.
 
-Next: `bedussi-observe`, then the on-hub work with Alex at the bed.
+Then: `bedussi-observe` (branch `phase1/observe`), untested on the hub.
+
+Next: the on-hub work with Alex at the bed.

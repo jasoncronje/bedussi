@@ -33,14 +33,27 @@ Confirmed on a Pod 3 only; assumed similar on a Pod 4:
 - Microcontroller UARTs: `/dev/ttymxc0` (thermal board, 38400 baud) and `/dev/ttymxc2` (sensor board, 115200 baud). Only `frank` uses these.
 - The Linux users are `root` and `rewt`. SSH listens on port 8822 once keys are in place.
 
-Unverified on a Pod 4: the chip, whether there is an A/B root partition (the U-Boot steps mention `current_slot=a` and `rootfs_a`, which suggests there is), and whether `btmon` or `hcidump` are installed.
+Seen on our Pod 4 hub (photos, 2026-12-08). This contradicts the Pod 3 list above:
+
+- Bottom label: Pod 4, model 10504, date code 2024-10-26, 110–240 V AC, 400 W.
+- Main board: "Control Board 830-00067-00 REV-11", sticker model 20500, HW G09. (free-sleep's pinout photo is HW F08.)
+- Compute module: a removable card in a SO-DIMM-style slot, labelled "i350 SOM Module, model 830-00065-00". i350 is MediaTek's name for the chip now sold as Genio 350 (MT8365, 4× Cortex-A53, aarch64). This is an inference from the name; the chip itself is under the module or a shield and has not been photographed.
+- Wi-Fi and Bluetooth: MediaTek MT7663BSN on the module.
+- Not an i.MX, so the UARTs are probably not `/dev/ttymxc*`. The device names in this file come from a Pod 3 and must be re-checked with `inventory.sh`.
+- The flash chip is not visible from the top. Its size is still unknown.
+- 5-pin header at the top left of the main board, labelled GND, WP, SDA, SCL, 3.3V. That is an I2C EEPROM write header, **not the serial console**. Do not wire the FTDI adapter to it.
+- J10 (2×5 pads) and J7 (2×7 pads): unpopulated footprints whose hole pattern matches Tag-Connect TC2050 and TC2070 legged cables.
+- **J7 (the lower, 14-pad footprint) is the serial console, verified on this hub:** pin 1 GND, pin 6 RX (board input), pin 8 TX (board output), the same numbers as free-sleep's Pod 3 pinout. With the J7 label at the top, pin 1 is the top-right pad; odd pins run along the top row, even pins along the bottom. See `docs/media/pod4/annotated/D2-j10-j7-footprints-annotated.jpg`.
+- J10 (the upper, 10-pad footprint) is not the console. Its purpose is unknown.
+
+Unverified on a Pod 4: the exact chip, whether there is an A/B root partition (the U-Boot steps mention `current_slot=a` and `rootfs_a`, which suggests there is), and whether `btmon` or `hcidump` are installed.
 
 ## 4. Root method
 
 From free-sleep's `INSTALLATION.md`:
 
 1. Open the hub: 4 Torx screws (probably T10) under the rubber feet, lift the hub off the bottom panel, slide each side panel down about half an inch and off, then the front grille.
-2. Serial console: 3.3 V, 921600 baud. Pads: pin 1 GND, pin 6 RX, pin 8 TX. **Unverified on a Pod 4**: the pinout photo is of a board labelled HW F08, probably a Pod 3. free-sleep's `docs/pod_4_teardown/2_circuit_board.png` shows where the pads are on a Pod 4.
+2. Serial console: 3.3 V, 921600 baud. Pads: pin 1 GND, pin 6 RX, pin 8 TX. **Verified on our Pod 4 (HW G09)** on header J7; see section 3. free-sleep's `docs/pod_4_teardown/2_circuit_board.png` shows where the pads are on a Pod 4.
 3. Interrupt U-Boot, check `current_slot=a`, then:
    `setenv bootargs "root=PARTLABEL=rootfs_a rootwait init=/bin/bash"` and `run bootcmd`.
 4. Mount `proc`, `sys`, `dev` and `run`; `mount -o remount,rw /`; `passwd root`; `passwd rewt`; `sync`; `reboot -f`.

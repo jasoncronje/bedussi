@@ -110,25 +110,16 @@ continue until it reads 3.3 V.
 
 ## Step 3 — Identify the debug pads
 
-The known pinout is **from a Pod 3 board (HW F08)**, not a Pod 4. On a Tag-Connect /
+**Verified on a Pod 4 (HW G09):** the pads are header **J7**, the lower of the two pad blocks at the right edge of the board beside the compute module (J10, just above it, is not the console). With the J7 label at the top: pin 1 (GND) is the top-right pad, pin 6 (RX) is the third pad from the right on the bottom row, pin 8 (TX) the fourth. Photo: `docs/media/pod4/annotated/D2-j10-j7-footprints-annotated.jpg`. Do not use the GND/WP/SDA/SCL/3.3V header at the top left: it is an I2C EEPROM header, not serial.
+
+The pinout was first known **from a Pod 3 board (HW F08)**. On a Tag-Connect /
 2x5-style debug header the Pod 3 uses: **pin 1 = GND, pin 6 = RX, pin 8 = TX**, 3.3 V
 logic, **921600 baud**. free-sleep's `docs/pod_4_teardown/2_circuit_board.png` shows
 where the pad block is on the Pod 4, but **not the per-pin pinout**. So you confirm it
 yourself in Step 4 — don't trust the numbers blind.
 
-**You should see:** two pad blocks near the "8 / EIGHT SLEEP" logo, right edge of the
-board. The upper one, **J10**, has 10 pads (2×5): not this one. The lower one, **J7**,
-has 14 pads (2×7). It's the same J7 Tag-Connect TC2070 footprint the Pod 3 uses, so
-that's the serial header.
-
-**Best guess for the Pod 4 pads** (worked out from free-sleep's Pod 3 photo, unverified).
-Pod 3 numbering is IDC-style: odd pins in one row, even pins in the other, with pin 1 at
-the end that has **two** small alignment holes. On the Pod 4, with the board upright as
-in free-sleep's photo, that's the **right** end of J7:
-
-- **Pin 1 (GND):** top row, rightmost pad.
-- **Pin 6 (board RX):** bottom row, 3rd pad from the right.
-- **Pin 8 (board TX):** bottom row, 4th pad from the right (the middle one).
+**You should see:** a cluster of 14 small pads (J7) near the "8 / EIGHT SLEEP" logo, right
+edge of the board.
 
 No change to undo.
 
