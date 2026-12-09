@@ -1,10 +1,10 @@
 # Bedussi landing page
 
-The one-page site at https://jasoncronje.github.io/bedussi/. React and Vite, with the hero demo built on the Stageshow kit (`src/kit/`, MIT, copied in unchanged).
+The one-page site at https://bedussi.app/. React and Vite, with the hero demo built on the Stageshow kit (`src/kit/`, MIT, copied in unchanged).
 
 ```sh
 npm ci
-npm run dev     # local preview at /bedussi/
+npm run dev     # local preview at /
 npm run build   # writes dist/, which the Pages workflow publishes at the site root
 ```
 

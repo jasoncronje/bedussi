@@ -3,7 +3,7 @@ import react from '@vitejs/plugin-react'
 
 export default defineConfig({
   plugins: [react()],
-  base: '/bedussi/',
+  base: '/',
   build: { target: 'es2022' },
   server: { host: '127.0.0.1', fs: { allow: ['..'] } },
 })

@@ -2,7 +2,7 @@ import Hero from './Hero'
 import wordmark from './assets/wordmark.svg'
 
 const REPO = 'https://github.com/jasoncronje/bedussi'
-const DOCS = '/bedussi/docs/'
+const DOCS = '/docs/'
 
 function GitHubMark() {
   return (
