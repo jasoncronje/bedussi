@@ -1,0 +1,44 @@
+name: Bedussi
+options:
+  bundleIdPrefix: io.cronje
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+packages:
+  BedussiKit:
+    path: BedussiKit
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    DEVELOPMENT_TEAM: 44BZWUR5K9
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  Bedussi:
+    type: application
+    platform: iOS
+    sources:
+      - Bedussi
+    dependencies:
+      - package: BedussiKit
+    info:
+      path: Bedussi/Info.plist
+      properties:
+        CFBundleDisplayName: Bedussi
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        NSLocalNetworkUsageDescription: Bedussi finds and controls your bed's hub on your home network.
+        NSBonjourServices:
+          - _bedussi._tcp
+        ITSAppUsesNonExemptEncryption: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.cronje.bedussi
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+        SWIFT_APPROACHABLE_CONCURRENCY: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor

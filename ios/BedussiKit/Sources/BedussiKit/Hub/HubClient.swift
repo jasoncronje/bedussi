@@ -1,0 +1,9 @@
+/// The app's only way to reach a hub. The real network client and the
+/// simulated hub both conform, so every screen works against either.
+public protocol HubClient: Sendable {
+    /// The current state first, then a new value after every change.
+    func snapshots() async -> AsyncStream<HubSnapshot>
+    func send(_ command: HubCommand) async throws
+    /// Most recent night first.
+    func nights(for side: Side) async throws -> [NightSummary]
+}
