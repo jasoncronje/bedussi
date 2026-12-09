@@ -49,11 +49,21 @@ import { CardGrid, Icon, LinkCard } from '@astrojs/starlight/components';
 ## Start here
 
 <CardGrid>
-  <LinkCard title="Root the Pod 4 hub" description="Get a root shell over the serial console and enable SSH." href="/docs/runbooks/root-pod4/" />
-  <LinkCard title="Hub API" description="The HTTPS API the app talks to, and its shadow and control modes." href="/docs/api/" />
-  <LinkCard title="Decoded protocols" description="How the hub talks to the pumps, the Base and the speaker." href="/docs/protocols/" />
-  <LinkCard title="The plan" description="What v1 does, what it doesn't, and how we'll know it works." href="/docs/prd/" />
+  <LinkCard title="1. Root the hub" description="Open the hub, get a root shell over its serial console and turn on SSH. About an hour." href="/docs/runbooks/root-pod4/" />
+  <LinkCard title="2. Install Bedussi" description="Build the hub program on your Mac, copy it over, then hand the bed to Bedussi." href="/docs/install/" />
+  <LinkCard title="3. Pair the app" description="Scan a code from the hub, or type it in. Your phone talks to the hub directly." href="/docs/pair/" />
+  <LinkCard title="Go back to stock" description="Undo everything and return the hub to factory firmware." href="/docs/runbooks/root-pod4/#15-go-back-to-stock" />
 </CardGrid>
+
+### For developers
+
+<div class="dev-links">
+
+- [Hub API](/docs/api/): the HTTPS API the app talks to
+- [Decoded protocols](/docs/protocols/): pumps, the Base and the speaker
+- [The plan](/docs/prd/): what v1 does and doesn't
+
+</div>
 
 ## Credits
 

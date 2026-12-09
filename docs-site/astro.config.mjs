@@ -23,12 +23,14 @@ export default defineConfig({
           label: 'Start here',
           items: [
             { label: 'Root the hub', slug: 'runbooks/root-pod4' },
-            { label: 'Hub API', slug: 'api' },
+            { label: 'Install Bedussi', slug: 'install' },
+            { label: 'Pair the app', slug: 'pair' },
           ],
         },
         {
           label: 'How it works',
           items: [
+            { label: 'Hub API', slug: 'api' },
             { label: 'Protocols', slug: 'protocols' },
             { label: 'Presence', slug: 'presence' },
             { label: 'Sleep sessions', slug: 'sessions' },
