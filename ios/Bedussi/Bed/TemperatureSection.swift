@@ -104,7 +104,7 @@ struct TemperatureSection: View {
         } else if store.isReadOnly {
             Text(state.isOn ? "Read-only · bed at \(unit.formatted(level: state.currentLevel))" : "Read-only · off")
         } else if profile.isPaused {
-            Text("Another profile has this side")
+            Text("Paused")
         } else if profile.isAway {
             Text("Away")
         } else if !state.isOn {

@@ -123,6 +123,9 @@ struct SettingsView: View {
     private func subtitle(_ profile: Profile) -> String {
         var parts = [profile.zone.name]
         if profile.isPaused { parts.append("paused") }
+        for conflict in snapshot.profileConflicts {
+            if let other = conflict.other(than: profile) { parts.append("clashes with \(other.name)") }
+        }
         if profile.id.uuidString == profileID { parts.append("this phone") }
         return parts.joined(separator: " · ")
     }

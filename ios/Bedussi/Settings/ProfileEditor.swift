@@ -7,6 +7,10 @@ struct ProfileEditor: View {
 
     @State private var profile: Profile
     @State private var isConfirmingDelete = false
+    /// The user chose to pause these when saving, to make room.
+    @State private var pausing: [Profile] = []
+    @State private var isSaving = false
+    @State private var saveError: String?
     private let isNew: Bool
     @AppStorage(SettingsKey.profileID) private var profileID = ""
     @AppStorage(SettingsKey.ringProfileID) private var ringProfileID = ""
@@ -19,10 +23,27 @@ struct ProfileEditor: View {
         _profile = State(initialValue: profile ?? Profile(name: "", zone: .left))
     }
 
-    private var takenBy: Profile? {
-        snapshot.profiles.first { other in
-            other.id != profile.id && !other.isPaused && !Set(other.zone.sides).isDisjoint(with: profile.zone.sides)
-        }
+    /// Active profiles this one would share a side with, while it is on.
+    private var blockers: [Profile] {
+        profile.isPaused ? [] : snapshot.blockers(for: profile)
+    }
+
+    /// A side clash the user hasn't settled yet: Done waits for a choice.
+    /// A clash the hub already holds doesn't block other edits (the hub
+    /// allows them too), but the card still offers the pause.
+    private var isUnsettled: Bool {
+        let original = snapshot.profile(profile.id)
+        let isUnchanged = original?.zone == profile.zone && original?.isPaused == profile.isPaused
+        return !isUnchanged && !blockers.isEmpty && Set(blockers.map(\.id)) != Set(pausing.map(\.id))
+    }
+
+    private var hasChosenToPause: Bool {
+        !blockers.isEmpty && Set(blockers.map(\.id)) == Set(pausing.map(\.id))
+    }
+
+    private var displayName: String {
+        let name = profile.name.trimmingCharacters(in: .whitespaces)
+        return name.isEmpty ? "this profile" : name
     }
 
     var body: some View {
@@ -42,18 +63,15 @@ struct ProfileEditor: View {
                 Segments(options: Zone.allCases.map { ($0, $0.name) }, selection: profile.zone) { profile.zone = $0 }
                     .padding(.vertical, 4)
                 }
-                if let takenBy {
-                    Text("\(takenBy.name) pauses while you have \(profile.zone == .both ? "both sides" : "this side").")
-                        .font(.subheadline)
-                        .foregroundStyle(Theme.dim)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.top, 12)
-                        .padding(.horizontal, 20)
-                }
+                claim
 
                 Panel {
+                Toggle(isOn: Binding(get: { profile.isPaused }, set: { profile.isPaused = $0 })) {
+                    Row(title: "Paused", subtitle: "The bed does nothing for \(displayName)", showsLine: false)
+                }
+                .tint(Theme.cool)
                 Toggle(isOn: Binding(get: { ringProfileID == profile.id.uuidString }, set: { ringProfileID = $0 ? profile.id.uuidString : "" })) {
-                    Row(title: "Alarms ring on this phone", showsLine: false)
+                    Row(title: "Alarms ring on this phone")
                 }
                 .tint(Theme.cool)
 
@@ -79,6 +97,8 @@ struct ProfileEditor: View {
                 }
                 .padding(.top, 24)
             }
+            .animation(.smooth(duration: 0.3), value: blockers.map(\.id))
+            .animation(.smooth(duration: 0.3), value: hasChosenToPause)
             .navigationTitle(isNew ? "New profile" : "Profile")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -89,13 +109,72 @@ struct ProfileEditor: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") {
-                        store.send(.saveProfile(profile))
-                        if isNew { profileID = profile.id.uuidString }
-                        dismiss()
+                        save()
                     }
-                    .disabled(profile.name.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .disabled(profile.name.trimmingCharacters(in: .whitespaces).isEmpty || isUnsettled || isSaving)
                 }
             }
+        }
+    }
+
+    /// Who has this profile's side, and the choice: pause them, or keep this one paused.
+    @ViewBuilder
+    private var claim: some View {
+        let others = blockers
+        if !others.isEmpty {
+            let names = SideClaimCard.names(others)
+            let place = SideClaimCard.place(others.count == 1 ? profile.sharedZone(with: others[0]) : .both)
+            Group {
+                if !hasChosenToPause {
+                    SideClaimCard(
+                        title: "\(names) \(others.count == 1 ? "has" : "have") \(place)",
+                        message: "One profile runs on each side. Pause \(names) to make room; their settings stay as they are.",
+                        error: saveError,
+                        primary: "Pause \(names)",
+                        secondary: "Pause \(displayName) instead",
+                        onPrimary: { pausing = others; saveError = nil },
+                        onSecondary: { profile.isPaused = true; saveError = nil }
+                    )
+                } else {
+                    SideClaimCard(
+                        title: "\(names) \(others.count == 1 ? "pauses" : "pause") when you save",
+                        message: "\(displayName) takes \(place). Turn \(names) back on in Settings when you need to.",
+                        error: saveError,
+                        primary: isSaving ? "Saving" : "Save",
+                        secondary: "Undo",
+                        isWorking: isSaving,
+                        onPrimary: save,
+                        onSecondary: { pausing = []; saveError = nil }
+                    )
+                }
+            }
+            .padding(.top, 12)
+            .transition(.opacity.combined(with: .move(edge: .top)))
+        } else if let saveError {
+            Text(saveError)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(Theme.warm)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 12)
+                .padding(.horizontal, 20)
+        }
+    }
+
+    /// Pauses whoever the user chose to, then saves. Stays open with the
+    /// hub's words if it refuses.
+    private func save() {
+        let others = blockers.filter { b in pausing.contains { $0.id == b.id } }
+        isSaving = true
+        saveError = nil
+        Task {
+            let error = await store.claim(profile, pausing: others)
+            isSaving = false
+            if let error {
+                saveError = error
+                return
+            }
+            if isNew { profileID = profile.id.uuidString }
+            dismiss()
         }
     }
 }

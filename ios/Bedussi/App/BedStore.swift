@@ -74,6 +74,22 @@ final class BedStore {
         }
     }
 
+    /// Pauses `others`, then saves `profile`, waiting for the hub at each
+    /// step: the hub refuses two active profiles on a side, so the order
+    /// matters. Returns the hub's refusal, or nil once all of it is saved.
+    func claim(_ profile: Profile, pausing others: [Profile]) async -> String? {
+        do {
+            for var other in others where !other.isPaused {
+                other.isPaused = true
+                try await client.send(.saveProfile(other))
+            }
+            try await client.send(.saveProfile(profile))
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
     /// Changes one profile and sends the result to the hub.
     func save(_ profile: Profile, _ edit: (inout Profile) -> Void) {
         var copy = profile

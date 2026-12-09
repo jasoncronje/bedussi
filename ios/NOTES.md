@@ -4,7 +4,7 @@ Updated 2026-12-08.
 
 ## Done
 
-- `BedussiKit`: profiles (name, left/right/both, pause when another profile takes the side), a three-phase night (Bedtime, Night, Dawn), several alarms per profile, Base presets shared by the bed, bedtime automation for Base and speaker, Nap, Cool fast, Away. `SimulatedHub` runs all of it. 29 tests pass (`swift test -j 3` in `BedussiKit`).
+- `BedussiKit`: profiles (name, left/right/both, paused, at most one active profile per side), a three-phase night (Bedtime, Night, Dawn), several alarms per profile, Base presets shared by the bed, bedtime automation for Base and speaker, Nap, Cool fast, Away. `SimulatedHub` runs all of it. 29 tests pass (`swift test -j 3` in `BedussiKit`).
 - `NetworkHub` in BedussiKit: the real hub over HTTPS (`docs/API.md`). `PairingLink` reads the QR URL, `NetworkHub.pair` pairs and returns `HubCredentials` (keep them in the Keychain), the certificate is pinned on every request, `snapshots()` follows `/v1/events` and reconnects, `connections()` reports live / offline / shadow mode / revoked, and `send` runs temperature, Cool fast, prime, profile and nap commands (Base, speaker and ringing alarms throw `HubError.rejected` until the hub does them). The hub stores the profiles and runs their nights itself (`docs/API.md`, Schedules); its profiles replace the app's in the snapshot once it has any. Checked against the Pod on 2026-12-08: `BEDUSSI_PAIR_URL="$(tools/hub/pair.sh | tail -1)" swift test --filter liveHub` pairs, reads live state, refuses a wrong pin, then unpairs.
 - The app in its own look (captures in `design/screens/`): a colour ground that follows the temperature (blue cooling, amber warming, grey off, violet on Sleep), glass panels per feature, large semibold numerals, system bars and controls. Follows light and dark mode. Content is capped at 560pt wide so the unfolded Duo display stays readable.
 - Installs on a phone with `scripts/phone-install.sh JDCDUO`.
@@ -33,7 +33,7 @@ Updated 2026-12-08.
 
 - Temperature shows as −10 to +10 by default; °C and °F are a setting on each phone.
 - The Base and speaker are shared. At each profile's bedtime they follow that profile, so the last bedtime wins.
-- Taking both sides pauses the other profile; it comes back when the side is free.
+- One active profile per side (2026-12-09). The hub refuses a save, resume or side change that would clash and never pauses or resumes a profile by itself; the app asks first and pauses the other profile (see below).
 
 ## Next step
 
@@ -65,3 +65,14 @@ The sheet signs in first, lists Eight Sleep's sleepers on that bed (`EightSleepC
 
 Sleep starts with "Who's in bed": per side, an In bed and an Out key (the side's last label tonight is filled in) and "In bed since 23:14". A tap sends the label to the hub (`POST /v1/presence/labels`, docs/API.md) and shows "Left in bed at 23:14 · Undo" for 20 s. The chevron opens Labels: every label by night, each with a remove key. Labels change nothing on the bed. On a hub without the label routes the panel hides. BedussiKit: `PresenceLabel`, three `HubClient` methods; the demo bed keeps labels in memory. A debug build launched with `-demo` shows the demo bed for one launch without leaving the paired hub. Checked on the Bedussi Duo simulator, dark and light, demo bed: tap, undo, the list; against the real hub (old build): the panel hides. Not checked: labels on the real hub, until it runs a build with the routes.
 
+
+## One active profile per side (2026-12-09)
+
+The hub refuses (409) a new profile, a resume or a side change that would put two active profiles on a side; a `both` profile clashes with any other; Away doesn't free the side ([API.md](../docs/API.md#profile-conflicts)). The app no longer relies on the hub pausing the other profile:
+
+- **Profile editor:** a Paused switch. Picking a taken side, or switching Paused off, shows a card naming who has the side, with "Pause <them>" or "Pause <this one> instead"; Done waits for a choice. Saving pauses the other profile first, then saves (`BedStore.claim`). A hub refusal stays in the sheet under the card.
+- **Bed screen:** a paused profile shows "Paused" and a card: "Turn on", or "Pause <them> and turn on" when the side is taken. A clash the hub already holds shows "<them> also runs on the left side" with a pause for either.
+- Settings lists a clashing profile as "clashes with <name>". The app works conflicts out from the profiles (`HubSnapshot.profileConflicts`), the same rule as the hub's `profileConflicts`.
+- `SimulatedHub` follows the same rule.
+
+Checked on the Bedussi Duo simulator with the demo bed (`-demo`), dark and light (`design/screens/profile-side-claim-*`, `bed-paused-*`): Me to both sides pausing Partner, Partner turned back on pausing Me, "Pause Me instead". Not checked on screen: the hub's refusal text and the card for an already-stored clash, since the demo bed can't hold one.

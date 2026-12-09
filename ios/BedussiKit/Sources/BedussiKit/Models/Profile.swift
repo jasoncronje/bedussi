@@ -6,7 +6,8 @@ public struct Profile: Codable, Equatable, Sendable, Identifiable {
     public var name: String
     /// Left, right, or the whole bed.
     public var zone: Zone
-    /// Another profile has taken this one's side. It comes back when the side is free.
+    /// Off: the bed does nothing for this profile until it is turned back on.
+    /// At most one active profile per side (`ProfileConflict`).
     public var isPaused: Bool
     /// Pauses temperature, alarms and audio while the sleeper is away.
     public var isAway: Bool

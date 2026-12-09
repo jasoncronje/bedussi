@@ -131,11 +131,22 @@ public actor SimulatedHub: HubClient {
                 profile.alarms[index].vibrationIntensity = min(max(profile.alarms[index].vibrationIntensity, 1), 100)
                 profile.alarms[index].thermalWakeLevel = limits.clamped(profile.alarms[index].thermalWakeLevel)
             }
-            if let index = stored.snapshot.profiles.firstIndex(where: { $0.id == profile.id }) {
+            let existing = stored.snapshot.profiles.firstIndex { $0.id == profile.id }
+            // Like the hub: a new profile, a resume or a side change may not
+            // share a side with another active profile. Same side and paused
+            // state keeps whatever conflict was already stored.
+            let isUnchanged = existing.map {
+                let old = stored.snapshot.profiles[$0]
+                return old.zone == profile.zone && old.isPaused == profile.isPaused
+            } ?? false
+            if !isUnchanged, let other = stored.snapshot.profiles.first(where: { profile.conflicts(with: $0) }) {
+                throw HubError.rejected(HubSnapshot.conflictMessage(profile, blockedBy: other))
+            }
+            if let index = existing {
                 let old = stored.snapshot.profiles[index]
                 profile.napEndsAt = old.napEndsAt
-                if old.zone != profile.zone {
-                    profile.isPaused = false
+                if profile.isPaused {
+                    stored.scheduledLevels[profile.id.uuidString] = nil
                 }
                 for alarm in old.alarms where !profile.alarms.contains(alarm) {
                     stored.thermalWakes[alarm.id.uuidString] = nil
@@ -143,10 +154,8 @@ public actor SimulatedHub: HubClient {
                 }
                 stored.snapshot.profiles[index] = profile
             } else {
-                profile.isPaused = false
                 stored.snapshot.profiles.append(profile)
             }
-            settleSides(taking: profile.id)
 
         case .deleteProfile(let id):
             guard stored.snapshot.profiles.count > 1 else {
@@ -155,7 +164,6 @@ public actor SimulatedHub: HubClient {
             stored.snapshot.profiles.removeAll { $0.id == id }
             stored.snapshot.activeAlarms.removeAll { $0.profileID == id }
             stored.scheduledLevels[id.uuidString] = nil
-            settleSides(taking: nil)
 
         case .startNap(let profileID, let minutes):
             guard let index = stored.snapshot.profiles.firstIndex(where: { $0.id == profileID }) else {
@@ -220,28 +228,6 @@ public actor SimulatedHub: HubClient {
         case .stopSound:
             stored.snapshot.speaker.playingID = nil
             stored.snapshot.speaker.stopsAt = nil
-        }
-    }
-
-    /// Keeps one unpaused profile per side. `taking` wins its side; profiles it
-    /// displaces are paused, and paused profiles whose side is free come back.
-    private func settleSides(taking winner: UUID?) {
-        var taken: Set<Side> = []
-        let order = stored.snapshot.profiles.indices.sorted { first, second in
-            let a = stored.snapshot.profiles[first], b = stored.snapshot.profiles[second]
-            if (a.id == winner) != (b.id == winner) { return a.id == winner }
-            if a.isPaused != b.isPaused { return !a.isPaused }
-            return first < second
-        }
-        for index in order {
-            let sides = Set(stored.snapshot.profiles[index].zone.sides)
-            let isFree = taken.isDisjoint(with: sides)
-            stored.snapshot.profiles[index].isPaused = !isFree
-            if isFree {
-                taken.formUnion(sides)
-            } else {
-                stored.scheduledLevels[stored.snapshot.profiles[index].id.uuidString] = nil
-            }
         }
     }
 

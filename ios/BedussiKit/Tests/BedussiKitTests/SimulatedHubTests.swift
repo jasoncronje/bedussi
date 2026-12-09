@@ -83,15 +83,41 @@ import Testing
         #expect(await hub.snapshot.base.targetHead == 0)
     }
 
-    @Test func takingBothSidesPausesThePartnerAndGivesItBack() async throws {
+    @Test func oneActiveProfilePerSide() async throws {
         let (hub, initial) = try await makeHub()
+        let partner = try #require(await hub.snapshot.profiles.last)
         var profile = initial
         profile.zone = .both
+        await #expect(throws: HubError.self) { try await hub.apply(.saveProfile(profile), now: date(7, 12)) }
+        #expect(await hub.snapshot.profiles.first?.zone == .left, "a refused save changes nothing")
+        var away = partner
+        away.isAway = true
+        try await hub.apply(.saveProfile(away), now: date(7, 12))
+        await #expect(throws: HubError.self) { try await hub.apply(.saveProfile(profile), now: date(7, 12)) }
+        away.isPaused = true
+        try await hub.apply(.saveProfile(away), now: date(7, 12))
         try await hub.apply(.saveProfile(profile), now: date(7, 12))
+        #expect(await hub.snapshot.profileConflicts.isEmpty)
+        // Resuming the partner now would share the right side: refused, and
+        // nobody is paused or resumed by the hub.
+        away.isPaused = false
+        await #expect(throws: HubError.self) { try await hub.apply(.saveProfile(away), now: date(7, 12)) }
         #expect(await hub.snapshot.profiles.last?.isPaused == true)
-        profile.zone = .left
-        try await hub.apply(.saveProfile(profile), now: date(7, 12))
-        #expect(await hub.snapshot.profiles.last?.isPaused == false)
+        #expect(await hub.snapshot.blockers(for: away).map(\.id) == [profile.id])
+    }
+
+    @Test func conflictRule() {
+        let both = Profile(name: "A", zone: .both)
+        let right = Profile(name: "B", zone: .right)
+        let left = Profile(name: "C", zone: .left)
+        #expect(both.conflicts(with: right) && right.conflicts(with: both))
+        #expect(both.sharedZone(with: right) == .right)
+        #expect(!left.conflicts(with: right))
+        #expect(!both.conflicts(with: Profile(name: "D", zone: .right, isPaused: true)))
+        #expect(both.conflicts(with: Profile(name: "E", zone: .left, isAway: true)), "Away keeps the side")
+        let snapshot = HubSnapshot(hubName: "Hub", hubVersion: "1", profiles: [left, Profile(name: "F", zone: .left), right])
+        #expect(snapshot.profileConflicts.map(\.zone) == [.left])
+        #expect(HubSnapshot.conflictMessage(both, blockedBy: right) == "B is already on the right side. Pause B first, or pick another side for A.")
     }
 
     @Test func awayStopsTheNightAndTheAlarm() async throws {
