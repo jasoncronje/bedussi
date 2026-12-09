@@ -16,6 +16,7 @@ export default defineConfig({
       },
       social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/jasoncronje/bedussi' }],
       customCss: ['./src/styles/theme.css'],
+      head: [{ tag: 'script', attrs: { type: 'module', src: '/bedussi/docs/zoom.js' } }],
       lastUpdated: false,
       sidebar: [
         {

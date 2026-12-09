@@ -64,3 +64,28 @@
   border-radius: 0.5rem;
   border: 1px solid var(--sl-color-gray-5);
 }
+
+.sl-markdown-content img {
+  cursor: zoom-in;
+}
+dialog.zoom {
+  margin: auto;
+  inset: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  max-width: 96vw;
+  max-height: 96vh;
+  cursor: zoom-out;
+}
+dialog.zoom::backdrop {
+  background: rgb(11 15 24 / 0.88);
+}
+dialog.zoom img {
+  display: block;
+  max-width: 96vw;
+  max-height: 96vh;
+  width: auto;
+  height: auto;
+  border-radius: 0.5rem;
+}

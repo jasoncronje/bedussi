@@ -42,11 +42,11 @@ Every step has an **Undo**. [Step 15](#15-go-back-to-stock) takes the hub all th
 4. Slide the **left** panel down about 1 cm and pull it off. Turn the hub around and do the same with the **right** panel.
 5. Slide the **front mesh grille** down about 1 cm and off. Note how its tabs sit: they're fiddly to put back.
 
-![Underside of the hub with the 4 screws marked](../media/pod4/annotated/B2-underside-screws-annotated.jpg)
+![Underside of the hub with the 4 screws marked](../media/pod4/annotated/B2-underside-screws-annotated-crop.jpg)
 
 **You should see** the green control board (Control Board REV-11). Two blocks of small pads sit at its right edge, beside the compute module.
 
-![The control board with the serial header J7 marked](../media/pod4/annotated/B8-board-top-annotated.jpg)
+![The control board with the serial header J7 marked](../media/pod4/annotated/B8-board-top-annotated-crop.jpg)
 
 **Undo:** put the grille back (tabs first, then slide it up), then the side panels, then lower the hub onto the bottom panel and refit the screws and feet.
 
@@ -74,7 +74,7 @@ The serial console is header **J7**: the lower of the two pad blocks at the righ
 
 Odd pins run along the top row, even pins along the bottom. The console runs at 3.3 V and **921600 baud**.
 
-![J7 close-up with pins 1, 6 and 8 numbered](../media/pod4/annotated/D2-j10-j7-footprints-annotated.jpg)
+![J7 close-up with pins 1, 6 and 8 numbered](../media/pod4/annotated/D2-j10-j7-footprints-annotated-crop.jpg)
 
 To double-check GND, set the multimeter to continuity, hold one probe on a metal shield or a screw pad and touch pin 1. It should beep.
 
