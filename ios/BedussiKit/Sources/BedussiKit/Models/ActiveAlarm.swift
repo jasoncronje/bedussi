@@ -2,17 +2,19 @@ import Foundation
 
 /// An alarm that is ringing or snoozed right now.
 public struct ActiveAlarm: Codable, Equatable, Sendable, Identifiable {
-    /// The id of the `Alarm` that fired.
+    /// The id of the `Alarm` that fired. A nap's alarm has an id of its own.
     public var id: UUID
-    public var side: Side
+    public var profileID: UUID
     public var startedAt: Date
     public var snoozedUntil: Date?
+    public var isNap: Bool
 
-    public init(id: UUID, side: Side, startedAt: Date, snoozedUntil: Date? = nil) {
+    public init(id: UUID, profileID: UUID, startedAt: Date, snoozedUntil: Date? = nil, isNap: Bool = false) {
         self.id = id
-        self.side = side
+        self.profileID = profileID
         self.startedAt = startedAt
         self.snoozedUntil = snoozedUntil
+        self.isNap = isNap
     }
 
     public var isRinging: Bool { snoozedUntil == nil }

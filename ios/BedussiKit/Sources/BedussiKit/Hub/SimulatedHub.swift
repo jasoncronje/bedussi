@@ -8,7 +8,7 @@ public actor SimulatedHub: HubClient {
     /// State the app never sees but that must survive a restart.
     struct Stored: Codable, Equatable {
         var snapshot: HubSnapshot
-        /// The schedule level last applied per side, so a manual change is
+        /// The night's level last applied per profile, so a manual change is
         /// not overwritten until the schedule itself moves on.
         var scheduledLevels: [String: Int] = [:]
         /// Alarm fire dates whose thermal wake has already started.
@@ -74,21 +74,23 @@ public actor SimulatedHub: HubClient {
     /// Applies one command at a given time. Public so tests can drive the clock.
     public func apply(_ command: HubCommand, now: Date) throws {
         switch command {
-        case .setMode(let mode):
-            stored.snapshot.mode = mode
-            if mode == .oneSleeper {
-                stored.snapshot.right.isOn = stored.snapshot.left.isOn
-                stored.snapshot.right.targetLevel = stored.snapshot.left.targetLevel
-            }
-
         case .setPower(let zone, let isOn):
             for side in zone.sides {
                 stored.snapshot[side].isOn = isOn
+                stored.snapshot[side].coolFastUntil = nil
             }
 
         case .setLevel(let zone, let level):
             for side in zone.sides {
                 stored.snapshot[side].targetLevel = stored.snapshot.limits.clamped(level)
+                stored.snapshot[side].coolFastUntil = nil
+            }
+
+        case .coolFast(let zone, let minutes):
+            for side in zone.sides {
+                stored.snapshot[side].isOn = true
+                stored.snapshot[side].targetLevel = stored.snapshot.limits.minLevel
+                stored.snapshot[side].coolFastUntil = now.addingTimeInterval(Double(max(minutes, 1)) * 60)
             }
 
         case .prime:
@@ -98,40 +100,65 @@ public actor SimulatedHub: HubClient {
             stored.snapshot.isPriming = true
             stored.primingEndsAt = now.addingTimeInterval(Self.primingDuration)
 
-        case .renameProfile(let side, let name):
-            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else {
+        case .saveProfile(var profile):
+            profile.name = profile.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !profile.name.isEmpty else {
                 throw HubError.rejected("A profile needs a name.")
             }
-            stored.snapshot[profile: side].name = trimmed
-
-        case .setDaySchedule(let side, let weekday, var schedule):
-            schedule.bedtimeLevel = stored.snapshot.limits.clamped(schedule.bedtimeLevel)
-            for index in schedule.phases.indices {
-                schedule.phases[index].level = stored.snapshot.limits.clamped(schedule.phases[index].level)
+            let limits = stored.snapshot.limits
+            for phase in NightPhase.allCases {
+                profile.night[phase] = limits.clamped(profile.night[phase])
             }
-            stored.snapshot[profile: side].schedule[weekday] = schedule
-
-        case .saveAlarm(let side, var alarm):
-            alarm.vibrationIntensity = min(max(alarm.vibrationIntensity, 1), 100)
-            alarm.thermalWakeLevel = stored.snapshot.limits.clamped(alarm.thermalWakeLevel)
-            if let index = stored.snapshot[profile: side].alarms.firstIndex(where: { $0.id == alarm.id }) {
-                stored.snapshot[profile: side].alarms[index] = alarm
+            for index in profile.alarms.indices {
+                profile.alarms[index].vibrationIntensity = min(max(profile.alarms[index].vibrationIntensity, 1), 100)
+                profile.alarms[index].thermalWakeLevel = limits.clamped(profile.alarms[index].thermalWakeLevel)
+            }
+            if let index = stored.snapshot.profiles.firstIndex(where: { $0.id == profile.id }) {
+                let old = stored.snapshot.profiles[index]
+                profile.napEndsAt = old.napEndsAt
+                if old.zone != profile.zone {
+                    profile.isPaused = false
+                }
+                for alarm in old.alarms where !profile.alarms.contains(alarm) {
+                    stored.thermalWakes[alarm.id.uuidString] = nil
+                    stored.snapshot.activeAlarms.removeAll { $0.id == alarm.id && !profile.alarms.contains { $0.id == alarm.id } }
+                }
+                stored.snapshot.profiles[index] = profile
             } else {
-                stored.snapshot[profile: side].alarms.append(alarm)
+                profile.isPaused = false
+                stored.snapshot.profiles.append(profile)
             }
-            stored.thermalWakes[alarm.id.uuidString] = nil
+            settleSides(taking: profile.id)
 
-        case .deleteAlarm(let side, let id):
-            stored.snapshot[profile: side].alarms.removeAll { $0.id == id }
-            stored.snapshot.activeAlarms.removeAll { $0.id == id }
-            stored.thermalWakes[id.uuidString] = nil
+        case .deleteProfile(let id):
+            guard stored.snapshot.profiles.count > 1 else {
+                throw HubError.rejected("The bed needs at least one profile.")
+            }
+            stored.snapshot.profiles.removeAll { $0.id == id }
+            stored.snapshot.activeAlarms.removeAll { $0.profileID == id }
+            stored.scheduledLevels[id.uuidString] = nil
+            settleSides(taking: nil)
 
-        case .previewAlarm(let side, let id):
-            guard let alarm = stored.snapshot[profile: side].alarms.first(where: { $0.id == id }) else {
+        case .startNap(let profileID, let minutes):
+            guard let index = stored.snapshot.profiles.firstIndex(where: { $0.id == profileID }) else {
+                throw HubError.notFound("that profile")
+            }
+            stored.snapshot.profiles[index].napEndsAt = now.addingTimeInterval(Double(max(minutes, 1)) * 60)
+            for side in stored.snapshot.profiles[index].zone.sides {
+                stored.snapshot[side].isOn = true
+            }
+
+        case .cancelNap(let profileID):
+            guard let index = stored.snapshot.profiles.firstIndex(where: { $0.id == profileID }) else {
+                throw HubError.notFound("that profile")
+            }
+            stored.snapshot.profiles[index].napEndsAt = nil
+
+        case .previewAlarm(let profileID, let id):
+            guard stored.snapshot.profile(profileID)?.alarms.contains(where: { $0.id == id }) == true else {
                 throw HubError.notFound("that alarm")
             }
-            ring(alarm, side: side, now: now)
+            ring(ActiveAlarm(id: id, profileID: profileID, startedAt: now))
 
         case .snoozeAlarm(let id):
             guard let index = stored.snapshot.activeAlarms.firstIndex(where: { $0.id == id }) else {
@@ -144,24 +171,23 @@ public actor SimulatedHub: HubClient {
             guard let index = stored.snapshot.activeAlarms.firstIndex(where: { $0.id == id }) else {
                 throw HubError.notFound("a ringing alarm")
             }
-            stopAlarmSound(for: stored.snapshot.activeAlarms[index])
-            stored.snapshot.activeAlarms.remove(at: index)
+            finish(stored.snapshot.activeAlarms.remove(at: index))
 
         case .moveBase(let head, let feet):
             stored.snapshot.base.targetHead = min(max(head, 0), stored.snapshot.baseLimits.maxHead)
             stored.snapshot.base.targetFeet = min(max(feet, 0), stored.snapshot.baseLimits.maxFeet)
 
-        case .savePreset(let side, var preset):
+        case .savePreset(var preset):
             preset.head = min(max(preset.head, 0), stored.snapshot.baseLimits.maxHead)
             preset.feet = min(max(preset.feet, 0), stored.snapshot.baseLimits.maxFeet)
-            if let index = stored.snapshot[profile: side].presets.firstIndex(where: { $0.id == preset.id }) {
-                stored.snapshot[profile: side].presets[index] = preset
+            if let index = stored.snapshot.presets.firstIndex(where: { $0.id == preset.id }) {
+                stored.snapshot.presets[index] = preset
             } else {
-                stored.snapshot[profile: side].presets.append(preset)
+                stored.snapshot.presets.append(preset)
             }
 
-        case .deletePreset(let side, let id):
-            stored.snapshot[profile: side].presets.removeAll { $0.id == id }
+        case .deletePreset(let id):
+            stored.snapshot.presets.removeAll { $0.id == id }
 
         case .setVolume(let volume):
             stored.snapshot.speaker.volume = min(max(volume, 0), 100)
@@ -179,14 +205,39 @@ public actor SimulatedHub: HubClient {
         }
     }
 
+    /// Keeps one unpaused profile per side. `taking` wins its side; profiles it
+    /// displaces are paused, and paused profiles whose side is free come back.
+    private func settleSides(taking winner: UUID?) {
+        var taken: Set<Side> = []
+        let order = stored.snapshot.profiles.indices.sorted { first, second in
+            let a = stored.snapshot.profiles[first], b = stored.snapshot.profiles[second]
+            if (a.id == winner) != (b.id == winner) { return a.id == winner }
+            if a.isPaused != b.isPaused { return !a.isPaused }
+            return first < second
+        }
+        for index in order {
+            let sides = Set(stored.snapshot.profiles[index].zone.sides)
+            let isFree = taken.isDisjoint(with: sides)
+            stored.snapshot.profiles[index].isPaused = !isFree
+            if isFree {
+                taken.formUnion(sides)
+            } else {
+                stored.scheduledLevels[stored.snapshot.profiles[index].id.uuidString] = nil
+            }
+        }
+    }
+
     // MARK: Time
 
     /// Moves the simulation forward to `now`. Public so tests can drive the clock.
     public func tick(at now: Date) {
         let elapsed = max(now.timeIntervalSince(stored.lastTick), 0)
 
-        runSchedules(now: now)
+        runBedtimes(since: stored.lastTick, now: now)
+        runCoolFast(now: now)
+        runNights(now: now)
         runAlarms(since: stored.lastTick, now: now)
+        runNaps(now: now)
         moveThermals(elapsed: elapsed)
         moveBase(elapsed: elapsed)
 
@@ -203,18 +254,52 @@ public actor SimulatedHub: HubClient {
         changed()
     }
 
-    private func runSchedules(now: Date) {
-        for zone in stored.snapshot.mode.zones {
-            let key = zone.profileSide.rawValue
-            let wanted = stored.snapshot[profile: zone.profileSide].schedule.level(at: now, calendar: calendar)
+    /// At each profile's bedtime the Base and speaker do what that profile asked.
+    /// They are shared, so the profile whose bedtime came last has the final say.
+    private func runBedtimes(since last: Date, now: Date) {
+        for profile in stored.snapshot.profiles where profile.isRunning {
+            let bedtime = profile.night.bedtime.date(on: now, calendar: calendar)
+            guard bedtime > last, bedtime <= now else { continue }
+            if profile.base.movesAtBedtime,
+               let preset = stored.snapshot.presets.first(where: { $0.id == profile.base.bedtimePresetID }) {
+                stored.snapshot.base.targetHead = preset.head
+                stored.snapshot.base.targetFeet = preset.feet
+            }
+            if profile.audio.playsAtBedtime,
+               let soundID = profile.audio.soundID,
+               stored.snapshot.soundscapes.contains(where: { $0.id == soundID }) {
+                stored.snapshot.speaker.playingID = soundID
+                stored.snapshot.speaker.stopsAt = now.addingTimeInterval(Double(max(profile.audio.minutes, 1)) * 60)
+            }
+        }
+    }
+
+    private func runCoolFast(now: Date) {
+        for profile in stored.snapshot.profiles {
+            for side in profile.zone.sides {
+                guard let until = stored.snapshot[side].coolFastUntil, now >= until else { continue }
+                stored.snapshot[side].coolFastUntil = nil
+                // Forget what the night last applied, so it sets its level again.
+                stored.scheduledLevels[profile.id.uuidString] = nil
+                if profile.target(at: now, calendar: calendar) == nil || !profile.isRunning {
+                    stored.snapshot[side].isOn = false
+                }
+            }
+        }
+    }
+
+    private func runNights(now: Date) {
+        for profile in stored.snapshot.profiles where !profile.isPaused {
+            let key = profile.id.uuidString
+            let wanted = profile.isAway ? nil : profile.target(at: now, calendar: calendar)?.level
             let previous = stored.scheduledLevels[key]
             guard wanted != previous else { continue }
             stored.scheduledLevels[key] = wanted
-            for side in zone.sides {
+            for side in profile.zone.sides where stored.snapshot[side].coolFastUntil == nil {
                 if let wanted {
                     stored.snapshot[side].isOn = true
                     stored.snapshot[side].targetLevel = stored.snapshot.limits.clamped(wanted)
-                } else {
+                } else if profile.napEndsAt == nil {
                     stored.snapshot[side].isOn = false
                 }
             }
@@ -222,25 +307,26 @@ public actor SimulatedHub: HubClient {
     }
 
     private func runAlarms(since last: Date, now: Date) {
-        for zone in stored.snapshot.mode.zones {
-            let side = zone.profileSide
-            for alarm in stored.snapshot[profile: side].alarms {
+        for profileIndex in stored.snapshot.profiles.indices where stored.snapshot.profiles[profileIndex].isRunning {
+            let profile = stored.snapshot.profiles[profileIndex]
+            for alarm in profile.alarms {
                 guard let fire = alarm.nextFireDate(after: last, calendar: calendar) else { continue }
 
                 if fire <= now {
-                    ring(alarm, side: side, now: now)
+                    ring(ActiveAlarm(id: alarm.id, profileID: profile.id, startedAt: now))
                     stored.thermalWakes[alarm.id.uuidString] = nil
                     if alarm.weekdays.isEmpty,
-                       let index = stored.snapshot[profile: side].alarms.firstIndex(where: { $0.id == alarm.id }) {
-                        stored.snapshot[profile: side].alarms[index].isEnabled = false
+                       let index = profile.alarms.firstIndex(where: { $0.id == alarm.id }) {
+                        stored.snapshot.profiles[profileIndex].alarms[index].isEnabled = false
                     }
                 } else if alarm.thermalWakeMinutes > 0,
                           now >= fire.addingTimeInterval(-Double(alarm.thermalWakeMinutes) * 60),
                           stored.thermalWakes[alarm.id.uuidString] != fire {
                     stored.thermalWakes[alarm.id.uuidString] = fire
-                    for target in zone.sides {
-                        stored.snapshot[target].isOn = true
-                        stored.snapshot[target].targetLevel = stored.snapshot.limits.clamped(alarm.thermalWakeLevel)
+                    for side in profile.zone.sides {
+                        stored.snapshot[side].isOn = true
+                        stored.snapshot[side].targetLevel = stored.snapshot.limits.clamped(alarm.thermalWakeLevel)
+                        stored.snapshot[side].coolFastUntil = nil
                     }
                 }
             }
@@ -255,21 +341,42 @@ public actor SimulatedHub: HubClient {
                     startAlarmSound(for: active)
                 }
             } else if now.timeIntervalSince(active.startedAt) >= Self.ringTimeout {
-                stopAlarmSound(for: active)
-                stored.snapshot.activeAlarms.remove(at: index)
+                finish(stored.snapshot.activeAlarms.remove(at: index))
             }
         }
     }
 
-    private func ring(_ alarm: Alarm, side: Side, now: Date) {
-        let active = ActiveAlarm(id: alarm.id, side: side, startedAt: now)
-        stored.snapshot.activeAlarms.removeAll { $0.id == alarm.id }
+    private func runNaps(now: Date) {
+        for index in stored.snapshot.profiles.indices {
+            let profile = stored.snapshot.profiles[index]
+            guard let end = profile.napEndsAt, now >= end else { continue }
+            stored.snapshot.profiles[index].napEndsAt = nil
+            ring(ActiveAlarm(id: UUID(), profileID: profile.id, startedAt: now, isNap: true))
+            if profile.target(at: now, calendar: calendar) == nil {
+                for side in profile.zone.sides {
+                    stored.snapshot[side].isOn = false
+                }
+            }
+        }
+    }
+
+    private func ring(_ active: ActiveAlarm) {
+        stored.snapshot.activeAlarms.removeAll { $0.id == active.id }
         stored.snapshot.activeAlarms.append(active)
         startAlarmSound(for: active)
     }
 
+    /// An alarm that was stopped or rang out. The Base goes flat if its profile asked for that.
+    private func finish(_ active: ActiveAlarm) {
+        stopAlarmSound(for: active)
+        if !active.isNap, stored.snapshot.profile(active.profileID)?.base.flatAfterAlarm == true {
+            stored.snapshot.base.targetHead = 0
+            stored.snapshot.base.targetFeet = 0
+        }
+    }
+
     private func alarmSoundID(for active: ActiveAlarm) -> String? {
-        stored.snapshot[profile: active.side].alarms.first { $0.id == active.id }?.soundID
+        stored.snapshot.profile(active.profileID)?.alarms.first { $0.id == active.id }?.soundID
     }
 
     private func startAlarmSound(for active: ActiveAlarm) {

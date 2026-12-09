@@ -2,41 +2,51 @@ import Foundation
 
 /// How the app shows and steps temperature. The hub only knows levels.
 public enum TemperatureUnit: String, Codable, CaseIterable, Sendable, Identifiable {
+    /// −10 to +10, one step per ten levels. The default.
+    case scale
     case celsius
     case fahrenheit
 
     public var id: Self { self }
 
-    public static var localeDefault: TemperatureUnit {
-        Locale.current.measurementSystem == .us ? .fahrenheit : .celsius
-    }
-
-    /// One tap of plus or minus: half a degree Celsius or one degree Fahrenheit.
+    /// One tap of plus or minus: one point, half a degree Celsius or one degree Fahrenheit.
     public var step: Double {
         self == .celsius ? 0.5 : 1
     }
 
-    public func degrees(level: Int) -> Double {
-        let raw = self == .celsius ? Temperature.celsius(level: level) : Temperature.fahrenheit(level: level)
+    public func value(level: Int) -> Double {
+        let raw = switch self {
+        case .scale: Double(level) / 10
+        case .celsius: Temperature.celsius(level: level)
+        case .fahrenheit: Temperature.fahrenheit(level: level)
+        }
         return (raw / step).rounded() * step
     }
 
-    public func level(degrees: Double) -> Int {
-        self == .celsius ? Temperature.level(celsius: degrees) : Temperature.level(fahrenheit: degrees)
-    }
-
-    /// The level for the nearest whole step, kept inside `limits`.
-    public func snapped(level: Int, limits: TemperatureLimits) -> Int {
-        limits.clamped(self.level(degrees: degrees(level: level)))
+    public func level(value: Double) -> Int {
+        switch self {
+        case .scale: Int((value * 10).rounded())
+        case .celsius: Temperature.level(celsius: value)
+        case .fahrenheit: Temperature.level(fahrenheit: value)
+        }
     }
 
     /// The level `steps` taps away from `level`. Stays put if that would leave `limits`.
     public func stepped(level: Int, by steps: Int, limits: TemperatureLimits) -> Int {
-        let candidate = self.level(degrees: degrees(level: level) + Double(steps) * step)
+        let candidate = self.level(value: value(level: level) + Double(steps) * step)
         return limits.range.contains(candidate) ? candidate : level
     }
 
     public func formatted(level: Int) -> String {
-        degrees(level: level).formatted(.number.precision(.fractionLength(self == .celsius ? 1 : 0))) + "°"
+        let value = value(level: level)
+        switch self {
+        case .scale:
+            let whole = Int(value)
+            return whole > 0 ? "+\(whole)" : whole < 0 ? "−\(-whole)" : "0"
+        case .celsius:
+            return value.formatted(.number.precision(.fractionLength(1))) + "°"
+        case .fahrenheit:
+            return value.formatted(.number.precision(.fractionLength(0))) + "°"
+        }
     }
 }

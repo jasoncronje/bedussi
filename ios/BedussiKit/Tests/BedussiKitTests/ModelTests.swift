@@ -2,92 +2,54 @@ import Foundation
 import Testing
 @testable import BedussiKit
 
-@Suite struct TemperatureTests {
-    @Test func levelsMapToFreeSleepRange() {
-        #expect(Temperature.fahrenheit(level: -100) == 55)
-        #expect(Temperature.fahrenheit(level: 0) == 82.5)
-        #expect(Temperature.fahrenheit(level: 100) == 110)
+@Suite struct ModelTests {
+    @Test func scaleShowsTenLevelsPerPoint() {
+        #expect(TemperatureUnit.scale.formatted(level: -50) == "−5")
+        #expect(TemperatureUnit.scale.formatted(level: 40) == "+4")
+        #expect(TemperatureUnit.scale.formatted(level: 0) == "0")
     }
 
-    @Test(arguments: TemperatureUnit.allCases)
-    func everySteppedDegreeRoundTrips(unit: TemperatureUnit) {
+    @Test func steppingStopsAtTheLimit() {
         let limits = TemperatureLimits()
-        var level = unit.snapped(level: -100, limits: limits)
-        var seen = 0
-        while true {
-            #expect(unit.level(degrees: unit.degrees(level: level)) == level)
-            let next = unit.stepped(level: level, by: 1, limits: limits)
-            if next == level { break }
-            #expect(unit.degrees(level: next) == unit.degrees(level: level) + unit.step)
-            level = next
-            seen += 1
-        }
-        #expect(seen > 50)
+        #expect(TemperatureUnit.scale.stepped(level: -50, by: -1, limits: limits) == -60)
+        #expect(TemperatureUnit.scale.stepped(level: 100, by: 1, limits: limits) == 100)
     }
 
-    @Test func steppingStopsAtHardLimits() {
-        let limits = TemperatureLimits(minLevel: -20, maxLevel: 20)
-        #expect(TemperatureUnit.fahrenheit.stepped(level: 20, by: 1, limits: limits) == 20)
-        #expect(TemperatureUnit.fahrenheit.snapped(level: 90, limits: limits) == 20)
-    }
-}
-
-@Suite struct ScheduleTests {
-    let night = DaySchedule(
-        isEnabled: true,
-        bedtime: TimeOfDay(hour: 22),
-        bedtimeLevel: -10,
-        wake: TimeOfDay(hour: 7),
-        phases: [
-            SchedulePhase(start: TimeOfDay(hour: 5, minute: 30), level: 10),
-            SchedulePhase(start: TimeOfDay(hour: 23, minute: 30), level: -35),
-            SchedulePhase(start: TimeOfDay(hour: 12), level: 99),
-        ]
-    )
-
-    @Test func phasesAreOrderedAcrossMidnightAndClippedToTheNight() {
-        #expect(night.durationMinutes == 540)
-        #expect(night.orderedPhases.map(\.level) == [-35, 10])
+    @Test func levelsMapToDegrees() {
+        #expect(Temperature.fahrenheit(level: 0) == 82.5)
+        #expect(Temperature.level(fahrenheit: 110) == 100)
     }
 
-    @Test func nightBelongsToTheDayItStarts() {
-        var week = WeeklySchedule()
-        week[.monday] = night
-
-        #expect(week.level(at: date(7, 21, 59), calendar: utc) == nil)
-        #expect(week.level(at: date(7, 22), calendar: utc) == -10)
-        #expect(week.level(at: date(7, 23, 30), calendar: utc) == -35)
-        #expect(week.level(at: date(8, 2), calendar: utc) == -35)
-        #expect(week.level(at: date(8, 6), calendar: utc) == 10)
-        #expect(week.level(at: date(8, 7), calendar: utc) == nil)
-        // Tuesday has no schedule of its own.
-        #expect(week.level(at: date(8, 23), calendar: utc) == nil)
+    @Test func timeOfDayWrapsPastMidnight() {
+        #expect(TimeOfDay(hour: 6).minutes(after: TimeOfDay(hour: 22)) == 480)
+        #expect(TimeOfDay(minutes: -30) == TimeOfDay(hour: 23, minute: 30))
     }
 
-    @Test func disabledNightDoesNothing() {
-        var off = night
-        off.isEnabled = false
-        var week = WeeklySchedule()
-        week[.monday] = off
-        #expect(week.level(at: date(7, 23), calendar: utc) == nil)
-    }
-}
-
-@Suite struct AlarmTests {
-    @Test func nextFireSkipsToAnAllowedWeekday() {
-        let alarm = Alarm(time: TimeOfDay(hour: 6, minute: 30), weekdays: [.monday, .friday])
-        #expect(alarm.nextFireDate(after: date(7, 6), calendar: utc) == date(7, 6, 30))
-        #expect(alarm.nextFireDate(after: date(7, 6, 30), calendar: utc) == date(11, 6, 30))
-        #expect(alarm.nextFireDate(after: date(11, 7), calendar: utc) == date(14, 6, 30))
+    @Test func alarmFiresOnItsNextChosenDay() {
+        let alarm = Alarm(time: TimeOfDay(hour: 6, minute: 30), weekdays: [.monday])
+        // 2026-12-07 is a Monday.
+        #expect(alarm.nextFireDate(after: date(7, 7), calendar: utc) == date(14, 6, 30))
     }
 
-    @Test func onceAlarmFiresAtTheNextTime() {
-        let alarm = Alarm(time: TimeOfDay(hour: 6, minute: 30))
-        #expect(alarm.nextFireDate(after: date(7, 7), calendar: utc) == date(8, 6, 30))
+    @Test func nightMovesThroughItsPhases() {
+        let profile = Profile(
+            name: "A",
+            zone: .left,
+            night: NightPlan(bedtime: TimeOfDay(hour: 22), bedtimeLevel: 0, nightLevel: -50, dawnLevel: 10),
+            alarms: [Alarm(time: TimeOfDay(hour: 6, minute: 30))]
+        )
+        #expect(profile.target(at: date(7, 21), calendar: utc) == nil)
+        #expect(profile.target(at: date(7, 21, 45), calendar: utc)?.phase == .bedtime)
+        #expect(profile.target(at: date(7, 23, 30), calendar: utc)?.level == -50)
+        #expect(profile.target(at: date(8, 3, 30), calendar: utc)?.phase == .dawn)
+        // Off half an hour after the alarm.
+        #expect(profile.target(at: date(8, 6, 59), calendar: utc) != nil)
+        #expect(profile.target(at: date(8, 7), calendar: utc) == nil)
     }
 
-    @Test func disabledAlarmNeverFires() {
-        let alarm = Alarm(weekdays: [], isEnabled: false)
-        #expect(alarm.nextFireDate(after: date(7, 0), calendar: utc) == nil)
+    @Test func nightWithoutAnAlarmRunsTenHours() {
+        let profile = Profile(name: "A", zone: .left, night: NightPlan(bedtime: TimeOfDay(hour: 22)))
+        #expect(profile.target(at: date(8, 7, 59), calendar: utc) != nil)
+        #expect(profile.target(at: date(8, 8), calendar: utc) == nil)
     }
 }

@@ -4,7 +4,6 @@ import Foundation
 public struct HubSnapshot: Codable, Equatable, Sendable {
     public var hubName: String
     public var hubVersion: String
-    public var mode: BedMode
     public var left: SideState
     public var right: SideState
     public var limits: TemperatureLimits
@@ -12,16 +11,16 @@ public struct HubSnapshot: Codable, Equatable, Sendable {
     public var hasWater: Bool
     public var base: BaseState
     public var baseLimits: BaseLimits
+    /// Base positions, shared by the whole bed.
+    public var presets: [BasePreset]
     public var speaker: SpeakerState
     public var soundscapes: [Soundscape]
-    public var leftProfile: Profile
-    public var rightProfile: Profile
+    public var profiles: [Profile]
     public var activeAlarms: [ActiveAlarm]
 
     public init(
         hubName: String,
         hubVersion: String,
-        mode: BedMode = .twoSleepers,
         left: SideState = SideState(),
         right: SideState = SideState(),
         limits: TemperatureLimits = TemperatureLimits(),
@@ -29,15 +28,14 @@ public struct HubSnapshot: Codable, Equatable, Sendable {
         hasWater: Bool = true,
         base: BaseState = BaseState(),
         baseLimits: BaseLimits = BaseLimits(),
+        presets: [BasePreset] = [],
         speaker: SpeakerState = SpeakerState(),
         soundscapes: [Soundscape] = [],
-        leftProfile: Profile,
-        rightProfile: Profile,
+        profiles: [Profile] = [],
         activeAlarms: [ActiveAlarm] = []
     ) {
         self.hubName = hubName
         self.hubVersion = hubVersion
-        self.mode = mode
         self.left = left
         self.right = right
         self.limits = limits
@@ -45,10 +43,10 @@ public struct HubSnapshot: Codable, Equatable, Sendable {
         self.hasWater = hasWater
         self.base = base
         self.baseLimits = baseLimits
+        self.presets = presets
         self.speaker = speaker
         self.soundscapes = soundscapes
-        self.leftProfile = leftProfile
-        self.rightProfile = rightProfile
+        self.profiles = profiles
         self.activeAlarms = activeAlarms
     }
 
@@ -59,20 +57,17 @@ public struct HubSnapshot: Codable, Equatable, Sendable {
         }
     }
 
-    public subscript(profile side: Side) -> Profile {
-        get { side == .left ? leftProfile : rightProfile }
-        set {
-            if side == .left { leftProfile = newValue } else { rightProfile = newValue }
-        }
+    public func profile(_ id: UUID?) -> Profile? {
+        profiles.first { $0.id == id }
     }
 
-    /// The state shown for a zone. With both sides linked, the left side speaks for both.
+    /// The state shown for a zone. With the whole bed, the left side speaks for both.
     public func state(of zone: Zone) -> SideState {
         self[zone.profileSide]
     }
 
-    /// The sides whose profiles are in use in the current mode.
-    public var profileSides: [Side] {
-        mode.zones.map(\.profileSide)
+    /// The preset the Base is at or moving to, if any.
+    public var currentPreset: BasePreset? {
+        presets.first { $0.head == base.targetHead && $0.feet == base.targetFeet }
     }
 }

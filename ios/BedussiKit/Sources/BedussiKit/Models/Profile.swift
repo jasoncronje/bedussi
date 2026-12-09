@@ -1,14 +1,81 @@
-/// Everything that belongs to one sleeper (PRD 5.2).
-public struct Profile: Codable, Equatable, Sendable {
-    public var name: String
-    public var schedule: WeeklySchedule
-    public var alarms: [Alarm]
-    public var presets: [BasePreset]
+import Foundation
 
-    public init(name: String, schedule: WeeklySchedule = WeeklySchedule(), alarms: [Alarm] = [], presets: [BasePreset] = []) {
+/// One sleeper: a name, where they sleep, and everything the bed does for them.
+public struct Profile: Codable, Equatable, Sendable, Identifiable {
+    public var id: UUID
+    public var name: String
+    /// Left, right, or the whole bed.
+    public var zone: Zone
+    /// Another profile has taken this one's side. It comes back when the side is free.
+    public var isPaused: Bool
+    /// Pauses temperature, alarms and audio while the sleeper is away.
+    public var isAway: Bool
+    public var night: NightPlan
+    public var alarms: [Alarm]
+    public var base: BaseAutomation
+    public var audio: AudioAutomation
+    /// A nap in progress ends here, with an alarm.
+    public var napEndsAt: Date?
+
+    public init(
+        id: UUID = UUID(),
+        name: String,
+        zone: Zone,
+        isPaused: Bool = false,
+        isAway: Bool = false,
+        night: NightPlan = NightPlan(),
+        alarms: [Alarm] = [],
+        base: BaseAutomation = BaseAutomation(),
+        audio: AudioAutomation = AudioAutomation(),
+        napEndsAt: Date? = nil
+    ) {
+        self.id = id
         self.name = name
-        self.schedule = schedule
+        self.zone = zone
+        self.isPaused = isPaused
+        self.isAway = isAway
+        self.night = night
         self.alarms = alarms
-        self.presets = presets
+        self.base = base
+        self.audio = audio
+        self.napEndsAt = napEndsAt
+    }
+
+    /// The bed acts for this profile only while it has its side and is not away.
+    public var isRunning: Bool { !isPaused && !isAway }
+
+    /// The next time any of this profile's alarms rings.
+    public func nextAlarm(after date: Date, calendar: Calendar = .current) -> (alarm: Alarm, date: Date)? {
+        alarms
+            .compactMap { alarm in alarm.nextFireDate(after: date, calendar: calendar).map { (alarm, $0) } }
+            .min { $0.1 < $1.1 }
+    }
+
+    /// The bedtime of the night running at `now`, or nil when no night is running.
+    /// A night runs from the lead-in before bedtime until a while after the morning's alarm.
+    public func nightStart(at now: Date, calendar: Calendar = .current) -> Date? {
+        for dayOffset in [0, 1, -1] {
+            guard let day = calendar.date(byAdding: .day, value: dayOffset, to: now) else { continue }
+            let bedtime = night.bedtime.date(on: day, calendar: calendar)
+            let start = bedtime.addingTimeInterval(-Double(night.leadMinutes) * 60)
+            let fallback = bedtime.addingTimeInterval(Double(night.fallbackMinutes) * 60)
+            var end = fallback
+            // An alarm ends the night only when it rings after the lead-in and within 16 hours of bedtime.
+            if let alarm = nextAlarm(after: bedtime, calendar: calendar)?.date, alarm < bedtime.addingTimeInterval(16 * 3600) {
+                end = alarm.addingTimeInterval(Double(night.offAfterAlarmMinutes) * 60)
+            }
+            if now >= start, now < end {
+                return bedtime
+            }
+        }
+        return nil
+    }
+
+    /// The phase and level the night asks for at `now`, or nil when no night is running.
+    public func target(at now: Date, calendar: Calendar = .current) -> (phase: NightPhase, level: Int)? {
+        guard let bedtime = nightStart(at: now, calendar: calendar) else { return nil }
+        let minutes = Int((now.timeIntervalSince(bedtime) / 60).rounded(.down))
+        let phase = night.phase(minutesAfterBedtime: minutes)
+        return (phase, night[phase])
     }
 }

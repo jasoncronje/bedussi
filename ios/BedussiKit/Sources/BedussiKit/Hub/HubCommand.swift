@@ -2,24 +2,27 @@ import Foundation
 
 /// Every change the app can ask the hub to make.
 public enum HubCommand: Equatable, Sendable {
-    case setMode(BedMode)
     case setPower(Zone, isOn: Bool)
     case setLevel(Zone, level: Int)
+    /// Runs the zone at its coldest for a while, then hands back to the night.
+    case coolFast(Zone, minutes: Int)
     case prime
 
-    case renameProfile(Side, name: String)
-    case setDaySchedule(Side, Weekday, DaySchedule)
+    /// Adds the profile, or replaces the one with the same id. A profile that takes
+    /// a side pauses any other profile on it.
+    case saveProfile(Profile)
+    case deleteProfile(id: UUID)
+    case startNap(profileID: UUID, minutes: Int)
+    case cancelNap(profileID: UUID)
 
-    case saveAlarm(Side, Alarm)
-    case deleteAlarm(Side, id: UUID)
     /// Rings the alarm now, without touching its schedule.
-    case previewAlarm(Side, id: UUID)
+    case previewAlarm(profileID: UUID, id: UUID)
     case snoozeAlarm(id: UUID)
     case stopAlarm(id: UUID)
 
     case moveBase(head: Double, feet: Double)
-    case savePreset(Side, BasePreset)
-    case deletePreset(Side, id: UUID)
+    case savePreset(BasePreset)
+    case deletePreset(id: UUID)
 
     case setVolume(Int)
     /// `minutes` is the sleep timer. Nil plays until stopped.
