@@ -1,0 +1,474 @@
+//! The Base's speaker, through PulseAudio on the hub (docs/PROTOCOLS.md §4).
+//!
+//! The speaker is the Base, a Bluetooth A2DP sink that PulseAudio already
+//! holds. The hub generates the sound with `ffmpeg` (noise needs no files)
+//! and pipes raw PCM into `pacat`, its own PulseAudio stream named
+//! "Bedussi". Volume is that stream's volume, 1:1 with the app's 0-100, as
+//! Eight Sleep's player does it. Both tools ship on the Pod.
+//!
+//! The sleep timer is part of the ffmpeg command (`-t` plus a fade out), so
+//! playback ends on time even if the hub is busy. What plays is saved, so a
+//! restart picks it up again.
+
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+
+use crate::api::Shared;
+use crate::files;
+
+const PULSE_SERVER: &str = "unix:/run/pulse/native";
+const CLIENT_NAME: &str = "Bedussi";
+const SINK_PREFIX: &str = "bluez_sink.";
+const DEFAULT_VOLUME: i32 = 30;
+/// Longest sleep timer, in minutes.
+pub const MAX_MINUTES: i32 = 12 * 60;
+const FADE_IN_S: u32 = 3;
+const FADE_OUT_S: u32 = 10;
+
+/// A built-in sound. `source` is an ffmpeg lavfi source and `filter` an
+/// audio filter chain; each is about −20 dB mean, so one volume suits all.
+pub struct Sound {
+    pub id: &'static str,
+    pub name: &'static str,
+    /// SF Symbol for the app.
+    pub symbol: &'static str,
+    source: &'static str,
+    filter: &'static str,
+}
+
+pub const SOUNDS: &[Sound] = &[
+    Sound {
+        id: "brown-noise",
+        name: "Brown noise",
+        symbol: "waveform",
+        source: "anoisesrc=color=brown:amplitude=0.5",
+        filter: "",
+    },
+    Sound {
+        id: "pink-noise",
+        name: "Pink noise",
+        symbol: "waveform",
+        source: "anoisesrc=color=pink:amplitude=0.5",
+        filter: "",
+    },
+    Sound {
+        id: "white-noise",
+        name: "White noise",
+        symbol: "waveform",
+        source: "anoisesrc=color=white:amplitude=0.15",
+        filter: "",
+    },
+    Sound {
+        id: "ocean",
+        name: "Ocean",
+        symbol: "water.waves",
+        source: "anoisesrc=color=brown:amplitude=0.6",
+        // Swells every 8 s.
+        filter: "lowpass=f=1200,volume=0.35+0.65*pow(sin(PI*t/8)\\,2):eval=frame",
+    },
+];
+
+#[must_use]
+pub fn sound(id: &str) -> Option<&'static Sound> {
+    SOUNDS.iter().find(|s| s.id == id)
+}
+
+/// What the state shows about the speaker.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpeakerState {
+    /// The Base's audio sink is there. Null before the first check.
+    pub connected: Option<bool>,
+    /// 0 to 100.
+    pub volume: i32,
+    pub playing_id: Option<String>,
+    /// When the sleep timer ends playback. Null plays until stopped.
+    pub stops_at_ms: Option<u64>,
+    pub soundscapes: Vec<SoundInfo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SoundInfo {
+    pub id: String,
+    pub name: String,
+    pub symbol: String,
+}
+
+#[must_use]
+pub fn soundscapes() -> Vec<SoundInfo> {
+    SOUNDS
+        .iter()
+        .map(|s| SoundInfo {
+            id: s.id.to_owned(),
+            name: s.name.to_owned(),
+            symbol: s.symbol.to_owned(),
+        })
+        .collect()
+}
+
+/// ffmpeg arguments: raw s16le stereo 44.1 kHz on stdout, faded in, and
+/// for a timer, cut at `seconds` with a fade out.
+#[must_use]
+pub fn ffmpeg_args(sound: &Sound, seconds: Option<u32>) -> Vec<String> {
+    let mut chain: Vec<String> = Vec::new();
+    if !sound.filter.is_empty() {
+        chain.push(sound.filter.to_owned());
+    }
+    chain.push(format!("afade=t=in:d={FADE_IN_S}"));
+    if let Some(s) = seconds {
+        let d = FADE_OUT_S.min(s);
+        chain.push(format!("afade=t=out:st={}:d={d}", s - d));
+    }
+    let mut args: Vec<String> = ["-hide_banner", "-nostats", "-loglevel", "error", "-f", "lavfi", "-i"]
+        .map(String::from)
+        .to_vec();
+    args.push(format!("{}:sample_rate=44100", sound.source));
+    args.extend(["-af".to_owned(), chain.join(",")]);
+    if let Some(s) = seconds {
+        args.extend(["-t".to_owned(), s.to_string()]);
+    }
+    args.extend(["-ac", "2", "-f", "s16le", "-"].map(String::from));
+    args
+}
+
+/// PulseAudio's volume scale: 65536 is 100%.
+#[must_use]
+pub fn pa_volume(percent: i32) -> u32 {
+    (percent.clamp(0, 100) as u32 * 65536) / 100
+}
+
+#[must_use]
+pub fn pacat_args(volume: i32, stream: &str) -> Vec<String> {
+    vec![
+        "--playback".into(),
+        "--raw".into(),
+        "--format=s16le".into(),
+        "--rate=44100".into(),
+        "--channels=2".into(),
+        format!("--client-name={CLIENT_NAME}"),
+        format!("--stream-name={stream}"),
+        format!("--volume={}", pa_volume(volume)),
+    ]
+}
+
+/// The index of the hub's own stream in `pactl list sink-inputs`.
+#[must_use]
+pub fn our_sink_input(listing: &str) -> Option<u32> {
+    let mut current = None;
+    for line in listing.lines() {
+        let line = line.trim();
+        if let Some(n) = line.strip_prefix("Sink Input #") {
+            current = n.trim().parse().ok();
+        } else if line == format!("application.name = \"{CLIENT_NAME}\"") && current.is_some() {
+            return current;
+        }
+    }
+    None
+}
+
+/// Whether `pactl list short sinks` shows the Base.
+#[must_use]
+pub fn has_base_sink(listing: &str) -> bool {
+    listing.lines().any(|l| l.split_whitespace().nth(1).is_some_and(|n| n.starts_with(SINK_PREFIX)))
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Saved {
+    volume: i32,
+    playing_id: Option<String>,
+    stops_at_ms: Option<u64>,
+}
+
+struct Playing {
+    id: String,
+    stops_at_ms: Option<u64>,
+    ffmpeg: Child,
+    pacat: Child,
+}
+
+impl Playing {
+    fn kill(mut self) {
+        let _ = self.pacat.kill();
+        let _ = self.ffmpeg.kill();
+        let _ = self.pacat.wait();
+        let _ = self.ffmpeg.wait();
+    }
+
+    /// Either process has ended.
+    fn ended(&mut self) -> bool {
+        matches!(self.pacat.try_wait(), Ok(Some(_)) | Err(_))
+            || matches!(self.ffmpeg.try_wait(), Ok(Some(st)) if !st.success())
+    }
+}
+
+struct Inner {
+    volume: i32,
+    playing: Option<Playing>,
+    /// What played before a restart: the sound and when its timer ends.
+    resume: Option<(String, Option<u64>)>,
+}
+
+pub struct Speaker {
+    path: PathBuf,
+    inner: Mutex<Inner>,
+}
+
+fn pulse(cmd: &str) -> Command {
+    let mut c = Command::new(cmd);
+    c.env("PULSE_SERVER", PULSE_SERVER);
+    c
+}
+
+fn lock(m: &Mutex<Inner>) -> std::sync::MutexGuard<'_, Inner> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+impl Speaker {
+    /// Loads the saved volume. Call [`Speaker::resume`] to restart what played.
+    #[must_use]
+    pub fn new(dir: &Path) -> Speaker {
+        let path = dir.join("speaker.json");
+        let saved: Saved = std::fs::read(&path)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or(Saved {
+                volume: DEFAULT_VOLUME,
+                ..Saved::default()
+            });
+        Speaker {
+            path,
+            inner: Mutex::new(Inner {
+                volume: saved.volume.clamp(0, 100),
+                playing: None,
+                resume: saved.playing_id.map(|id| (id, saved.stops_at_ms)),
+            }),
+        }
+    }
+
+    /// Plays again what played before a restart, if its timer has time left.
+    pub fn resume(&self, now_ms: u64) {
+        let Some((id, stops)) = lock(&self.inner).resume.take() else { return };
+        let seconds = match stops {
+            None => None,
+            Some(s) if s > now_ms + 5_000 => Some(u32::try_from((s - now_ms) / 1000).unwrap_or(u32::MAX)),
+            Some(_) => {
+                self.stop();
+                return;
+            }
+        };
+        match self.start(&id, seconds, now_ms) {
+            Ok(()) => eprintln!("bedussi-hub: speaker resumed {id}"),
+            Err(e) => eprintln!("bedussi-hub: speaker resume failed: {e}"),
+        }
+    }
+
+    fn save(&self, g: &Inner) {
+        let saved = Saved {
+            volume: g.volume,
+            playing_id: g.playing.as_ref().map(|p| p.id.clone()),
+            stops_at_ms: g.playing.as_ref().and_then(|p| p.stops_at_ms),
+        };
+        if let Ok(b) = serde_json::to_vec(&saved) {
+            let _ = files::write_private(&self.path, &b);
+        }
+    }
+
+    /// Plays `id` until stopped, or for `minutes` with a fade out.
+    pub fn play(&self, id: &str, minutes: Option<i32>, now_ms: u64) -> Result<(), String> {
+        let seconds = match minutes {
+            None => None,
+            Some(m) if (1..=MAX_MINUTES).contains(&m) => Some(m as u32 * 60),
+            Some(_) => return Err(format!("minutes must be 1 to {MAX_MINUTES}")),
+        };
+        self.start(id, seconds, now_ms)
+    }
+
+    fn start(&self, id: &str, seconds: Option<u32>, now_ms: u64) -> Result<(), String> {
+        let sound = sound(id).ok_or_else(|| format!("unknown sound {id:?}"))?;
+        let mut g = lock(&self.inner);
+        if let Some(p) = g.playing.take() {
+            p.kill();
+        }
+        let mut ffmpeg = Command::new("ffmpeg")
+            .args(ffmpeg_args(sound, seconds))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("ffmpeg: {e}"))?;
+        let Some(pcm) = ffmpeg.stdout.take() else {
+            let _ = ffmpeg.kill();
+            return Err("ffmpeg: no output".into());
+        };
+        let pacat = pulse("pacat")
+            .args(pacat_args(g.volume, sound.name))
+            .stdin(pcm)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+        let pacat = match pacat {
+            Ok(p) => p,
+            Err(e) => {
+                let _ = ffmpeg.kill();
+                let _ = ffmpeg.wait();
+                return Err(format!("pacat: {e}"));
+            }
+        };
+        g.playing = Some(Playing {
+            id: id.to_owned(),
+            stops_at_ms: seconds.map(|s| now_ms + u64::from(s) * 1000),
+            ffmpeg,
+            pacat,
+        });
+        self.save(&g);
+        Ok(())
+    }
+
+    pub fn stop(&self) {
+        let mut g = lock(&self.inner);
+        if let Some(p) = g.playing.take() {
+            p.kill();
+        }
+        self.save(&g);
+    }
+
+    /// Sets the volume, and the playing stream's at once.
+    pub fn set_volume(&self, volume: i32) -> Result<(), String> {
+        let volume = volume.clamp(0, 100);
+        let mut g = lock(&self.inner);
+        g.volume = volume;
+        self.save(&g);
+        if g.playing.is_none() {
+            return Ok(());
+        }
+        drop(g);
+        let out = pulse("pactl")
+            .args(["list", "sink-inputs"])
+            .output()
+            .map_err(|e| format!("pactl: {e}"))?;
+        let Some(index) = our_sink_input(&String::from_utf8_lossy(&out.stdout)) else {
+            // Not connected yet; pacat starts at the new volume next time.
+            return Ok(());
+        };
+        let st = pulse("pactl")
+            .args(["set-sink-input-volume", &index.to_string(), &pa_volume(volume).to_string()])
+            .status()
+            .map_err(|e| format!("pactl: {e}"))?;
+        if st.success() { Ok(()) } else { Err("pactl set-sink-input-volume failed".into()) }
+    }
+
+    /// Clears playback that ended (timer done, or the stream failed).
+    fn reap(&self) {
+        let mut g = lock(&self.inner);
+        let ended = g.playing.as_mut().is_some_and(Playing::ended);
+        if ended {
+            if let Some(p) = g.playing.take() {
+                eprintln!("bedussi-hub: speaker stopped playing {}", p.id);
+                p.kill();
+            }
+            self.save(&g);
+        }
+    }
+
+    #[must_use]
+    pub fn view(&self, connected: Option<bool>) -> SpeakerState {
+        let g = lock(&self.inner);
+        SpeakerState {
+            connected,
+            volume: g.volume,
+            playing_id: g.playing.as_ref().map(|p| p.id.clone()),
+            stops_at_ms: g.playing.as_ref().and_then(|p| p.stops_at_ms),
+            soundscapes: soundscapes(),
+        }
+    }
+}
+
+fn base_sink_present() -> Option<bool> {
+    let out = pulse("pactl").args(["list", "short", "sinks"]).output().ok()?;
+    Some(has_base_sink(&String::from_utf8_lossy(&out.stdout)))
+}
+
+/// Every 2 s: clears ended playback and shows the speaker in the state.
+pub fn spawn_watch(shared: Arc<Shared>, speaker: Arc<Speaker>) {
+    thread::spawn(move || {
+        let mut connected = None;
+        let mut n = 0u32;
+        loop {
+            if n.is_multiple_of(5) {
+                connected = base_sink_present();
+            }
+            n = n.wrapping_add(1);
+            speaker.reap();
+            let view = speaker.view(connected);
+            shared.update(|s| s.set_speaker(view));
+            thread::sleep(Duration::from_secs(2));
+        }
+    });
+}
+
+/// Updates the state at once after a command, without waiting for the watcher.
+pub fn show(shared: &Shared, speaker: &Speaker) {
+    let connected = shared.speaker_connected();
+    let view = speaker.view(connected);
+    shared.update(|s| s.set_speaker(view));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_timer_cuts_and_fades() {
+        let a = ffmpeg_args(sound("brown-noise").unwrap(), Some(1800)).join(" ");
+        assert!(a.contains("-i anoisesrc=color=brown:amplitude=0.5:sample_rate=44100"), "{a}");
+        assert!(a.contains("-af afade=t=in:d=3,afade=t=out:st=1790:d=10 -t 1800"), "{a}");
+        assert!(a.ends_with("-ac 2 -f s16le -"), "{a}");
+        let b = ffmpeg_args(sound("ocean").unwrap(), None).join(" ");
+        assert!(b.contains("-af lowpass=f=1200,volume="), "{b}");
+        assert!(!b.contains(" -t "), "{b}");
+        // A timer shorter than the fade fades over all of it.
+        let c = ffmpeg_args(sound("white-noise").unwrap(), Some(4)).join(" ");
+        assert!(c.contains("afade=t=out:st=0:d=4"), "{c}");
+    }
+
+    #[test]
+    fn volume_matches_the_capture() {
+        // Eight Sleep's player: app 40 -> 40% (pactl showed 26200), 60 -> 60%.
+        assert_eq!(pa_volume(40), 26214);
+        assert_eq!(pa_volume(100), 65536);
+        assert_eq!(pa_volume(150), 65536);
+        assert_eq!(pa_volume(-5), 0);
+        assert!(pacat_args(40, "Brown noise").contains(&"--volume=26214".to_owned()));
+    }
+
+    #[test]
+    fn finds_its_own_stream() {
+        let listing = "Sink Input #1\n\tDriver: protocol-native.c\n\tProperties:\n\t\tapplication.name = \"Eight Player\"\n\nSink Input #7\n\tProperties:\n\t\tmedia.name = \"Ocean\"\n\t\tapplication.name = \"Bedussi\"\n";
+        assert_eq!(our_sink_input(listing), Some(7));
+        assert_eq!(our_sink_input("Sink Input #1\n\t\tapplication.name = \"Eight Player\"\n"), None);
+    }
+
+    #[test]
+    fn sees_the_base_sink() {
+        assert!(has_base_sink("1\tbluez_sink.YY_YY_YY_YY_YY_YY.a2dp_sink\tmodule-bluez5-device.c\ts16le 2ch 44100Hz\tSUSPENDED\n"));
+        assert!(!has_base_sink("0\tauto_null\tmodule-null-sink.c\ts16le 2ch 44100Hz\tIDLE\n"));
+    }
+
+    #[test]
+    fn volume_survives_a_restart() {
+        let dir = files::test_dir("speaker");
+        let s = Speaker::new(&dir);
+        assert_eq!(s.view(None).volume, DEFAULT_VOLUME);
+        s.set_volume(55).unwrap();
+        assert_eq!(Speaker::new(&dir).view(None).volume, 55);
+        assert!(s.play("nope", None, 0).is_err());
+        assert!(s.play("ocean", Some(0), 0).is_err());
+        assert_eq!(s.view(None).soundscapes.len(), SOUNDS.len());
+    }
+}

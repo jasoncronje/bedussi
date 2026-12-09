@@ -64,6 +64,7 @@ pub struct Live {
     pub room: Room,
     pub frank: Frank,
     pub base: BaseState,
+    pub speaker: crate::speaker::SpeakerState,
 }
 
 /// The adjustable Base, in the Eight Sleep app's units (head 0-45, feet
@@ -290,6 +291,12 @@ impl HubState {
             b.target_head = b.head;
             b.target_feet = b.feet;
         }
+        self.finish(before, crate::now_ms())
+    }
+
+    pub fn set_speaker(&mut self, view: crate::speaker::SpeakerState) -> bool {
+        let before = self.live.clone();
+        self.live.speaker = view;
         self.finish(before, crate::now_ms())
     }
 

@@ -65,6 +65,15 @@ pub enum Cmd {
     SetLedBrightness { level: i32 },
     /// Moves the Base, in the Eight Sleep app's units (head 0-45, feet 0-20).
     MoveBase { head: f64, feet: f64 },
+    /// Speaker volume, 0 to 100.
+    SetVolume { volume: i32 },
+    /// Plays a soundscape until stopped, or for `minutes` (sleep timer).
+    PlaySound {
+        id: String,
+        #[serde(default)]
+        minutes: Option<i32>,
+    },
+    StopSound,
     /// Runs the zone at the coldest level for a while, then hands back to the night.
     #[serde(rename_all = "camelCase")]
     CoolFast { zone: Zone, minutes: i32 },
@@ -365,7 +374,14 @@ mod tests {
             Cmd::SetDailyPrime(DailyPrime { enabled: true, time: crate::schedule::TimeOfDay { minutes: 840 } })
         );
         assert!(serde_json::from_str::<Cmd>(r#"{"type":"setDailyPrime","enabled":true}"#).is_err());
-        assert_eq!(cmd(r#"{"type":"playSound","id":"rain"}"#), Cmd::Unsupported);
+        assert_eq!(cmd(r#"{"type":"dance"}"#), Cmd::Unsupported);
+        assert_eq!(
+            cmd(r#"{"type":"playSound","id":"ocean","minutes":30}"#),
+            Cmd::PlaySound { id: "ocean".into(), minutes: Some(30) }
+        );
+        assert_eq!(cmd(r#"{"type":"playSound","id":"ocean"}"#), Cmd::PlaySound { id: "ocean".into(), minutes: None });
+        assert_eq!(cmd(r#"{"type":"setVolume","volume":40}"#), Cmd::SetVolume { volume: 40 });
+        assert_eq!(cmd(r#"{"type":"stopSound"}"#), Cmd::StopSound);
         assert_eq!(cmd(r#"{"type":"moveBase","head":10,"feet":0}"#), Cmd::MoveBase { head: 10.0, feet: 0.0 });
         assert!(serde_json::from_str::<Cmd>(r#"{"type":"setLevel","zone":"middle","level":1}"#).is_err());
         assert!(serde_json::from_str::<Cmd>(r#"{"zone":"left"}"#).is_err());

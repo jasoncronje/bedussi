@@ -101,6 +101,9 @@ Direct control (control mode only; 409 in shadow mode):
 | `{"type":"prime"}` | `13` | Starts priming. Not yet tried on hardware. |
 | `{"type":"stopAlarm"}` | `16 empty` | Stops a vibrating alarm on both sides, and cancels snoozes. |
 | `{"type":"moveBase","head":10,"feet":0}` | — | **Either mode.** Moves the Base, in the Eight Sleep app's units (head 0–45, feet 0–20; clamped). The hub writes to the Base through BlueZ while Capybara keeps the Bluetooth link (`docs/PROTOCOLS.md` §3). 502 when the Base is not connected or refuses. `base` in the state follows it. |
+| `{"type":"setVolume","volume":40}` | — | **Either mode.** Speaker volume 0–100 (clamped), 1:1 with the hub's PulseAudio stream volume as Eight Sleep's player does it. Applies at once to what is playing. Saved across restarts. |
+| `{"type":"playSound","id":"ocean","minutes":30}` | — | **Either mode.** Plays a soundscape from `speaker.soundscapes` on the Base speaker (A2DP, `docs/PROTOCOLS.md` §4), fading in over 3 s. `minutes` (1–720) is the sleep timer: it fades out over the last 10 s and stops; without it, plays until `stopSound`. Replaces what was playing. 400 unknown `id` or bad `minutes`; 502 if ffmpeg or pacat cannot start. Resumes after a hub restart while its timer has time left. |
+| `{"type":"stopSound"}` | — | **Either mode.** Stops playback. |
 | `{"type":"setLedBrightness","level":30}` | `8` settings | Hub light, 0–100. Resends frank's last reported settings map with `lb` changed; 502 until frank has reported one. `frank.ledBrightness` in the state shows the value. |
 | `{"type":"coolFast","zone":"left","minutes":10}` | level, duration | Coldest allowed level for 1–240 minutes, then the night's level, or off outside a night. |
 | `{"type":"startNap","profileId":"<id>","minutes":20}` | duration | Switches the profile's sides on at their level; off at the end unless a night runs. 404 unknown profile. |
@@ -122,7 +125,7 @@ Schedule (stored in either mode; run only in control mode):
 | 409 | a direct-control command in shadow mode |
 | 400 | malformed command, bad profile or time zone |
 | 404 | unknown profile |
-| 501 | a `type` the hub does not handle yet (Base, speaker) |
+| 501 | a `type` the hub does not handle yet |
 | 502 | frank not connected, or it refused a frame |
 | 504 | no answer from frank within 10 s |
 
@@ -146,7 +149,7 @@ the way BedussiKit's `SimulatedHub` does (`crates/bedussi-hub/src/schedule.rs`):
   to 3 minutes; `stopAlarm` ends it sooner. A vibration frank misses is
   retried for 2 minutes. Proven on the Pod on 2026-12-09 (left side,
   `pl` 50, `du` 10, `double`). Whether a tap on the bed stops it is not
-  checked yet. **No sound**: the speaker is not driven yet.
+  checked yet. **No sound** yet: alarms only vibrate (`playSound` works on its own).
 - Away switches the profile's sides off and skips its warm-ups.
 - After a restart the hub applies the current phase again and does not replay
   alarms from the gap. If frank misses a command, the hub retries every 10 s.
@@ -267,6 +270,11 @@ software primes.
   "frank": {"up": true, "connected": true, "ledBrightness": 10},
   "base": {"connected": true, "head": 10.0, "feet": 0.0, "targetHead": 10.0,
            "targetFeet": 0.0, "isMoving": false, "maxHead": 45.0, "maxFeet": 20.0},
+  "speaker": {"connected": true, "volume": 30, "playingId": "ocean", "stopsAtMs": 1796828259647,
+              "soundscapes": [{"id": "brown-noise", "name": "Brown noise", "symbol": "waveform"},
+                              {"id": "pink-noise", "name": "Pink noise", "symbol": "waveform"},
+                              {"id": "white-noise", "name": "White noise", "symbol": "waveform"},
+                              {"id": "ocean", "name": "Ocean", "symbol": "water.waves"}]},
   "timeZone": "America/Los_Angeles",
   "profiles": [ { "id": "...", "name": "Alex", "zone": "left", "isPaused": false, "...": "BedussiKit Profile" } ],
   "coolFastUntilMs": [null, null],
@@ -327,7 +335,9 @@ Shadow-mode levels use a provisional calibration measured on 2026-12-08:
 | `left/right.coolFastUntil` | `coolFastUntilMs` |
 | active alarms | `alarmRingingUntilMs` (not mapped by the app yet) |
 | tap settings | `taps` (no screen in the app yet; `docs/TAPS.md`) |
-| everything else (Base, speaker) | not on the hub yet; the app keeps its own values |
+| Base | `base` |
+| speaker, soundscapes | `speaker` (`connected` is the Base's audio sink; null before the first check) |
+| everything else | not on the hub yet; the app keeps its own values |
 
 `setTapAction` has no `HubClient` call yet.
 `HubClient.send`: `setLevel`, `setPower`, `coolFast`, `prime`,

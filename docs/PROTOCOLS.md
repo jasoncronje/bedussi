@@ -110,6 +110,11 @@ No separate speaker. PulseAudio sink `bluez_sink.YY_YY_YY_YY_YY_YY.a2dp_sink`
 PCM from an in-memory `memfd` → PulseAudio A2DP-encodes → Base speaker.
 - **Volume = the sink-input volume %, 1:1 with the app** (40→40%, 60→60%).
 - Play = sink RUNNING + new sink-input; stop = SUSPENDED.
+- **Bedussi plays its own stream (2026-12-09):** `ffmpeg` lavfi noise →
+  `pacat --raw` (client "Bedussi", `--volume` = % × 65536 / 100), with
+  `PULSE_SERVER=unix:/run/pulse/native` (system-mode PulseAudio). It runs beside
+  Capybara's corked "Eight Player" input. Volume changes go through
+  `pactl set-sink-input-volume` on the "Bedussi" input. ~1% CPU.
 
 ---
 

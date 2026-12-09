@@ -61,6 +61,10 @@ impl Shared {
             .to_string()
     }
 
+    pub fn speaker_connected(&self) -> Option<bool> {
+        lock(&self.inner).0.live.speaker.connected
+    }
+
     pub fn frank_settings(&self) -> Option<frank_proto::Settings> {
         lock(&self.inner).0.frank_settings.clone()
     }
@@ -119,6 +123,7 @@ pub struct App {
     pub control: Option<Mutex<Sender<control::Request>>>,
     pub schedule: Arc<Mutex<Scheduler>>,
     pub base: Arc<crate::base::Base>,
+    pub speaker: Arc<crate::speaker::Speaker>,
     pub dir: PathBuf,
     pub port: u16,
     pub fingerprint: String,
@@ -397,6 +402,25 @@ fn command(app: &App, body: &[u8]) -> Reply {
         };
     }
 
+    // The speaker works in either mode, like the Base.
+    let speaker = match &cmd {
+        Cmd::SetVolume { volume } => Some(app.speaker.set_volume(*volume)),
+        Cmd::PlaySound { id, minutes } => Some(app.speaker.play(id, *minutes, crate::now_ms())),
+        Cmd::StopSound => {
+            app.speaker.stop();
+            Some(Ok(()))
+        }
+        _ => None,
+    };
+    if let Some(result) = speaker {
+        crate::speaker::show(&app.shared, &app.speaker);
+        return match result {
+            Ok(()) => ok(&json!({"ok": true})),
+            Err(e) if e.starts_with("unknown sound") || e.starts_with("minutes") => err(400, &e),
+            Err(e) => err(502, &e),
+        };
+    }
+
     if cmd == Cmd::Unsupported {
         return err(501, "not supported by the hub yet");
     }
@@ -567,6 +591,7 @@ mod tests {
             control: control.map(Mutex::new),
             schedule: Arc::new(Mutex::new(Scheduler::load(&dir, 0).unwrap())),
             base: Arc::new(crate::base::Base::new()),
+            speaker: Arc::new(crate::speaker::Speaker::new(&dir)),
             dir,
             port: 8790,
             fingerprint: "ab".repeat(32),
@@ -650,7 +675,7 @@ mod tests {
         let (c, v) = call(&a, "POST", "/v1/commands", Some(&t), set);
         assert_eq!((c, v["error"].as_str()), (502, Some("frank is not connected")));
         worker.join().unwrap();
-        assert_eq!(call(&a, "POST", "/v1/commands", Some(&t), r#"{"type":"playSound","id":"rain"}"#).0, 501);
+        assert_eq!(call(&a, "POST", "/v1/commands", Some(&t), r#"{"type":"dance"}"#).0, 501);
         assert_eq!(call(&a, "POST", "/v1/commands", Some(&t), r#"{"type":"setLevel"}"#).0, 400);
     }
 
