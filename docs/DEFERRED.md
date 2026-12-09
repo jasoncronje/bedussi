@@ -9,6 +9,13 @@ Things we decided to leave out of v1. Each entry says what it is, why it waits, 
 - **Unblocked by:** metrics passing the PRD's accuracy targets on held-out nights.
 - **v1 instead:** manual per-side temperature and weekly schedules with timed temperature phases.
 
+## Bed control driven by presence
+
+- **What:** acting on in-bed / out-of-bed: start cooling when someone gets in, turn a side off when they leave, stop or skip an alarm once they're up, pause a schedule on an empty bed.
+- **Why deferred:** presence is uncalibrated in v1, and a wrong reading could wake or chill someone. See [PRESENCE.md](PRESENCE.md).
+- **Unblocked by:** presence passing its validation (bed in/out within 5 minutes, no false nights).
+- **v1 instead:** presence feeds metrics and sessions only; schedules and alarms run on the clock.
+
 ## Support for other Pod models and other people's setups
 
 - **What:** testing and support for hardware other than a Pod 4 hub with a Pod 5 Base.
