@@ -29,8 +29,8 @@ public enum HubConnection: Equatable, Sendable {
 /// this sets it to the phone's.
 public actor NetworkHub: HubClient {
     public nonisolated let credentials: HubCredentials
-    private let session: URLSession
-    private let trust: PinnedTrust
+    let session: URLSession
+    let trust: PinnedTrust
     private var snapshot: HubSnapshot
     private var hasState = false
     private var connection: HubConnection = .connecting
@@ -465,14 +465,14 @@ public actor NetworkHub: HubClient {
 
     // MARK: HTTP
 
-    private func request(_ path: String, method: String = "GET") -> URLRequest {
+    func request(_ path: String, method: String = "GET") -> URLRequest {
         var request = URLRequest(url: credentials.baseURL.appending(path: path))
         request.httpMethod = method
         request.setValue("Bearer \(credentials.token)", forHTTPHeaderField: "Authorization")
         return request
     }
 
-    private static func perform(_ request: URLRequest, session: URLSession, trust: PinnedTrust) async throws -> (Data, Int) {
+    static func perform(_ request: URLRequest, session: URLSession, trust: PinnedTrust) async throws -> (Data, Int) {
         do {
             let (data, response) = try await session.data(for: request)
             return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
