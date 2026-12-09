@@ -81,8 +81,8 @@ Save the text logs; screenshot the key moments.
 - [ ] **F1** Mac terminal listing `/dev/tty.usbserial*`.
 - [ ] **F2** The `screen` command running at 921600 baud.
 - [ ] **F3** The full boot log as text, plus a screenshot of the first lines.
-- [ ] **F4** The U-Boot prompt after interrupting it. **Answers:** can U-Boot be interrupted (open question 2)?
-- [ ] **F5** `printenv` showing `current_slot`. **Answers:** is there an A/B root partition?
+- [ ] **F4** The U-Boot prompt after interrupting it. **Answers:** can U-Boot be interrupted (open question 2)? Answered: yes.
+- [ ] **F5** `printenv` showing `current_slot`. **Answers:** is there an A/B root partition? Answered: yes, `current_slot=a`.
 - [ ] **F6** The kernel booting to the root shell prompt.
 - [ ] **F7** The remount commands returning cleanly.
 - [ ] **F8** `passwd` reporting success. Make sure no password is visible.

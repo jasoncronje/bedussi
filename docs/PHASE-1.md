@@ -90,13 +90,13 @@ One Cargo workspace. Every crate lives in `crates/<name>` and is picked up autom
 ## Open questions phase 1 must close
 
 1. Debug pad pinout on a Pod 4. **Answered:** header J7 (the lower 14-pad footprint), pin 1 GND, pin 6 RX, pin 8 TX, same as the Pod 3 (see [RESEARCH.md](RESEARCH.md), section 3).
-2. Whether U-Boot can be interrupted on current firmware.
-3. Which program drives the Base and speaker, and over which transport.
-4. How audio reaches the speaker and where sound files live.
-5. Reply format of non-status `dac.sock` commands.
-6. Whether this firmware writes RAW files, uses NATS, or both, with internet on.
-7. What `frank` does on its own when nothing is serving `dac.sock`.
-8. Free disk space on the hub, and how much a night of raw data takes.
+2. Whether U-Boot can be interrupted on current firmware. **Answered:** yes, at 921600 baud (runbook step 7).
+3. Which program drives the Base and speaker, and over which transport. **Answered:** Eight Sleep's `Capybara`; the Base over BLE GATT, the speaker is the Base over Bluetooth A2DP (see [PROTOCOLS.md](PROTOCOLS.md)).
+4. How audio reaches the speaker and where sound files live. **Answered:** PulseAudio to the Base's A2DP sink. Capybara's tracks live in `/persistent/tracks`, bind-mounted from the card.
+5. Reply format of non-status `dac.sock` commands. **Answered:** `frank` answers `0\n\n` to a set.
+6. Whether this firmware writes RAW files, uses NATS, or both, with internet on. **Answered:** raw sensor data is on the local NATS bus (`rawmem.>`) with internet on.
+7. What `frank` does on its own when nothing is serving `dac.sock`. **Answered:** keeps the bed as it is and reconnects within about 30 s once something listens.
+8. Free disk space on the hub, and how much a night of raw data takes. **Answered:** 838 MB free on the card (p8); full-rate raw is about 650 MB a day (see [notes/storage.md](notes/storage.md)).
 
 ## Work split
 

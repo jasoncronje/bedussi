@@ -208,9 +208,9 @@ v1 is done when Alex has run 14 nights in a row on Bedussi alone, with the Eight
 
 ## 7. Risks and unknowns
 
-- **Base and speaker protocol is unknown.** free-sleep has no Base or speaker commands. They are probably driven by a different Eight Sleep process over Bluetooth, which has to be reverse-engineered. This is the biggest unknown, so it goes first.
-- **Debug pinout is unverified on a Pod 4.** The planned pads (pad 1 GND, pad 6 RX, pad 8 TX) come from a Pod 3 photo.
-- **`frank`'s behaviour while our program is down is unverified.** Crash recovery (5.10) depends on it.
+- **Base and speaker protocol: decoded.** The Base is BLE GATT and the speaker is the Base over Bluetooth A2DP. The hub moved the Base and played sound itself on 2026-12-09 (see [Protocols](PROTOCOLS.md)). Some fields are still partial.
+- **Debug pinout: verified on a Pod 4.** J7 pin 1 GND, pin 6 RX, pin 8 TX, the same as the Pod 3 (see [Root the hub](runbooks/root-pod4.md)).
+- **`frank` while our program is down: verified safe.** With nothing serving `dac.sock` for 90 s, `frank` kept the bed as it was and reconnected as soon as something listened (cutover probe, 2026-12-08). Crash recovery (5.10) relies on this.
 - **A bad hub install may need a firmware reset.**
 - **HRV from bed sensors is noisy.** It is labelled experimental for that reason.
 - **TestFlight builds expire after 90 days**, so the app needs a fresh build at least that often.

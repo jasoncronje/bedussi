@@ -32,5 +32,5 @@ The app needs a setting for this; the hub has no UI.
 > Get Alex's OK first: priming runs the pumps.
 
 1. That frank's `13` actually primes and `water.isPriming` goes true, then false when done, and how long it takes.
-2. That frank's reply to `13` is an ack the hub reads as success (the fake frank's ack is a guess), so `lastPrime` shows `ran`, not `failed`.
+2. That frank's reply to `13` is an ack the hub reads as success (the fake frank's ack is a guess), so `dailyPrime.last` shows `ran`, not `failed`.
 3. Whether priming with a side on is harmful or just pauses it (the hub skips in that case either way).

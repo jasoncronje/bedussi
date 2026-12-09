@@ -43,8 +43,8 @@ Seen on our Pod 4 hub (photos, 2026-12-08). This contradicts the Pod 3 list abov
 - Main board: "Control Board 830-00067-00 REV-11", sticker model 20500, HW G09. (free-sleep's pinout photo is HW F08.)
 - Compute module: a removable card in a SO-DIMM-style slot, labelled "i350 SOM Module, model 830-00065-00". i350 is MediaTek's name for the chip now sold as Genio 350 (MT8365, 4× Cortex-A53, aarch64). This is an inference from the name; the chip itself is under the module or a shield and has not been photographed.
 - Wi-Fi and Bluetooth: MediaTek MT7663BSN on the module.
-- Not an i.MX, so the UARTs are probably not `/dev/ttymxc*`. The device names in this file come from a Pod 3 and must be re-checked with `tools/capture/inventory.sh`.
-- The flash chip is not visible from the top. Its size is still unknown.
+- Not an i.MX: on the Pod 4 the STM32 links are `/dev/ttyS1` and `/dev/ttyS2`, not `/dev/ttymxc*` (verified 2026-12-08, see [Protocols](PROTOCOLS.md)).
+- Storage is a 9.7 GB eMMC (`mmcblk0`), seen by the inventory on 2026-12-08. The chip itself is not visible from the top.
 - 5-pin header at the top left of the main board, labelled GND, WP, SDA, SCL, 3.3V. That is an I2C EEPROM write header, **not the serial console**. Do not wire the FTDI adapter to it.
 - J10 (2×5 pads) and J7 (2×7 pads): unpopulated footprints whose hole pattern matches Tag-Connect TC2050 and TC2070 legged cables.
 - **J7 (the lower, 14-pad footprint) is the serial console, verified on this hub:** pin 1 GND, pin 6 RX (board input), pin 8 TX (board output), the same numbers as free-sleep's Pod 3 pinout. With the J7 label at the top, pin 1 is the top-right pad; odd pins run along the top row, even pins along the bottom. See the photo below.
@@ -52,7 +52,7 @@ Seen on our Pod 4 hub (photos, 2026-12-08). This contradicts the Pod 3 list abov
 
 ![J7 close-up with pins 1, 6 and 8 numbered](media/pod4/annotated/D2-j10-j7-footprints-annotated-crop.jpg)
 
-Unverified on a Pod 4: the exact chip, whether there is an A/B root partition (the U-Boot steps mention `current_slot=a` and `rootfs_a`, which suggests there is), and whether `btmon` or `hcidump` are installed.
+Verified on this Pod 4 (2026-12-08): there is an A/B root layout (`current_slot=a`, `rootfs_a` is `mmcblk0p5`), and `btmon` and `hcidump` are installed. Still unverified: the exact SoC, which sits under a shield.
 
 ## 4. Root method
 
@@ -79,7 +79,7 @@ From free-sleep's `INSTALLATION.md`. The step-by-step version for our hub is the
 
 5. A Pod 5 must be set up in the Eight Sleep app before rooting.
 
-Unverified: whether U-Boot can still be interrupted on current Pod 4 firmware.
+Verified on 2026-12-08: U-Boot can still be interrupted on current Pod 4 firmware, at 921600 baud (see [Root the hub](runbooks/root-pod4.md), step 7).
 
 ### What free-sleep turns off
 
