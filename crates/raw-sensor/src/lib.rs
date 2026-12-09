@@ -15,7 +15,7 @@
 //!   as raw [`cbor::Value`]s.
 //! - [`RawWriter`] and [`fixtures`] produce RAW files for tests.
 //!
-//! Unverified points (piezo byte order, temperature units, file rotation) are
+//! Unverified points (temperature units, file rotation) are
 //! marked where they apply. See `docs/RESEARCH.md` section 6.
 //!
 //! ```

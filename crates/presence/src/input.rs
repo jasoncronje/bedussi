@@ -10,7 +10,8 @@ pub enum Sample {
     /// A `capSense` reading: `out`, `cen`, `in`.
     Cap { at: i64, side: Side, ch: [f64; 3] },
     /// One second of piezo: the mean of that second's samples on the side's
-    /// first channel (free-sleep's `{side}1_avg`).
+    /// first channel (free-sleep's `{side}1_avg`), fill values left out (see
+    /// [`is_fill`]).
     Piezo { at: i64, side: Side, mean: f64 },
     /// Bed temperature on a side: the mean of its `out`, `cen` and `in`
     /// (units unverified, see RESEARCH.md).
@@ -25,6 +26,16 @@ impl Sample {
             Sample::Cap { at, .. } | Sample::Piezo { at, .. } | Sample::BedTemp { at, .. } | Sample::Priming { at, .. } => at,
         }
     }
+}
+
+/// A piezo sample that is not a reading. The Pod 4 now and then writes a run
+/// of up to 26 samples of `i32::MAX` into both channels at the same index
+/// (about 1 record in 240 on the 2026-12-09 sweep), sometimes split across two
+/// records. The samples around the run are smooth, so it is a fill value, not
+/// a byte-order fault. Kept in, one such run moved a second's mean by about
+/// 111 million. `i32::MIN` is treated the same way.
+pub fn is_fill(v: i32) -> bool {
+    v == i32::MAX || v == i32::MIN
 }
 
 /// The samples in one record. Records without a timestamp give none.
@@ -52,11 +63,15 @@ pub fn samples(rec: &Record) -> Vec<Sample> {
         RecordKind::PiezoDual(p) => {
             for (side, ch) in [(Side::Left, &p.left1), (Side::Right, &p.right1)] {
                 let Some(ch) = ch else { continue };
-                if ch.is_empty() {
+                let (n, sum) = ch
+                    .iter()
+                    .filter(|&&v| !is_fill(v))
+                    .fold((0usize, 0.0), |(n, s), &v| (n + 1, s + f64::from(v)));
+                // A second that is mostly fill says nothing.
+                if n == 0 || n * 2 < ch.len() {
                     continue;
                 }
-                let mean = ch.iter().map(|&v| f64::from(v)).sum::<f64>() / ch.len() as f64;
-                out.push(Sample::Piezo { at, side, mean });
+                out.push(Sample::Piezo { at, side, mean: sum / n as f64 });
             }
         }
         RecordKind::BedTemp(b) => {
@@ -103,5 +118,31 @@ mod tests {
         let p = PiezoDual { right1: Some(vec![10, 20, 30]), ..Default::default() };
         let got = samples(&rec(RecordKind::PiezoDual(p)));
         assert_eq!(got, vec![Sample::Piezo { at: 100_000, side: Side::Right, mean: 20.0 }]);
+    }
+
+    #[test]
+    fn fill_values_are_left_out() {
+        let p = PiezoDual { left1: Some(vec![10, i32::MAX, 30, i32::MIN]), right1: Some(vec![i32::MAX; 4]), ..Default::default() };
+        let got = samples(&rec(RecordKind::PiezoDual(p)));
+        assert_eq!(got, vec![Sample::Piezo { at: 100_000, side: Side::Left, mean: 20.0 }]);
+    }
+
+    /// A real `piezo-dual` record from the 2026-12-09 empty-bed sweep with a
+    /// run of 26 `i32::MAX` samples in both channels. With them in, both
+    /// means came out near 111 million.
+    #[test]
+    fn real_glitch_record() {
+        let hex = include_str!("../tests/data/piezo-glitch.hex").trim();
+        let bytes: Vec<u8> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+        let rec = raw_sensor::decode_record(&bytes).unwrap();
+        let RecordKind::PiezoDual(p) = &rec.kind else { panic!("not piezo") };
+        let left = p.left1.as_deref().unwrap();
+        assert_eq!(left.iter().filter(|&&v| is_fill(v)).count(), 26);
+        let got = samples(&rec);
+        assert_eq!(got.len(), 2);
+        for s in got {
+            let Sample::Piezo { mean, .. } = s else { panic!("not piezo") };
+            assert!(mean.abs() < 2_000_000.0, "mean {mean}");
+        }
     }
 }

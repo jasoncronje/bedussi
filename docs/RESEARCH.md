@@ -153,7 +153,7 @@ Record types:
 
 | `type` | Fields |
 |---|---|
-| `piezo-dual` | `adc`, `freq` (500), `gain` (400), `left1`, `right1`, optional `left2`, `right2`, `seq`, `ts`. Each channel is a byte string of int32 samples, 500 per record, one record per second. Byte order is probably little-endian. A Pod 4 has one piezo per side. |
+| `piezo-dual` | `adc`, `freq` (500), `gain` (400), `left1`, `right1`, optional `left2`, `right2`, `seq`, `ts`. Each channel is a byte string of int32 samples, 500 per record, one record per second. Little-endian (checked on the 2026-12-09 sweep). Runs of up to 26 samples of `0x7FFFFFFF` appear now and then in both channels at once: a fill value, not data. A Pod 4 has one piezo per side. |
 | `capSense` (Pod 3/4) | `left` and `right`, each `{out, cen, in, status}` integers. |
 | `capSense2` (Pod 5 firmware) | `left` and `right`, each `{values: [8 floats], status}`, plus a `version` field (free-sleep accepts only 1). free-sleep's one sample has no `seq`. |
 | `bedTemp` | `amb`, `mcu`, `hu`, and per side `{side, out, cen, in}`. Probably hundredths of a degree. |

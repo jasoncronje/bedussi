@@ -15,11 +15,12 @@ pub type Fields = Vec<(Value, Value)>;
 
 /// Byte order of the `i32` samples inside a piezo channel's byte string.
 ///
-/// **Unverified.** Nothing documents it. free-sleep decodes the samples with
-/// numpy's native order (`np.frombuffer(.., dtype=np.int32)`) on the hub's
-/// aarch64 CPU, which is little-endian, so little-endian is the default.
-/// Check this on the first real files: samples decoded in the wrong order look
-/// like noise with huge jumps instead of a smooth signal.
+/// Little-endian, the default. free-sleep decodes the samples with numpy's
+/// native order (`np.frombuffer(.., dtype=np.int32)`) on the hub's aarch64
+/// CPU, and the 2026-12-09 empty-bed sweep confirms it: decoded samples form
+/// a smooth signal (big-endian would look like noise with huge jumps). The
+/// Pod writes occasional runs of `i32::MAX` as fill, which decoding keeps;
+/// `presence::input` leaves them out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ByteOrder {
     #[default]
