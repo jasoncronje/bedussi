@@ -20,6 +20,7 @@ use jiff::{Timestamp, ToSpan, civil};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::clock::ClockView;
 use crate::control::{MANUAL_ON_SECONDS, Zone};
 use crate::files;
 use crate::taps::{Gesture, Tap, TapAction, TapSettings};
@@ -326,6 +327,9 @@ pub struct View {
     pub profiles: Vec<Profile>,
     /// Per side, left then right: Cool fast runs until here (Unix ms).
     pub cool_fast_until_ms: [Option<i64>; 2],
+    /// Whether the clock is trusted to run schedules (`crate::clock`).
+    /// Absent until control mode checks it.
+    pub clock: Option<ClockView>,
     /// Per side, left then right: an alarm vibrates until here (Unix ms).
     pub alarm_ringing_until_ms: [Option<i64>; 2],
     /// What each tap gesture does, per side.
@@ -351,6 +355,7 @@ pub struct Scheduler {
     /// Snoozed alarms (alarm id, vibration due at `at_ms`).
     snoozes: Vec<(String, Buzz)>,
     last_ms: i64,
+    clock: Option<ClockView>,
 }
 
 fn time_zone(name: &str) -> Result<TimeZone, String> {
@@ -389,6 +394,7 @@ impl Scheduler {
             ringing: [None, None],
             snoozes: Vec::new(),
             last_ms: now_ms,
+            clock: None,
         }
     }
 
@@ -398,6 +404,7 @@ impl Scheduler {
             time_zone: self.stored.time_zone.clone(),
             profiles: self.stored.profiles.clone(),
             cool_fast_until_ms: self.cool_fast_until,
+            clock: self.clock,
             alarm_ringing_until_ms: self.ringing.clone().map(|r| r.map(|r| r.until)),
             taps: self.stored.taps,
         }
@@ -661,6 +668,53 @@ impl Scheduler {
     /// Vibrations due since the last call.
     pub fn take_buzzes(&mut self) -> Vec<Buzz> {
         std::mem::take(&mut self.buzzes)
+    }
+
+    pub fn set_clock(&mut self, clock: ClockView) {
+        self.clock = Some(clock);
+    }
+
+    /// Instead of `tick` while the clock is not trusted: nothing runs, and
+    /// the time that passes is not replayed later (no missed phases or
+    /// alarms). frank keeps a side that is on as it is, and switches it off
+    /// when the duration it was last given runs out.
+    pub fn hold(&mut self, now: i64) {
+        self.last_ms = now;
+        self.pending = [None; 2];
+    }
+
+    /// The wall clock moved `by_ms` more than real time did. Every deadline
+    /// in progress moves with it, so Cool fast, naps, snoozes and vibrations
+    /// keep their real length, and the next tick covers only the real time
+    /// since the last one: a jump forward does not ring the alarms it skips,
+    /// and a jump back rings an alarm again only if the earlier ring came
+    /// from a clock that was ahead. The night's phase is then the one for
+    /// the new time.
+    pub fn clock_jumped(&mut self, by_ms: i64) {
+        self.last_ms += by_ms;
+        for until in self.cool_fast_until.iter_mut().flatten() {
+            *until += by_ms;
+        }
+        for r in self.ringing.iter_mut().flatten() {
+            r.until += by_ms;
+            r.buzz.at_ms += by_ms;
+        }
+        for (_, b) in &mut self.snoozes {
+            b.at_ms += by_ms;
+        }
+        for b in &mut self.buzzes {
+            b.at_ms += by_ms;
+        }
+        let mut naps = false;
+        for end in self.stored.profiles.iter_mut().filter_map(|p| p.nap_ends_at.as_mut()) {
+            #[allow(clippy::cast_precision_loss)]
+            let by = by_ms as f64;
+            *end += by;
+            naps = true;
+        }
+        if naps && let Err(e) = self.save() {
+            eprintln!("bedussi-hub: {e}");
+        }
     }
 
     /// frank did not take `buzzes`; they are sent again while the alarm is recent.

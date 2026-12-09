@@ -10,6 +10,7 @@
 //! tokens from QR pairing. See `docs/API.md`.
 
 mod api;
+mod clock;
 mod control;
 mod devices;
 mod files;
@@ -25,7 +26,7 @@ use std::net::{TcpListener, UdpSocket};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use state::Mode;
 
@@ -103,13 +104,16 @@ fn now_ms_i64() -> i64 {
 
 /// Control mode: moves the schedule along once a second and sends what it
 /// wants to frank. A failed send is retried every 10 seconds; frank keeps
-/// the side as it was meanwhile.
+/// the side as it was meanwhile. While `clock` does not trust the wall
+/// clock, nothing scheduled runs (`crate::clock`).
 fn spawn_scheduler(
     shared: Arc<api::Shared>,
     schedule: Arc<Mutex<schedule::Scheduler>>,
     tx: std::sync::mpsc::Sender<control::Request>,
+    mut clock: clock::Guard,
 ) {
     let control = Mutex::new(tx);
+    let start = Instant::now();
     thread::spawn(move || {
         loop {
             thread::sleep(Duration::from_secs(1));
@@ -117,7 +121,18 @@ fn spawn_scheduler(
             let (effects, tapped, buzzes) = {
                 let mut s = schedule.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 let now = now_ms_i64();
-                let (effects, _) = s.tick(now, limits);
+                let mono = i64::try_from(start.elapsed().as_millis()).unwrap_or(i64::MAX);
+                let check = clock.check(now, mono);
+                if let Some(by) = check.jump_ms {
+                    s.clock_jumped(by);
+                }
+                s.set_clock(clock.view());
+                let effects = if check.trusted {
+                    s.tick(now, limits).0
+                } else {
+                    s.hold(now);
+                    Vec::new()
+                };
                 let tapped: Vec<_> = shared
                     .take_taps()
                     .into_iter()
@@ -259,7 +274,7 @@ fn serve(args: &Args, identity: &tls::Identity, name: String) {
     let schedule = Arc::new(Mutex::new(schedule));
     let control = (mode == Mode::Control).then(|| {
         let tx = control::spawn(args.socket.clone(), shared.clone());
-        spawn_scheduler(shared.clone(), schedule.clone(), tx.clone());
+        spawn_scheduler(shared.clone(), schedule.clone(), tx.clone(), clock::Guard::load(&args.dir));
         Mutex::new(tx)
     });
     let devices = devices::Devices::load(&args.dir)
@@ -316,7 +331,7 @@ mod tests {
             "alarms":[]}}"#
         );
         schedule.save_profile(serde_json::from_str(&profile).unwrap(), (-100, 100)).unwrap();
-        spawn_scheduler(shared.clone(), Arc::new(Mutex::new(schedule)), tx);
+        spawn_scheduler(shared.clone(), Arc::new(Mutex::new(schedule)), tx, clock::Guard::new(None, None, 0));
 
         let fake = FakeFrank::with_state(FakeState { ack_reply: b"0".to_vec(), ..FakeState::default() });
         for _ in 0..50 {
@@ -354,7 +369,7 @@ mod tests {
         schedule
             .set_tap_action(control::Zone::Left, taps::Gesture::Triple, Some(taps::TapAction::Warmer { steps: 2 }))
             .unwrap();
-        spawn_scheduler(shared.clone(), Arc::new(Mutex::new(schedule)), tx);
+        spawn_scheduler(shared.clone(), Arc::new(Mutex::new(schedule)), tx, clock::Guard::new(None, None, 0));
 
         let mut state = FakeState { ack_reply: b"0".to_vec(), triple_tap: Some(TapCounts { left: 7, right: 0 }), ..FakeState::default() };
         state.left.target_level = -30;

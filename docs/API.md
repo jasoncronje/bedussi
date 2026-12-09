@@ -127,6 +127,41 @@ the way BedussiKit's `SimulatedHub` does (`crates/bedussi-hub/src/schedule.rs`):
 - Away switches the profile's sides off and skips its warm-ups.
 - After a restart the hub applies the current phase again and does not replay
   alarms from the gap. If frank misses a command, the hub retries every 10 s.
+- Only while the clock is trusted (below).
+
+### Clock
+
+The Pod 4 hub has an RTC that sets the clock at boot, and
+`systemd-timesyncd`, which creates `/run/systemd/timesync/synchronized`
+once it syncs (checked read-only on 2026-12-09). If the RTC has lost its
+time, the hub can boot at an old date until NTP answers. Each second the
+hub decides whether to trust the clock (`crates/bedussi-hub/src/clock.rs`),
+first match wins:
+
+| Check | `clock.reason` | Trusted |
+|---|---|---|
+| before 2026-12-01 UTC (a build floor) | `beforeBuild` | no |
+| timesyncd has synced since boot | `ntp` | yes |
+| before the time saved in `DIR/clock` (saved hourly while synced) | `beforeLastSeen` | no |
+| less than 5 minutes since the hub started | `waitingForNtp` | no |
+| otherwise: the RTC's time, unconfirmed | `unsynced` | yes |
+
+While the clock is not trusted, nothing scheduled runs: no phases,
+warm-ups, alarms, nap or Cool fast endings, or snoozes. The hub sends
+frank nothing, so a side that is on stays as it is and frank switches it
+off when the duration it last got runs out. Commands from the app still
+work. The time that passes is not replayed once the clock is trusted: the
+hub applies the current phase, as after a restart.
+
+The wall clock is compared with a monotonic clock every second. A
+difference of 2 s or more is a jump (NTP stepping, or someone setting the
+time), either way, trusted or not. Cool fast, naps, snoozes and vibrations
+in progress move with the clock and keep their real length; the scheduler
+carries on from the new time without treating the jump as a gap. So a jump
+forward does not ring the alarms it skips, a jump back rings an alarm again
+at the real time only if it first rang early on a fast clock, and the
+night's phase becomes the one for the new time. A clock that is wrong but
+later than the saved time and never corrected by NTP cannot be detected.
 
 ## Tap gestures
 
@@ -187,6 +222,7 @@ as untested hardware behaviour.
     "left": {"double": {"type": "stopAlarm"}, "triple": null, "quad": null},
     "right": {"double": {"type": "stopAlarm"}, "triple": null, "quad": null}
   },
+  "clock": {"trusted": true, "reason": "ntp", "ntpSynced": true, "lastJumpMs": null, "lastJumpAtMs": null},
   "meta": {
     "natsConnected": true,
     "lastMessageMs": 1796786728488,
@@ -214,6 +250,7 @@ Every value can be `null` until the hub has seen its source (within ~10 s).
 | `coolFastUntilMs` | left, right: Cool fast ends (Unix ms) | `[null, null]` |
 | `alarmRingingUntilMs` | left, right: an alarm vibrates until (Unix ms) | `[null, null]` |
 | `taps` | tap actions per side (Tap gestures) | same, not run |
+| `clock` | whether schedules run, and why (Clock); `lastJumpMs` is the last jump's size (negative: back) | `null` |
 
 Shadow-mode levels use a provisional calibration measured on 2026-12-08:
 0 → 27.0 °C, +50 → 36.2, −50 → 21.0, −20 → 24.6 (0.184 °C per level warm,
