@@ -34,12 +34,24 @@ struct WireState: Decodable, Equatable {
         var connected: Bool?
     }
 
+    /// The adjustable Base, in the Eight Sleep app's units.
+    struct Base: Decodable, Equatable {
+        var connected: Bool?
+        var head: Double?
+        var feet: Double?
+        var targetHead: Double?
+        var targetFeet: Double?
+        var maxHead: Double?
+        var maxFeet: Double?
+    }
+
     var hub: Hub?
     var limits: Limits?
     var left: Side?
     var right: Side?
     var water: Water?
     var frank: Frank?
+    var base: Base?
     /// The bed's IANA time zone, which the hub's schedules run in. Nil until a phone sets it.
     var timeZone: String?
     /// Stored and run by the hub. Empty until a phone saves one. A profile
@@ -67,8 +79,20 @@ struct WireState: Decodable, Equatable {
         }
         let readable = profiles?.compactMap(\.value) ?? []
         if !readable.isEmpty { snapshot.profiles = readable }
+        if let base { base.apply(to: &snapshot) }
         snapshot.isPriming = water?.isPriming ?? false
         if let hasWater = water?.hasWater { snapshot.hasWater = hasWater }
+    }
+}
+
+extension WireState.Base {
+    /// Nothing until the hub has heard from the Base.
+    func apply(to snapshot: inout HubSnapshot) {
+        if let maxHead, let maxFeet, maxHead > 0, maxFeet > 0 {
+            snapshot.baseLimits = BaseLimits(maxHead: maxHead, maxFeet: maxFeet)
+        }
+        guard let head, let feet else { return }
+        snapshot.base = BaseState(targetHead: targetHead ?? head, targetFeet: targetFeet ?? feet, head: head, feet: feet)
     }
 }
 
@@ -91,6 +115,8 @@ struct WireCommand: Encodable, Equatable {
     var profileId: String?
     var profile: Profile?
     var timeZone: String?
+    var head: Double?
+    var feet: Double?
 
     /// Nil for commands the hub does not run yet.
     init?(_ command: HubCommand) {
@@ -111,6 +137,10 @@ struct WireCommand: Encodable, Equatable {
             self.init(type: "startNap", minutes: minutes, profileId: profileID.uuidString)
         case .cancelNap(let profileID):
             self.init(type: "cancelNap", profileId: profileID.uuidString)
+        case .moveBase(let head, let feet):
+            self.init(type: "moveBase")
+            self.head = head
+            self.feet = feet
         default:
             return nil
         }

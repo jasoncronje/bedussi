@@ -92,8 +92,24 @@ import Testing
         #expect(try json(.deleteProfile(id: id)) == ["type": "deleteProfile", "id": id.uuidString])
         #expect(try json(.startNap(profileID: id, minutes: 20)) == ["type": "startNap", "profileId": id.uuidString, "minutes": 20])
         #expect(try json(.cancelNap(profileID: id)) == ["type": "cancelNap", "profileId": id.uuidString])
+        #expect(try json(.moveBase(head: 10, feet: 2.5)) == ["type": "moveBase", "head": 10, "feet": 2.5])
         #expect(try json(.setVolume(3)) == nil)
         #expect(try json(.stopAlarm(id: id)) == nil)
+    }
+
+    @Test func followsTheBase() throws {
+        func applied(_ json: String) throws -> HubSnapshot {
+            var snapshot = HubSnapshot.demo
+            try HubJSON.decoder.decode(WireState.self, from: Data(json.utf8)).apply(to: &snapshot)
+            return snapshot
+        }
+        let moving = try applied(#"{"base":{"connected":true,"head":8.3,"feet":0,"targetHead":10,"targetFeet":0,"maxHead":45,"maxFeet":20}}"#)
+        #expect(moving.base == BaseState(targetHead: 10, targetFeet: 0, head: 8.3, feet: 0))
+        #expect(moving.base.isMoving)
+        #expect(moving.baseLimits == BaseLimits(maxHead: 45, maxFeet: 20))
+        // Before the hub hears from the Base, the app keeps what it has.
+        let quiet = try applied(#"{"base":{"connected":null,"head":null,"feet":null,"maxHead":45,"maxFeet":20}}"#)
+        #expect(quiet.base == HubSnapshot.demo.base)
     }
 
     @Test func profilesComeBackFromTheHub() throws {
