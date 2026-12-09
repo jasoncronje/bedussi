@@ -6,7 +6,7 @@ Things we decided to leave out of v1. Each entry says what it is, why it waits, 
 
 - **What:** automatic overnight temperature changes driven by sleep stage or body temperature, like Eight Sleep's Autopilot.
 - **Why deferred:** it depends on sleep metrics that have not been validated yet.
-- **Unblocked by:** metrics passing the PRD's accuracy targets on held-out nights.
+- **Unblocked by:** metrics passing the [PRD](PRD.md)'s accuracy targets on held-out nights.
 - **v1 instead:** manual per-side temperature and weekly schedules with timed temperature phases.
 
 ## Bed control driven by presence
@@ -62,7 +62,12 @@ Things we decided to leave out of v1. Each entry says what it is, why it waits, 
 ## Benchmarked and calibrated metrics (v2)
 
 - **What:** tuning and scoring the sleep metrics against reference devices: the Polar H10 for heart rate, HRV and breathing, and the Apple Watch for sleep stages. Includes recording the H10 from the iOS app on calibration nights, the partner-side leak test, and a baseline of Eight Sleep's own scores.
-- **Pass marks, scored on nights not used for tuning, over 14+ nights:** heart rate within 2 bpm on average; HRV (RMSSD over 5-minute windows) correlation of 0.8 or more; breathing within 1 breath/min; sleep-stage agreement with the Watch of kappa 0.5 or more; bed in/out times within 5 minutes.
+- **Pass marks**, scored over 14+ nights not used for tuning:
+  - Heart rate within 2 bpm on average.
+  - HRV (RMSSD over 5-minute windows) correlation of 0.8 or more.
+  - Breathing within 1 breath/min.
+  - Sleep-stage agreement with the Watch of kappa 0.5 or more.
+  - Bed in/out times within 5 minutes.
 - **Why deferred:** v1 focuses on a working baseline. The Apple Watch already covers nightly sleep tracking in the meantime.
 - **Unblocked by:** v1 running nightly and keeping raw sensor data, so tuning has data to work with.
 - **v1 instead:** basic metrics, shown as uncalibrated.

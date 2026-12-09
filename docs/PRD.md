@@ -1,6 +1,7 @@
-# Bedussi PRD
+# Product requirements
 
-Status: agreed in interview, 2026-12-08. Nothing is built yet.
+> [!NOTE]
+> Agreed in interview on 2026-12-08, before anything was built.
 
 ## 1. Summary
 
@@ -99,7 +100,7 @@ The bed supports four modes, and every feature below works in each:
 - Built-in soundscapes (white noise and similar) with a sleep timer.
 - Alarm sounds.
 
-If checkpoint 1 shows the speaker cannot be driven locally, v1 ships without it and the speaker moves to DEFERRED.md. Alex's understanding is that this will not happen, because the speaker is reached over Bluetooth.
+If checkpoint 1 shows the speaker cannot be driven locally, v1 ships without it and the speaker moves to [DEFERRED.md](DEFERRED.md). Alex's understanding is that this will not happen, because the speaker is reached over Bluetooth.
 
 ### 5.7 Metrics
 
@@ -260,10 +261,25 @@ Verified by reading its code:
 
 - `frank` drives the pumps, heaters and sensors. It connects as a client to a Unix socket, `dac.sock` (on a Pod 4: `/persistent/deviceinfo/dac.sock`).
 - free-sleep stops Eight Sleep's cloud process and serves that socket itself.
-- Commands: HELLO 0, SET_TEMP 1, SET_ALARM 2, ALARM_LEFT 5, ALARM_RIGHT 6, SET_SETTINGS 8, LEFT/RIGHT_TEMP_DURATION 9/10, TEMP_LEVEL_LEFT/RIGHT 11/12, PRIME 13, DEVICE_STATUS 14, ALARM_CLEAR 16.
+- Commands on the socket:
+
+  | Command | Number |
+  |---|---|
+  | `HELLO` | 0 |
+  | `SET_TEMP` | 1 |
+  | `SET_ALARM` | 2 |
+  | `ALARM_LEFT` | 5 |
+  | `ALARM_RIGHT` | 6 |
+  | `SET_SETTINGS` | 8 |
+  | `LEFT_TEMP_DURATION` / `RIGHT_TEMP_DURATION` | 9 / 10 |
+  | `TEMP_LEVEL_LEFT` / `TEMP_LEVEL_RIGHT` | 11 / 12 |
+  | `PRIME` | 13 |
+  | `DEVICE_STATUS` | 14 |
+  | `ALARM_CLEAR` | 16 |
+
 - Pod 4 teardown: 4 T20 Torx screws under the rubber feet. The side panels and front grille slide down about half an inch, then pull off.
 
 ### Root kit
 
-- FT232RL USB-serial adapter, 3.3V, USB-C.
+- FT232RL USB-serial adapter, 3.3 V, USB-C.
 - Three wires soldered to the hub's debug pads instead of a Tag-Connect cable.

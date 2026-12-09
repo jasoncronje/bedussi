@@ -1,6 +1,9 @@
 # Presence detection
 
-How the hub decides that a side of the bed is occupied. Agreed with Alex on 2026-12-09, before any of it is built. [SESSIONS.md](SESSIONS.md) turns this into nights and naps.
+How the hub decides that a side of the bed is occupied. [SESSIONS.md](SESSIONS.md) turns this into nights and naps.
+
+> [!NOTE]
+> Agreed with Alex on 2026-12-09, before any of it was built. What exists now is under [Build status](#build-status).
 
 The idea comes from free-sleep (MIT): `biometrics/sleep_detection/cap_data.py`, `piezo_data.py`, `calibrate_sensor_thresholds.py`.
 
@@ -9,17 +12,17 @@ The idea comes from free-sleep (MIT): `biometrics/sleep_detection/cap_data.py`, 
 Tracked in Todoist, project Bedussi:
 
 1. **Empty-bed temperature sweep.** Both sides empty, cycle each side from coldest to warmest over about 2 h with the night recorder running. If the capSense baseline moves less than its noise, one baseline per side is enough. If it moves more, keep baselines per bed-temperature band (for example every 3 °C).
-2. **Scripted 20-minute test** (see Validation).
-3. **7 labelled nights** (see Validation). Needs the label button first.
+2. **Scripted 20-minute test** (see [Validation](#validation)).
+3. **7 labelled nights** (see [Validation](#validation)). Needs the label button first.
 4. **Check sitting and pets** once 2 and 3 are done.
 
 Only about 3 minutes of real sensor data exist so far (2026-12-08; the recording was cut short). The Pod 4 sends legacy `capSense` (`out`, `cen`, `in` per side) at about 2 Hz and `piezo-dual` at 1 record per second.
 
 ## Scope
 
-- **Metrics only in v1.** Presence feeds time in bed, bed in/out times and sessions (PRD 5.7). It never heats, cools, stops an alarm, skips a schedule or moves the Base. Schedules and alarms run on the clock. Tap gestures come from frank's counters, not presence. Control driven by presence is in [DEFERRED.md](DEFERRED.md).
+- **Metrics only in v1.** Presence feeds time in bed, bed in/out times and sessions ([PRD](PRD.md) 5.7). It never heats, cools, stops an alarm, skips a schedule or moves the Base. Schedules and alarms run on the clock. Tap gestures come from frank's counters, not presence. Control driven by presence is in [DEFERRED.md](DEFERRED.md).
 - **One detector, two uses.**
-  - **Live:** per side `in`, `out` or `unknown`, for HA (PRD 5.15) and the app. It may lag up to 2 minutes.
+  - **Live:** per side `in`, `out` or `unknown`, for HA ([PRD](PRD.md) 5.15) and the app. It may lag up to 2 minutes.
   - **Nightly:** after a session closes, the hub runs the same detector again over the kept raw data, with hindsight. This result is the source of truth for the session's times.
 
 ## Detection
@@ -29,14 +32,14 @@ Per side, evaluated every 10 seconds:
 - **Capacitance:** for each of `out`, `cen`, `in`, (reading − baseline mean) / baseline std, summed. Above the threshold counts as loaded.
 - **Piezo:** the peak-to-peak range of that side's own piezo over the last 10 seconds. Above the threshold shows a pulse or movement.
 - **In** only when both are true. Capacitance alone (a laptop, no pulse) is out. Piezo alone (the partner's heartbeat leaking across, no load on this side) is out.
-- **Unknown** when there is no baseline yet, or no readings came in. SESSIONS.md rule 5 treats unknown as a data gap, not as out of bed.
-- The 1-minute debounce in SESSIONS.md rule 1 smooths the 10-second readings.
+- **Unknown** when there is no baseline yet, or no readings came in. [SESSIONS.md](SESSIONS.md) rule 5 treats unknown as a data gap, not as out of bed.
+- The 1-minute debounce in [SESSIONS.md](SESSIONS.md) rule 1 smooths the 10-second readings.
 
 **Starting thresholds** come from free-sleep and get tuned in Validation: capacitance sum > 50, piezo range ≥ 10,000 over 10 s. free-sleep's vitals code uses 200,000 over 3 s instead, so the piezo scale needs checking on our data first.
 
-Bed modes (left only, right only, one sleeper across both, two sleepers) are handled in SESSIONS.md rule 2. The detector always works per side.
+Bed modes (left only, right only, one sleeper across both, two sleepers) are handled in [SESSIONS.md](SESSIONS.md) rule 2. The detector always works per side.
 
-**Not handled in v1:** sitting vs lying, and pets vs people. Anything with a pulse and enough load counts as in. The 15-minute shortest session drops sitting on the edge. A pet night can be deleted by hand (SESSIONS.md edits). This gets revisited after Validation.
+**Not handled in v1:** sitting vs lying, and pets vs people. Anything with a pulse and enough load counts as in. The 15-minute shortest session drops sitting on the edge. A pet night can be deleted by hand ([SESSIONS.md](SESSIONS.md), edits). This gets revisited after Validation.
 
 ## Calibration
 
@@ -55,13 +58,13 @@ Bed modes (left only, right only, one sleeper across both, two sleepers) are han
 
 ## Validation
 
-Raw data is kept 30 days (PRD 5.8), so the hub can replay it and retune at no cost.
+Raw data is kept 30 days ([PRD](PRD.md) 5.8), so the hub can replay it and retune at no cost.
 
 1. **Scripted 20-minute test**, with the recorder on and each step's time noted, on each side: lie down, sit on the edge, laptop on the empty bed, partner on the other side only, roll across to the middle, get out.
 2. **7 labelled nights**, tuned by replaying the raw data.
 3. **Pass mark:** bed in and out times within 5 minutes of the labels, and no false nights.
 
-Until it passes, presence and everything built on it is labelled "uncalibrated", like the rest of PRD 5.7.
+Until it passes, presence and everything built on it is labelled "uncalibrated", like the rest of [PRD](PRD.md) 5.7.
 
 ## Build status
 

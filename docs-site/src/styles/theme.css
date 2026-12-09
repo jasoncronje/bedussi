@@ -90,3 +90,22 @@ dialog.zoom img {
   height: auto;
   border-radius: 0.5rem;
 }
+
+/* Long JSON in table cells wraps instead of squeezing the next column. */
+.sl-markdown-content :is(td, th) code {
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+.sl-markdown-content td:first-child:has(code) {
+	min-width: 12rem;
+	max-width: 22rem;
+}
+
+/* Checklists: checkbox only, no bullet. */
+.sl-markdown-content ul.contains-task-list {
+	list-style: none;
+	padding-inline-start: 0.25rem;
+}
+.sl-markdown-content .task-list-item input[type='checkbox'] {
+	margin-inline-end: 0.5rem;
+}

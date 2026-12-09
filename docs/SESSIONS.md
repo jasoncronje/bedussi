@@ -1,8 +1,11 @@
 # Sleep sessions
 
-How the hub turns bed presence into sleep sessions (nights and naps). Agreed with Alex on 2026-12-09, before any of it is built.
+How the hub turns bed presence into sleep sessions (nights and naps).
 
-This covers sessions only. How presence itself is detected (empty-bed baseline, thresholds, calibration) is a separate design. Everything here is labelled "uncalibrated" in the app, like the rest of PRD 5.7.
+> [!NOTE]
+> Agreed with Alex on 2026-12-09, before any of it was built. What exists now is under [Build status](#build-status).
+
+This covers sessions only. How presence itself is detected (empty-bed baseline, thresholds, calibration) is in [PRESENCE.md](PRESENCE.md). Everything here is labelled "uncalibrated" in the app, like the rest of [PRD](PRD.md) 5.7.
 
 ## Terms
 
@@ -21,7 +24,7 @@ One set for the whole bed (not per profile), changeable in the app:
 | Shortest session | 15 min | Sessions with less time in bed than this are dropped. |
 | Night cutoff | 3 h | Sessions with at least this much time in bed are nights; shorter ones are naps. Also the point after which long exits can join (rule 3). |
 | Long-exit limit | 2 h | The longest exit that can join a session that is already a night. |
-| On settings change | Forward only | Either "forward only" or "rebuild history" (see Rebuilding). |
+| On settings change | Forward only | Either "forward only" or "rebuild history" (see [Rebuilding](#rebuilding)). |
 
 The short-exit limit (15 min) and the debounce (1 min) are fixed, not settings.
 
@@ -29,7 +32,7 @@ The short-exit limit (15 min) and the debounce (1 min) are fixed, not settings.
 
 1. **Debounce, both ways.** A change of presence counts only once it has lasted 1 minute. An in-bed blip under 1 minute is ignored, and so is an out-of-bed blip under 1 minute (rolling to the edge, a sensor dropout), so it is never an exit. Once a change counts, its time is when it began, not 1 minute later.
 
-2. **Bed mode decides which presence is used** (PRD 5.1):
+2. **Bed mode decides which presence is used** ([PRD](PRD.md) 5.1):
    - Two sleepers: each side has its own sessions.
    - Left only or right only: only that side is tracked. The other side is ignored (a guest or a pet there records nothing).
    - One sleeper across both sides: the sleeper is in bed when either side is occupied. One set of sessions; rolling from one side to the other is not an exit.
@@ -63,7 +66,7 @@ All per side (or per bed in one-sleeper mode), labelled "uncalibrated":
 - Exits: how many, and the total time out.
 - "Data gap" and "edited" marks when they apply.
 
-Heart rate, breathing, HRV and bed temperature (PRD 5.7) are summarised over the session's stretches.
+Heart rate, breathing, HRV and bed temperature ([PRD](PRD.md) 5.7) are summarised over the session's stretches.
 
 ## Hand edits
 
@@ -80,7 +83,7 @@ Edited and deleted sessions are marked as such. Raw sensor data is never changed
 When a setting changes, the "on settings change" setting decides what happens:
 
 - **Forward only:** sessions already closed stay as they were. New sessions use the new values.
-- **Rebuild history:** past sessions are rebuilt from raw sensor data with the new values. Only the last 30 days can be rebuilt, because that is how long raw data is kept (PRD 5.8); older sessions stay as they were. A rebuild never touches the time covered by a hand-edited or deleted session.
+- **Rebuild history:** past sessions are rebuilt from raw sensor data with the new values. Only the last 30 days can be rebuilt, because that is how long raw data is kept ([PRD](PRD.md) 5.8); older sessions stay as they were. A rebuild never touches the time covered by a hand-edited or deleted session.
 
 ## Examples (defaults)
 
@@ -106,4 +109,4 @@ free-sleep's `sleep_detector.py` ignores in-bed stretches under 1 minute, joins 
 ## Build status
 
 - Done: the session engine (`crates/bedussi-hub/src/sessions.rs`): debounce, joining, closing, data gaps, keep or drop, night or nap, wake date, settings, rebuild from readings. Tested against every example above. Not wired into the hub yet.
-- Left, in order: presence detection (raw capSense to in/out, its own design); feeding the engine per bed mode; saving sessions and tracker state on the hub; API and app screens for sessions, settings, edits and rebuild.
+- Left, in order: presence detection (raw capSense to in/out, see [PRESENCE.md](PRESENCE.md)); feeding the engine per bed mode; saving sessions and tracker state on the hub; API and app screens for sessions, settings, edits and rebuild.

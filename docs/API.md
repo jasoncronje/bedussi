@@ -1,75 +1,64 @@
 # Hub API (v1)
 
-The local API `bedussi-hub` serves to the iOS app, over HTTPS on port 8790.
+`bedussi-hub` serves this local API to the iOS app, over HTTPS on port 8790.
 
-The hub runs in one of two modes (`/persistent/bedussi/mode`):
+The hub runs in one of two modes, stored in `/persistent/bedussi/mode`:
 
-- **shadow**: Eight Sleep's software runs the bed. The hub reads the Pod's
-  NATS bus and serves the state; commands answer 409.
-- **control**: Eight Sleep's `dac` is stopped and masked. The hub serves
-  `dac.sock`, polls `frank` once a second and runs temperature commands.
+| Mode | Who runs the bed | What the hub does |
+|---|---|---|
+| **shadow** | Eight Sleep's software | Reads the Pod's NATS bus and serves the state. Commands answer 409. |
+| **control** | The hub. Eight Sleep's `dac` is stopped and masked. | Serves `dac.sock`, polls `frank` once a second and runs temperature commands. |
 
-Switch with `tools/hub/takeover.sh` and `tools/hub/restore.sh`. `frank` keeps
-the bed as it is during the switch and if the hub program stops
-(`captures/2026-12-08/cutover/FINDINGS.md`).
+Switch with `tools/hub/takeover.sh` and `tools/hub/restore.sh`. `frank` keeps the bed as it is during the switch and if the hub program stops (`captures/2026-12-08/cutover/FINDINGS.md`).
 
 ## Security (PRD 5.11)
 
-- **TLS only.** The hub makes a self-signed ECDSA P-256 certificate on first
-  start (`/persistent/bedussi/tls/`). The app does not validate it against a
-  CA; it pins the certificate's SHA-256 from the pairing QR code and refuses
-  any other. Plain HTTP gets no answer.
-- **QR pairing.** A pairing code is 128 random bits, works once, and expires
-  after 10 minutes. The hub stores only its SHA-256.
-- **A token per phone.** Pairing returns a 256-bit token the phone keeps in
-  the Keychain. The hub stores only its SHA-256 (`devices.json`, mode 600).
-  Every route except `/v1/health` and `/v1/pair` needs
-  `Authorization: Bearer <token>`; anything else gets 401 on every path.
-- **Revocation.** Any paired phone can list devices and remove one; its token
-  stops working at once.
-- LAN only: the hub opens no port to the internet and uses no relay.
+- **TLS only.** The hub makes a self-signed ECDSA P-256 certificate on first start (`/persistent/bedussi/tls/`). The app does not validate it against a CA; it pins the certificate's SHA-256 from the pairing QR code and refuses any other. Plain HTTP gets no answer.
+- **QR pairing.** A pairing code is 128 random bits, works once, and expires after 10 minutes. The hub stores only its SHA-256.
+- **A token per phone.** Pairing returns a 256-bit token the phone keeps in the Keychain. The hub stores only its SHA-256 (`devices.json`, mode 600). Every route except `/v1/health` and `/v1/pair` needs `Authorization: Bearer <token>`; anything else gets 401 on every path.
+- **Revocation.** Any paired phone can list devices and remove one; its token stops working at once.
+- **LAN only.** The hub opens no port to the internet and uses no relay.
 
 ### Pairing flow
 
-1. Show a QR code: `tools/hub/pair.sh` (first phone, from the Mac), or
-   `POST /v1/pairing-codes` from an already-paired phone.
-2. The QR holds
-   `bedussi://pair?host=<ip>&port=8790&fp=<sha256 of cert DER, hex>&code=<32 hex>&name=<hub name>`.
-3. The app connects to `https://<host>:<port>`, accepts the server only if
-   SHA-256(leaf certificate DER) equals `fp`, and sends
-   `POST /v1/pair {"code": "<code>", "deviceName": "Alex's iPhone"}`.
-4. Reply `{"deviceId": "...", "token": "<64 hex>"}`. The app stores `host`,
-   `port`, `fp` and `token`, and pins `fp` on every later connection.
+1. Show a QR code: `tools/hub/pair.sh` (first phone, from the Mac), or `POST /v1/pairing-codes` from an already-paired phone.
+2. The QR holds:
+
+   ```text
+   bedussi://pair?host=<ip>&port=8790&fp=<sha256 of cert DER, hex>&code=<32 hex>&name=<hub name>
+   ```
+
+3. The app connects to `https://<host>:<port>`, accepts the server only if SHA-256(leaf certificate DER) equals `fp`, and sends:
+
+   ```text
+   POST /v1/pair {"code": "<code>", "deviceName": "Alex's iPhone"}
+   ```
+
+4. The reply is `{"deviceId": "...", "token": "<64 hex>"}`. The app stores `host`, `port`, `fp` and `token`, and pins `fp` on every later connection.
 
 ### Pairing by hand
 
-For a phone that can't scan the QR, `tools/hub/pair.sh` also prints
-`Address 192.168.1.50:8790 · code 123456 · check A1B2 C3D4`.
+For a phone that can't scan the QR, `tools/hub/pair.sh` also prints:
+
+```text
+Address 192.168.1.50:8790 · code 123456 · check A1B2 C3D4
+```
 
 1. The user types the address (port defaults to 8790) and the 6-digit code.
-2. The app calls `GET /v1/health` without a pin, hashes the leaf certificate
-   (SHA-256 of the DER) and shows its first 8 hex characters, upper case, as
-   `A1B2 C3D4`. The user compares it with the Mac's `check`. `name` in the
-   health reply labels the hub.
-3. Only after the user confirms does the app send
-   `POST /v1/pair {"code": "123456", ...}`, pinning that fingerprint. Same
-   replies as the long code.
+2. The app calls `GET /v1/health` without a pin, hashes the leaf certificate (SHA-256 of the DER) and shows its first 8 hex characters, upper case, as `A1B2 C3D4`. The user compares it with the Mac's `check`. `name` in the health reply labels the hub.
+3. Only after the user confirms does the app send `POST /v1/pair {"code": "123456", ...}`, pinning that fingerprint. The replies are the same as for the long code.
 
-Each pairing code has a short twin (`shortCode`): 6 decimal digits, one use,
-the same 10-minute life, independent of the long code. Guessing limit: after
-5 wrong codes in a row (any code, short or long), every outstanding short
-code is voided; long codes keep working. A successful pairing or a new code
-starts the count again. Every wrong code also waits 250 ms.
+Each pairing code has a short twin (`shortCode`): 6 decimal digits, one use, the same 10-minute life, independent of the long code.
 
-On iOS this means a `URLSessionDelegate` that handles
-`NSURLAuthenticationMethodServerTrust`: take the leaf certificate from the
-`SecTrust`, hash its DER with SHA-256, compare with `fp`, and use
-`.useCredential` only on a match. Hostname and CA checks are skipped by
-design; the pin replaces them.
+**Guessing limit:** after 5 wrong codes in a row (any code, short or long), every outstanding short code is voided; long codes keep working. A successful pairing or a new code starts the count again. Every wrong code also waits 250 ms.
 
-For curl: `tools/hub/pair.sh` prints the URL; `bedussi-hub pair` on the hub
-prints `url`, `host`, `port`, `fingerprint`, `code`, `shortCode`, `expiresMs` and
-`spkiPin` for `curl -k --pinnedpubkey sha256//...`.
+### Pinning on iOS
+
+On iOS this means a `URLSessionDelegate` that handles `NSURLAuthenticationMethodServerTrust`: take the leaf certificate from the `SecTrust`, hash its DER with SHA-256, compare with `fp`, and use `.useCredential` only on a match. Hostname and CA checks are skipped by design; the pin replaces them.
+
+### Pairing with curl
+
+`tools/hub/pair.sh` prints the URL. `bedussi-hub pair` on the hub prints `url`, `host`, `port`, `fingerprint`, `code`, `shortCode`, `expiresMs` and `spkiPin` for `curl -k --pinnedpubkey sha256//...`.
 
 ## Routes
 
@@ -77,22 +66,22 @@ prints `url`, `host`, `port`, `fingerprint`, `code`, `shortCode`, `expiresMs` an
 |---|---|---|
 | `GET /v1/health` | no | `{"ok":true,"name":"eight-pod","version":"0.1.0","mode":"shadow"}` |
 | `POST /v1/pair` | code | `code` is the long or the short code. `{"deviceId","token"}`; 403 bad, used, expired or voided code; 400 bad body or name (1–64 printable chars) |
-| `GET /v1/state` | yes | the state object below |
+| `GET /v1/state` | yes | The [state object](#state-object) |
 | `GET /v1/events` | yes | SSE: `event: state` with the full state as `data`, on connect and after each change (at most 1/s); `: keepalive` every 15 s |
-| `POST /v1/commands` | yes | see Commands |
+| `POST /v1/commands` | yes | See [Commands](#commands) |
 | `POST /v1/pairing-codes` | yes | `{"code","shortCode","expiresMs","url"}`: a QR URL for another phone, using the `Host` the caller connected to |
 | `GET /v1/devices` | yes | `{"devices":[{"id","name","createdMs","lastSeenMs"}],"you":"<your id>"}` |
 | `DELETE /v1/devices/<id>` | yes | `{"ok":true}`; 404 unknown id |
 
-Other methods on these paths give 405; other paths 404. Errors are
-`{"error":"<text>"}`.
+Other methods on these paths give 405; other paths 404. Errors are `{"error":"<text>"}`.
 
 ## Commands
 
-`POST /v1/commands` with one JSON command. `zone` is `left`, `right` or
-`both`. Levels are -100..100 (the app's −10..+10 × 10).
+`POST /v1/commands` with one JSON command. `zone` is `left`, `right` or `both`. Levels are -100..100 (the app's −10..+10 × 10).
 
-Direct control (control mode only; 409 in shadow mode):
+### Direct control
+
+Control mode only; 409 in shadow mode, except the commands marked **Either mode**.
 
 | Command | frank | Notes |
 |---|---|---|
@@ -100,15 +89,17 @@ Direct control (control mode only; 409 in shadow mode):
 | `{"type":"setPower","zone":"both","isOn":true}` | `9` / `10` seconds | On = 12 hours (frank needs a duration). Off = 0. Ends Cool fast there. |
 | `{"type":"prime"}` | `13` | Starts priming. Not yet tried on hardware. |
 | `{"type":"stopAlarm"}` | `16 empty` | Stops a vibrating alarm on both sides, and cancels snoozes. |
-| `{"type":"moveBase","head":10,"feet":0}` | — | **Either mode.** Moves the Base, in the Eight Sleep app's units (head 0–45, feet 0–20; clamped). The hub writes to the Base through BlueZ while Capybara keeps the Bluetooth link (`docs/PROTOCOLS.md` §3). 502 when the Base is not connected or refuses. `base` in the state follows it. |
+| `{"type":"moveBase","head":10,"feet":0}` | — | **Either mode.** Moves the Base, in the Eight Sleep app's units (head 0–45, feet 0–20; clamped). The hub writes to the Base through BlueZ while Capybara keeps the Bluetooth link ([PROTOCOLS.md](PROTOCOLS.md) §3). 502 when the Base is not connected or refuses. `base` in the state follows it. |
 | `{"type":"setVolume","volume":40}` | — | **Either mode.** Speaker volume 0–100 (clamped), 1:1 with the hub's PulseAudio stream volume as Eight Sleep's player does it. Applies at once to what is playing. Saved across restarts. |
-| `{"type":"playSound","id":"ocean","minutes":30}` | — | **Either mode.** Plays a soundscape from `speaker.soundscapes` on the Base speaker (A2DP, `docs/PROTOCOLS.md` §4), fading in over 3 s. `minutes` (1–720) is the sleep timer: it fades out over the last 10 s and stops; without it, plays until `stopSound`. Replaces what was playing. 400 unknown `id` or bad `minutes`; 502 if ffmpeg or pacat cannot start. Resumes after a hub restart while its timer has time left. |
+| `{"type":"playSound","id":"ocean","minutes":30}` | — | **Either mode.** Plays a soundscape from `speaker.soundscapes` on the Base speaker (A2DP, [PROTOCOLS.md](PROTOCOLS.md) §4), fading in over 3 s. `minutes` (1–720) is the sleep timer: it fades out over the last 10 s and stops; without it, plays until `stopSound`. Replaces what was playing. 400 unknown `id` or bad `minutes`; 502 if ffmpeg or pacat cannot start. Resumes after a hub restart while its timer has time left. |
 | `{"type":"stopSound"}` | — | **Either mode.** Stops playback. |
 | `{"type":"setLedBrightness","level":30}` | `8` settings | Hub light, 0–100. Resends frank's last reported settings map with `lb` changed; 502 until frank has reported one. `frank.ledBrightness` in the state shows the value. |
 | `{"type":"coolFast","zone":"left","minutes":10}` | level, duration | Coldest allowed level for 1–240 minutes, then the night's level, or off outside a night. |
 | `{"type":"startNap","profileId":"<id>","minutes":20}` | duration | Switches the profile's sides on at their level; off at the end unless a night runs. 404 unknown profile. |
 
-Schedule (stored in either mode; run only in control mode):
+### Schedule
+
+Stored in either mode; run only in control mode.
 
 | Command | Notes |
 |---|---|
@@ -116,88 +107,59 @@ Schedule (stored in either mode; run only in control mode):
 | `{"type":"saveProfile","profile":{...}}` | BedussiKit's `Profile` JSON, dates as Unix ms. Adds or replaces by `id` (any case). Levels and minutes are clamped; name 1–64 characters; at most 8 profiles and 16 alarms each. Fields the hub does not use (`base`, `audio`, `soundID`) are stored and returned as sent. Alarm `vibrationIntensity` is clamped to 1–100 and an unknown `vibrationPattern` becomes `rise`. The hub sets `isPaused`: a profile that takes a side pauses the other profile there. |
 | `{"type":"deleteProfile","id":"<id>"}` | 404 unknown id. |
 | `{"type":"cancelNap","profileId":"<id>"}` | Ends the nap timer; the side keeps running until the night or a command changes it. |
-| `{"type":"setDailyPrime","enabled":true,"time":{"minutes":840}}` | Daily prime, hub-wide. `time` is minutes after local midnight (BedussiKit's `TimeOfDay`). Off by default, 14:00. See Daily prime. |
-| `{"type":"setTapAction","zone":"left","gesture":"triple","action":{"type":"warmer","steps":1}}` | What a tap gesture does on a side (`both` sets both). `gesture`: `double`, `triple`, `quad`. No `action` (or `null`) clears it. See Tap gestures. |
+| `{"type":"setDailyPrime","enabled":true,"time":{"minutes":840}}` | Daily prime, hub-wide. `time` is minutes after local midnight (BedussiKit's `TimeOfDay`). Off by default, 14:00. See [Daily prime](#daily-prime). |
+| `{"type":"setTapAction","zone":"left","gesture":"triple","action":{"type":"warmer","steps":1}}` | What a tap gesture does on a side (`both` sets both). `gesture`: `double`, `triple`, `quad`. No `action` (or `null`) clears it. See [Tap gestures](#tap-gestures). |
+
+### Replies
 
 | Reply | When |
 |---|---|
 | 200 `{"ok":true}` | Stored, or frank acknowledged every frame. The next state event shows the change. |
-| 409 | a direct-control command in shadow mode |
-| 400 | malformed command, bad profile or time zone |
-| 404 | unknown profile |
-| 501 | a `type` the hub does not handle yet |
+| 409 | A direct-control command in shadow mode |
+| 400 | Malformed command, bad profile or time zone |
+| 404 | Unknown profile |
+| 501 | A `type` the hub does not handle yet |
 | 502 | frank not connected, or it refused a frame |
-| 504 | no answer from frank within 10 s |
+| 504 | No answer from frank within 10 s |
 
 ## Schedules
 
-In control mode the hub runs each unpaused profile's night once a second,
-the way BedussiKit's `SimulatedHub` does (`crates/bedussi-hub/src/schedule.rs`):
+In control mode the hub runs each unpaused profile's night once a second, the way BedussiKit's `SimulatedHub` does (`crates/bedussi-hub/src/schedule.rs`):
 
-- A night runs from `leadMinutes` before bedtime until `offAfterAlarmMinutes`
-  after the next alarm, if one rings within 16 hours of bedtime, else for
-  `fallbackMinutes`. Bedtime, Night (`nightAfterMinutes` after bedtime) and
-  Dawn (`dawnAfterMinutes` after Night) each set their level when they start.
-  A manual change holds until the next phase.
-- Each scheduled "on" tells frank to run until the night (or nap, or Cool
-  fast) ends, so the bed still switches off on time if the hub stops.
-- An alarm with `thermalWakeMinutes` sets `thermalWakeLevel` that long before
-  it rings. A one-time alarm switches itself off once due.
-- An alarm with `vibrates` sends frank `5` / `6` (left / right) when it
-  rings: hex CBOR `{"pl": vibrationIntensity, "du": 180, "pi":
-  vibrationPattern, "tt": ring time in Unix seconds}`. frank vibrates for up
-  to 3 minutes; `stopAlarm` ends it sooner. A vibration frank misses is
-  retried for 2 minutes. Proven on the Pod on 2026-12-09 (left side,
-  `pl` 50, `du` 10, `double`). Whether a tap on the bed stops it is not
-  checked yet. **No sound** yet: alarms only vibrate (`playSound` works on its own).
-- Away switches the profile's sides off and skips its warm-ups.
-- After a restart the hub applies the current phase again and does not replay
-  alarms from the gap. If frank misses a command, the hub retries every 10 s.
-- Only while the clock is trusted (below).
+- **Nights.** A night runs from `leadMinutes` before bedtime until `offAfterAlarmMinutes` after the next alarm, if one rings within 16 hours of bedtime, else for `fallbackMinutes`. Bedtime, Night (`nightAfterMinutes` after bedtime) and Dawn (`dawnAfterMinutes` after Night) each set their level when they start. A manual change holds until the next phase.
+- **Durations.** Each scheduled "on" tells frank to run until the night (or nap, or Cool fast) ends, so the bed still switches off on time if the hub stops.
+- **Thermal wake.** An alarm with `thermalWakeMinutes` sets `thermalWakeLevel` that long before it rings. A one-time alarm switches itself off once due.
+- **Vibration.** An alarm with `vibrates` sends frank `5` / `6` (left / right) when it rings: hex CBOR `{"pl": vibrationIntensity, "du": 180, "pi": vibrationPattern, "tt": ring time in Unix seconds}`. frank vibrates for up to 3 minutes; `stopAlarm` ends it sooner. A vibration frank misses is retried for 2 minutes. Proven on the Pod on 2026-12-09 (left side, `pl` 50, `du` 10, `double`). Whether a tap on the bed stops it is not checked yet.
+- **No sound yet.** Alarms only vibrate (`playSound` works on its own).
+- **Away** switches the profile's sides off and skips its warm-ups.
+- **Restarts.** After a restart the hub applies the current phase again and does not replay alarms from the gap. If frank misses a command, the hub retries every 10 s.
+- Schedules run only while the [clock](#clock) is trusted.
 
 ### Clock
 
-The Pod 4 hub has an RTC that sets the clock at boot, and
-`systemd-timesyncd`, which creates `/run/systemd/timesync/synchronized`
-once it syncs (checked read-only on 2026-12-09). If the RTC has lost its
-time, the hub can boot at an old date until NTP answers. Each second the
-hub decides whether to trust the clock (`crates/bedussi-hub/src/clock.rs`),
-first match wins:
+The Pod 4 hub has an RTC that sets the clock at boot, and `systemd-timesyncd`, which creates `/run/systemd/timesync/synchronized` once it syncs (checked read-only on 2026-12-09). If the RTC has lost its time, the hub can boot at an old date until NTP answers.
+
+Each second the hub decides whether to trust the clock (`crates/bedussi-hub/src/clock.rs`). The first match wins:
 
 | Check | `clock.reason` | Trusted |
 |---|---|---|
-| before 2026-12-01 UTC (a build floor) | `beforeBuild` | no |
+| Before 2026-12-01 UTC (a build floor) | `beforeBuild` | no |
 | timesyncd has synced since boot | `ntp` | yes |
-| before the time saved in `DIR/clock` (saved hourly while synced) | `beforeLastSeen` | no |
-| less than 5 minutes since the hub started | `waitingForNtp` | no |
-| otherwise: the RTC's time, unconfirmed | `unsynced` | yes |
+| Before the time saved in `DIR/clock` (saved hourly while synced) | `beforeLastSeen` | no |
+| Less than 5 minutes since the hub started | `waitingForNtp` | no |
+| Otherwise: the RTC's time, unconfirmed | `unsynced` | yes |
 
-While the clock is not trusted, nothing scheduled runs: no phases,
-warm-ups, alarms, nap or Cool fast endings, or snoozes. The hub sends
-frank nothing, so a side that is on stays as it is and frank switches it
-off when the duration it last got runs out. Commands from the app still
-work. The time that passes is not replayed once the clock is trusted: the
-hub applies the current phase, as after a restart.
+While the clock is not trusted, nothing scheduled runs: no phases, warm-ups, alarms, nap or Cool fast endings, or snoozes. The hub sends frank nothing, so a side that is on stays as it is and frank switches it off when the duration it last got runs out. Commands from the app still work. The time that passes is not replayed once the clock is trusted: the hub applies the current phase, as after a restart.
 
-The wall clock is compared with a monotonic clock every second. A
-difference of 2 s or more is a jump (NTP stepping, or someone setting the
-time), either way, trusted or not. Cool fast, naps, snoozes and vibrations
-in progress move with the clock and keep their real length; the scheduler
-carries on from the new time without treating the jump as a gap. So a jump
-forward does not ring the alarms it skips, a jump back rings an alarm again
-at the real time only if it first rang early on a fast clock, and the
-night's phase becomes the one for the new time. A clock that is wrong but
-later than the saved time and never corrected by NTP cannot be detected.
+**Clock jumps.** The wall clock is compared with a monotonic clock every second. A difference of 2 s or more is a jump (NTP stepping, or someone setting the time), either way, trusted or not. Cool fast, naps, snoozes and vibrations in progress move with the clock and keep their real length; the scheduler carries on from the new time without treating the jump as a gap. So a jump forward does not ring the alarms it skips, a jump back rings an alarm again at the real time only if it first rang early on a fast clock, and the night's phase becomes the one for the new time.
+
+A clock that is wrong but later than the saved time and never corrected by NTP cannot be detected.
 
 ## Tap gestures
 
-Control mode only. frank's status has three counters, `doubleTap`,
-`tripleTap` and `quadTap`, each `{"l":n,"r":n}`
-(`crates/bedussi-hub/src/taps.rs`). Each poll (1 s) the hub compares them
-with the last reading: a counter that went up is one gesture on that side,
-however much it rose. A counter seen for the first time, lower than before
-(frank restarted), missing, or read after frank reconnects is a new
-baseline, not a tap. The action runs within about a second.
+Control mode only. frank's status has three counters, `doubleTap`, `tripleTap` and `quadTap`, each `{"l":n,"r":n}` (`crates/bedussi-hub/src/taps.rs`).
+
+Each poll (1 s) the hub compares them with the last reading: a counter that went up is one gesture on that side, however much it rose. A counter seen for the first time, lower than before (frank restarted), missing, or read after frank reconnects is a new baseline, not a tap. The action runs within about a second.
 
 Actions, per side and gesture (`taps` in the state):
 
@@ -208,44 +170,26 @@ Actions, per side and gesture (`taps` in the state):
 | `{"type":"stopAlarm"}` | Stops the alarm vibrating on this side (frank `16`). Nothing if none rings there. |
 | `{"type":"snoozeAlarm","minutes":9}` | Stops it and rings it again (3 minutes) after `minutes` (1–30). Nothing if none rings there. |
 
-Default: a double tap stops a ringing alarm; triple and quad do nothing.
-frank's stop has no side, so stopping one person's alarm would also stop
-the partner's: the hub rings the partner's again at once for the rest of
-its 3 minutes. An alarm on a `both` profile stops on both sides. Tap
-actions are stored in `schedule.json` and kept in shadow mode, where
-Eight Sleep's software handles taps.
+By default a double tap stops a ringing alarm; triple and quad do nothing.
 
-**Unverified on the Pod:** that a tap moves the counters, and whether a
-tap also stops frank's own vibration. Until checked on the bed, treat this
-as untested hardware behaviour.
+frank's stop has no side, so stopping one person's alarm would also stop the partner's: the hub rings the partner's again at once for the rest of its 3 minutes. An alarm on a `both` profile stops on both sides. Tap actions are stored in `schedule.json` and kept in shadow mode, where Eight Sleep's software handles taps.
+
+> [!WARNING]
+> Unverified on the Pod: that a tap moves the counters, and whether a tap also stops frank's own vibration. Until checked on the bed, treat this as untested hardware behaviour. The checks are listed in [TAPS.md](TAPS.md).
 
 ## Daily prime
 
-In control mode, with `dailyPrime.enabled` and a time zone set, the hub sends
-frank `13` (prime) once a day at `dailyPrime.time` in the bed's time zone
-(`crates/bedussi-hub/src/schedule/prime.rs`). In shadow mode Eight Sleep's
-software primes.
+In control mode, with `dailyPrime.enabled` and a time zone set, the hub sends frank `13` (prime) once a day at `dailyPrime.time` in the bed's time zone (`crates/bedussi-hub/src/schedule/prime.rs`). In shadow mode Eight Sleep's software primes.
 
-- **Window.** It may start from the set time until 30 minutes after, once
-  per local date. A hub that restarts inside the window primes then; one
-  that restarts later waits for tomorrow. A window that starts before
-  midnight counts for the day it started.
-- **Setting it.** A time already more than a minute past today waits for
-  tomorrow; the current minute primes now. Changing the time re-arms a day
-  that has not primed yet; a day that primed does not prime again.
-- **DST.** A time inside the spring-forward gap primes just after it (02:30
-  → 03:30); a time that happens twice primes at the first.
-- **Skips** (recorded with the reason, and the day counts as done): frank
-  already priming, the tank empty, a side on, Cool fast on a side, a nap
-  running, a night running or starting within the hour, or someone in bed.
-  Presence is not calibrated yet, so the last never fires; the schedule and
-  frank's on/off decide.
-- **Failures.** If frank does not take the command, it is tried again every
-  5 minutes while the window is open.
-- **Clock.** Nothing primes while the clock is not trusted (see Schedules); a
-  window that passes meanwhile is not made up.
-- Unlike free-sleep, the hub does not reboot before priming. Recalibrating
-  presence after a prime (free-sleep does it per side) is not built yet.
+- **Window.** It may start from the set time until 30 minutes after, once per local date. A hub that restarts inside the window primes then; one that restarts later waits for tomorrow. A window that starts before midnight counts for the day it started.
+- **Setting it.** A time already more than a minute past today waits for tomorrow; the current minute primes now. Changing the time re-arms a day that has not primed yet; a day that primed does not prime again.
+- **DST.** A time inside the spring-forward gap primes just after it (02:30 → 03:30); a time that happens twice primes at the first.
+- **Skips** (recorded with the reason, and the day counts as done): frank already priming, the tank empty, a side on, Cool fast on a side, a nap running, a night running or starting within the hour, or someone in bed. Presence is not calibrated yet, so the last never fires; the schedule and frank's on/off decide.
+- **Failures.** If frank does not take the command, it is tried again every 5 minutes while the window is open.
+- **Clock.** Nothing primes while the [clock](#clock) is not trusted; a window that passes meanwhile is not made up.
+- **Differences from free-sleep.** The hub does not reboot before priming. Recalibrating presence after a prime (free-sleep does it per side) is not built yet.
+
+Open items are in [Daily prime notes](notes/daily-prime.md).
 
 ## State object
 
@@ -303,55 +247,48 @@ Every value can be `null` until the hub has seen its source (within ~10 s).
 | Field | Control mode | Shadow mode |
 |---|---|---|
 | `isOn` | frank `heatTime > 0` | `frzTherm.enabled` |
-| `targetLevel` | frank `tgHeatLevel` (kept while off) | from `frzTherm.target`, steps of 10, `null` while off |
-| `currentLevel` | frank `heatLevel` | from `frzTemp` water temperature |
+| `targetLevel` | frank `tgHeatLevel` (kept while off) | From `frzTherm.target`, steps of 10, `null` while off |
+| `currentLevel` | frank `heatLevel` | From `frzTemp` water temperature |
 | `secondsRemaining` | frank `heatTime` | `null` |
 | `targetC`, `power` | `frzTherm` | `frzTherm` |
 | `waterC` | `frzTemp` | `frzTemp` |
-| `bedC`, `presence` | `bedTemp`, `capSense` (presence is raw, not calibrated) | same |
+| `bedC`, `presence` | `bedTemp`, `capSense` (presence is raw, not calibrated) | Same |
 | `water` | frank `priming`/`waterLevel`, plus `frzWater` | `frzWater` |
 | `frank.up` | NATS heartbeat | NATS heartbeat |
 | `frank.connected` | frank is on the hub's `dac.sock` | `null` |
-| `timeZone`, `profiles` | the hub's schedule (`schedule.json`) | same, not run |
-| `coolFastUntilMs` | left, right: Cool fast ends (Unix ms) | `[null, null]` |
-| `dailyPrime` | the setting, and `last`: `null` or the last day's result, `outcome` `ran`, `skipped` or `failed`, with `reason` unless it ran | same, never runs |
-| `alarmRingingUntilMs` | left, right: an alarm vibrates until (Unix ms) | `[null, null]` |
-| `taps` | tap actions per side (Tap gestures) | same, not run |
-| `clock` | whether schedules run, and why (Clock); `lastJumpMs` is the last jump's size (negative: back) | `null` |
+| `timeZone`, `profiles` | The hub's schedule (`schedule.json`) | Same, not run |
+| `coolFastUntilMs` | Left, right: Cool fast ends (Unix ms) | `[null, null]` |
+| `dailyPrime` | The setting, and `last`: `null` or the last day's result, `outcome` `ran`, `skipped` or `failed`, with `reason` unless it ran | Same, never runs |
+| `alarmRingingUntilMs` | Left, right: an alarm vibrates until (Unix ms) | `[null, null]` |
+| `taps` | Tap actions per side ([Tap gestures](#tap-gestures)) | Same, not run |
+| `clock` | Whether schedules run, and why ([Clock](#clock)); `lastJumpMs` is the last jump's size (negative: back) | `null` |
 
-Shadow-mode levels use a provisional calibration measured on 2026-12-08:
-0 → 27.0 °C, +50 → 36.2, −50 → 21.0, −20 → 24.6 (0.184 °C per level warm,
-0.12 cool).
+Shadow-mode levels use a provisional calibration measured on 2026-12-08: 0 → 27.0 °C, +50 → 36.2, −50 → 21.0, −20 → 24.6 (0.184 °C per level warm, 0.12 cool).
 
 ## Mapping to the app's `HubSnapshot`
 
 | `HubSnapshot` | From |
 |---|---|
 | `hubName`, `hubVersion` | `hub.name`, `hub.version` |
-| `left/right.isOn`, `targetLevel`, `currentLevel` | same names (null → false / keep last) |
+| `left/right.isOn`, `targetLevel`, `currentLevel` | Same names (null → false / keep last) |
 | `limits` | `limits` |
 | `isPriming`, `hasWater` | `water.isPriming`, `water.hasWater` |
 | `profiles` | `profiles`, when the hub has any |
 | `left/right.coolFastUntil` | `coolFastUntilMs` |
-| active alarms | `alarmRingingUntilMs` (not mapped by the app yet) |
-| tap settings | `taps` (no screen in the app yet; `docs/TAPS.md`) |
+| Active alarms | `alarmRingingUntilMs` (not mapped by the app yet) |
+| Tap settings | `taps` (no screen in the app yet; see [TAPS.md](TAPS.md)) |
 | Base | `base` |
-| speaker, soundscapes | `speaker` (`connected` is the Base's audio sink; null before the first check) |
-| everything else | not on the hub yet; the app keeps its own values |
+| Speaker, soundscapes | `speaker` (`connected` is the Base's audio sink; null before the first check) |
+| Everything else | Not on the hub yet; the app keeps its own values |
 
-`setTapAction` has no `HubClient` call yet.
-`HubClient.send`: `setLevel`, `setPower`, `coolFast`, `prime`,
-`saveProfile`, `deleteProfile`, `startNap` and `cancelNap` map to the
-commands above; the rest throw `HubError.rejected` without a request.
+`HubClient.send`: `setLevel`, `setPower`, `coolFast`, `prime`, `saveProfile`, `deleteProfile`, `startNap` and `cancelNap` map to the commands above; the rest throw `HubError.rejected` without a request. `setTapAction` has no `HubClient` call yet.
 
 ## Running it
 
-- Install or update: `tools/hub/install.sh`. Builds a static aarch64 binary
-  (needs `rustup component add llvm-tools`), installs
-  `bedussi-hub.service`, keeps mode, TLS identity and devices.
-- Pair: `tools/hub/pair.sh`.
-- Take over / give back: `tools/hub/takeover.sh`, `tools/hub/restore.sh`.
-- Remove: `tools/hub/remove.sh` (restores `dac` first; `PURGE=1` also
-  deletes the identity and devices).
-- Logs: `journalctl -u bedussi-hub`. The service runs at `Nice=10`,
-  `CPUQuota=20%`, `MemoryMax=64M`.
+| Task | How |
+|---|---|
+| Install or update | `tools/hub/install.sh`. Builds a static aarch64 binary (needs `rustup component add llvm-tools`), installs `bedussi-hub.service`, keeps mode, TLS identity and devices. |
+| Pair | `tools/hub/pair.sh` |
+| Take over / give back | `tools/hub/takeover.sh`, `tools/hub/restore.sh` |
+| Remove | `tools/hub/remove.sh` (restores `dac` first; `PURGE=1` also deletes the identity and devices) |
+| Logs | `journalctl -u bedussi-hub`. The service runs at `Nice=10`, `CPUQuota=20%`, `MemoryMax=64M`. |

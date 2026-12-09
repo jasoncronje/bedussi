@@ -24,6 +24,8 @@ Nobody has documented which program drives the Base or the speaker.
 
 ## 3. Hardware and system
 
+### Pod 3, from the sources
+
 Confirmed on a Pod 3 only; assumed similar on a Pod 4:
 
 - Variscite VAR-SOM-MX8M-MINI (NXP i.MX8M Mini, aarch64) with Wi-Fi and Bluetooth in the module.
@@ -33,37 +35,59 @@ Confirmed on a Pod 3 only; assumed similar on a Pod 4:
 - Microcontroller UARTs: `/dev/ttymxc0` (thermal board, 38400 baud) and `/dev/ttymxc2` (sensor board, 115200 baud). Only `frank` uses these.
 - The Linux users are `root` and `rewt`. SSH listens on port 8822 once keys are in place.
 
+### Our Pod 4 hub
+
 Seen on our Pod 4 hub (photos, 2026-12-08). This contradicts the Pod 3 list above:
 
 - Bottom label: Pod 4, model 10504, date code 2024-10-26, 110–240 V AC, 400 W.
 - Main board: "Control Board 830-00067-00 REV-11", sticker model 20500, HW G09. (free-sleep's pinout photo is HW F08.)
 - Compute module: a removable card in a SO-DIMM-style slot, labelled "i350 SOM Module, model 830-00065-00". i350 is MediaTek's name for the chip now sold as Genio 350 (MT8365, 4× Cortex-A53, aarch64). This is an inference from the name; the chip itself is under the module or a shield and has not been photographed.
 - Wi-Fi and Bluetooth: MediaTek MT7663BSN on the module.
-- Not an i.MX, so the UARTs are probably not `/dev/ttymxc*`. The device names in this file come from a Pod 3 and must be re-checked with `inventory.sh`.
+- Not an i.MX, so the UARTs are probably not `/dev/ttymxc*`. The device names in this file come from a Pod 3 and must be re-checked with `tools/capture/inventory.sh`.
 - The flash chip is not visible from the top. Its size is still unknown.
 - 5-pin header at the top left of the main board, labelled GND, WP, SDA, SCL, 3.3V. That is an I2C EEPROM write header, **not the serial console**. Do not wire the FTDI adapter to it.
 - J10 (2×5 pads) and J7 (2×7 pads): unpopulated footprints whose hole pattern matches Tag-Connect TC2050 and TC2070 legged cables.
-- **J7 (the lower, 14-pad footprint) is the serial console, verified on this hub:** pin 1 GND, pin 6 RX (board input), pin 8 TX (board output), the same numbers as free-sleep's Pod 3 pinout. With the J7 label at the top, pin 1 is the top-right pad; odd pins run along the top row, even pins along the bottom. See `docs/media/pod4/annotated/D2-j10-j7-footprints-annotated.jpg`.
+- **J7 (the lower, 14-pad footprint) is the serial console, verified on this hub:** pin 1 GND, pin 6 RX (board input), pin 8 TX (board output), the same numbers as free-sleep's Pod 3 pinout. With the J7 label at the top, pin 1 is the top-right pad; odd pins run along the top row, even pins along the bottom. See the photo below.
 - J10 (the upper, 10-pad footprint) is not the console. Its purpose is unknown.
+
+![J7 close-up with pins 1, 6 and 8 numbered](media/pod4/annotated/D2-j10-j7-footprints-annotated-crop.jpg)
 
 Unverified on a Pod 4: the exact chip, whether there is an A/B root partition (the U-Boot steps mention `current_slot=a` and `rootfs_a`, which suggests there is), and whether `btmon` or `hcidump` are installed.
 
 ## 4. Root method
 
-From free-sleep's `INSTALLATION.md`:
+From free-sleep's `INSTALLATION.md`. The step-by-step version for our hub is the [root runbook](runbooks/root-pod4.md).
 
 1. Open the hub: 4 T20 Torx screws under the rubber feet, lift the hub off the bottom panel, slide each side panel down about half an inch and off, then the front grille.
 2. Serial console: 3.3 V, 921600 baud. Pads: pin 1 GND, pin 6 RX, pin 8 TX. **Verified on our Pod 4 (HW G09)** on header J7; see section 3. free-sleep's `docs/pod_4_teardown/2_circuit_board.png` shows where the pads are on a Pod 4.
 3. Interrupt U-Boot, check `current_slot=a`, then:
-   `setenv bootargs "root=PARTLABEL=rootfs_a rootwait init=/bin/bash"` and `run bootcmd`.
-4. Mount `proc`, `sys`, `dev` and `run`; `mount -o remount,rw /`; `passwd root`; `passwd rewt`; `sync`; `reboot -f`.
+
+   ```sh
+   setenv bootargs "root=PARTLABEL=rootfs_a rootwait init=/bin/bash"
+   run bootcmd
+   ```
+
+4. Mount `proc`, `sys`, `dev` and `run`, then:
+
+   ```sh
+   mount -o remount,rw /
+   passwd root
+   passwd rewt
+   sync
+   reboot -f
+   ```
+
 5. A Pod 5 must be set up in the Eight Sleep app before rooting.
 
 Unverified: whether U-Boot can still be interrupted on current Pod 4 firmware.
 
 ### What free-sleep turns off
 
-`systemctl disable --now`, then `mask`, on: `swupdate-progress swupdate defibrillator eight-kernel telegraf vector frankenfirmware dac swupdate.socket`.
+`systemctl disable --now`, then `mask`, on:
+
+```sh
+swupdate-progress swupdate defibrillator eight-kernel telegraf vector frankenfirmware dac swupdate.socket
+```
 
 Phase 1 does not follow this list. It masks only the update units (`swupdate`, `swupdate.socket`, `swupdate-progress`, `defibrillator`, `eight-kernel`). Masking `frankenfirmware` and `dac` stops the stock software from running the bed, and that belongs to the phase where Bedussi takes over.
 
@@ -71,7 +95,7 @@ It also blocks internet with iptables (LAN, loopback and NTP allowed) and writes
 
 ## 5. The `dac.sock` protocol
 
-From free-sleep's server code:
+From free-sleep's server code. What we decoded from our own captures is in [PROTOCOLS.md](PROTOCOLS.md).
 
 - Path: `/persistent/deviceinfo/dac.sock` on a Pod 4 (`/deviceinfo/dac.sock` on a Pod 3). The real value is `DAC_SOCKET=` in `/opt/eight/bin/frank.sh`.
 - We are the server. `frank` connects in. Only one connection is kept.

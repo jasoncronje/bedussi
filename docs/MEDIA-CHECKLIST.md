@@ -30,12 +30,18 @@ Several shots also answer open questions (marked **Answers:**). Take those even 
 
 - [ ] **B1** Underside with the rubber feet still on.
 - [x] **B2** Feet peeled back, showing the 4 screws.
+
+  ![Hub underside with the four T20 screws marked](media/pod4/annotated/B2-underside-screws-annotated-crop.jpg)
+
 - [ ] **B3** The bit seated in a screw, with the bit's size marking visible. **Answers:** the bit size (T20, confirmed 2026-12-09).
 - [ ] **B4** Lifting the hub off the bottom panel.
 - [ ] **B5** A side panel half slid off, showing which way it slides.
 - [ ] **B6** The front grille's top and bottom tabs, close up. The runbook calls them fiddly to reseat.
 - [ ] **B7** The opened hub, whole, from the front.
 - [x] **B8** The whole board, straight on and high resolution: the base image for annotated diagrams. Shoot both sides if the back is reachable without unscrewing the board.
+
+  ![Control board, top side, annotated](media/pod4/annotated/B8-board-top-annotated-crop.jpg)
+
 - [ ] **B9** Close-up of each chip's markings, one photo per chip:
   - [ ] The processor or SoM (Variscite module?). **Answers:** is it an i.MX8M Mini?
   - [ ] The flash chip. **Answers:** 8 GB or 32 GB, and which maker.
@@ -54,6 +60,9 @@ Several shots also answer open questions (marked **Answers:**). Take those even 
 
 - [x] **D1** The debug pad cluster, macro, with scale. **Answers:** pinout on a Pod 4 (open question 1).
 - [x] **D2** The pad cluster with a little context around it, so people can find it on the board.
+
+  ![J10 and J7 footprints on the board](media/pod4/annotated/D2-j10-j7-footprints-annotated-crop.jpg)
+
 - [ ] **D3** The continuity probe on the GND pad, with the meter visible.
 - [ ] **D4** If you probe TX while it boots: the meter on the TX pad reading about 3.3 V.
 - [x] **D5** Your filled-in pinout ("GND = pad _, TX = pad _, RX = pad _"), as a photo of the note or a sketch. It becomes the guide's pinout diagram.
@@ -93,7 +102,7 @@ Save the text logs; screenshot the key moments.
 
 ## I. Stage 1: inventory
 
-- [ ] **I1** Terminal at the start and end of `inventory.sh`. The useful content is `inventory.txt` itself; keep it, no screenshots needed.
+- [ ] **I1** Terminal at the start and end of `tools/capture/inventory.sh`. The useful content is `inventory.txt` itself; keep it, no screenshots needed.
 
 ## J. Stage 2: captures
 

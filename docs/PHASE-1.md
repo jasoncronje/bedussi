@@ -1,6 +1,6 @@
-# Phase 1: root, monitor, log, capture
+# Phase 1
 
-This is checkpoint 1 of the [PRD](PRD.md), planned in detail. Facts come from [RESEARCH.md](RESEARCH.md).
+Root, monitor, log, capture. This is checkpoint 1 of the [PRD](PRD.md), planned in detail. Facts come from [RESEARCH.md](RESEARCH.md).
 
 ## Goal
 
@@ -24,7 +24,7 @@ Phase 1 changes as little as possible on the hub. Eight Sleep's software keeps r
 
 ### Stage 0: root (Alex, with the runbook)
 
-Follow `docs/runbooks/root-pod4.md`. Ends with SSH access on port 8822 and firmware updates masked.
+Follow the [root runbook](runbooks/root-pod4.md). Ends with SSH access on port 8822 and firmware updates masked.
 
 Checks to make on the way, each one closing an open question:
 
@@ -73,7 +73,7 @@ One Cargo workspace. Every crate lives in `crates/<name>` and is picked up autom
 | `crates/frank-proto` | The `dac.sock` protocol: framing, commands, `DEVICE_STATUS` parsing, CBOR payloads. Includes a fake `frank` for tests. | No |
 | `crates/raw-sensor` | Decoder for RAW files and NATS `raw` messages into typed records. | No |
 | `tools/capture/` | Shell scripts that run on the hub or from the Mac: inventory, captures, pull. | To run, not to write |
-| `docs/runbooks/root-pod4.md` | Step-by-step root guide with a check and an undo for every step. | To follow |
+| [`docs/runbooks/root-pod4.md`](runbooks/root-pod4.md) | Step-by-step root guide with a check and an undo for every step. | To follow |
 | `crates/bedussi-observe` | On the hub: records raw sensor data (NATS and/or RAW files) into rotating RAW files, read-only, within a disk cap and a free-space floor. On the Mac: decodes `capture-frank.sh` strace logs and summarises recordings. Includes the static aarch64 musl build (rustup target + `rust-lld`) and a systemd unit. | To run, not to write |
 
 `dac.sock` traffic is recorded by `capture-frank.sh` (strace on `frank`), not by `bedussi-observe`, which only decodes those logs.
@@ -89,7 +89,7 @@ One Cargo workspace. Every crate lives in `crates/<name>` and is picked up autom
 
 ## Open questions phase 1 must close
 
-1. ~~Debug pad pinout on a Pod 4.~~ Answered: header J7 (the lower 14-pad footprint), pin 1 GND, pin 6 RX, pin 8 TX, same as the Pod 3 (see RESEARCH.md §3).
+1. Debug pad pinout on a Pod 4. **Answered:** header J7 (the lower 14-pad footprint), pin 1 GND, pin 6 RX, pin 8 TX, same as the Pod 3 (see [RESEARCH.md](RESEARCH.md), section 3).
 2. Whether U-Boot can be interrupted on current firmware.
 3. Which program drives the Base and speaker, and over which transport.
 4. How audio reaches the speaker and where sound files live.
