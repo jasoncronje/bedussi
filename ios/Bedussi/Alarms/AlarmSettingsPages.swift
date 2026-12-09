@@ -44,6 +44,7 @@ extension Alarm {
 /// The alarm's sound: none, a tone or Chimes, and its volume.
 struct AlarmSoundPage: View {
     let snapshot: HubSnapshot
+    let zone: Zone
     @Binding var alarm: Alarm
 
     var body: some View {
@@ -86,6 +87,9 @@ struct AlarmSoundPage: View {
                 }
                 .padding(.top, 16)
             }
+            // The sound alone, without the vibration.
+            AlarmTryIt(alarm: alarm.with { $0.vibrates = false }, zone: zone)
+                .padding(.top, 16)
         }
     }
 
@@ -119,6 +123,7 @@ struct AlarmSoundPage: View {
 
 /// Whether the bed vibrates, its pattern and strength.
 struct AlarmVibrationPage: View {
+    let zone: Zone
     @Binding var alarm: Alarm
 
     var body: some View {
@@ -145,6 +150,9 @@ struct AlarmVibrationPage: View {
                 }
             }
             .animation(.snappy(duration: 0.25), value: alarm.vibrates)
+            // The vibration alone, without the sound.
+            AlarmTryIt(alarm: alarm.with { $0.soundID = nil }, zone: zone)
+                .padding(.top, 16)
         }
     }
 }
@@ -194,5 +202,83 @@ struct ThermalAlarmPage: View {
     /// The usual lead times, plus the alarm's own if it is another.
     private var startChoices: [Int] {
         Set([15, 20, 30, 45, 60, alarm.thermalWakeMinutes]).filter { $0 > 0 }.sorted()
+    }
+}
+
+extension Alarm {
+    /// A copy with `change` made.
+    func with(_ change: (inout Alarm) -> Void) -> Alarm {
+        var copy = self
+        change(&copy)
+        return copy
+    }
+}
+
+/// Rings the bed with `alarm` for a few seconds, saved or not.
+struct AlarmTryIt: View {
+    let alarm: Alarm
+    let zone: Zone
+
+    @State private var tryingUntil: Date?
+    @State private var tryError: String?
+    @Environment(BedStore.self) private var store
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            // The button stays outside the TimelineView so a tick never
+            // rebuilds it mid-tap; only the label counts down.
+            Button(action: preview) {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    let left = secondsLeft(at: context.date)
+                    Text(left > 0 ? "Ringing · \(left) s" : "Try it")
+                        .font(.headline)
+                        .monospacedDigit()
+                        .foregroundStyle(canTry ? Theme.ink : Theme.faint)
+                }
+                .frame(maxWidth: .infinity, minHeight: 56)
+                // The whole bar takes the tap, not just the words.
+                .contentShape(.rect)
+            }
+            .buttonStyle(KeyPressStyle())
+            .glassEffect(.regular, in: .rect(cornerRadius: 12))
+            .disabled(!canTry || tryingUntil != nil)
+            .sensoryFeedback(.impact(weight: .light), trigger: tryingUntil) { _, new in new != nil }
+            if let problem = store.controlProblem ?? tryError {
+                Text(problem)
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.warm)
+                    .padding(.horizontal, 20)
+            }
+        }
+        .task(id: tryingUntil) {
+            // Re-enables the button when the preview ends.
+            guard let tryingUntil else { return }
+            try? await Task.sleep(until: .now + .seconds(max(0, tryingUntil.timeIntervalSinceNow)))
+            if self.tryingUntil == tryingUntil { self.tryingUntil = nil }
+        }
+    }
+
+    /// Off while there is nothing to ring (no sound, or vibration off).
+    private var canTry: Bool {
+        (alarm.vibrates || alarm.soundID != nil) && store.canControl
+    }
+
+    private func secondsLeft(at date: Date) -> Int {
+        tryingUntil.map { max(0, Int($0.timeIntervalSince(date).rounded(.up))) } ?? 0
+    }
+
+    private func preview() {
+        tryError = nil
+        let until = Date.now.addingTimeInterval(Double(HubCommand.previewSeconds))
+        tryingUntil = until
+        let command = HubCommand.previewAlarm(alarm, zone: zone)
+        Task {
+            do {
+                try await store.sendNow(command)
+            } catch {
+                if tryingUntil == until { tryingUntil = nil }
+                tryError = "Didn't ring: \(error.localizedDescription)"
+            }
+        }
     }
 }
