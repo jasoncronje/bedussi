@@ -9,3 +9,6 @@ repository = "https://github.com/jasoncronje/bedussi"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+
+[profile.release]
+strip = true

@@ -1,0 +1,5 @@
+# The hub is aarch64 Linux. A static musl build links with the linker Rust
+# ships, so no cross toolchain is needed:
+#   cargo build -p bedussi-hub --release --target aarch64-unknown-linux-musl
+[target.aarch64-unknown-linux-musl]
+linker = "rust-lld"

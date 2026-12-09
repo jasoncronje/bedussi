@@ -42,7 +42,7 @@ pub mod writer;
 pub use reader::{Body, RawEntry, RawReader, ReadError};
 pub use record::{
     BedTemp, BedTempSide, ByteOrder, CapSense, CapSense2, CapSense2Side, CapSenseSide, DecodeError,
-    Fields, FrzTemp, Log, Number, Options, PiezoDual, Record, RecordKind, decode_record,
+    Fields, FrzTemp, FrzTherm, FrzThermSide, FrzWater, Log, Number, Options, PiezoDual, Record, RecordKind, decode_record,
     decode_record_with,
 };
 pub use writer::{RawWriter, encode_wrapper};

@@ -1,0 +1,16 @@
+[Unit]
+Description=Bedussi hub (shadow mode: reads NATS, changes nothing)
+After=nats-server.service network-online.target
+Wants=nats-server.service
+
+[Service]
+ExecStart=/persistent/bedussi/bin/bedussi-hub --listen 0.0.0.0:8790 --nats 127.0.0.1:4222 --token-file /persistent/bedussi/token
+Restart=always
+RestartSec=3
+# Stay out of frank's way.
+Nice=10
+CPUQuota=20%
+MemoryMax=64M
+
+[Install]
+WantedBy=multi-user.target

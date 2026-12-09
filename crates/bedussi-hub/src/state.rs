@@ -1,0 +1,318 @@
+//! The hub's view of the bed, built from NATS messages.
+
+use raw_sensor::{Number, RecordKind, decode_record};
+use serde::Serialize;
+
+use crate::level;
+
+/// Everything the API serves. `live` changes trigger an event; `meta` only
+/// carries timestamps.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HubState {
+    pub hub: HubInfo,
+    #[serde(flatten)]
+    pub live: Live,
+    pub meta: Meta,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HubInfo {
+    pub name: String,
+    pub version: String,
+    /// `shadow`: Eight Sleep's software runs the bed; this program only reads.
+    pub mode: &'static str,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Live {
+    pub left: SideState,
+    pub right: SideState,
+    pub water: Water,
+    pub room: Room,
+    pub frank: Frank,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SideState {
+    /// The side is heating or cooling. From `frzTherm.enabled`.
+    pub is_on: Option<bool>,
+    /// The set point as a level, -100 to 100, rounded to the app's steps of 10.
+    /// Only while on. Derived from `target_c` with a provisional calibration.
+    pub target_level: Option<i32>,
+    /// Where the water is now, as a level. Derived from `water_c`.
+    pub current_level: Option<i32>,
+    /// `frzTherm.target`, °C. Reads 27.0 while off.
+    pub target_c: Option<f64>,
+    /// `frzTemp`, the water loop, °C.
+    pub water_c: Option<f64>,
+    /// `frzTherm.power`: + heating, − cooling, about ±0.8 at full drive.
+    pub power: Option<f64>,
+    /// `bedTemp` surface sensors, °C.
+    pub bed_c: BedTemps,
+    /// `capSense` raw readings. Not yet calibrated to in-bed / out-of-bed.
+    pub presence: Presence,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BedTemps {
+    pub side: Option<f64>,
+    pub out: Option<f64>,
+    pub center: Option<f64>,
+    pub inner: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Presence {
+    pub out: Option<f64>,
+    pub center: Option<f64>,
+    pub inner: Option<f64>,
+    pub status: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Water {
+    pub has_water: Option<bool>,
+    pub is_priming: Option<bool>,
+    pub needs_priming: Option<bool>,
+    /// Tank level, 0 to 1, when the sensor reports it as valid.
+    pub level: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Room {
+    /// `bedTemp.amb`, °C.
+    pub ambient_c: Option<f64>,
+    /// `bedTemp.hu`, percent.
+    pub humidity_pct: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Frank {
+    /// `frank`'s thermal subsystem reports up in its heartbeat.
+    pub up: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Meta {
+    /// Connected to the hub's NATS server.
+    pub nats_connected: bool,
+    /// Unix ms of the last message of any kind.
+    pub last_message_ms: Option<u64>,
+    /// Unix ms of `frank`'s last heartbeat. More than a few seconds old means
+    /// `frank` is down.
+    pub frank_heartbeat_ms: Option<u64>,
+    /// Unix ms of the last change to anything outside `meta`.
+    pub changed_ms: Option<u64>,
+}
+
+/// The NATS subjects the state is built from. Piezo and pressure arrays are
+/// left out: they are large and not needed to show the bed.
+pub const SUBJECTS: &[&str] = &[
+    "rawmem.frz.therm",
+    "rawmem.frz.temp",
+    "rawmem.frz.water",
+    "rawmem.sens.bedtemp",
+    "rawmem.sens.capsense",
+    "device.heartbeat.frank",
+];
+
+fn centi(n: Option<Number>) -> Option<f64> {
+    n.map(|n| round2(n.as_f64() / 100.0))
+}
+
+fn round2(x: f64) -> f64 {
+    (x * 100.0).round() / 100.0
+}
+
+fn flag(n: Option<i64>) -> Option<bool> {
+    n.map(|n| n != 0)
+}
+
+impl HubState {
+    #[must_use]
+    pub fn new(name: String) -> Self {
+        HubState {
+            hub: HubInfo {
+                name,
+                version: env!("CARGO_PKG_VERSION").to_owned(),
+                mode: "shadow",
+            },
+            live: Live::default(),
+            meta: Meta::default(),
+        }
+    }
+
+    /// Applies one NATS message. Returns whether `live` changed.
+    pub fn apply(&mut self, subject: &str, payload: &[u8], now_ms: u64) -> bool {
+        self.meta.last_message_ms = Some(now_ms);
+        let before = self.live.clone();
+        if subject.starts_with("device.heartbeat.frank") {
+            self.meta.frank_heartbeat_ms = Some(now_ms);
+            if let Ok(v) = serde_json::from_slice::<serde_json::Value>(payload) {
+                self.live.frank.up = v["subsystems"]["frozen"]["up"].as_bool();
+            }
+        } else if let Ok(rec) = decode_record(payload) {
+            self.apply_record(rec.kind);
+        }
+        let changed = self.live != before;
+        if changed {
+            self.meta.changed_ms = Some(now_ms);
+        }
+        changed
+    }
+
+    fn apply_record(&mut self, kind: RecordKind) {
+        let l = &mut self.live;
+        match kind {
+            RecordKind::FrzTherm(t) => {
+                for (side, s) in [(&mut l.left, t.left), (&mut l.right, t.right)] {
+                    let Some(s) = s else { continue };
+                    side.is_on = s.enabled;
+                    side.target_c = s.target.map(|n| round2(n.as_f64()));
+                    side.power = s.power.map(|n| round2(n.as_f64()));
+                    side.target_level = match (s.enabled, side.target_c) {
+                        (Some(true), Some(c)) => Some(level::step_level(c)),
+                        _ => None,
+                    };
+                }
+            }
+            RecordKind::FrzTemp(t) => {
+                for (side, c) in [(&mut l.left, centi(t.left)), (&mut l.right, centi(t.right))] {
+                    side.water_c = c;
+                    side.current_level = c.map(level::level);
+                }
+            }
+            RecordKind::FrzWater(w) => {
+                l.water.has_water = flag(w.has_water);
+                l.water.is_priming = flag(w.is_priming);
+                l.water.needs_priming = flag(w.needs_priming);
+                l.water.level = match flag(w.cap_valid) {
+                    Some(true) => w.cap_level.map(|n| round2(n.as_f64())),
+                    _ => None,
+                };
+            }
+            RecordKind::BedTemp(b) => {
+                l.room.ambient_c = centi(b.amb);
+                l.room.humidity_pct = centi(b.hu);
+                for (side, s) in [(&mut l.left, b.left), (&mut l.right, b.right)] {
+                    let Some(s) = s else { continue };
+                    side.bed_c = BedTemps {
+                        side: centi(s.side.map(Number::from)),
+                        out: centi(s.out),
+                        center: centi(s.cen),
+                        inner: centi(s.in_),
+                    };
+                }
+            }
+            RecordKind::CapSense(c) => {
+                for (side, s) in [(&mut l.left, c.left), (&mut l.right, c.right)] {
+                    let Some(s) = s else { continue };
+                    side.presence = Presence {
+                        out: s.out.map(Number::as_f64),
+                        center: s.cen.map(Number::as_f64),
+                        inner: s.in_.map(Number::as_f64),
+                        status: s.status,
+                    };
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Real message bodies from a Pod 4 hub, 2026-12-08.
+    const THERM_LEFT_ON: &str = "bf64747970656866727a546865726d6274731a6b18c80e6776657273696f6e01646c656674a466746172676574fa41d970a465706f776572fa3ee6fb826576616c6964f567656e61626c6564f5657269676874a466746172676574fa41d8000065706f776572fa000000006576616c6964f567656e61626c6564f4ff";
+    const FRZ_TEMP: &str = "bf64747970656766727a54656d706274731a6b18c6fb646c6566741908d06572696768741908c363616d621908aa6268731908c3ff";
+    const FRZ_WATER: &str = "bf64747970656866727a57617465726776657273696f6e016274731a6b18c6f66969735072696d696e6700686861735761746572016863617056616c696401686361704c6576656cfa3f50d2e06c6e656564735072696d696e6700ff";
+    const BED_TEMP: &str = "bf64747970656762656454656d706274731a6b18c6f563616d621909b2636d6375190d6e626875191224646c656674a46473696465190a06636f75741909e56363656e190a0a62696e1909f5657269676874a46473696465190994636f75741909596363656e19097b62696e1909a2ff";
+    const CAP_SENSE: &str = "bf64747970656863617053656e73656274731a6b18c6f2646c656674a4636f75741903d36363656e1904ce62696e1905e26673746174757364676f6f64657269676874a4636f757419046c6363656e1905b762696e1905ce6673746174757364676f6f64ff";
+    const HEARTBEAT: &[u8] = br#"{"subsystems":{"frozen":{"up":true}},"ts":1796785907317,"v":1}"#;
+
+    fn unhex(s: &str) -> Vec<u8> {
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .collect()
+    }
+
+    fn fed() -> HubState {
+        let mut s = HubState::new("eight-pod".into());
+        s.apply("rawmem.frz.therm", &unhex(THERM_LEFT_ON), 1);
+        s.apply("rawmem.frz.temp", &unhex(FRZ_TEMP), 2);
+        s.apply("rawmem.frz.water", &unhex(FRZ_WATER), 3);
+        s.apply("rawmem.sens.bedtemp", &unhex(BED_TEMP), 4);
+        s.apply("rawmem.sens.capsense", &unhex(CAP_SENSE), 5);
+        s.apply("device.heartbeat.frank", HEARTBEAT, 6);
+        s
+    }
+
+    #[test]
+    fn builds_state_from_real_messages() {
+        let s = fed();
+        let l = &s.live.left;
+        assert_eq!(l.is_on, Some(true));
+        assert_eq!(l.target_c, Some(27.18));
+        assert_eq!(l.target_level, Some(0));
+        assert_eq!(l.power, Some(0.45));
+        assert_eq!(l.water_c, Some(22.56));
+        assert_eq!(l.current_level, Some(level::level(22.56)));
+        assert_eq!(l.bed_c.side, Some(25.66));
+        assert_eq!(l.bed_c.out, Some(25.33));
+        assert_eq!(l.presence.out, Some(979.0));
+        assert_eq!(l.presence.status.as_deref(), Some("good"));
+        let r = &s.live.right;
+        assert_eq!(r.is_on, Some(false));
+        assert_eq!(r.target_level, None);
+        assert_eq!(r.water_c, Some(22.43));
+        assert_eq!(s.live.water.has_water, Some(true));
+        assert_eq!(s.live.water.is_priming, Some(false));
+        assert_eq!(s.live.water.level, Some(0.82));
+        assert_eq!(s.live.room.ambient_c, Some(24.82));
+        assert_eq!(s.live.room.humidity_pct, Some(46.44));
+        assert_eq!(s.live.frank.up, Some(true));
+        assert_eq!(s.meta.frank_heartbeat_ms, Some(6));
+        assert_eq!(s.meta.last_message_ms, Some(6));
+    }
+
+    #[test]
+    fn only_real_changes_count() {
+        let mut s = fed();
+        assert!(!s.apply("rawmem.frz.temp", &unhex(FRZ_TEMP), 10));
+        assert!(!s.apply("device.heartbeat.frank", HEARTBEAT, 11));
+        assert_eq!(s.meta.changed_ms, Some(6));
+        assert!(!s.apply("rawmem.frz.therm", b"not cbor", 12));
+        assert!(s.apply(
+            "device.heartbeat.frank",
+            br#"{"subsystems":{"frozen":{"up":false}}}"#,
+            13
+        ));
+        assert_eq!(s.meta.changed_ms, Some(13));
+    }
+
+    #[test]
+    fn json_shape() {
+        let v = serde_json::to_value(fed()).unwrap();
+        assert_eq!(v["hub"]["mode"], "shadow");
+        assert_eq!(v["left"]["isOn"], true);
+        assert_eq!(v["left"]["targetLevel"], 0);
+        assert_eq!(v["left"]["bedC"]["center"], 25.7);
+        assert_eq!(v["water"]["hasWater"], true);
+        assert_eq!(v["room"]["humidityPct"], 46.44);
+        assert_eq!(v["meta"]["natsConnected"], false);
+        assert!(v["right"]["targetLevel"].is_null());
+    }
+}
