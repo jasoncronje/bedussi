@@ -226,6 +226,8 @@ pub enum Reply {
     Events,
     /// A file to stream and then delete, with the name to save it as.
     TempFile(PathBuf, String),
+    /// Plain text (`text/plain; charset=utf-8`), 200.
+    Text(String),
 }
 
 fn err(code: u16, msg: &str) -> Reply {
@@ -350,6 +352,7 @@ pub fn route(app: &App, req: &Request, now_ms: u64) -> Reply {
                 Err(e) => err(500, &e.to_string()),
             }
         }
+        (_, p) if p == LABELS || p == LABELS_TEXT || p.starts_with(LABELS_ONE) => labels_route(app, m, p, &req.query, &req.body, &device, now_ms),
         (_, p) if p == IMPORTS || p.starts_with(IMPORTS_PROFILE) => imports_route(app, m, p, &req.query, &req.body),
         (_, p) if p == UPDATE || p.starts_with("/v1/update/") => update_route(app, m, p, &req.body, now_ms),
         (_, "/v1/state" | "/v1/events" | "/v1/commands" | "/v1/pairing-codes" | "/v1/devices" | "/v1/storage" | "/v1/export" | PRESENCE_CALIBRATE) => {
@@ -443,6 +446,59 @@ fn upload<R: Read>(app: &App, req: &Request, body: R, len: u64, now_ms: u64) -> 
     }
     let _one = lock(&app.update_lock);
     update_reply(crate::update::receive(&app.dir, body.take(len), len, now_ms), 200)
+}
+
+const LABELS: &str = "/v1/presence/labels";
+const LABELS_TEXT: &str = "/v1/presence/labels.txt";
+const LABELS_ONE: &str = "/v1/presence/labels/";
+
+/// Presence labels: "in bed" / "out of bed" taps (`labels.rs`). They change
+/// nothing on the bed, so they work in shadow mode too.
+fn labels_route(app: &App, m: &str, path: &str, query: &str, body: &[u8], device: &str, now_ms: u64) -> Reply {
+    let now = i64::try_from(now_ms).unwrap_or(i64::MAX);
+    match (m, path) {
+        ("POST", LABELS) => {
+            let new: crate::labels::NewLabel = match serde_json::from_slice(body) {
+                Ok(n) => n,
+                Err(e) => return err(400, &format!("expected {{\"side\":\"left\",\"state\":\"in\"}}: {e}")),
+            };
+            let at = match new.time(now) {
+                Ok(at) => at,
+                Err(e) => return err(400, &e),
+            };
+            match app.store.add_label(new.side, new.state, at, device, now) {
+                Ok(label) => ok(&json!({ "label": label })),
+                Err(e) => err(500, &e.to_string()),
+            }
+        }
+        ("GET", LABELS) => {
+            let limit = query_param(query, "limit")
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(100)
+                .min(crate::labels::MAX_LIMIT);
+            let since = query_param(query, "sinceMs").and_then(|v| v.parse().ok()).unwrap_or(0);
+            match app.store.labels(since, limit) {
+                Ok(labels) => ok(&json!({ "labels": labels })),
+                Err(e) => err(500, &e.to_string()),
+            }
+        }
+        ("GET", LABELS_TEXT) => match app.store.labels_text() {
+            Ok(text) => Reply::Text(text),
+            Err(e) => err(500, &e.to_string()),
+        },
+        ("DELETE", p) if p.starts_with(LABELS_ONE) => {
+            let Ok(id) = p[LABELS_ONE.len()..].parse::<i64>() else {
+                return err(404, "not found");
+            };
+            match app.store.remove_label(id) {
+                Ok(Some(label)) => ok(&json!({ "removed": label })),
+                Ok(None) => err(404, "no such label"),
+                Err(e) => err(500, &e.to_string()),
+            }
+        }
+        (_, p) if p.starts_with(LABELS_ONE) && p[LABELS_ONE.len()..].parse::<i64>().is_err() => err(404, "not found"),
+        _ => err(405, "method not allowed"),
+    }
 }
 
 const IMPORTS: &str = "/v1/imports/eight-sleep";
@@ -691,6 +747,15 @@ fn write_file<W: Write>(w: &mut W, path: &std::path::Path, name: &str) -> io::Re
     w.flush()
 }
 
+fn write_text<W: Write>(w: &mut W, body: &str) -> io::Result<()> {
+    write!(
+        w,
+        "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )?;
+    w.flush()
+}
+
 fn write_json<W: Write>(w: &mut W, code: u16, body: &str) -> io::Result<()> {
     write!(
         w,
@@ -728,6 +793,7 @@ fn handle(tcp: TcpStream, cfg: Arc<ServerConfig>, app: &App) -> io::Result<()> {
         Some(reply) => match reply {
             Reply::Json(code, body) => write_json(&mut tls, code, &body),
             Reply::Events => events(&mut tls, &app.shared),
+            Reply::Text(body) => write_text(&mut tls, &body),
             Reply::TempFile(path, name) => {
                 let r = write_file(&mut tls, &path, &name);
                 let _ = std::fs::remove_file(&path);
@@ -835,6 +901,7 @@ mod tests {
         match route(app, &r, 1000) {
             Reply::Json(c, b) => (c, serde_json::from_str(&b).unwrap()),
             Reply::Events => (0, serde_json::Value::Null),
+            Reply::Text(t) => (200, serde_json::Value::String(t)),
             Reply::TempFile(p, _) => {
                 let ok = p.exists();
                 let _ = std::fs::remove_file(&p);
@@ -1005,6 +1072,62 @@ mod tests {
         assert_eq!(v["removed"], 2);
         let (_, v) = call(&a, "GET", "/v1/imports/eight-sleep", Some(&t), "");
         assert_eq!(v["profiles"], json!({}));
+    }
+
+    #[test]
+    fn presence_labels() {
+        // Shadow mode: labels change nothing on the bed, so they are taken.
+        let a = app(None);
+        let t = paired(&a);
+        assert_eq!(call(&a, "GET", "/v1/presence/labels", None, "").0, 401);
+        assert_eq!(call(&a, "POST", "/v1/presence/labels", None, r#"{"side":"left","state":"in"}"#).0, 401);
+
+        let (c, v) = call(&a, "POST", "/v1/presence/labels", Some(&t), r#"{"side":"left","state":"in"}"#);
+        assert_eq!(c, 200, "{v}");
+        let first = v["label"]["id"].as_i64().unwrap();
+        assert_eq!(v["label"]["atMs"], 1000, "the hub's clock when atMs is left out");
+        assert_eq!(v["label"]["side"], "left");
+        assert_eq!(v["label"]["state"], "in");
+        let (_, devices) = call(&a, "GET", "/v1/devices", Some(&t), "");
+        assert_eq!(v["label"]["device"], devices["you"]);
+
+        let (c, _) = call(&a, "POST", "/v1/presence/labels", Some(&t), r#"{"side":"right","state":"out","atMs":900}"#);
+        assert_eq!(c, 200);
+        for bad in [
+            r#"{"side":"both","state":"in"}"#,
+            r#"{"side":"left","state":"asleep"}"#,
+            r#"{"side":"left"}"#,
+            r#"{"side":"left","state":"in","atMs":999999999}"#,
+            r#"{"side":"left","state":"in","extra":1}"#,
+            "nonsense",
+        ] {
+            assert_eq!(call(&a, "POST", "/v1/presence/labels", Some(&t), bad).0, 400, "{bad}");
+        }
+
+        let (_, v) = call(&a, "GET", "/v1/presence/labels", Some(&t), "");
+        let ids: Vec<i64> = v["labels"].as_array().unwrap().iter().map(|l| l["id"].as_i64().unwrap()).collect();
+        assert_eq!(ids.len(), 2);
+        assert_eq!(ids[0], first, "newest first");
+        let (_, v) = call(&a, "GET", "/v1/presence/labels?limit=1", Some(&t), "");
+        assert_eq!(v["labels"].as_array().unwrap().len(), 1);
+        let (_, v) = call(&a, "GET", "/v1/presence/labels?sinceMs=950", Some(&t), "");
+        assert_eq!(v["labels"].as_array().unwrap().len(), 1);
+
+        let (c, v) = call(&a, "GET", "/v1/presence/labels.txt", Some(&t), "");
+        assert_eq!(c, 200);
+        assert_eq!(
+            v.as_str().unwrap(),
+            "# bedussi presence labels: <unix secs> <side> <in|out>\n0 right out\n1 left in\n"
+        );
+
+        let (c, v) = call(&a, "DELETE", &format!("/v1/presence/labels/{first}"), Some(&t), "");
+        assert_eq!((c, v["removed"]["id"].as_i64()), (200, Some(first)));
+        assert_eq!(call(&a, "DELETE", &format!("/v1/presence/labels/{first}"), Some(&t), "").0, 404);
+        assert_eq!(call(&a, "DELETE", "/v1/presence/labels/abc", Some(&t), "").0, 404);
+        assert_eq!(call(&a, "PUT", "/v1/presence/labels", Some(&t), "").0, 405);
+        assert_eq!(call(&a, "POST", "/v1/presence/labels.txt", Some(&t), "").0, 405);
+        let (_, v) = call(&a, "GET", "/v1/presence/labels", Some(&t), "");
+        assert_eq!(v["labels"].as_array().unwrap().len(), 1);
     }
 
     #[test]

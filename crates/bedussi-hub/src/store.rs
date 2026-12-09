@@ -81,6 +81,7 @@ impl Store {
                PRIMARY KEY (side, start_ms)
              ) WITHOUT ROWID;",
         )?;
+        crate::labels::init(&conn)?;
         Ok(Store { path, conn: Mutex::new(conn) })
     }
 
@@ -148,6 +149,11 @@ impl Store {
     pub fn prune(&self, now_ms: i64) -> rusqlite::Result<usize> {
         let cut = now_ms - RETENTION_DAYS * DAY_MS;
         lock(&self.conn).execute("DELETE FROM buckets WHERE start_ms < ?1", params![cut])
+    }
+
+    /// The connection, for the other tables in this file (`labels.rs`).
+    pub(crate) fn conn(&self) -> MutexGuard<'_, Connection> {
+        lock(&self.conn)
     }
 
     pub fn stats(&self) -> rusqlite::Result<Stats> {

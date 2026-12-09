@@ -73,6 +73,10 @@ On iOS this means a `URLSessionDelegate` that handles `NSURLAuthenticationMethod
 | `POST /v1/presence/calibrate` | yes | "Bed is empty, calibrate now". Body `{"side":"left"}`, `"right"` or `"both"` (empty body: both). Takes a baseline from each side's last 5 minutes, always accepted. The [presence object](#presence); 409 when a side has under 80 % of those 5 minutes with readings (nothing changes); 400 bad side |
 | `GET /v1/storage` | yes | `{"retentionDays":30,"stats":{"buckets","oldestMs","newestMs","fileBytes"}}`: the hub's SQLite store (see Storage) |
 | `GET /v1/export` | yes | The whole SQLite database as a download (`application/vnd.sqlite3`, `bedussi-<unix s>.db`), a consistent copy made with `VACUUM INTO` |
+| `POST /v1/presence/labels` | yes | `{"side":"left","state":"in"}` (`state` `in` or `out`, optional `atMs`, else now on the hub's clock, at most 30 days back). `{"label":{"id","side","state","atMs","device"}}`; 400 bad body or time. See [Presence labels](#presence-labels) |
+| `GET /v1/presence/labels` | yes | `{"labels":[...]}`, newest first. `?limit=` (default 100, at most 1000), `?sinceMs=` |
+| `GET /v1/presence/labels.txt` | yes | Every label as `text/plain`, oldest first, one `<unix secs> <side> <in\|out>` line each, for `presence-replay --labels` |
+| `DELETE /v1/presence/labels/<id>` | yes | `{"removed":{...label}}`; 404 unknown id |
 | `GET /v1/devices` | yes | `{"devices":[{"id","name","createdMs","lastSeenMs"}],"you":"<your id>"}` |
 | `DELETE /v1/devices/<id>` | yes | `{"ok":true}`; 404 unknown id |
 | `POST /v1/imports/eight-sleep` | yes | `{"profileId":"<id>","nights":[...]}`, at most 60 nights. Stores each night under the profile, replacing the same day. `{"saved":n}`; 400 if the profile id or any night is bad (then none is stored). See Eight Sleep import |
@@ -437,3 +441,21 @@ That is about 2 MB a day. Rows older than 30 days are pruned daily, and
 buckets are written once a minute. Full-rate raw data (~650 MB a day) is
 not kept; the v2 deep mode covers it (`docs/DEFERRED.md`).
 
+## Presence labels
+
+Ground truth for tuning presence ([PRESENCE.md](PRESENCE.md), Validation): the
+app's "In bed" and "Out of bed" keys, per side. A label changes nothing on the
+bed, so labels are taken in shadow mode too. They live in table `labels` of the
+same SQLite file (`id`, `side` 0 left / 1 right, `state` 1 in / 0 out, `at_ms`,
+`device`, `created_ms`), so `GET /v1/export` carries them. They are kept until
+deleted, not pruned with the buckets. `device` is the paired device that made it.
+
+To score a night against them:
+
+```sh
+curl -k --pinnedpubkey "sha256//$PIN" -H "Authorization: Bearer $TOKEN" \
+  https://192.168.1.50:8790/v1/presence/labels.txt > labels.txt
+gzcat captures/<night>/night/*.txt.gz | cargo run -p presence --bin presence-replay -- --labels labels.txt -
+```
+
+`PIN` is the `spkiPin` and `TOKEN` a paired device's token ([Pairing with curl](#pairing-with-curl)).

@@ -18,6 +18,7 @@ mod control;
 mod devices;
 mod files;
 mod imports;
+mod labels;
 mod level;
 mod nats;
 mod occupancy;
