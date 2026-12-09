@@ -125,7 +125,7 @@ struct TemperatureSection: View {
                 ForEach(NightPhase.allCases) { phase in
                     let isOn = phase == activePhase
                     let level = isOn && state.isOn ? shown : profile.night[phase]
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(spacing: 8) {
                         Text(unit.formatted(level: level))
                             .font(.numeral(26))
                             .foregroundStyle(isOn ? Theme.ink : Theme.dim)
@@ -137,7 +137,7 @@ struct TemperatureSection: View {
                             .font(.subheadline)
                             .foregroundStyle(isOn ? Theme.ink : Theme.dim)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity)
                 }
             }
             .animation(.smooth(duration: 0.35), value: activePhase)
