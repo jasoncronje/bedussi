@@ -43,8 +43,8 @@ Seen on our Pod 4 hub (photos, 2026-12-08). This contradicts the Pod 3 list abov
 - The flash chip is not visible from the top. Its size is still unknown.
 - 5-pin header at the top left of the main board, labelled GND, WP, SDA, SCL, 3.3V. That is an I2C EEPROM write header, **not the serial console**. Do not wire the FTDI adapter to it.
 - J10 (2×5 pads) and J7 (2×7 pads): unpopulated footprints whose hole pattern matches Tag-Connect TC2050 and TC2070 legged cables.
-- **J10 is the serial console, verified on this hub:** pin 1 GND, pin 6 RX (board input), pin 8 TX (board output), the same as free-sleep's Pod 3 pinout. With J10 at the top, pin 1 is the top-right pad; odd pins run along the top row, even pins along the bottom. See `docs/media/pod4/annotated/D2-j10-j7-footprints-annotated.jpg`.
-- J7 is probably a microcontroller programming port. Unused and unverified.
+- **J7 (the lower, 14-pad footprint) is the serial console, verified on this hub:** pin 1 GND, pin 6 RX (board input), pin 8 TX (board output), the same numbers as free-sleep's Pod 3 pinout. With the J7 label at the top, pin 1 is the top-right pad; odd pins run along the top row, even pins along the bottom. See `docs/media/pod4/annotated/D2-j10-j7-footprints-annotated.jpg`.
+- J10 (the upper, 10-pad footprint) is not the console. Its purpose is unknown.
 
 Unverified on a Pod 4: the exact chip, whether there is an A/B root partition (the U-Boot steps mention `current_slot=a` and `rootfs_a`, which suggests there is), and whether `btmon` or `hcidump` are installed.
 
@@ -53,7 +53,7 @@ Unverified on a Pod 4: the exact chip, whether there is an A/B root partition (t
 From free-sleep's `INSTALLATION.md`:
 
 1. Open the hub: 4 Torx screws (probably T10) under the rubber feet, lift the hub off the bottom panel, slide each side panel down about half an inch and off, then the front grille.
-2. Serial console: 3.3 V, 921600 baud. Pads: pin 1 GND, pin 6 RX, pin 8 TX. **Verified on our Pod 4 (HW G09)** on header J10; see section 3. free-sleep's `docs/pod_4_teardown/2_circuit_board.png` shows where the pads are on a Pod 4.
+2. Serial console: 3.3 V, 921600 baud. Pads: pin 1 GND, pin 6 RX, pin 8 TX. **Verified on our Pod 4 (HW G09)** on header J7; see section 3. free-sleep's `docs/pod_4_teardown/2_circuit_board.png` shows where the pads are on a Pod 4.
 3. Interrupt U-Boot, check `current_slot=a`, then:
    `setenv bootargs "root=PARTLABEL=rootfs_a rootwait init=/bin/bash"` and `run bootcmd`.
 4. Mount `proc`, `sys`, `dev` and `run`; `mount -o remount,rw /`; `passwd root`; `passwd rewt`; `sync`; `reboot -f`.

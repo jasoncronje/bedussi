@@ -89,7 +89,7 @@ One Cargo workspace. Every crate lives in `crates/<name>` and is picked up autom
 
 ## Open questions phase 1 must close
 
-1. ~~Debug pad pinout on a Pod 4.~~ Answered: header J10, pin 1 GND, pin 6 RX, pin 8 TX, same as the Pod 3 (see RESEARCH.md §3).
+1. ~~Debug pad pinout on a Pod 4.~~ Answered: header J7 (the lower 14-pad footprint), pin 1 GND, pin 6 RX, pin 8 TX, same as the Pod 3 (see RESEARCH.md §3).
 2. Whether U-Boot can be interrupted on current firmware.
 3. Which program drives the Base and speaker, and over which transport.
 4. How audio reaches the speaker and where sound files live.
