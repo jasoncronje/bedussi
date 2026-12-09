@@ -10,8 +10,11 @@ const src = join(here, '../../docs');
 const out = join(here, '../src/content/docs');
 const base = '/docs';
 const skipDirs = new Set(['brand']);
-// Planning notes for contributors: kept on GitHub, not published on the site.
-const githubOnly = new Set(['PRD.md', 'PHASE-1.md', 'DEFERRED.md', 'MEDIA-CHECKLIST.md']);
+// Contributor notes (plans, research, work notes, release-note bodies): kept on
+// GitHub, not published on the site. Links to them point at GitHub instead.
+const githubOnlyFiles = new Set(['PRD.md', 'PHASE-1.md', 'DEFERRED.md', 'MEDIA-CHECKLIST.md', 'RESEARCH.md', 'TAPS.md']);
+const githubOnlyDirs = ['notes/', 'releases/'];
+const githubOnly = { has: (rel) => githubOnlyFiles.has(rel) || githubOnlyDirs.some((d) => rel.startsWith(d)) };
 const repoBlob = 'https://github.com/jasoncronje/bedussi/blob/main/';
 const editBase = 'https://github.com/jasoncronje/bedussi/edit/main/docs/';
 

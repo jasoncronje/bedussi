@@ -31,14 +31,17 @@ export default defineConfig({
         {
           label: 'How it works',
           items: [
-            { label: 'Hub API', slug: 'api' },
-            { label: 'Releases and updates', slug: 'releases' },
-            { label: 'Protocols', slug: 'protocols' },
             { label: 'Presence', slug: 'presence' },
             { label: 'Sleep sessions', slug: 'sessions' },
-            { label: 'Tap gestures', slug: 'taps' },
-            { label: 'Daily prime', slug: 'notes/daily-prime' },
-            { label: 'Research notes', slug: 'research' },
+            { label: 'Eight Sleep import', slug: 'import' },
+            { label: 'Decoded protocols', slug: 'protocols' },
+          ],
+        },
+        {
+          label: 'For developers',
+          items: [
+            { label: 'Hub API', slug: 'api' },
+            { label: 'Releases and updates', slug: 'releases' },
           ],
         },
         { label: 'Roadmap', slug: 'roadmap' },
