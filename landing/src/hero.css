@@ -47,7 +47,6 @@
 
 .bh .bh-dim { color: #6b778c; }
 .bh .bh-ok { color: #7fd1a8; }
-.bh .bh-arrow { padding-left: 2ch; }
 
 .bh .bh-phone {
   position: absolute;
@@ -87,7 +86,6 @@
 }
 
 .bh .ss-stage[data-layout="compact"] .bh-line { gap: 10px; }
-.bh .ss-stage[data-layout="compact"] .bh-line .bh-dim:first-child:not(.bh-arrow) { display: none; }
 
 .bh .ss-stage[data-layout="compact"] .bh-rest { left: 300px; top: 330px; }
 
@@ -241,3 +239,19 @@
 .bh .bh-level__sign[data-show] { opacity: 1; }
 .bh .bh-phase .bh-level__sign { position: static; }
 .bh .bh-level__sign { margin-right: 0.04em; }
+
+/* The journal: one line per command, as bedussi-hub logs it */
+.bh .bh-term .ss-term { font-size: 12px; }
+.bh .bh-line { gap: 0; }
+.bh .bh-cmd { color: #9fc0ff; }
+.bh .bh-num { color: #f0b48a; }
+
+.bh .ss-stage[data-layout="compact"] .bh-term .ss-term { font-size: 10px; padding: 4px 12px 12px; }
+.bh .ss-stage[data-layout="compact"] .bh-unit { display: none; }
+
+/* The keys are real buttons: a visitor's press takes over from the story */
+.bh .bh-key { cursor: pointer; font: inherit; }
+.bh .bh-key:hover { background: rgba(255, 255, 255, 0.2); }
+.bh .bh-key:active { transform: scale(0.94); background: rgba(255, 255, 255, 0.26); }
+.bh .bh-key:focus-visible { outline: 3px solid #6aa2ff; outline-offset: 3px; }
+.bh .bh-key:disabled { cursor: default; opacity: 0.45; }

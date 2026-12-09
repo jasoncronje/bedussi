@@ -80,6 +80,8 @@ a { color: inherit; }
 
 .pg-demo { margin: 8px -24px 0; }
 
+.pg-try { margin: 16px 24px 56px; text-align: center; color: rgba(244, 246, 250, 0.5); font-size: 14px; }
+
 .pg-points {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -140,4 +142,6 @@ a { color: inherit; }
   .pg-hero { padding-top: 40px; }
   .pg-foot { flex-direction: column; }
   .pg-demo { margin: 8px -24px 0; }
+
+.pg-try { margin: 16px 24px 56px; text-align: center; color: rgba(244, 246, 250, 0.5); font-size: 14px; }
 }

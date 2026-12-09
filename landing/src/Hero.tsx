@@ -1,48 +1,60 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Collapse, Count, Phone, Prompt, Stage, States, Window, type Act } from './kit'
 import './hero.css'
 
 // Bedussi's hero, a device pair on the page's navy ground. The hub's log is
 // the hero window, pinned top-left and running off the bottom; the phone
-// straddles its right edge over the log's empty margin. One story: a finger
-// taps cooler twice on the app, the hub logs each command from the phone's
-// home-network address and the bed acknowledges, then warmer twice brings the
-// side back. The log is a conveyor: each loop appends the same eight lines,
-// so the window at the end is the window at the start and the seam is a snap
-// to identical text.
+// straddles its right edge over the log's empty margin. On its own it plays
+// one story: a finger taps cooler twice, then warmer twice, and the hub logs
+// each command exactly as bedussi-hub writes it (api.rs: `command {cmd:?}
+// done`). The log is a conveyor: each loop appends the same four lines, so
+// the window reads the same at every seam.
+//
+// The keys are real buttons. The first press stops the story and hands the
+// phone to the visitor: each press logs the command the app would send, and
+// the bed follows the set level a step at a time.
 
-type Line = { id: number; kind: 'req' | 'ack'; level: number; open: boolean }
+type Line = { id: number; level: number; open: boolean }
 type S = {
   level: number
   /** What the bed has reached; trails the set level so the status reads "Cooling". */
   bed: number
 }
 
-const PHONE_IP = '192.168.1.23'
+// The app's range, −10 to +10; the hub's levels are ten times that
+const MIN = -10
+const MAX = 10
 
-// One loop's lines: two taps cooler, two warmer, each a request and an ack.
-const PATTERN: Array<Omit<Line, 'id' | 'open'>> = [-3, -4, -3, -2].flatMap((level) => [
-  { kind: 'req' as const, level },
-  { kind: 'ack' as const, level },
-])
+// One loop's lines: two taps cooler, two warmer
+const PATTERN = [-3, -4, -3, -2]
 
 const WINDOW = { wide: 14, compact: 4 }
 
 // The opening log is the tail of the pattern repeated: after a loop appends
-// the pattern again, the last fourteen lines read exactly as these do.
-// The log lives outside the scene state: it only ever grows, so the loop
-// needs no reset for it, and the window shows the same text at every seam.
-const OPENING: Line[] = [...PATTERN, ...PATTERN].slice(-WINDOW.wide - 2).map((l, i) => ({ ...l, id: i, open: true }))
+// the pattern again, the last lines read exactly as these do. The log lives
+// outside the scene state: it only ever grows, so the loop needs no reset
+// for it.
+const OPENING: Line[] = Array.from({ length: 5 }, () => PATTERN)
+  .flat()
+  .slice(-WINDOW.wide - 2)
+  .map((level, i) => ({ id: i, level, open: true }))
 
 const initial: S = { level: -2, bed: -2 }
 
-type Logger = (kind: Line['kind'], level: number) => Promise<void>
+type Logger = (level: number) => Promise<void>
 
 const minus = (n: number) => (n < 0 ? `−${-n}` : `${n}`)
 
-// Every status the loop passes through, so the line holds one box and only crossfades
-const STATUSES = ['Bed at −2', 'Bed at −3', 'Cooling · bed at −2', 'Cooling · bed at −3', 'Warming · bed at −3']
-const STATE_NODES = Object.fromEntries(STATUSES.map((t) => [t, t])) as Record<string, string>
+const statusOf = ({ level, bed }: S) =>
+  level === bed ? `Bed at ${minus(bed)}` : `${level < bed ? 'Cooling' : 'Warming'} · bed at ${minus(bed)}`
+
+// Every status the side can show, so the line holds one box and only crossfades
+const STATE_NODES: Record<string, string> = {}
+for (let bed = MIN; bed <= MAX; bed++)
+  for (const level of [bed - 1, bed, bed + 1]) {
+    const t = statusOf({ level, bed })
+    STATE_NODES[t] = t
+  }
 
 /** A level whose digits roll; the minus hangs off the left so the digits center. */
 function Level({ value, duration = 260 }: { value: number; duration?: number }) {
@@ -59,10 +71,9 @@ function Level({ value, duration = 260 }: { value: number; duration?: number }) 
 async function tap(a: Act<S>, log: Logger, key: 'cooler' | 'warmer', level: number) {
   await a.click(key)
   a.put({ level })
-  await a.wait(220)
-  await log('req', level)
-  await a.wait(380)
-  await log('ack', level)
+  await a.wait(260)
+  await log(level)
+  await a.wait(300)
 }
 
 async function play(a: Act<S>, log: Logger) {
@@ -85,23 +96,15 @@ async function play(a: Act<S>, log: Logger) {
   await a.wait(1400)
 }
 
+/** One line of the hub's journal, as bedussi-hub logs a direct command. */
 function LogLine({ line }: { line: Line }) {
-  const lvl = minus(line.level * 10)
-  if (line.kind === 'req') {
-    return (
-      <div className="bh-line">
-        <span className="bh-dim">{PHONE_IP}</span>
-        <span className="bh-dim">POST /v1/commands</span>
-        <span>setLevel left {lvl}</span>
-        <span className="bh-ok">200</span>
-      </div>
-    )
-  }
   return (
     <div className="bh-line">
-      <span className="bh-dim bh-arrow">bed</span>
-      <span>level left {lvl}</span>
-      <span className="bh-ok">ack</span>
+      <span className="bh-dim bh-unit">bedussi-hub: </span>
+      <span>
+        command <span className="bh-cmd">SetLevel</span> {'{'} zone: Left, level: <span className="bh-num">{line.level * 10}</span> {'}'}{' '}
+        <span className="bh-ok">done</span>
+      </span>
     </div>
   )
 }
@@ -122,9 +125,9 @@ function Log({ lines, show }: { lines: Line[]; show: number }) {
   )
 }
 
-function App({ s, layout }: { s: S; layout: 'wide' | 'compact' }) {
+function App({ s, layout, onStep }: { s: S; layout: 'wide' | 'compact'; onStep: (step: -1 | 1) => void }) {
   const shown = s.level
-  const status = shown === s.bed ? `Bed at ${minus(s.bed)}` : `${shown < s.bed ? 'Cooling' : 'Warming'} · bed at ${minus(s.bed)}`
+  const status = statusOf(s)
   return (
     <div className="bh-app">
       <div className="bh-head">
@@ -134,7 +137,7 @@ function App({ s, layout }: { s: S; layout: 'wide' | 'compact' }) {
         </svg>
       </div>
       <div className="bh-dial">
-        <button className="bh-key" data-target="cooler" aria-label="Cooler">
+        <button type="button" className="bh-key" data-target="cooler" aria-label="Cooler" disabled={shown <= MIN} onClick={() => onStep(-1)}>
           <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden>
             <path d="M5 11h12" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
           </svg>
@@ -142,7 +145,7 @@ function App({ s, layout }: { s: S; layout: 'wide' | 'compact' }) {
         <div className="bh-number">
           <Level value={shown} />
         </div>
-        <button className="bh-key" data-target="warmer" aria-label="Warmer">
+        <button type="button" className="bh-key" data-target="warmer" aria-label="Warmer" disabled={shown >= MAX} onClick={() => onStep(1)}>
           <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden>
             <path d="M5 11h12M11 5v12" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
           </svg>
@@ -191,13 +194,37 @@ export default function Hero() {
   const [log, setLog] = useState(OPENING)
   const next = useRef(OPENING.length)
   // A new line mounts closed, then opens, so it grows in and carries the log up
-  const append = useCallback<Logger>(async (kind, level) => {
+  const append = useCallback<Logger>(async (level) => {
     const id = next.current++
-    setLog((l) => [...l.slice(-40), { id, kind, level, open: false }])
+    setLog((l) => [...l.slice(-40), { id, level, open: false }])
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
     setLog((l) => l.map((x) => (x.id === id ? { ...x, open: true } : x)))
   }, [])
   const script = useCallback((a: Act<S>) => play(a, append), [append])
+
+  // The scene the story is showing, so a visitor's first press starts from it
+  const scene = useRef<S>(initial)
+  // Null while the story plays; the visitor's side once they press a key
+  const [live, setLive] = useState<S | null>(null)
+
+  const step = useCallback(
+    (dir: -1 | 1) => {
+      const from = live ?? scene.current
+      const level = Math.max(MIN, Math.min(MAX, from.level + dir))
+      if (level === from.level) return
+      setLive({ ...from, level })
+      void append(level)
+    },
+    [live, append],
+  )
+
+  // The bed follows the set level a step at a time
+  useEffect(() => {
+    if (!live || live.bed === live.level) return
+    const id = window.setTimeout(() => setLive((s) => s && { ...s, bed: s.bed + Math.sign(s.level - s.bed) }), 1400)
+    return () => window.clearTimeout(id)
+  }, [live])
+
   return (
     <Stage<S>
       width={960}
@@ -206,22 +233,25 @@ export default function Hero() {
       theme="dark"
       initial={initial}
       poster={{ level: -4, bed: -3 }}
-      script={script}
-      cursor={{ at: { wide: { x: 760, y: 440 }, compact: { x: 300, y: 330 } }, style: 'touch' }}
+      script={live ? undefined : script}
+      cursor={live ? undefined : { at: { wide: { x: 760, y: 440 }, compact: { x: 300, y: 330 } }, style: 'touch' }}
       className="bh"
     >
-      {(s, _rect, layout) => (
-        <>
-          <Window chrome="terminal" title="root@pod — ssh" className="bh-term">
-            <Prompt path="~">journalctl -fu bedussi-hub -o cat</Prompt>
-            <Log lines={log} show={WINDOW[layout]} />
-          </Window>
-          <Phone width={layout === 'compact' ? 326 : 340} frame="pro" dark className="bh-phone" time="10:41">
-            <App s={s} layout={layout} />
-          </Phone>
-          <span className="bh-rest" data-target="rest" />
-        </>
-      )}
+      {(s, _rect, layout) => {
+        if (!live) scene.current = s
+        return (
+          <>
+            <Window chrome="terminal" title="root@pod — ssh" className="bh-term">
+              <Prompt path="~">journalctl -fu bedussi-hub -o cat</Prompt>
+              <Log lines={log} show={WINDOW[layout]} />
+            </Window>
+            <Phone width={layout === 'compact' ? 326 : 340} frame="pro" dark className="bh-phone" time="10:41">
+              <App s={live ?? s} layout={layout} onStep={step} />
+            </Phone>
+            <span className="bh-rest" data-target="rest" />
+          </>
+        )
+      }}
     </Stage>
   )
 }

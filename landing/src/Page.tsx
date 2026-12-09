@@ -61,6 +61,7 @@ export default function Page() {
 
         <div className="pg-demo">
           <Hero />
+          <p className="pg-try">Press − or + on the phone to send a command and watch the hub log it.</p>
         </div>
 
         <section className="pg-points">
