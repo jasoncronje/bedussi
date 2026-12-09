@@ -7,29 +7,26 @@ struct ElevationView: View {
     let profile: Profile
 
     @Environment(BedStore.self) private var store
+    /// Angles just tapped and not yet confirmed by the hub.
+    @State private var pendingHead: Double?
+    @State private var pendingFeet: Double?
+
+    private var shownHead: Double { pendingHead ?? snapshot.base.targetHead }
+    private var shownFeet: Double { pendingFeet ?? snapshot.base.targetFeet }
+    private var pending: [Double?] { [pendingHead, pendingFeet] }
 
     var body: some View {
         let base = snapshot.base
         Screen(title: "Elevation") {
-            HStack(spacing: 0) {
-                reading("Head", base.head)
-                reading("Feet", base.feet)
-            }
-            .padding(.top, 24)
-            Text(base.isMoving ? "Moving" : " ")
-                .font(.subheadline)
-                .foregroundStyle(Theme.dim)
-                .padding(.top, 8)
-                .padding(.bottom, 20)
-                .accessibilityHidden(!base.isMoving)
             Panel {
             PresetPicker(snapshot: snapshot) { preset in
+                pendingHead = nil
+                pendingFeet = nil
                 store.send(.moveBase(head: preset.head, feet: preset.feet))
             }
             .padding(.vertical, 16)
-            Hairline()
-            angle("Head", base.targetHead, snapshot.baseLimits.maxHead) { store.send(.moveBase(head: $0, feet: base.targetFeet)) }
-            angle("Feet", base.targetFeet, snapshot.baseLimits.maxFeet) { store.send(.moveBase(head: base.targetHead, feet: $0)) }
+            angle("Head", shownHead, at: base.head, limit: snapshot.baseLimits.maxHead) { pendingHead = $0 }
+            angle("Feet", shownFeet, at: base.feet, limit: snapshot.baseLimits.maxFeet) { pendingFeet = $0 }
             }
 
             if store.movesBaseBySchedule {
@@ -67,34 +64,48 @@ struct ElevationView: View {
                 }
             }
         }
+        // Taps gather for a moment, then go to the hub as one move.
+        .task(id: pending) {
+            guard pendingHead != nil || pendingFeet != nil else { return }
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled else { return }
+            store.send(.moveBase(head: shownHead, feet: shownFeet))
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled else { return }
+            pendingHead = nil
+            pendingFeet = nil
+        }
+        .onChange(of: snapshot.base.targetHead) {
+            if snapshot.base.targetHead == pendingHead { pendingHead = nil }
+        }
+        .onChange(of: snapshot.base.targetFeet) {
+            if snapshot.base.targetFeet == pendingFeet { pendingFeet = nil }
+        }
+        .sensoryFeedback(.selection, trigger: pending)
     }
 
-    private func reading(_ name: String, _ value: Double) -> some View {
-        VStack(spacing: 6) {
-            Text("\(Int(value.rounded()))°")
-                .font(.numeral(56))
-                .foregroundStyle(Theme.ink)
-                .contentTransition(.numericText(value: value))
-                .animation(.snappy(duration: 0.25), value: Int(value.rounded()))
-            Caps(name)
+    /// One angle with a key either side: a degree a tap, stopping at the limits.
+    private func angle(_ name: String, _ target: Double, at current: Double, limit: Double, set: @escaping (Double) -> Void) -> some View {
+        let isMoving = Int(current.rounded()) != Int(target.rounded())
+        return Row(title: name, subtitle: isMoving ? "At \(Int(current.rounded()))°" : nil) {
+            HStack(spacing: 0) {
+                GlassKey(symbol: "minus", label: "\(name) lower", size: 44) {
+                    set(max(0, target.rounded() - 1))
+                }
+                .disabled(target <= 0)
+                Text("\(Int(target.rounded()))°")
+                    .font(.numeral(28))
+                    .foregroundStyle(Theme.ink)
+                    .contentTransition(.numericText(value: target))
+                    .animation(.snappy(duration: 0.25), value: Int(target.rounded()))
+                    .frame(width: 64)
+                    .accessibilityLabel("\(name) \(Int(target.rounded())) degrees")
+                GlassKey(symbol: "plus", label: "\(name) higher", size: 44) {
+                    set(min(limit, target.rounded() + 1))
+                }
+                .disabled(target >= limit)
+            }
         }
-        .frame(maxWidth: .infinity)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(name) \(Int(value.rounded())) degrees")
-    }
-
-    private func angle(_ name: String, _ value: Double, _ limit: Double, _ commit: @escaping (Double) -> Void) -> some View {
-        HStack(spacing: 16) {
-            Text(name)
-                .foregroundStyle(Theme.ink)
-                .frame(width: 48, alignment: .leading)
-                .accessibilityHidden(true)
-            CommitSlider(label: name, value: value, range: 0...limit, commit: commit)
-            Text("\(Int(value))°")
-                .monospacedDigit()
-                .foregroundStyle(Theme.dim)
-                .frame(width: 36, alignment: .trailing)
-        }
-        .frame(minHeight: 56)
+        .frame(minHeight: 72)
     }
 }
