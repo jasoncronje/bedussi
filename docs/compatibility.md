@@ -37,15 +37,15 @@ What Bedussi has been tested on so far. It is early, and everything below comes 
 
 | Feature | Status | Notes |
 |---|---|---|
-| Root over the serial console | ✅ | [Root the hub](runbooks/root-pod4.md) |
-| Block firmware updates | ✅ | Runbook step 12 |
+| Root over the serial console | ✅ | [Root the hub, steps 1–11](runbooks/root-pod4.md) |
+| Block firmware updates | ✅ | [Root the hub, step 12](runbooks/root-pod4.md#12-block-firmware-updates) |
 | Watch the bed while Eight Sleep runs it (shadow mode) | ✅ | Live state from the hub's own sensors |
-| Run the bed from Bedussi (control mode) | ✅ | Temperature per side, switching back and forth with one script |
+| Run the bed from Bedussi (control mode) | ✅ | Temperature per side, switching back and forth with one script. See [Install, step 4](install.md#4-hand-the-bed-to-bedussi). |
 | Bed keeps its state if Bedussi stops | ✅ | Held for 90 s with nothing in control |
 | Profiles and nightly temperature schedules | ✅ | Run on the hub, no phone needed |
 | Move the Base, presets | ✅ | |
 | Soundscapes and volume | ✅ | Brown, pink, white noise and ocean |
-| Pair phones by QR code or by hand | ✅ | [Pair the app](pair.md) |
+| Pair phones by QR code or by hand | ✅ | [Pair the app, step 1](pair.md#1-show-a-pairing-code) |
 | Daily prime | 🟡 | [Daily prime](notes/daily-prime.md) |
 | Tap gestures on the cover | 🟡 | [Tap gestures](TAPS.md) |
 | Alarms (vibration) | 🔜 | Protocol decoded, not on the hub yet |
@@ -58,7 +58,7 @@ What Bedussi has been tested on so far. It is early, and everything below comes 
 | | Status | Notes |
 |---|---|---|
 | macOS for rooting and installing | ✅ | The scripts are written for macOS. Linux likely works for most steps, untested. |
-| iPhone app, iOS 26 or later | 🟡 | Tested on the iOS Simulator against the real hub. Not yet on a physical iPhone. |
+| iPhone app, iOS 26 or later | ✅ | |
 
 ## Tell us
 
