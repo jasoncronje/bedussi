@@ -44,8 +44,7 @@ Plain and specific, short sentences, no hype. Say what the bed does, not how it 
 ## Mark and colours
 
 - Mark: `docs/brand/mark.svg`, a lowercase b drawn as a bed (a headboard stem and a flat mattress). Sources and the app icon are in `ios/design/logo/final/`.
-- Wordmark: `docs/brand/wordmark.svg`, "bedussi" in lowercase Goldman Bold (SIL Open Font License), converted to outlines. In running text the name is still "Bedussi".
-- Lockup: `docs/brand/lockup.svg`. The wordmark's x-height matches the top of the b's mattress, and their baselines align.
+- Wordmark: `docs/brand/wordmark.svg`, "bedussi" with the mark as its b and the rest in lowercase Goldman Bold (SIL Open Font License), converted to outlines. The letters' x-height matches the b's mattress. Never set the mark beside a word that starts with b. In running text the name is still "Bedussi".
 - Banner: `docs/brand/banner.svg`, rendered to `banner.png` (2560×800).
 - Ground: navy `#22324F` fading to `#0B0F18`. The mark is `#F4F6FA`.
 - Accents, used only for temperature: cool `#4580E0`, warm `#E68042`.
