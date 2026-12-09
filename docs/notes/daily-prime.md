@@ -29,7 +29,7 @@ The app needs a setting for this; the hub has no UI.
 ## Needs a real-bed check
 
 > [!CAUTION]
-> Get Alex's OK first: priming runs the pumps.
+> Get the owner's OK first: priming runs the pumps.
 
 1. That frank's `13` actually primes and `water.isPriming` goes true, then false when done, and how long it takes.
 2. That frank's reply to `13` is an ack the hub reads as success (the fake frank's ack is a guess), so `dailyPrime.last` shows `ran`, not `failed`.

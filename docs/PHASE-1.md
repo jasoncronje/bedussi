@@ -22,7 +22,7 @@ Phase 1 changes as little as possible on the hub. Eight Sleep's software keeps r
 
 ## Stages
 
-### Stage 0: root (Alex, with the runbook)
+### Stage 0: root (by hand, with the runbook)
 
 Follow the [root runbook](runbooks/root-pod4.md). Ends with SSH access on port 8822 and firmware updates masked.
 
@@ -46,7 +46,7 @@ This answers which program owns the Base and speaker, and which transport they u
 
 ### Stage 2: capture
 
-Each capture is a script in `tools/capture/` that starts a recording, tells Alex which actions to do in the Eight Sleep app, and stops.
+Each capture is a script in `tools/capture/` that starts a recording, tells you which actions to do in the Eight Sleep app, and stops.
 
 | Capture | How | Answers |
 |---|---|---|
@@ -108,4 +108,4 @@ Done and merged into `main` on 2026-12-08:
 
 Then: `bedussi-observe` (branch `phase1/observe`), untested on the hub.
 
-Next: the on-hub work with Alex at the bed.
+Next: the on-hub work with someone at the bed.

@@ -2,7 +2,7 @@
 
 The hub side is built (`crates/bedussi-hub/src/taps.rs`, API in [Tap gestures](API.md#tap-gestures)). Two things are left.
 
-## 1. Check on the real bed (with Alex)
+## 1. Check on the real bed
 
 > [!CAUTION]
 > Not done yet. The hub acts on the bed in control mode: ask first, check the mode (`GET /v1/health`), and stay at the bed.

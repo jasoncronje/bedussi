@@ -3,7 +3,7 @@
 How the hub decides that a side of the bed is occupied. [SESSIONS.md](SESSIONS.md) turns this into nights and naps.
 
 > [!NOTE]
-> Agreed with Alex on 2026-12-09, before any of it was built. What exists now is under [Build status](#build-status).
+> Agreed on 2026-12-09, before any of it was built. What exists now is under [Build status](#build-status).
 
 The idea comes from free-sleep (MIT): `biometrics/sleep_detection/cap_data.py`, `piezo_data.py`, `calibrate_sensor_thresholds.py`.
 

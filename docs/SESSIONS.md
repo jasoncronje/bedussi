@@ -3,7 +3,7 @@
 How the hub turns bed presence into sleep sessions (nights and naps).
 
 > [!NOTE]
-> Agreed with Alex on 2026-12-09, before any of it was built. What exists now is under [Build status](#build-status).
+> Agreed on 2026-12-09, before any of it was built. What exists now is under [Build status](#build-status).
 
 This covers sessions only. How presence itself is detected (empty-bed baseline, thresholds, calibration) is in [PRESENCE.md](PRESENCE.md). Everything here is labelled "uncalibrated" in the app, like the rest of [PRD](PRD.md) 5.7.
 

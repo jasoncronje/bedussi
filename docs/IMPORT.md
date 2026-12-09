@@ -1,6 +1,6 @@
 # Eight Sleep import
 
-Two ways of reading the nights Eight Sleep keeps in its cloud. Asked for by Alex on 2026-12-09.
+Two ways of reading the nights Eight Sleep keeps in its cloud. Added 2026-12-09.
 
 1. **History on the hub.** The app copies your Eight Sleep history to the hub, so the Sleep screen has nights from before Bedussi.
 2. **Calibration reference.** A Mac tool saves Eight Sleep's raw nights next to the hub's own recordings, for the v2 calibration work (DEFERRED.md).

@@ -20,7 +20,7 @@ Everything left out of v1 is listed in [DEFERRED.md](DEFERRED.md).
 
 ## 2. Who it is for
 
-- One bed: Alex's, shared with his partner.
+- One bed, shared by two people.
 - The repo is public and MIT licensed. There is no support promise and no work to support other hardware in v1.
 
 ### Target hardware
@@ -100,7 +100,7 @@ The bed supports four modes, and every feature below works in each:
 - Built-in soundscapes (white noise and similar) with a sleep timer.
 - Alarm sounds.
 
-If checkpoint 1 shows the speaker cannot be driven locally, v1 ships without it and the speaker moves to [DEFERRED.md](DEFERRED.md). Alex's understanding is that this will not happen, because the speaker is reached over Bluetooth.
+If checkpoint 1 shows the speaker cannot be driven locally, v1 ships without it and the speaker moves to [DEFERRED.md](DEFERRED.md). This is not expected to happen, because the speaker is reached over Bluetooth.
 
 ### 5.7 Metrics
 
@@ -178,11 +178,11 @@ Security gets more investment than in free-sleep. Details are worked out in desi
 - Screens for everything in 5.1 to 5.7: bed mode, profiles, temperature, schedules, alarms, Base, speaker, and nightly metrics with charts (Swift Charts).
 - Hub discovery and QR pairing (5.11).
 - Update prompt (5.13).
-- Distributed through TestFlight on Alex's developer account. Builds last 90 days.
+- Distributed through TestFlight on the owner's developer account. Builds last 90 days.
 
 ### 5.15 Home Assistant
 
-- The hub publishes to Alex's existing MQTT broker with Home Assistant auto-discovery.
+- The hub publishes to an existing MQTT broker with Home Assistant auto-discovery.
 - Temperature, Base, speaker, alarms and presence appear as devices.
 
 ### 5.16 Admin web page
@@ -198,7 +198,7 @@ Admin only, no bed control:
 
 ## 6. Success criteria
 
-v1 is done when Alex has run 14 nights in a row on Bedussi alone, with the Eight Sleep app unused, and:
+v1 is done after 14 nights in a row in a row on Bedussi alone, with the Eight Sleep app unused, and:
 
 - No missed schedule or alarm.
 - No crash that he noticed.
@@ -242,7 +242,7 @@ Agent work, measured from this machine's past sessions (P50 is the typical case,
 
 The figures for checkpoints 2 and 4 and for the total are extrapolated, because there are almost no past sessions that large. The tool-call counts are estimates made before any code exists, and checkpoint 1 can change them.
 
-Alex's time, rough:
+Owner's time, rough:
 
 - Teardown and soldering three wires to the debug pads: about 1 to 2 hours.
 - Being at the bed for the root, the Bluetooth capture and hardware tests: a few hours, spread over the checkpoints.

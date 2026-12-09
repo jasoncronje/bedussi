@@ -87,7 +87,7 @@ from the hub's own metrics in `DIR/imports/eight-sleep/<side>/<day>.json`.
 The hub never contacts Eight Sleep. A night:
 
 ```json
-{"day":"2026-12-07","side":"left","sessionId":"…","timeZone":"America/Los_Angeles",
+{"day":"2026-12-07","side":"left","sessionId":"…","timeZone":"Europe/London",
  "presenceStartMs":1796705760000,"presenceEndMs":1796744310000,
  "sleepStartMs":…,"sleepEndMs":…,
  "presenceSeconds":38550,"sleepSeconds":30270,"deepSeconds":5850,"remSeconds":8160,
@@ -129,7 +129,7 @@ Stored in either mode; run only in control mode.
 
 | Command | Notes |
 |---|---|
-| `{"type":"setTimeZone","timeZone":"America/Los_Angeles"}` | IANA name; 400 if unknown. Nothing is scheduled until it is set. `NetworkHub` sets the phone's zone when the hub has none. |
+| `{"type":"setTimeZone","timeZone":"Europe/London"}` | IANA name; 400 if unknown. Nothing is scheduled until it is set. `NetworkHub` sets the phone's zone when the hub has none. |
 | `{"type":"saveProfile","profile":{...}}` | BedussiKit's `Profile` JSON, dates as Unix ms. Adds or replaces by `id` (any case). Levels and minutes are clamped; name 1–64 characters; at most 8 profiles and 16 alarms each. Fields the hub does not use (`base`, `audio`, `soundID`) are stored and returned as sent. Alarm `vibrationIntensity` is clamped to 1–100 and an unknown `vibrationPattern` becomes `rise`. The hub sets `isPaused`: a profile that takes a side pauses the other profile there. |
 | `{"type":"deleteProfile","id":"<id>"}` | 404 unknown id. |
 | `{"type":"cancelNap","profileId":"<id>"}` | Ends the nap timer; the side keeps running until the night or a command changes it. |
@@ -245,7 +245,7 @@ Open items are in [Daily prime notes](notes/daily-prime.md).
                               {"id": "pink-noise", "name": "Pink noise", "symbol": "waveform"},
                               {"id": "white-noise", "name": "White noise", "symbol": "waveform"},
                               {"id": "ocean", "name": "Ocean", "symbol": "water.waves"}]},
-  "timeZone": "America/Los_Angeles",
+  "timeZone": "Europe/London",
   "profiles": [ { "id": "...", "name": "Alex", "zone": "left", "isPaused": false, "...": "BedussiKit Profile" } ],
   "coolFastUntilMs": [null, null],
   "dailyPrime": {

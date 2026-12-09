@@ -169,7 +169,7 @@ This is the least known part, and the sources disagree with what we expected.
 - free-sleep has no Base, speaker or Bluetooth code at all.
 - Eight Sleep says the Pod 5 Base speaker plays only its own app content: "No Bluetooth. No pairing." So the speaker is not a normal Bluetooth speaker you pair a phone with.
 - Eight Sleep's "Backup Mode" uses Bluetooth between the phone and the hub. Through it you can set the Base position and turn sound off, so the hub relays commands to the Base.
-- Eight Sleep's Pod 6 announcement says the water cord and a USB cable were merged into one connector linking the Base and add-ons to the hub. That suggests a wired link on the Pod 6. Alex's setup has no cable between Base and hub, so on this bed the link is wireless.
+- Eight Sleep's Pod 6 announcement says the water cord and a USB cable were merged into one connector linking the Base and add-ons to the hub. That suggests a wired link on the Pod 6. This setup has no cable between Base and hub, so on this bed the link is wireless.
 - The Base's manufacturer is unknown. If it turns out to embed a common controller (Keeson, Okin, Richmat), the `smartbed-mqtt` and `ha-adjustable-bed` projects document those Bluetooth protocols.
 
 So phase 1 has to find out, in this order: which transport the hub uses for the Base (Bluetooth Classic, Bluetooth Low Energy, Wi-Fi or other), which program owns it, how audio reaches the speaker, and where the sound files live.
