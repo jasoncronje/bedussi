@@ -125,13 +125,19 @@ Before sleep detection may move a phase on the real bed it runs in shadow mode: 
 - **Pass mark:** over 14 shadow nights, sleep onset within 10 minutes of the Apple Watch on at least 12.
 - Until it passes, the bed follows the clock as in v1.
 
+### One container with the data logger
+
+The sleep service and the data logger ("Deep metrics mode" in [DEFERRED.md](DEFERRED.md)) are one container.
+
+- **Why:** both need the same raw stream, and the detector reads what the logger stores.
+- Autopilot stays optional inside it: the logger is useful on its own.
+
 ## Open questions
 
 - How asleep/awake is detected (which signals and model).
 - How a manual change during the night interacts with Autopilot.
 - The hub's limits on advice from the service.
 - What "better sleep" means, and how nights are compared to show Autopilot helps.
-- Whether the service and the data logger ("Deep metrics mode" in [DEFERRED.md](DEFERRED.md)) are one program or two.
 - How the hub delivers raw data to the service.
 - How Autopilot is switched on and shown in the app.
 
