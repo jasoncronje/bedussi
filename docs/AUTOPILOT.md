@@ -183,7 +183,12 @@ Scoring the shadow nights, and the on/off comparison later, need the Watch's vie
 
 All with timestamps and time zone.
 
-For now a Health export app on the phone writes these to a database on the home server, and the container reads them from there. This is temporary: if Autopilot ships to others, the iOS app would read Apple Health itself.
+For now Health Auto Export, running on an always-on iPad, posts these as JSON to a database on the home server, and the container reads them from there.
+
+- Data aggregation must be off for sleep (and for heart rate, to get samples). With it on, sleep arrives as one summary per night, which cannot be scored.
+- Watch data reaches the iPad through iCloud Health sync, so a night can arrive some hours late. That is fine for scoring.
+- Apple's HRV is SDNN, a different measure from the RMSSD in the pass marks, so it is only a rough cross-check.
+- Wrist temperature export is unverified. This is temporary: if Autopilot ships to others, the iOS app would read Apple Health itself.
 
 ## Open questions
 
