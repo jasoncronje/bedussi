@@ -3,10 +3,30 @@
 One-time job: get a root shell on your own Pod 4 hub, set passwords, enable SSH on
 port 8822, block firmware updates. Ends with you able to `ssh root@<hub> -p 8822`.
 
-**Nothing here has been tested on a Pod 4.** The method is free-sleep's, proven on a
-Pod 3. Every place a fact is from a Pod 3 and unchecked on a Pod 4 says so and tells
-you what to check. Go slow. When a step says "unverified", stop and check before you
-act.
+**The method is free-sleep's, proven on a Pod 3.** Most of the Pod-3-derived facts
+below are now **verified on a real Pod 4 (2026-12-08)** — see the "Verified on Pod 4"
+box. Where a fact is still Pod-3-only it says so. Go slow; when a step says
+"unverified", stop and check before you act.
+
+> ### Verified on Pod 4 hardware (2026-12-08)
+> - **Board:** CONTROL BOARD REV-11, model 20500. Serial header is **J7** (14-pad
+>   2×7 Tag-Connect footprint), the lower of the two pad blocks (upper is J10).
+> - **Pinout (confirmed):** pin 1 = GND, pin 6 = board RX, pin 8 = board TX — same as
+>   the Pod 3. With the board upright: GND = top row rightmost; TX = bottom row 4th
+>   from right; RX = bottom row 3rd from right.
+> - **Baud architecture:** preloader/BROM prints at a *lower* baud; **U-Boot and the
+>   Linux console are at 921600** (free-sleep's screenshots show the mirror of this).
+> - **macOS gotcha (important):** `screen` and `stty` silently FAIL to set 921600 —
+>   they stay at a lower rate, so U-Boot reads as garbage and you can't catch
+>   autoboot. You must set the real baud with the `IOSSIOSPEED` ioctl (pyserial does
+>   this, or a tiny ctypes script). Once set correctly, U-Boot/kernel read clean.
+> - **Flaky TX-to-board:** sending keystrokes at 921600 can corrupt a char or two.
+>   Send char-by-char with ~20 ms gaps, and for anything that must be exact (the root
+>   password), hash it on the Mac (`openssl passwd -6`) and push the **hash** via
+>   `usermod -p`, then read `/etc/shadow` back and string-compare. Never pipe the
+>   plaintext through `printf` on-device — `%`/`\` in the password get mangled.
+> - `current_slot=a` confirmed; `rootfs_a` = `mmcblk0p5` (ext4). A/B layout exists.
+> - Root achieved, passwords set, update units masked, sshd on 8822 installed.
 
 Do the whole thing with the hub **unplugged from the mattress cover**. The bed does
 not need to work during this. Plan for ~1 hour the first time.
