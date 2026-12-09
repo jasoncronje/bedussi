@@ -54,3 +54,7 @@ The Elevation panel and screen show on the real hub when its Base is connected. 
 ## Editing Base presets (2026-12-09)
 
 Elevation has a Presets section: Sleep, Relax and Read each open `PresetEditor` (head and feet keys, "Use the bed's position"). Flat is fixed at 0° and 0° and not listed. On the real hub the presets live on the phone: `NetworkHub` handles `savePreset`/`deletePreset` itself and keeps them in `base-presets.json` (Application Support), because the hub stores none. They are not shared between phones and survive leaving the hub. When the hub stores presets, send them there instead and drop the file. Checked: edited and restored Sleep against the real hub in the simulator; the Base was not moved.
+
+## Eight Sleep history (2026-12-09)
+
+Settings → Eight Sleep history signs in to Eight Sleep from the phone, walks back a month at a time and sends each night to the hub (`docs/IMPORT.md`). `NetworkHub.nights(for:)` now returns those imported nights, so the Sleep screen shows them with "· Eight Sleep". BedussiKit: `EightSleepCloud`, `EightSleepImport`, `ImportedNight`. Checked: 41 BedussiKit tests, the parser against 9 real days (`realDays`), the sheet in light and dark on a throwaway Duo simulator paired to the Pod. Not checked: a full import, because the Pod's hub build has no import routes yet.

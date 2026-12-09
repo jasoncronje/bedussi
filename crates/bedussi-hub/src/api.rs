@@ -135,11 +135,14 @@ pub struct Request {
     pub path: String,
     pub bearer: Option<String>,
     pub host: Option<String>,
+    /// The part after `?`, undecoded.
+    pub query: String,
     pub body: Vec<u8>,
 }
 
 const MAX_HEADER_BYTES: usize = 8 * 1024;
-const MAX_BODY_BYTES: usize = 16 * 1024;
+/// Large enough for a batch of imported nights (`imports.rs`).
+const MAX_BODY_BYTES: usize = 512 * 1024;
 const MAX_CONNECTIONS: usize = 16;
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -165,9 +168,11 @@ pub fn read_request<R: BufRead>(r: &mut R) -> io::Result<Request> {
     let (Some(method), Some(target)) = (parts.next(), parts.next()) else {
         return Err(bad("bad request line"));
     };
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
     let mut req = Request {
         method: method.to_owned(),
-        path: target.split('?').next().unwrap_or_default().to_owned(),
+        path: path.to_owned(),
+        query: query.to_owned(),
         ..Request::default()
     };
     let mut length = 0usize;
@@ -317,10 +322,67 @@ pub fn route(app: &App, req: &Request, now_ms: u64) -> Reply {
                 Err(e) => err(500, &e.to_string()),
             }
         }
+        (_, p) if p == IMPORTS || p.starts_with(IMPORTS_SIDE) => imports_route(app, m, p, &req.query, &req.body),
         (_, "/v1/state" | "/v1/events" | "/v1/commands" | "/v1/pairing-codes" | "/v1/devices") => {
             err(405, "method not allowed")
         }
         _ => err(404, "not found"),
+    }
+}
+
+const IMPORTS: &str = "/v1/imports/eight-sleep";
+const IMPORTS_SIDE: &str = "/v1/imports/eight-sleep/";
+
+/// A query parameter's raw value.
+fn query_param<'a>(query: &'a str, name: &str) -> Option<&'a str> {
+    query.split('&').find_map(|kv| kv.split_once('=').filter(|(k, _)| *k == name).map(|(_, v)| v))
+}
+
+/// Nights imported from Eight Sleep (`imports.rs`, `docs/IMPORT.md`).
+fn imports_route(app: &App, m: &str, path: &str, query: &str, body: &[u8]) -> Reply {
+    use crate::imports::{self, Side, Upload};
+    if path == IMPORTS {
+        return match m {
+            "POST" => {
+                let upload: Upload = match serde_json::from_slice(body) {
+                    Ok(u) => u,
+                    Err(e) => return err(400, &format!("bad import: {e}")),
+                };
+                match imports::save(&app.dir, &upload) {
+                    Ok(n) => {
+                        eprintln!("bedussi-hub: imported {n} Eight Sleep nights");
+                        ok(&json!({"saved": n}))
+                    }
+                    Err((code, e)) => err(code, &e),
+                }
+            }
+            "GET" => match (imports::summary(&app.dir, Side::Left), imports::summary(&app.dir, Side::Right)) {
+                (Ok(l), Ok(r)) => ok(&json!({"left": l, "right": r})),
+                (Err(e), _) | (_, Err(e)) => err(500, &e.to_string()),
+            },
+            _ => err(405, "method not allowed"),
+        };
+    }
+    let Some(side) = Side::parse(&path[IMPORTS_SIDE.len()..]) else {
+        return err(404, "not found");
+    };
+    match m {
+        "GET" => {
+            let limit = query_param(query, "limit").and_then(|v| v.parse().ok()).unwrap_or(30);
+            let before = query_param(query, "before");
+            match imports::list(&app.dir, side, limit, before) {
+                Ok(nights) => ok(&json!({"nights": nights})),
+                Err(e) => err(500, &e.to_string()),
+            }
+        }
+        "DELETE" => match imports::remove(&app.dir, side) {
+            Ok(n) => {
+                eprintln!("bedussi-hub: removed {n} imported nights ({side:?})");
+                ok(&json!({"removed": n}))
+            }
+            Err(e) => err(500, &e.to_string()),
+        },
+        _ => err(405, "method not allowed"),
     }
 }
 
@@ -572,6 +634,7 @@ mod tests {
         let r = req("POST /v1/pair?x=1 HTTP/1.1\r\nHost: 10.0.0.2:8790\r\nauthorization: Bearer  abc \r\nContent-Length: 2\r\n\r\n{}");
         assert_eq!(r.method, "POST");
         assert_eq!(r.path, "/v1/pair");
+        assert_eq!(r.query, "x=1");
         assert_eq!(r.bearer.as_deref(), Some("abc"));
         assert_eq!(r.host.as_deref(), Some("10.0.0.2:8790"));
         assert_eq!(r.body, b"{}");
@@ -579,7 +642,7 @@ mod tests {
         assert!(read_request(&mut Cursor::new(&b"GET / HTTP/1.1\r\n"[..])).is_err());
         let huge = format!("GET / HTTP/1.1\r\nX: {}\r\n\r\n", "a".repeat(9000));
         assert!(read_request(&mut Cursor::new(huge.as_bytes())).is_err());
-        assert!(read_request(&mut Cursor::new(&b"POST / HTTP/1.1\r\nContent-Length: 99999\r\n\r\n"[..])).is_err());
+        assert!(read_request(&mut Cursor::new(&b"POST / HTTP/1.1\r\nContent-Length: 999999\r\n\r\n"[..])).is_err());
         assert!(read_request(&mut Cursor::new(&b"POST / HTTP/1.1\r\nContent-Length: 5\r\n\r\nab"[..])).is_err());
     }
 
@@ -601,9 +664,10 @@ mod tests {
     fn call(app: &App, m: &str, p: &str, bearer: Option<&str>, body: &str) -> (u16, serde_json::Value) {
         let r = Request {
             method: m.into(),
-            path: p.into(),
+            path: p.split('?').next().unwrap_or_default().into(),
             bearer: bearer.map(Into::into),
             host: Some("10.0.0.2:8790".into()),
+            query: p.split_once('?').map(|(_, q)| q.to_owned()).unwrap_or_default(),
             body: body.as_bytes().to_vec(),
         };
         match route(app, &r, 1000) {
@@ -699,6 +763,35 @@ mod tests {
         assert_eq!(post(r#"{"type":"deleteProfile","id":"nope"}"#).0, 404);
         assert_eq!(post(r#"{"type":"startNap","profileId":"P1","minutes":20}"#).0, 409);
         assert_eq!(post(r#"{"type":"deleteProfile","id":"p1"}"#).0, 200);
+    }
+
+    #[test]
+    fn eight_sleep_imports() {
+        let a = app(None);
+        let t = paired(&a);
+        let night = |day: &str, side: &str| {
+            format!(r#"{{"day":"{day}","side":"{side}","presenceStartMs":1,"presenceEndMs":2,"heartRate":70,"series":{{"hrv":[[1,40]]}}}}"#)
+        };
+        assert_eq!(call(&a, "POST", "/v1/imports/eight-sleep", None, "{}").0, 401);
+        let body = format!(r#"{{"nights":[{},{},{}]}}"#, night("2026-12-07", "left"), night("2026-12-08", "left"), night("2026-12-08", "right"));
+        let (c, v) = call(&a, "POST", "/v1/imports/eight-sleep", Some(&t), &body);
+        assert_eq!((c, v["saved"].as_u64()), (200, Some(3)));
+        assert_eq!(call(&a, "POST", "/v1/imports/eight-sleep", Some(&t), r#"{"nights":[{"day":"x"}]}"#).0, 400);
+        let (_, v) = call(&a, "GET", "/v1/imports/eight-sleep", Some(&t), "");
+        assert_eq!(v["left"], json!({"nights": 2, "first": "2026-12-07", "last": "2026-12-08"}));
+        assert_eq!(v["right"]["nights"], 1);
+        let (_, v) = call(&a, "GET", "/v1/imports/eight-sleep/left?limit=1", Some(&t), "");
+        assert_eq!(v["nights"].as_array().unwrap().len(), 1);
+        assert_eq!(v["nights"][0]["day"], "2026-12-08");
+        assert_eq!(v["nights"][0]["series"]["hrv"], json!([[1, 40.0]]));
+        let (_, v) = call(&a, "GET", "/v1/imports/eight-sleep/left?before=2026-12-08", Some(&t), "");
+        assert_eq!(v["nights"][0]["day"], "2026-12-07");
+        assert_eq!(call(&a, "GET", "/v1/imports/eight-sleep/middle", Some(&t), "").0, 404);
+        assert_eq!(call(&a, "PUT", "/v1/imports/eight-sleep", Some(&t), "").0, 405);
+        let (_, v) = call(&a, "DELETE", "/v1/imports/eight-sleep/left", Some(&t), "");
+        assert_eq!(v["removed"], 2);
+        let (_, v) = call(&a, "GET", "/v1/imports/eight-sleep", Some(&t), "");
+        assert_eq!(v["left"]["nights"], 0);
     }
 
     #[test]

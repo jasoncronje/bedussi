@@ -8,6 +8,7 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.temperatureUnit) private var unit = TemperatureUnit.scale
     @AppStorage(SettingsKey.profileID) private var profileID = ""
     @State private var isPairing = false
+    @State private var isImporting = false
     @Environment(HubSession.self) private var session
     @State private var editing: Profile?
     @State private var isAdding = false
@@ -61,6 +62,15 @@ struct SettingsView: View {
                     }
                 }
             }
+            if store.canImport {
+                Button {
+                    isImporting = true
+                } label: {
+                    Row(title: "Eight Sleep history") {
+                        RowValue()
+                    }
+                }
+            }
             Row(title: "Prime the water", subtitle: snapshot.hasWater ? nil : "The tank is empty") {
                 Button(snapshot.isPriming ? "Priming" : "Start") {
                     store.send(.prime)
@@ -95,6 +105,9 @@ struct SettingsView: View {
         }
         .sheet(isPresented: $isPairing) {
             PairingCodeView()
+        }
+        .sheet(isPresented: $isImporting) {
+            EightSleepImportSheet()
         }
         .sheet(isPresented: $isAdding) {
             ProfileEditor(snapshot: snapshot, profile: nil)

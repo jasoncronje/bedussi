@@ -83,6 +83,34 @@ final class BedStore {
         }
     }
 
+    // MARK: Eight Sleep import
+
+    var canImport: Bool { client is NetworkHub }
+
+    func importSummary() async throws -> ImportedSummary {
+        guard let hub = client as? NetworkHub else { return ImportedSummary() }
+        return try await hub.importSummary()
+    }
+
+    /// Copies Eight Sleep's nights to the hub, then shows them.
+    func importFromEightSleep(
+        email: String,
+        password: String,
+        side: Side,
+        progress: @escaping @Sendable (EightSleepImport.Progress) async -> Void
+    ) async throws -> EightSleepImport.Progress {
+        guard let hub = client as? NetworkHub else { throw HubError.rejected("The demo bed can't import.") }
+        let result = try await EightSleepImport.run(email: email, password: password, fallbackSide: side, hub: hub, progress: progress)
+        for side in Side.allCases { await loadNights(for: side) }
+        return result
+    }
+
+    func removeImported(side: Side) async throws {
+        guard let hub = client as? NetworkHub else { return }
+        try await hub.removeImportedNights(side: side)
+        await loadNights(for: side)
+    }
+
     /// Removes this phone from a real hub. The demo bed has nothing to remove.
     func unpair() async {
         try? await (client as? NetworkHub)?.unpair()

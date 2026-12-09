@@ -72,8 +72,34 @@ On iOS this means a `URLSessionDelegate` that handles `NSURLAuthenticationMethod
 | `POST /v1/pairing-codes` | yes | `{"code","shortCode","expiresMs","url"}`: a QR URL for another phone, using the `Host` the caller connected to |
 | `GET /v1/devices` | yes | `{"devices":[{"id","name","createdMs","lastSeenMs"}],"you":"<your id>"}` |
 | `DELETE /v1/devices/<id>` | yes | `{"ok":true}`; 404 unknown id |
+| `POST /v1/imports/eight-sleep` | yes | `{"nights":[...]}`, at most 60. Stores each night, replacing the same side and day. `{"saved":n}`; 400 if any night is bad (then none is stored). See Eight Sleep import |
+| `GET /v1/imports/eight-sleep` | yes | `{"left":{"nights","first","last"},"right":{...}}`, days as `YYYY-MM-DD` |
+| `GET /v1/imports/eight-sleep/<side>` | yes | `{"nights":[...]}`, most recent first. `?limit=` (default 30, at most 400), `?before=YYYY-MM-DD` to page back |
+| `DELETE /v1/imports/eight-sleep/<side>` | yes | `{"removed":n}` |
 
-Other methods on these paths give 405; other paths 404. Errors are `{"error":"<text>"}`.
+Other methods on these paths give 405; other paths 404. Errors are
+`{"error":"<text>"}`. Request bodies are at most 512 KB.
+
+### Eight Sleep import
+
+Nights the app read from Eight Sleep's cloud (`docs/IMPORT.md`), kept apart
+from the hub's own metrics in `DIR/imports/eight-sleep/<side>/<day>.json`.
+The hub never contacts Eight Sleep. A night:
+
+```json
+{"day":"2026-12-07","side":"left","sessionId":"…","timeZone":"America/Los_Angeles",
+ "presenceStartMs":1796705760000,"presenceEndMs":1796744310000,
+ "sleepStartMs":…,"sleepEndMs":…,
+ "presenceSeconds":38550,"sleepSeconds":30270,"deepSeconds":5850,"remSeconds":8160,
+ "lightSeconds":16260,"awakeSeconds":2730,"wasoSeconds":960,"score":93,
+ "heartRate":70,"hrv":42.5,"breathingRate":13.2,"tossAndTurns":36,"snoreSeconds":300,
+ "stages":[{"stage":"awake","seconds":1410},{"stage":"light","seconds":300}],
+ "series":{"heartRate":[[1796707200000,82]],"hrv":[...],"breathingRate":[...],"bedTempC":[...],"roomTempC":[...]}}
+```
+
+`day`, `side`, `presenceStartMs` and `presenceEndMs` are required; the rest
+may be left out. Unknown fields are refused. Series are `[unix ms, value]`,
+at most 4000 points each.
 
 ## Commands
 

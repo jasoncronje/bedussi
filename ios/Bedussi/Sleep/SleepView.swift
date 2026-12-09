@@ -57,7 +57,7 @@ struct SleepView: View {
                     .lineLimit(1)
                     .foregroundStyle(Theme.ink)
                     .accessibilityLabel("\(minutes / 60) hours \(minutes % 60) minutes in bed")
-                Text("\(night.bedIn, format: .dateTime.hour().minute()) to \(night.bedOut, format: .dateTime.hour().minute())")
+                Text("\(night.bedIn, format: .dateTime.hour().minute()) to \(night.bedOut, format: .dateTime.hour().minute())\(night.isImported ? " · Eight Sleep" : "")")
                     .font(.subheadline)
                     .monospacedDigit()
                     .foregroundStyle(Theme.dim)

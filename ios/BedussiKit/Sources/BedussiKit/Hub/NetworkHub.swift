@@ -135,9 +135,62 @@ public actor NetworkHub: HubClient {
         try Self.check(status: status, data: data)
     }
 
-    /// The hub keeps no sleep history yet.
+    /// The hub keeps no history of its own yet, so this is the nights
+    /// imported from Eight Sleep, if any. A hub too old to hold them has none.
     public func nights(for side: Side) async throws -> [NightSummary] {
-        []
+        do {
+            return try await importedNights(side: side).map(NightSummary.init(imported:))
+        } catch HubError.rejected {
+            return []
+        }
+    }
+
+    // MARK: Eight Sleep import
+
+    /// Stores nights on the hub, replacing any of the same side and day.
+    /// Returns how many it saved.
+    public func importNights(_ nights: [ImportedNight]) async throws -> Int {
+        var saved = 0
+        for start in stride(from: 0, to: nights.count, by: 20) {
+            var request = request("v1/imports/eight-sleep", method: "POST")
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try HubJSON.encoder.encode(WireImport(nights: Array(nights[start ..< min(start + 20, nights.count)])))
+            let (data, status) = try await Self.perform(request, session: session, trust: trust)
+            try Self.check(status: status, data: data)
+            saved += (try? JSONDecoder().decode(WireSaved.self, from: data))?.saved ?? 0
+        }
+        return saved
+    }
+
+    /// How many imported nights the hub holds per side.
+    public func importSummary() async throws -> ImportedSummary {
+        let (data, status) = try await Self.perform(request("v1/imports/eight-sleep"), session: session, trust: trust)
+        try Self.check(status: status, data: data)
+        guard let summary = try? JSONDecoder().decode(ImportedSummary.self, from: data) else {
+            throw HubError.unreachable("The hub sent a reply this app doesn't understand.")
+        }
+        return summary
+    }
+
+    /// A side's latest imported nights, most recent first.
+    public func importedNights(side: Side, limit: Int = 30) async throws -> [ImportedNight] {
+        var request = request("v1/imports/eight-sleep/\(side.rawValue)")
+        request.url?.append(queryItems: [URLQueryItem(name: "limit", value: String(limit))])
+        let (data, status) = try await Self.perform(request, session: session, trust: trust)
+        try Self.check(status: status, data: data)
+        guard let reply = try? HubJSON.decoder.decode(WireImport.self, from: data) else {
+            throw HubError.unreachable("The hub sent a reply this app doesn't understand.")
+        }
+        return reply.nights
+    }
+
+    /// Removes every imported night of a side. Returns how many.
+    @discardableResult
+    public func removeImportedNights(side: Side) async throws -> Int {
+        let request = request("v1/imports/eight-sleep/\(side.rawValue)", method: "DELETE")
+        let (data, status) = try await Self.perform(request, session: session, trust: trust)
+        try Self.check(status: status, data: data)
+        return (try? JSONDecoder().decode(WireRemoved.self, from: data))?.removed ?? 0
     }
 
     /// The latest snapshot, live or not.
@@ -362,6 +415,18 @@ public actor NetworkHub: HubClient {
             throw HubError.rejected(text ?? "The hub answered \(status).")
         }
     }
+}
+
+private struct WireImport: Codable {
+    var nights: [ImportedNight]
+}
+
+private struct WireSaved: Decodable {
+    var saved: Int
+}
+
+private struct WireRemoved: Decodable {
+    var removed: Int
 }
 
 /// `GET /v1/health`, the one route that needs no pairing.
