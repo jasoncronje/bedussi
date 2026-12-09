@@ -1,60 +1,48 @@
 import SwiftUI
 
+/// Looks for a hub. Until pairing exists, the demo bed is the way in.
 struct OnboardingView: View {
     @AppStorage(SettingsKey.usesDemoHub) private var usesDemoHub = false
     @State private var browser = HubBrowser()
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    VStack(spacing: 12) {
-                        Image(systemName: "bed.double.fill")
-                            .font(.system(.largeTitle))
-                            .imageScale(.large)
-                            .foregroundStyle(.tint)
-                            .accessibilityHidden(true)
-                        Text("Bedussi")
-                            .font(.largeTitle.bold())
-                        Text("Your bed, run from your own hub. No cloud, no account.")
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical)
-                    .listRowBackground(Color.clear)
-                }
+        VStack(alignment: .leading, spacing: 0) {
+            Spacer()
+            Text("Bedussi")
+                .font(.system(size: 56, weight: .ultraLight))
+                .foregroundStyle(Theme.ink)
+            Text("Your bed, run from your own hub. No cloud, no account.")
+                .foregroundStyle(Theme.dim)
+                .padding(.top, 8)
+            Spacer()
 
-                Section {
-                    if browser.hubNames.isEmpty {
-                        HStack(spacing: 12) {
-                            ProgressView()
-                            Text("Looking for a hub on this network…")
-                                .foregroundStyle(.secondary)
-                        }
-                    } else {
-                        ForEach(browser.hubNames, id: \.self) { name in
-                            LabeledContent(name, value: "Pairing not built yet")
-                        }
-                    }
-                } header: {
-                    Text("Hubs nearby")
-                } footer: {
-                    Text("Pairing arrives with the hub program. Until then the demo bed runs every screen on this phone.")
+            Caps("Hubs nearby")
+                .padding(.bottom, 10)
+            if browser.hubNames.isEmpty {
+                Row(title: "Looking on this network…") {
+                    ProgressView()
                 }
-
-                Section {
-                    Button("Use the Demo Bed", systemImage: "play.fill") {
-                        usesDemoHub = true
-                    }
+            } else {
+                ForEach(browser.hubNames, id: \.self) { name in
+                    Row(title: name, subtitle: "Pairing arrives with the hub program")
                 }
             }
-            .task {
-                browser.start()
+            Hairline()
+            Button("Use the demo bed") {
+                usesDemoHub = true
             }
-            .onDisappear {
-                browser.stop()
-            }
+            .font(.headline)
+            .buttonStyle(KeyButtonStyle(isFilled: true))
+            .padding(.top, 24)
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 24)
+        .background(Theme.background)
+        .task {
+            browser.start()
+        }
+        .onDisappear {
+            browser.stop()
         }
     }
 }

@@ -1,39 +1,31 @@
-# iOS app: state
+# iOS app: where it stands
 
-Checkpoint 4 of the [PRD](../docs/PRD.md), started 2026-12-08 before the hub program (checkpoint 2) exists.
-
-## Layout
-
-- `BedussiKit/`: Swift package. Domain models, the `HubClient` protocol, and `SimulatedHub`, an in-app hub that keeps state in a file. No UI. `swift test -j 3` runs on the Mac.
-- `Bedussi/`: the SwiftUI app, iOS 26 minimum, main-actor by default.
-- `project.yml`: XcodeGen spec. Run `xcodegen generate` in `ios/`; the `.xcodeproj` is not committed.
-
-Build: `xcodebuild -project Bedussi.xcodeproj -scheme Bedussi -destination 'generic/platform=iOS Simulator' -derivedDataPath build -jobs 4 build`
-
-Install on a phone: `scripts/phone-install.sh JDCDUO` (signs with the App Store Connect key named in `.env.signing`).
+Updated 2026-12-08.
 
 ## Done
 
-- Every screen in PRD 5.14 except pairing and the update prompt, against the simulated hub: bed mode, profiles, temperature, weekly schedules, alarms (vibration, thermal wake, sound, snooze, stop), Base (angles, flat, presets), speaker (soundscapes, timer, volume), nightly metrics with charts.
-- Bonjour browse for `_bedussi._tcp` on the onboarding screen. Found hubs are listed but cannot be paired.
-- 22 unit tests for the models and the simulated hub pass.
-- The app builds for the simulator with no warnings.
+- `BedussiKit`: profiles (name, left/right/both, pause when another profile takes the side), a three-phase night (Bedtime, Night, Dawn), several alarms per profile, Base presets shared by the bed, bedtime automation for Base and speaker, Nap, Cool fast, Away. `SimulatedHub` runs all of it. 19 tests pass (`swift test -j 3` in `BedussiKit`).
+- The app, rebuilt to the mockups in `design/mockups/f*.png` (direction F: flat, hairlines, no cards). Two tabs, Bed and Sleep. Screens: Bed, profile switcher, Temperature, Alarms, alarm editor, alarm ringing, Elevation, Audio, Sleep, one chart per measurement, Settings, profile editor, first run.
+- Installs on a phone with `scripts/phone-install.sh JDCDUO`.
+
+## Not checked
+
+- No screen has been looked at running. The app compiles and was installed on the iPhone Duo; nobody has compared it to the mockups yet.
+- Pushed screens hide the system navigation bar. Whether swipe-back still works there is untested.
 
 ## Not done
 
-- **No screen has been checked.** It installs and launches on the iPhone Duo (2026-12-08), but nobody has reviewed the screens yet.
-- Real hub client, QR pairing, encrypted transport (PRD 5.11). Blocked on the hub's local API, which is not designed.
-- Update prompt (PRD 5.13). Blocked on the release pipeline.
-- App icon.
-- TestFlight build.
+- A network `HubClient` for the real hub (`docs/API.md`). The hub runs read-only on the Pod; the app still uses the demo bed.
+- Pairing, the update prompt, export, the app icon.
+- "Copy settings from" in the profile editor, saving a new Base preset, vibration pattern and strength in the alarm editor.
+- BedussiKit's level-to-degrees formula differs from what the hub measured on the Pod (0 → 27.0 °C, +50 → 36.2, −50 → 21.0).
 
-## Placeholders to replace with real values
+## Decisions
 
-- `BaseLimits` (60° head, 45° feet) and the angle unit: the Base's scale is not decoded from the Bluetooth capture.
-- Soundscape list: comes from the hub; the six in `HubSnapshot.demo` are invented.
-- `_bedussi._tcp`: service name picked here, to be confirmed when the hub advertises.
-- `SimulatedNights`: invented vitals.
+- Temperature shows as −10 to +10 by default; °C and °F are a setting on each phone.
+- The Base and speaker are shared. At each profile's bedtime they follow that profile, so the last bedtime wins.
+- Taking both sides pauses the other profile; it comes back when the side is free.
 
 ## Next step
 
-Run it on a simulator and fix what looks wrong. Then write the hub's API contract so `HubClient` gets a network implementation.
+Alex reviews the app on the Duo against the mockups. Then the network client.

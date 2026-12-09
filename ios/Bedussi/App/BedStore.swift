@@ -40,6 +40,13 @@ final class BedStore {
         }
     }
 
+    /// Changes one profile and sends the result to the hub.
+    func save(_ profile: Profile, _ edit: (inout Profile) -> Void) {
+        var copy = profile
+        edit(&copy)
+        send(.saveProfile(copy))
+    }
+
     func loadNights(for side: Side) async {
         do {
             nights[side] = try await client.nights(for: side)

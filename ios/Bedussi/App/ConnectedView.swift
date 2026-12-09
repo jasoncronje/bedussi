@@ -12,9 +12,11 @@ struct ConnectedView: View {
 
         Group {
             if let snapshot = store.snapshot {
-                MainTabs(snapshot: snapshot)
+                MainView(snapshot: snapshot)
             } else {
                 ProgressView("Connecting to the hub…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Theme.background)
             }
         }
         .environment(store)

@@ -1,74 +1,84 @@
 import BedussiKit
 import SwiftUI
 
+/// Profiles, then what belongs to this phone, then what belongs to the bed.
 struct SettingsView: View {
     let snapshot: HubSnapshot
 
-    @Environment(BedStore.self) private var store
-    @Environment(\.dismiss) private var dismiss
+    @AppStorage(SettingsKey.temperatureUnit) private var unit = TemperatureUnit.scale
+    @AppStorage(SettingsKey.profileID) private var profileID = ""
     @AppStorage(SettingsKey.usesDemoHub) private var usesDemoHub = false
-    @AppStorage(SettingsKey.temperatureUnit) private var unit = TemperatureUnit.localeDefault
-    @State private var mode = BedMode.twoSleepers
+    @State private var editing: Profile?
+    @State private var isAdding = false
+    @Environment(BedStore.self) private var store
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    Picker("Bed mode", selection: $mode) {
-                        Text("Two sleepers").tag(BedMode.twoSleepers)
-                        Text("One sleeper, whole bed").tag(BedMode.oneSleeper)
-                        Text("Left side only").tag(BedMode.leftOnly)
-                        Text("Right side only").tag(BedMode.rightOnly)
-                    }
-                    .pickerStyle(.inline)
-                    .labelsHidden()
-                } header: {
-                    Text("Bed mode")
-                }
-
-                Section("Profiles") {
-                    ForEach(Side.allCases) { side in
-                        ProfileNameField(side: side, name: snapshot[profile: side].name)
-                    }
-                }
-
-                Section("Display") {
-                    Picker("Temperature", selection: $unit) {
-                        Text("°C").tag(TemperatureUnit.celsius)
-                        Text("°F").tag(TemperatureUnit.fahrenheit)
-                    }
-                }
-
-                Section {
-                    LabeledContent("Name", value: snapshot.hubName)
-                    LabeledContent("Version", value: snapshot.hubVersion)
-                    LabeledContent("Water", value: snapshot.hasWater ? String(localized: "OK") : String(localized: "Low"))
-                    Button("Disconnect", role: .destructive) {
-                        usesDemoHub = false
-                    }
-                } header: {
-                    Text("Hub")
-                } footer: {
-                    Text("App \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")")
-                }
-            }
-            .navigationTitle("Settings")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") {
-                        dismiss()
+        Screen {
+            ScreenHeader(title: "Settings")
+            SectionLabel("Profiles")
+            ForEach(snapshot.profiles) { profile in
+                Button {
+                    editing = profile
+                } label: {
+                    Row(title: profile.name, subtitle: subtitle(profile)) {
+                        RowValue()
                     }
                 }
             }
-            .onChange(of: snapshot.mode, initial: true) {
-                mode = snapshot.mode
-            }
-            .onChange(of: mode) {
-                if mode != snapshot.mode {
-                    store.send(.setMode(mode))
+            Button {
+                isAdding = true
+            } label: {
+                Row(title: "Add profile") {
+                    Image(systemName: "plus")
                 }
+            }
+
+            SectionLabel("This phone")
+            Menu {
+                ForEach(TemperatureUnit.allCases) { option in
+                    Button(option.name) {
+                        unit = option
+                    }
+                }
+            } label: {
+                Row(title: "Temperature") {
+                    RowValue(unit.name)
+                }
+            }
+
+            SectionLabel("The bed")
+            Row(title: "Hub", subtitle: snapshot.hubVersion) {
+                Text(snapshot.hubName)
+            }
+            Row(title: "Pair another phone", subtitle: "Arrives with the hub program")
+            Button {
+                store.send(.prime)
+            } label: {
+                Row(title: "Prime the water", subtitle: snapshot.hasWater ? nil : "The tank is empty") {
+                    Text(snapshot.isPriming ? "Priming…" : "Start")
+                }
+            }
+            .disabled(snapshot.isPriming)
+            Row(title: "Export data", subtitle: "Arrives with the hub program")
+            Button {
+                usesDemoHub = false
+            } label: {
+                Row(title: "Leave this hub")
             }
         }
+        .buttonStyle(.plain)
+        .sheet(item: $editing) { profile in
+            ProfileEditor(snapshot: snapshot, profile: profile)
+        }
+        .sheet(isPresented: $isAdding) {
+            ProfileEditor(snapshot: snapshot, profile: nil)
+        }
+    }
+
+    private func subtitle(_ profile: Profile) -> String {
+        var parts = [profile.zone.name]
+        if profile.isPaused { parts.append("paused") }
+        if profile.id.uuidString == profileID { parts.append("this phone") }
+        return parts.joined(separator: " · ")
     }
 }
