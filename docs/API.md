@@ -79,6 +79,7 @@ Direct control (control mode only; 409 in shadow mode):
 | `{"type":"setPower","zone":"both","isOn":true}` | `9` / `10` seconds | On = 12 hours (frank needs a duration). Off = 0. Ends Cool fast there. |
 | `{"type":"prime"}` | `13` | Starts priming. Not yet tried on hardware. |
 | `{"type":"stopAlarm"}` | `16 empty` | Stops a vibrating alarm. |
+| `{"type":"setLedBrightness","level":30}` | `8` settings | Hub light, 0–100. Resends frank's last reported settings map with `lb` changed; 502 until frank has reported one. `frank.ledBrightness` in the state shows the value. |
 | `{"type":"coolFast","zone":"left","minutes":10}` | level, duration | Coldest allowed level for 1–240 minutes, then the night's level, or off outside a night. |
 | `{"type":"startNap","profileId":"<id>","minutes":20}` | duration | Switches the profile's sides on at their level; off at the end unless a night runs. 404 unknown profile. |
 

@@ -16,7 +16,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use frank_proto::{AlarmPayload, Command, FrankConnection, Level, Side, VibrationPattern};
+use frank_proto::{AlarmPayload, Command, FrankConnection, Level, Settings, Side, VibrationPattern};
 use serde::{Deserialize, Serialize};
 
 use crate::api::Shared;
@@ -60,6 +60,8 @@ pub enum Cmd {
     Prime,
     /// Stops a vibrating alarm.
     StopAlarm,
+    /// The hub light, 0 to 100.
+    SetLedBrightness { level: i32 },
     /// Runs the zone at the coldest level for a while, then hands back to the night.
     #[serde(rename_all = "camelCase")]
     CoolFast { zone: Zone, minutes: i32 },
@@ -113,6 +115,15 @@ pub fn buzz_commands(buzzes: &[Buzz]) -> Vec<Command> {
             ),
         })
         .collect()
+}
+
+/// frank's settings command with the light changed. The rest of the map is
+/// sent back as frank last reported it.
+#[must_use]
+pub fn led_command(current: &Settings, level: i32) -> Command {
+    let mut settings = current.clone();
+    settings.led_brightness = Some(i64::from(level.clamp(0, 100)));
+    Command::SetSettings(settings)
 }
 
 /// The frank commands for a direct API command, after the hub's hard limits.
@@ -285,6 +296,13 @@ mod tests {
 
     fn cmd(json: &str) -> Cmd {
         serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn the_light_keeps_the_other_settings() {
+        let current = Settings { version: Some(1), gain_left: Some(400), gain_right: Some(410), led_brightness: Some(60), ..Settings::default() };
+        let Command::SetSettings(sent) = led_command(&current, 150) else { panic!() };
+        assert_eq!(sent, Settings { led_brightness: Some(100), ..current });
     }
 
     #[test]

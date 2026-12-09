@@ -61,6 +61,10 @@ impl Shared {
             .to_string()
     }
 
+    pub fn frank_settings(&self) -> Option<frank_proto::Settings> {
+        lock(&self.inner).0.frank_settings.clone()
+    }
+
     pub fn limits(&self) -> (i32, i32) {
         let g = lock(&self.inner);
         (g.0.limits.min_level, g.0.limits.max_level)
@@ -350,7 +354,12 @@ fn command(app: &App, body: &[u8]) -> Reply {
     let Some(control) = &app.control else {
         return err(409, SHADOW);
     };
-    let cmds = {
+    let cmds = if let Cmd::SetLedBrightness { level } = cmd {
+        match app.shared.frank_settings() {
+            Some(current) => vec![control::led_command(&current, level)],
+            None => return err(502, "frank has not reported its settings yet"),
+        }
+    } else {
         let mut schedule = lock(&app.schedule);
         let effects: Result<Vec<Effect>, String> = match &cmd {
             Cmd::CoolFast { zone, minutes } => Ok(schedule.cool_fast(*zone, *minutes, now, limits)),

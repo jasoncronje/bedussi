@@ -1,6 +1,6 @@
 //! The hub's view of the bed, built from NATS messages.
 
-use frank_proto::DeviceStatus;
+use frank_proto::{DeviceStatus, Settings};
 use raw_sensor::{Number, RecordKind, decode_record};
 use serde::Serialize;
 
@@ -19,6 +19,9 @@ pub struct HubState {
     #[serde(flatten)]
     pub schedule: crate::schedule::View,
     pub meta: Meta,
+    /// frank's last reported settings map, so a change can resend it whole.
+    #[serde(skip)]
+    pub frank_settings: Option<Settings>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -127,6 +130,8 @@ pub struct Frank {
     pub up: Option<bool>,
     /// Control mode: frank is connected to the hub's `dac.sock`.
     pub connected: Option<bool>,
+    /// Control mode: the hub light's brightness from frank's settings (`lb`).
+    pub led_brightness: Option<i64>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -183,11 +188,13 @@ impl HubState {
                 frank: Frank {
                     up: None,
                     connected: (mode == Mode::Control).then_some(false),
+                    led_brightness: None,
                 },
                 ..Live::default()
             },
             schedule: crate::schedule::View::default(),
             meta: Meta::default(),
+            frank_settings: None,
         }
     }
 
@@ -219,6 +226,10 @@ impl HubState {
         }
         if st.water_level.is_some() {
             self.live.water.has_water = st.water_level;
+        }
+        if let Some(settings) = &st.settings {
+            self.live.frank.led_brightness = settings.led_brightness;
+            self.frank_settings = Some(settings.clone());
         }
         self.live.frank.connected = Some(true);
         self.finish(before, now_ms)
