@@ -1,13 +1,31 @@
-# Install Bedussi on the hub
+# Install Bedussi
+
+Rooting the hub, installing Bedussi and pairing your phone. The easiest way is to let an AI coding agent do it with you.
+
+## With an AI coding agent (recommended)
+
+Open an AI coding agent that can run commands on your Mac (Claude Code, Codex or similar) in an empty folder and paste this. It runs every command and tells you what to do with your hands, one step at a time.
+
+```text
+Install Bedussi on my Eight Sleep Pod hub. Clone
+https://github.com/jasoncronje/bedussi if it isn't here yet, then follow
+docs/agent-runbook.md exactly. I do the physical steps; you run everything
+else and tell me what to do one step at a time.
+```
+
+> [!CAUTION]
+> The agent can't see the board. Measure **3.3 V** on the serial adapter yourself and never wire its VCC pin: either mistake can kill the hub for good.
+
+You still need the parts in [Root the hub, What you need](runbooks/root-pod4.md#what-you-need), and Xcode with an Apple ID for the iPhone app. The agent follows the [agent runbook](agent-runbook.md).
+
+## By hand
 
 Copy a signed release of the hub program from your Mac to your rooted hub. The hub itself needs no internet. It starts in **shadow mode**: Eight Sleep's software keeps running the bed while Bedussi watches and serves its state. You switch to control mode when you're ready.
 
 > [!NOTE]
 > You need a rooted hub with SSH on port 8822 first. See [Root the hub](runbooks/root-pod4.md).
->
-> To have an AI coding agent walk you through rooting and installing, see [Install with an AI coding agent](agent-install.md).
 
-## What you need
+### What you need
 
 - The Bedussi repo on your Mac: `git clone https://github.com/jasoncronje/bedussi`
 - Rust (`rustup`). The installer builds a small tool that checks each release's signature on your Mac.
@@ -21,7 +39,7 @@ Copy a signed release of the hub program from your Mac to your rooted hub. The h
 - The SSH key from the root guide at `~/.ssh/bedussi_pod`.
 - The hub's address on your network, for example `192.168.1.50`.
 
-## 1. Tell the scripts where the hub is
+### 1. Tell the scripts where the hub is
 
 ```sh
 echo 192.168.1.50 > tools/hub/.hub-address
@@ -29,7 +47,7 @@ echo 192.168.1.50 > tools/hub/.hub-address
 
 The file is git-ignored. You can also set `HUB=...` in front of any script instead.
 
-## 2. Install
+### 2. Install
 
 ```sh
 tools/hub/install.sh latest
@@ -44,11 +62,11 @@ This downloads the newest stable release from GitHub, checks its signature and c
 
 Run it again later to update, or update from the app. It keeps the mode, the hub's certificate and your paired phones, and the hub keeps the previous version to go back to. See [Releases and updates](RELEASES.md).
 
-## 3. Pair your phone
+### 3. Pair your phone
 
 Follow [Pair the app](pair.md). In shadow mode the app shows the bed's live state, but the controls are off.
 
-## 4. Hand the bed to Bedussi
+### 4. Hand the bed to Bedussi
 
 ```sh
 tools/hub/takeover.sh

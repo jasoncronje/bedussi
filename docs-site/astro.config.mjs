@@ -23,15 +23,9 @@ export default defineConfig({
           label: 'Start here',
           items: [
             { label: 'Compatibility', slug: 'compatibility' },
-            { label: 'Install with an AI agent', slug: 'agent-install' },
-            {
-              label: 'Install by hand',
-              items: [
-                { label: '1. Root the hub', slug: 'runbooks/root-pod4' },
-                { label: '2. Install Bedussi', slug: 'install' },
-                { label: '3. Pair the app', slug: 'pair' },
-              ],
-            },
+            { label: 'Install Bedussi', slug: 'install' },
+            { label: 'Root the hub', slug: 'runbooks/root-pod4' },
+            { label: 'Pair the app', slug: 'pair' },
           ],
         },
         {
