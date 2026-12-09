@@ -356,6 +356,56 @@ pub const BUZZ_SECONDS: u32 = 180;
 /// A buzz frank missed is retried for this long after the alarm rang.
 const BUZZ_RETRY_MS: i64 = 2 * MINUTE_MS;
 
+/// The alarm id a preview rings under. Previews are not listed as ringing.
+pub const PREVIEW: &str = "preview";
+/// Why a preview was refused while an alarm rings.
+pub const PREVIEW_BUSY: &str = "an alarm is ringing";
+const PREVIEW_MIN_SECONDS: i32 = 3;
+const PREVIEW_MAX_SECONDS: i32 = 30;
+
+/// What a preview rings: an alarm's vibration and sound, for a few seconds.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Preview {
+    #[serde(default = "yes")]
+    pub vibrates: bool,
+    #[serde(default = "default_intensity")]
+    pub vibration_intensity: i32,
+    #[serde(default = "default_pattern")]
+    pub vibration_pattern: String,
+    #[serde(default, rename = "soundID")]
+    pub sound_id: Option<String>,
+    #[serde(default = "default_preview_seconds")]
+    pub seconds: i32,
+}
+
+fn default_preview_seconds() -> i32 {
+    10
+}
+
+/// An alarm ringing or snoozed, as the API shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActiveAlarm {
+    /// The alarm's id in its profile.
+    pub id: String,
+    /// `left`, `right` or both, in that order.
+    pub sides: Vec<&'static str>,
+    /// When it started ringing (Unix ms). Null while snoozed.
+    pub started_at_ms: Option<i64>,
+    /// It rings until here (Unix ms). Null while snoozed.
+    pub ringing_until_ms: Option<i64>,
+    /// Snoozed: it rings again here (Unix ms).
+    pub snoozed_until_ms: Option<i64>,
+}
+
+fn side_name(side: Side) -> &'static str {
+    match side {
+        Side::Left => "left",
+        Side::Right => "right",
+    }
+}
+
 /// What a tap asks frank to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TapEffect {
@@ -428,6 +478,8 @@ pub struct View {
     /// Per side, left then right: an alarm rings (vibrates, sounds, or both)
     /// until here (Unix ms).
     pub alarm_ringing_until_ms: [Option<i64>; 2],
+    /// Alarms ringing or snoozed, by alarm. Previews are left out.
+    pub alarms: Vec<ActiveAlarm>,
     /// What each tap gesture does, per side.
     pub taps: TapSettings,
     /// The daily prime's setting and last result.
@@ -512,12 +564,42 @@ impl Scheduler {
             profiles: self.stored.profiles.clone(),
             cool_fast_until_ms: self.cool_fast_until,
             clock: self.clock,
-            alarm_ringing_until_ms: self.ringing.clone().map(|r| r.map(|r| r.until)),
+            alarm_ringing_until_ms: self
+                .ringing
+                .clone()
+                .map(|r| r.filter(|r| r.ring.alarm != PREVIEW).map(|r| r.until)),
+            alarms: self.active_alarms(),
             taps: self.stored.taps,
             daily_prime: self.prime_view(),
             presets: self.stored.presets.clone(),
             profile_conflicts: conflicts(&self.stored.profiles),
         }
+    }
+
+    fn active_alarms(&self) -> Vec<ActiveAlarm> {
+        let mut out: Vec<ActiveAlarm> = Vec::new();
+        let mut add = |id: &str, side: Side, started: Option<i64>, until: Option<i64>, snoozed: Option<i64>| {
+            if let Some(a) = out.iter_mut().find(|a| a.id == id) {
+                a.sides.push(side_name(side));
+                a.sides.sort_by_key(|s| *s != "left");
+                a.sides.dedup();
+            } else {
+                out.push(ActiveAlarm {
+                    id: id.to_owned(),
+                    sides: vec![side_name(side)],
+                    started_at_ms: started,
+                    ringing_until_ms: until,
+                    snoozed_until_ms: snoozed,
+                });
+            }
+        };
+        for r in self.ringing.iter().flatten().filter(|r| r.ring.alarm != PREVIEW) {
+            add(&r.ring.alarm, r.buzz.side, Some(r.buzz.at_ms), Some(r.until), None);
+        }
+        for (r, b) in &self.snoozes {
+            add(&r.alarm, b.side, None, None, Some(b.at_ms));
+        }
+        out
     }
 
     fn save(&self) -> Result<(), String> {
@@ -809,6 +891,100 @@ impl Scheduler {
         }
     }
 
+    /// Stops `alarm` wherever it rings now, or snoozes it for `snooze`
+    /// minutes. frank's stop has no side, so another alarm vibrating at the
+    /// same time rings again for the rest of its time. Returns whether
+    /// `alarm` was ringing.
+    fn end_ringing(&mut self, alarm: &str, snooze: Option<i32>, now: i64) -> bool {
+        let rings = |r: &Ringing| now < r.until && r.ring.alarm.eq_ignore_ascii_case(alarm);
+        if !self.ringing.iter().flatten().any(rings) {
+            return false;
+        }
+        let mut found = false;
+        for side in Side::BOTH {
+            let Some(r) = self.ringing[side_index(side)].take() else { continue };
+            if now >= r.until {
+                continue;
+            }
+            if r.ring.alarm.eq_ignore_ascii_case(alarm) {
+                found = true;
+                if let Some(minutes) = snooze {
+                    let at_ms = now + i64::from(minutes.clamp(1, 30)) * MINUTE_MS;
+                    let buzz = Buzz { seconds: BUZZ_SECONDS, at_ms, ..r.buzz };
+                    self.snoozes.push((r.ring, buzz));
+                }
+            } else if r.ring.vibrates {
+                // Someone else's alarm: frank's stop has no side, so ring it again.
+                let seconds = u32::try_from((r.until - now).div_euclid(1000)).unwrap_or(1).max(1);
+                let buzz = Buzz { seconds, at_ms: now, ..r.buzz.clone() };
+                self.ring(r.ring, buzz);
+            } else {
+                // Sound only: nothing to ring again, it carries on.
+                self.ringing[side_index(side)] = Some(r);
+            }
+        }
+        if found && snooze.is_none() {
+            self.alarm_over(alarm);
+        }
+        found
+    }
+
+    /// The app's Stop for one alarm: it stops ringing on every side it
+    /// rings on, and a pending snooze of it is cancelled. Returns what frank
+    /// must do: stop vibrating, only when the alarm was ringing.
+    pub fn stop_alarm(&mut self, alarm: &str, now: i64) -> Option<TapEffect> {
+        let ringing = self.end_ringing(alarm, None, now);
+        let before = self.snoozes.len();
+        self.snoozes.retain(|(r, _)| !r.alarm.eq_ignore_ascii_case(alarm));
+        if !ringing && self.snoozes.len() < before {
+            self.alarm_over(alarm);
+        }
+        ringing.then_some(TapEffect::StopAlarm)
+    }
+
+    /// The app's Snooze for one alarm: it stops now and rings again (for
+    /// the full ringing time) after `minutes` (1 to 30). Nothing if it is
+    /// not ringing.
+    pub fn snooze_alarm(&mut self, alarm: &str, minutes: i32, now: i64) -> Option<TapEffect> {
+        self.end_ringing(alarm, Some(minutes), now).then_some(TapEffect::StopAlarm)
+    }
+
+    /// Rings a short preview of an alarm on `zone`'s sides: vibration and
+    /// sound for `seconds` (3 to 30), then it stops by itself. It replaces
+    /// a preview in progress. Refused while a real alarm rings, and when
+    /// it would neither vibrate nor sound.
+    pub fn preview(&mut self, zone: Zone, preview: &Preview, now: i64) -> Result<(), String> {
+        if !preview.vibrates && preview.sound_id.is_none() {
+            return Err("a preview needs vibration or a sound".into());
+        }
+        if self
+            .ringing
+            .iter()
+            .flatten()
+            .any(|r| now < r.until && r.ring.alarm != PREVIEW)
+        {
+            return Err(PREVIEW_BUSY.into());
+        }
+        let pattern = if ["double", "rise"].contains(&preview.vibration_pattern.as_str()) {
+            preview.vibration_pattern.clone()
+        } else {
+            default_pattern()
+        };
+        let seconds = u32::try_from(preview.seconds.clamp(PREVIEW_MIN_SECONDS, PREVIEW_MAX_SECONDS)).unwrap_or(10);
+        for side in zone.sides() {
+            let ring = Ring { alarm: PREVIEW.into(), vibrates: preview.vibrates, sound: preview.sound_id.clone() };
+            let buzz = Buzz {
+                side: *side,
+                intensity: preview.vibration_intensity.clamp(1, 100),
+                pattern: pattern.clone(),
+                seconds,
+                at_ms: now,
+            };
+            self.ring(ring, buzz);
+        }
+        Ok(())
+    }
+
     /// Runs a tap gesture's action. `target_level` is the side's set point
     /// as frank last reported it. Returns what frank should do, if anything.
     pub fn tap(&mut self, tap: Tap, target_level: Option<i32>, now: i64, limits: (i32, i32)) -> Option<TapEffect> {
@@ -817,35 +993,10 @@ impl Scheduler {
             TapAction::StopAlarm | TapAction::SnoozeAlarm { .. } => {
                 let alarm = self.ringing_on(tap.side, now)?.ring.alarm.clone();
                 let snooze = match action {
-                    TapAction::SnoozeAlarm { minutes } => Some(now + i64::from(minutes) * MINUTE_MS),
+                    TapAction::SnoozeAlarm { minutes } => Some(minutes),
                     _ => None,
                 };
-                let mut over = false;
-                for side in Side::BOTH {
-                    let Some(r) = self.ringing[side_index(side)].take() else { continue };
-                    if now >= r.until {
-                        continue;
-                    }
-                    if r.ring.alarm == alarm {
-                        if let Some(at) = snooze {
-                            let buzz = Buzz { seconds: BUZZ_SECONDS, at_ms: at, ..r.buzz };
-                            self.snoozes.push((r.ring, buzz));
-                        } else {
-                            over = true;
-                        }
-                    } else if r.ring.vibrates {
-                        // Someone else's alarm: frank's stop has no side, so ring it again.
-                        let seconds = u32::try_from((r.until - now).div_euclid(1000)).unwrap_or(1).max(1);
-                        let buzz = Buzz { seconds, at_ms: now, ..r.buzz.clone() };
-                        self.ring(r.ring, buzz);
-                    } else {
-                        // Sound only: nothing to ring again, it carries on.
-                        self.ringing[side_index(side)] = Some(r);
-                    }
-                }
-                if over {
-                    self.alarm_over(&alarm);
-                }
+                self.end_ringing(&alarm, snooze, now);
                 Some(TapEffect::StopAlarm)
             }
             TapAction::Warmer { .. } | TapAction::Cooler { .. } => {
@@ -1854,5 +2005,137 @@ pub(crate) mod tests {
         assert_eq!(moved(&mut s), None);
         s.alarm_stopped();
         assert_eq!(moved(&mut s), Some((0.0, 0.0)));
+    }
+
+    // MARK: The app's stop, snooze and preview
+
+    fn with_partner(s: &mut Scheduler) {
+        s.save_profile(alex("left"), LIMITS).unwrap();
+        let mut partner = alex("right");
+        partner.id = "B2".into();
+        partner.alarms[0].id = "W2".into();
+        s.save_profile(partner, LIMITS).unwrap();
+    }
+
+    #[test]
+    fn the_apps_stop_ends_one_alarm_and_rings_the_partners_again() {
+        let mut s = scheduler(at(8, 6, 58));
+        with_partner(&mut s);
+        s.tick(at(8, 7, 0), LIMITS);
+        assert_eq!(s.take_buzzes().len(), 2);
+        let now = at(8, 7, 1);
+        // Any case, as the app sends UUIDs.
+        assert_eq!(s.stop_alarm("w1", now), Some(TapEffect::StopAlarm));
+        let again = s.take_buzzes();
+        assert_eq!((again.len(), again[0].side, again[0].seconds), (1, Side::Right, 120));
+        assert_eq!(s.view().alarm_ringing_until_ms, [None, Some(at(8, 7, 3))]);
+        let alarms = s.view().alarms;
+        assert_eq!(alarms.len(), 1);
+        assert_eq!((alarms[0].id.as_str(), alarms[0].sides.clone()), ("W2", vec!["right"]));
+        // Stopping it again, or an alarm that is not ringing, tells frank nothing.
+        assert_eq!(s.stop_alarm("W1", now), None);
+        assert_eq!(s.stop_alarm("nope", now), None);
+        assert!(s.take_buzzes().is_empty());
+    }
+
+    #[test]
+    fn the_apps_snooze_shows_when_it_rings_again() {
+        let mut s = scheduler(at(8, 6, 58));
+        let mut p = alex("both");
+        p.base = Some(BaseAutomation { flat_after_alarm: true, ..BaseAutomation::default() });
+        s.save_profile(p, LIMITS).unwrap();
+        s.tick(at(8, 7, 0), LIMITS);
+        s.take_buzzes();
+        let alarms = s.view().alarms;
+        assert_eq!(alarms.len(), 1);
+        assert_eq!(alarms[0].sides, vec!["left", "right"]);
+        assert_eq!((alarms[0].started_at_ms, alarms[0].ringing_until_ms), (Some(at(8, 7, 0)), Some(at(8, 7, 3))));
+        assert_eq!(s.snooze_alarm("W1", 9, at(8, 7, 1)), Some(TapEffect::StopAlarm));
+        assert_eq!(s.view().alarm_ringing_until_ms, [None, None]);
+        let alarms = s.view().alarms;
+        assert_eq!((alarms.len(), alarms[0].snoozed_until_ms, alarms[0].ringing_until_ms), (1, Some(at(8, 7, 10)), None));
+        assert_eq!(alarms[0].sides, vec!["left", "right"]);
+        // A snooze is not the end: the Base stays.
+        assert_eq!(moved(&mut s), None);
+        // Snoozing what is not ringing does nothing.
+        assert_eq!(s.snooze_alarm("W1", 9, at(8, 7, 2)), None);
+        s.tick(at(8, 7, 10), LIMITS);
+        assert_eq!(s.take_buzzes().len(), 2);
+        assert_eq!(s.view().alarms[0].ringing_until_ms, Some(at(8, 7, 13)));
+    }
+
+    #[test]
+    fn the_apps_stop_cancels_a_snooze() {
+        let mut s = scheduler(at(8, 6, 58));
+        let mut p = alex("left");
+        p.base = Some(BaseAutomation { flat_after_alarm: true, ..BaseAutomation::default() });
+        s.save_profile(p, LIMITS).unwrap();
+        s.tick(at(8, 7, 0), LIMITS);
+        s.take_buzzes();
+        s.snooze_alarm("W1", 9, at(8, 7, 1));
+        // Not ringing, so frank has nothing to stop; the snooze goes, and the alarm is over.
+        assert_eq!(s.stop_alarm("W1", at(8, 7, 2)), None);
+        assert!(s.view().alarms.is_empty());
+        assert_eq!(moved(&mut s), Some((0.0, 0.0)));
+        run(&mut s, at(8, 7, 3), at(8, 7, 30));
+        assert!(s.take_buzzes().is_empty());
+    }
+
+    fn preview(json: &str) -> Preview {
+        serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn a_preview_rings_briefly_and_stops_by_itself() {
+        let mut s = scheduler(at(8, 12, 0));
+        let p = preview(r#"{"vibrationIntensity":80,"vibrationPattern":"double","soundID":"chimes","seconds":10}"#);
+        let now = at(8, 12, 0) + 500;
+        s.preview(Zone::Left, &p, now).unwrap();
+        let buzzes = s.take_buzzes();
+        assert_eq!(buzzes.len(), 1);
+        let b = &buzzes[0];
+        assert_eq!((b.side, b.intensity, b.pattern.as_str(), b.seconds, b.at_ms), (Side::Left, 80, "double", 10, now));
+        assert_eq!(sound_of(&s, now), Some((PREVIEW.into(), "chimes".into(), now + 10_000)));
+        // Not an alarm: the app shows no ringing screen for it.
+        assert_eq!(s.view().alarm_ringing_until_ms, [None, None]);
+        assert!(s.view().alarms.is_empty());
+        s.tick(now + 10_000, LIMITS);
+        assert_eq!(sound_of(&s, now + 10_000), None);
+        assert!(s.ringing.iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn a_preview_is_clamped_and_needs_something_to_ring() {
+        let mut s = scheduler(at(8, 12, 0));
+        let now = at(8, 12, 0);
+        let p = preview(r#"{"vibrationIntensity":500,"vibrationPattern":"wobble","seconds":600}"#);
+        s.preview(Zone::Both, &p, now).unwrap();
+        let buzzes = s.take_buzzes();
+        assert_eq!(buzzes.len(), 2);
+        assert_eq!((buzzes[0].intensity, buzzes[0].pattern.as_str(), buzzes[0].seconds), (100, "rise", 30));
+        assert_eq!(sound_of(&s, now), None, "no sound asked for");
+        // Sound only does not vibrate.
+        let p = preview(r#"{"vibrates":false,"soundID":"ocean","seconds":1}"#);
+        s.preview(Zone::Right, &p, now).unwrap();
+        assert!(s.take_buzzes().is_empty());
+        assert_eq!(sound_of(&s, now).map(|a| a.2), Some(now + 3_000));
+        let nothing = preview(r#"{"vibrates":false}"#);
+        assert!(s.preview(Zone::Left, &nothing, now).is_err());
+    }
+
+    #[test]
+    fn a_preview_waits_for_a_ringing_alarm() {
+        let mut s = scheduler(at(8, 6, 58));
+        s.save_profile(alex("right"), LIMITS).unwrap();
+        s.tick(at(8, 7, 0), LIMITS);
+        s.take_buzzes();
+        let p = preview("{}");
+        assert_eq!(s.preview(Zone::Left, &p, at(8, 7, 1)), Err(PREVIEW_BUSY.into()));
+        assert!(s.take_buzzes().is_empty());
+        // A tap stops a preview like an alarm.
+        let mut s = scheduler(at(8, 12, 0));
+        s.preview(Zone::Left, &p, at(8, 12, 0)).unwrap();
+        assert_eq!(s.tap(tap(Side::Left, Gesture::Double), Some(0), at(8, 12, 0) + 2000, LIMITS), Some(TapEffect::StopAlarm));
+        assert_eq!(sound_of(&s, at(8, 12, 0) + 2000), None);
     }
 }

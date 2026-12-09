@@ -59,8 +59,26 @@ pub enum Cmd {
     #[serde(rename_all = "camelCase")]
     SetPower { zone: Zone, is_on: bool },
     Prime,
-    /// Stops a vibrating alarm.
-    StopAlarm,
+    /// Stops ringing alarms. With `alarmId`, only that alarm (and its
+    /// snooze); without, every alarm on both sides and every snooze.
+    #[serde(rename_all = "camelCase")]
+    StopAlarm {
+        #[serde(default)]
+        alarm_id: Option<String>,
+    },
+    /// Stops a ringing alarm and rings it again after `minutes` (1 to 30).
+    #[serde(rename_all = "camelCase")]
+    SnoozeAlarm {
+        alarm_id: String,
+        #[serde(default = "nine")]
+        minutes: i32,
+    },
+    /// Rings an alarm's vibration and sound on `zone` for a few seconds.
+    PreviewAlarm {
+        zone: Zone,
+        #[serde(flatten)]
+        preview: crate::schedule::Preview,
+    },
     /// The hub light, 0 to 100.
     SetLedBrightness { level: i32 },
     /// Moves the Base, in the Eight Sleep app's units (head 0-45, feet 0-20).
@@ -104,6 +122,10 @@ pub enum Cmd {
     /// Any other `type`: known to the app, not built on the hub yet.
     #[serde(other)]
     Unsupported,
+}
+
+fn nine() -> i32 {
+    9
 }
 
 /// frank commands to run in order, and where to send the outcome.
@@ -205,7 +227,7 @@ pub fn frank_commands(cmd: &Cmd, min_level: i32, max_level: i32) -> Result<Vec<C
                 .collect()
         }
         Cmd::Prime => vec![Command::Prime],
-        Cmd::StopAlarm => vec![Command::AlarmClear],
+        Cmd::StopAlarm { alarm_id: None } => vec![Command::AlarmClear],
         Cmd::Unsupported => return Err("not supported by the hub yet".into()),
         _ => Vec::new(),
     })
@@ -375,6 +397,23 @@ mod tests {
 
     fn cmd(json: &str) -> Cmd {
         serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn reads_the_apps_alarm_commands() {
+        assert_eq!(cmd(r#"{"type":"stopAlarm"}"#), Cmd::StopAlarm { alarm_id: None });
+        assert_eq!(cmd(r#"{"type":"stopAlarm","alarmId":"W1"}"#), Cmd::StopAlarm { alarm_id: Some("W1".into()) });
+        assert_eq!(cmd(r#"{"type":"snoozeAlarm","alarmId":"W1"}"#), Cmd::SnoozeAlarm { alarm_id: "W1".into(), minutes: 9 });
+        let Cmd::PreviewAlarm { zone, preview } =
+            cmd(r#"{"type":"previewAlarm","zone":"left","vibrationIntensity":70,"vibrationPattern":"double","soundID":"chimes"}"#)
+        else {
+            panic!("not a preview");
+        };
+        assert_eq!(zone, Zone::Left);
+        assert_eq!((preview.vibrates, preview.vibration_intensity, preview.seconds), (true, 70, 10));
+        assert_eq!((preview.vibration_pattern.as_str(), preview.sound_id.as_deref()), ("double", Some("chimes")));
+        // One alarm's stop goes through the schedule, not straight to frank.
+        assert_eq!(frank_commands(&cmd(r#"{"type":"stopAlarm","alarmId":"W1"}"#), -100, 100).unwrap(), vec![]);
     }
 
     #[test]

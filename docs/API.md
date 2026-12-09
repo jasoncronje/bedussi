@@ -184,6 +184,9 @@ Control mode only; 409 in shadow mode, except the commands marked **Either mode*
 | `{"type":"setPower","zone":"both","isOn":true}` | `9` / `10` seconds | On = 12 hours (frank needs a duration). Off = 0. Ends Cool fast there. |
 | `{"type":"prime"}` | `13` | Starts priming. Not yet tried on hardware. |
 | `{"type":"stopAlarm"}` | `16 empty` | Stops a ringing alarm on both sides (vibration and sound), and cancels snoozes. |
+| `{"type":"stopAlarm","alarmId":"<id>"}` | `16 empty` | Stops one alarm wherever it rings (vibration and sound) and cancels its snooze. frank's stop has no side, so another alarm vibrating meanwhile rings again at once for the rest of its time. Sends frank nothing when that alarm is not ringing; 200 either way. Ids match in any case. |
+| `{"type":"snoozeAlarm","alarmId":"<id>","minutes":9}` | `16 empty` | Stops a ringing alarm and rings it again (3 minutes) after `minutes` (1–30, clamped; default 9). `alarms` in the state shows `snoozedUntilMs`. Nothing if it is not ringing. A snooze is not the end of the alarm, so the Base does not go flat. |
+| `{"type":"previewAlarm","zone":"left","vibrates":true,"vibrationIntensity":50,"vibrationPattern":"rise","soundID":"chimes","seconds":10}` | `5` / `6` | "Try it": rings an alarm's vibration and sound on the zone's sides for `seconds` (3–30, clamped; default 10), then stops by itself (frank's `du` is `seconds`; the sound rises over a quarter of the time). Fields as in an alarm, each optional: `vibrates` true, intensity 50 (clamped 1–100), pattern `rise` (unknown → `rise`), no sound. Replaces a preview in progress; `stopAlarm` or a stop tap ends it sooner. Not listed in `alarms` or `alarmRingingUntilMs`. The vibration and sound start within a second (the scheduler sends them). 409 while a real alarm rings; 400 when it would neither vibrate nor sound. |
 | `{"type":"moveBase","head":10,"feet":0}` | — | **Either mode.** Moves the Base, in the Eight Sleep app's units (head 0–45, feet 0–20; clamped). The hub writes to the Base through BlueZ while Capybara keeps the Bluetooth link ([PROTOCOLS.md](PROTOCOLS.md) §3). 502 when the Base is not connected or refuses. `base` in the state follows it. |
 | `{"type":"setVolume","volume":40}` | — | **Either mode.** Speaker volume 0–100 (clamped), 1:1 with the hub's PulseAudio stream volume as Eight Sleep's player does it. Applies at once to what is playing. Saved across restarts. |
 | `{"type":"playSound","id":"ocean","minutes":30}` | — | **Either mode.** Plays a soundscape from `speaker.soundscapes` on the Base speaker (A2DP, [PROTOCOLS.md](PROTOCOLS.md) §4), fading in over 3 s. `minutes` (1–720) is the sleep timer: it fades out over the last 10 s and stops; without it, plays until `stopSound`. Replaces what was playing. Connects the Base speaker first if it is not connected (after a reboot nothing else does). 400 unknown `id` or bad `minutes`; 502 if the speaker does not connect within ~15 s or ffmpeg or pacat cannot start. Resumes after a hub restart while its timer has time left. Played over a ringing alarm, it replaces the alarm's sound. |
@@ -339,6 +342,8 @@ Open items are in [Daily prime notes](notes/daily-prime.md).
     "last": {"atMs": 1796853600000, "date": "2026-12-09", "outcome": "skipped", "reason": "the left side is on"}
   },
   "alarmRingingUntilMs": [null, null],
+  "alarms": [{"id": "<alarm id>", "sides": ["left"], "startedAtMs": 1796853600000,
+              "ringingUntilMs": 1796853780000, "snoozedUntilMs": null}],
   "presets": [{"id": "BED00000-0000-4000-8000-000000000001", "name": "Flat", "head": 0.0, "feet": 0.0, "symbol": "bed.double.fill"},
               {"id": "BED00000-0000-4000-8000-000000000002", "name": "Sleep", "head": 8.0, "feet": 4.0, "symbol": "moon.fill"}],
   "taps": {
@@ -384,6 +389,7 @@ Every value can be `null` until the hub has seen its source (within ~10 s).
 | `coolFastUntilMs` | Left, right: Cool fast ends (Unix ms) | `[null, null]` |
 | `dailyPrime` | The setting, and `last`: `null` or the last day's result, `outcome` `ran`, `skipped` or `failed`, with `reason` unless it ran | Same, never runs |
 | `alarmRingingUntilMs` | Left, right: an alarm rings (vibrates, sounds, or both) until (Unix ms) | `[null, null]` |
+| `alarms` | Alarms ringing or snoozed, one entry per alarm: `id` (the profile's alarm id), `sides` (`left`, `right` or both), `startedAtMs` and `ringingUntilMs` while it rings, `snoozedUntilMs` (when it rings again) while snoozed. Previews are left out. Empty normally | `[]` |
 | `presets` | The Base's presets (`schedule.json`). A hub starts with BedussiKit's built-ins (Flat, Sleep, Relax, Read, same fixed ids), so a profile saved against them finds them | Same |
 | `taps` | Tap actions per side ([Tap gestures](#tap-gestures)) | Same, not run |
 | `clock` | Whether schedules run, and why ([Clock](#clock)); `lastJumpMs` is the last jump's size (negative: back) | `null` |
@@ -419,14 +425,14 @@ Files in the state directory: `presence.json` (baselines, last automatic try, tr
 | `isPriming`, `hasWater` | `water.isPriming`, `water.hasWater` |
 | `profiles` | `profiles`, when the hub has any |
 | `left/right.coolFastUntil` | `coolFastUntilMs` |
-| Active alarms | `alarmRingingUntilMs` (not mapped by the app yet) |
+| `activeAlarms` | `alarms`, each matched to the profile that has that alarm id; one the app cannot match is left out |
 | Tap settings | `taps` (no screen in the app yet; see [TAPS.md](TAPS.md)) |
 | Base | `base` |
 | `presets` | `presets`; the app sends `savePreset`/`deletePreset` and shows "Automatic" when the state has them (see [notes/base-presets.md](notes/base-presets.md)) |
 | Speaker, soundscapes | `speaker` (`connected` is the Base's audio sink; null before the first check) |
 | Everything else | Not on the hub yet; the app keeps its own values |
 
-`HubClient.send`: `setLevel`, `setPower`, `coolFast`, `prime`, `saveProfile`, `deleteProfile`, `startNap` and `cancelNap` map to the commands above; the rest throw `HubError.rejected` without a request. `setTapAction` has no `HubClient` call yet.
+`HubClient.send`: `setLevel`, `setPower`, `coolFast`, `prime`, `saveProfile`, `deleteProfile`, `startNap`, `cancelNap`, `stopAlarm`, `snoozeAlarm` (9 minutes) and `previewAlarm` map to the commands above; the rest throw `HubError.rejected` without a request. `setTapAction` has no `HubClient` call yet.
 
 ## Running it
 

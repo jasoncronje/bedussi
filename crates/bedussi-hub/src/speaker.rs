@@ -143,7 +143,9 @@ pub fn ffmpeg_args(sound: &Sound, seconds: Option<u32>) -> Vec<String> {
 /// silence, so it wakes rather than startles, and a short fade at the end.
 #[must_use]
 pub fn alarm_args(sound: &Sound, seconds: u32) -> Vec<String> {
-    stream_args(sound, Some(seconds), ALARM_FADE_IN_S, ALARM_FADE_OUT_S)
+    // A short preview rises over a quarter of its time, so it is heard.
+    let fade_in = ALARM_FADE_IN_S.min(seconds / 4).max(1);
+    stream_args(sound, Some(seconds), fade_in, ALARM_FADE_OUT_S)
 }
 
 fn stream_args(sound: &Sound, seconds: Option<u32>, fade_in: u32, fade_out: u32) -> Vec<String> {
@@ -677,6 +679,9 @@ mod tests {
         let a = alarm_args(sound(CHIMES).unwrap(), 180).join(" ");
         assert!(a.contains("-i aevalsrc=exprs=0.3*("), "{a}");
         assert!(a.contains(":sample_rate=44100 -af afade=t=in:d=30,afade=t=out:st=178:d=2 -t 180"), "{a}");
+        // A preview of a few seconds rises quickly.
+        let p = alarm_args(sound(CHIMES).unwrap(), 10).join(" ");
+        assert!(p.contains("afade=t=in:d=2,afade=t=out:st=8:d=2 -t 10"), "{p}");
         assert!(soundscapes().iter().any(|s| s.id == CHIMES && s.symbol == "bell"));
     }
 

@@ -677,20 +677,43 @@ fn command(app: &App, body: &[u8]) -> Reply {
                 schedule.manual(*zone);
                 Ok(Vec::new())
             }
-            Cmd::StopAlarm => {
+            Cmd::StopAlarm { alarm_id: None } => {
                 schedule.alarm_stopped();
                 Ok(Vec::new())
             }
             _ => Ok(Vec::new()),
         };
+        // One alarm's stop or snooze: frank stops vibrating only when that
+        // alarm rang, since its stop has no side.
+        let one_alarm = match &cmd {
+            Cmd::StopAlarm { alarm_id: Some(id) } => Some(schedule.stop_alarm(id, now)),
+            Cmd::SnoozeAlarm { alarm_id, minutes } => Some(schedule.snooze_alarm(alarm_id, *minutes, now)),
+            _ => None,
+        };
+        let preview = match &cmd {
+            Cmd::PreviewAlarm { zone, preview } => Some(schedule.preview(*zone, preview, now)),
+            _ => None,
+        };
         publish(&app.shared, &schedule);
-        match effects {
-            Ok(e) if !e.is_empty() => control::effect_commands(&e, limits.0, limits.1),
-            Ok(_) => match control::frank_commands(&cmd, limits.0, limits.1) {
+        if let Some(result) = preview {
+            // The scheduler sends the vibration and sound within a second.
+            return match result {
+                Ok(()) => {
+                    eprintln!("bedussi-hub: {}", describe(&cmd));
+                    ok(&json!({"ok": true}))
+                }
+                Err(e) if e == crate::schedule::PREVIEW_BUSY => err(409, &e),
+                Err(e) => err(400, &e),
+            };
+        }
+        match (one_alarm, effects) {
+            (Some(effect), _) => effect.map(control::tap_commands).unwrap_or_default(),
+            (None, Ok(e)) if !e.is_empty() => control::effect_commands(&e, limits.0, limits.1),
+            (None, Ok(_)) => match control::frank_commands(&cmd, limits.0, limits.1) {
                 Ok(c) => c,
                 Err(e) => return err(400, &e),
             },
-            Err(e) => return err(404, &e),
+            (None, Err(e)) => return err(404, &e),
         }
     };
     match run_frank(control, cmds) {
