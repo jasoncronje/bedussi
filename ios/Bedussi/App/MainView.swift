@@ -73,7 +73,7 @@ struct MainView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background {
-                Ground(tint: Theme.cool)
+                Ground(mood: .cool)
             }
             .sheet(isPresented: $isAddingProfile) {
                 ProfileEditor(snapshot: snapshot, profile: nil)

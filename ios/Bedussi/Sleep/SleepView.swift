@@ -15,7 +15,7 @@ struct SleepView: View {
 
     var body: some View {
         let night = nights.first { $0.id == selectedID } ?? nights.last
-        Screen(tint: Theme.night) {
+        Screen(mood: .night) {
             HStack(spacing: 0) {
                 ForEach(nights) { item in
                     let isOn = item.id == night?.id

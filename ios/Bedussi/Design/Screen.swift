@@ -6,7 +6,7 @@ struct Screen<Content: View>: View {
     var title: String?
     /// Leaves the ground to the caller, for a screen that draws its own.
     var isClear = false
-    var tint = Color.gray
+    var mood = Mood.neutral
     var maxWidth: CGFloat = 560
     @ViewBuilder var content: Content
 
@@ -24,7 +24,7 @@ struct Screen<Content: View>: View {
         .scrollIndicators(.hidden)
         .background {
             if !isClear {
-                Ground(tint: tint)
+                Ground(mood: mood)
             }
         }
         if let title {

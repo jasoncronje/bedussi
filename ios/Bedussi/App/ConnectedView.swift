@@ -61,7 +61,7 @@ struct ConnectedView: View {
         .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
-            Ground(tint: .gray)
+            Ground()
         }
     }
 }

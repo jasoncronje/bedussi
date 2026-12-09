@@ -80,7 +80,7 @@ struct OnboardingView: View {
             .frame(maxWidth: .infinity)
         }
         .background {
-            Ground(tint: Theme.cool)
+            Ground(mood: .cool)
         }
         .sheet(isPresented: $isScanning) {
             ScanSheet { text in

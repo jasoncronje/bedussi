@@ -38,7 +38,7 @@ struct BedView: View {
             }
         }
         .background {
-            Ground(tint: state.isOn ? (state.targetLevel > 0 ? Theme.warm : Theme.cool) : Color.gray)
+            Ground(mood: state.isOn ? .temperature(state.targetLevel, limits: snapshot.limits) : .neutral)
         }
         .modifier(ProfileToolbar(snapshot: snapshot, profile: profile))
         .sensoryFeedback(.success, trigger: starts)

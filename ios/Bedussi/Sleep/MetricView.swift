@@ -8,7 +8,7 @@ struct MetricView: View {
     let night: NightSummary?
 
     var body: some View {
-        Screen(title: metric.name, tint: Theme.night) {
+        Screen(title: metric.name, mood: .night) {
             if let night {
                 let average = metric.average(night)
                 Caps("Average")
