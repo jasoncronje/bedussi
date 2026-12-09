@@ -5,9 +5,21 @@ set -euo pipefail
 source "$(dirname "$0")/_hub.sh"
 "$(dirname "$0")/restore.sh" || true
 ssh_hub "
-  systemctl disable --now bedussi-hub.service 2>/dev/null || true
-  rm -f /etc/systemd/system/bedussi-hub.service
-  systemctl daemon-reload
+  set -e
+  systemctl stop bedussi-hub.service 2>/dev/null || true
   rm -rf /persistent/bedussi/bin /persistent/bedussi/mode
-  [ '${PURGE:-0}' = 1 ] && rm -rf /persistent/bedussi || true
+  [ '${PURGE:-0}' = 1 ] && rm -rf /persistent/bedussi/* || true
+  sync
+  systemctl stop persistent-bedussi.mount 2>/dev/null || true
+  units='bedussi-hub.service bedussi-dir.service persistent-bedussi.mount dac.service.d/bedussi.conf multi-user.target.wants/bedussi-hub.service multi-user.target.wants/persistent-bedussi.mount'
+  LOWER=/overlay/lower/root
+  if [ -e \$LOWER/etc/systemd/system/bedussi-hub.service ]; then
+    dev=\$(awk -v m=\$LOWER '\$5 == m {print \$3}' /proc/self/mountinfo)
+    part=/dev/\$(sed -n 's/^DEVNAME=//p' /sys/dev/block/\$dev/uevent)
+    blockdev --setrw \$part; mount -o remount,rw \$LOWER
+    for u in \$units; do rm -f \$LOWER/etc/systemd/system/\$u; done; sync
+    mount -o remount,ro \$LOWER; blockdev --setro \$part
+  fi
+  for u in \$units; do rm -f /etc/systemd/system/\$u; done
+  systemctl daemon-reload
   echo removed"

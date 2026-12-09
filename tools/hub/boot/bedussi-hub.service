@@ -1,6 +1,9 @@
 [Unit]
 Description=Bedussi hub (shadow or control mode, see /persistent/bedussi/mode)
-After=nats-server.service network-online.target
+# /persistent is in RAM under Eight Sleep's RAM overlay; Bedussi's folder is
+# bind-mounted from the card so it survives a reboot (docs/notes/storage.md).
+Requires=persistent-bedussi.mount
+After=persistent-bedussi.mount nats-server.service network-online.target
 Wants=nats-server.service
 
 [Service]

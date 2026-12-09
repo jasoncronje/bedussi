@@ -1,0 +1,16 @@
+[Unit]
+Description=/persistent/bedussi on the card, not in the RAM overlay pool (as persistent-tracks.mount)
+ConditionPathIsMountPoint=/overlay/lower/persistent
+ConditionPathIsReadWrite=/overlay/lower/persistent
+Requires=bedussi-dir.service
+After=bedussi-dir.service persistent.mount
+RequiresMountsFor=/persistent /overlay/lower/persistent
+
+[Mount]
+What=/overlay/lower/persistent/bedussi
+Where=/persistent/bedussi
+Type=none
+Options=bind
+
+[Install]
+WantedBy=multi-user.target

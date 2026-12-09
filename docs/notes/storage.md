@@ -42,3 +42,30 @@ From the 161 s night capture (`captures/2026-12-08/night`), CBOR bytes:
 
 About 650 MB a day, ~19 GB for 30 days, against 838 MB free on p8. The PRD's
 "raw 30-day window" cannot be full-rate raw on the hub.
+
+## Fix: Bedussi on the card (2026-12-09)
+
+`tools/hub/install.sh` now runs `persist_hub` (`tools/hub/_hub.sh`):
+
+- `/persistent/bedussi` is bind-mounted from `/overlay/lower/persistent/bedussi`
+  on mmcblk0p8 (`persistent-bedussi.mount`, with `bedussi-dir.service` making
+  the folder), the way Eight Sleep keeps `/persistent/tracks` on the card.
+- The units in `tools/hub/boot` are written to the eMMC root
+  (`/overlay/lower/root/etc/systemd/system`, mmcblk0p5 unlocked with
+  `blockdev --setrw` and a rw remount only while copying, only when they
+  differ) and to the live `/etc`.
+- Control mode survives a reboot without a mask: the `dac.service.d/bedussi.conf`
+  drop-in has `ExecCondition` that skips dac while `/persistent/bedussi/mode` is
+  `control`. If the card folder is missing, dac runs as stock.
+- An Eight Sleep update that switches to the B rootfs drops the units: the
+  hub comes back stock, with Bedussi's folder still on the card.
+- `tools/hub/remove.sh` removes the units from both places.
+
+## Metrics storage: two modes (decided 2026-12-09)
+
+- **Basic, on the hub:** per-second summaries and nightly results in SQLite
+  on the card, kept for a limited window. Enough to re-run presence and
+  sessions. Full-rate raw is not kept on the hub.
+- **Deep, optional:** a helper in a Docker container on the user's server
+  pulls the full raw stream from the hub and stores and aggregates all of it.
+  Not built yet.

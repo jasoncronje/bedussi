@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Hand the bed to Bedussi: stop Eight Sleep's dac (masked, so it stays off
-# across reboots) and run bedussi-hub in control mode, serving frank's
+# Hand the bed to Bedussi: stop Eight Sleep's dac (its drop-in keeps it off
+# across reboots while the mode is control) and run bedussi-hub in control mode, serving frank's
 # dac.sock. frank keeps the bed as it is during the switch.
 # Undo with tools/hub/restore.sh.
 #
@@ -10,8 +10,10 @@ set -euo pipefail
 source "$(dirname "$0")/_hub.sh"
 ssh_hub 'set -e
   test -x /persistent/bedussi/bin/bedussi-hub || { echo "bedussi-hub is not installed; run tools/hub/install.sh"; exit 1; }
-  systemctl mask --now dac.service >/dev/null 2>&1
+  mountpoint -q /persistent/bedussi || { echo "Bedussi is not on the card yet; run tools/hub/install.sh"; exit 1; }
   echo control > /persistent/bedussi/mode
+  sync
+  systemctl stop dac.service
   systemctl restart bedussi-hub.service
   for i in $(seq 1 60); do
     if journalctl -u bedussi-hub --since "-70s" --no-pager -o cat | grep -q "frank connected"; then

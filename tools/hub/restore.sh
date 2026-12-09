@@ -6,6 +6,7 @@ set -euo pipefail
 source "$(dirname "$0")/_hub.sh"
 ssh_hub 'set -e
   echo shadow > /persistent/bedussi/mode
+  sync
   if systemctl is-enabled --quiet bedussi-hub.service 2>/dev/null; then systemctl restart bedussi-hub.service; fi
   rm -f /persistent/deviceinfo/dac.sock
   systemctl unmask dac.service >/dev/null 2>&1

@@ -1,0 +1,12 @@
+[Unit]
+Description=Bedussi's folder on the card's persist, under the RAM overlay's /persistent
+ConditionPathIsMountPoint=/overlay/lower/persistent
+ConditionPathIsReadWrite=/overlay/lower/persistent
+DefaultDependencies=no
+RequiresMountsFor=/overlay/lower/persistent
+Before=persistent-bedussi.mount local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/mkdir -p /overlay/lower/persistent/bedussi
