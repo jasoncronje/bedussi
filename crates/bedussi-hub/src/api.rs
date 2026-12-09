@@ -79,6 +79,19 @@ impl Shared {
         }
     }
 
+    /// frank's live state, for the daily prime. Presence stays `Unknown`
+    /// until the hub calibrates in-bed detection.
+    pub fn prime_conditions(&self) -> crate::schedule::Conditions {
+        let g = lock(&self.inner);
+        let live = &g.0.live;
+        crate::schedule::Conditions {
+            is_on: [live.left.is_on, live.right.is_on],
+            is_priming: live.water.is_priming,
+            has_water: live.water.has_water,
+            presence: [crate::schedule::Presence::Unknown; 2],
+        }
+    }
+
     pub fn limits(&self) -> (i32, i32) {
         let g = lock(&self.inner);
         (g.0.limits.min_level, g.0.limits.max_level)
@@ -344,6 +357,7 @@ fn command(app: &App, body: &[u8]) -> Reply {
             Cmd::DeleteProfile { id } => Some(schedule.delete_profile(id)),
             Cmd::CancelNap { profile_id } => Some(schedule.cancel_nap(profile_id)),
             Cmd::SetTimeZone { time_zone } => Some(schedule.set_time_zone(time_zone)),
+            Cmd::SetDailyPrime(setting) => Some(schedule.set_daily_prime(*setting, now)),
             Cmd::SetTapAction { zone, gesture, action } => Some(schedule.set_tap_action(*zone, *gesture, *action)),
             _ => None,
         };

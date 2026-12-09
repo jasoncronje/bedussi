@@ -118,7 +118,7 @@ fn spawn_scheduler(
         loop {
             thread::sleep(Duration::from_secs(1));
             let limits = shared.limits();
-            let (effects, tapped, buzzes) = {
+            let (effects, tapped, buzzes, prime) = {
                 let mut s = schedule.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 let now = now_ms_i64();
                 let mono = i64::try_from(start.elapsed().as_millis()).unwrap_or(i64::MAX);
@@ -138,9 +138,20 @@ fn spawn_scheduler(
                     .into_iter()
                     .filter_map(|t| s.tap(t, shared.target_level(t.side), now, limits))
                     .collect();
+                // No prime on a clock that is not trusted.
+                let prime = check.trusted && s.prime_due(now, &shared.prime_conditions());
                 api::publish(&shared, &s);
-                (effects, tapped, s.take_buzzes())
+                (effects, tapped, s.take_buzzes(), prime)
             };
+            if prime {
+                let result = api::run_frank(&control, vec![frank_proto::Command::Prime]).map_err(|(_, e)| e);
+                let mut s = schedule.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                s.prime_sent(now_ms_i64(), result);
+                api::publish(&shared, &s);
+                // Hook: once presence is calibrated, recalibrate each side
+                // here after a prime that ran (free-sleep: left at :00, right
+                // at :30 of the prime hour, from the last 6 hours of data).
+            }
             for effect in tapped {
                 eprintln!("bedussi-hub: tap: {effect:?}");
                 if let Err((_, e)) = api::run_frank(&control, control::tap_commands(effect)) {
@@ -396,5 +407,51 @@ mod tests {
         let _ = std::fs::remove_file(&socket);
         assert_eq!(level, -10);
         assert_eq!(fake.state().right.target_level, 0);
+    }
+
+    /// The daily prime reaches a fake frank: set for the current minute, the
+    /// scheduler sends `PRIME` once and shows it ran.
+    #[test]
+    fn daily_prime_reaches_frank() {
+        let dir = files::test_dir("e2e-prime");
+        let socket = PathBuf::from(format!("/tmp/bedussi-hub-e2e-prime-{}.sock", std::process::id()));
+        let shared = api::Shared::new(state::HubState::new("pod".into(), Mode::Control));
+        let tx = control::spawn(socket.clone(), shared.clone());
+
+        let now = now_ms_i64();
+        let minutes = i32::try_from((now / 60_000).rem_euclid(1440)).unwrap();
+        let mut schedule = schedule::Scheduler::load(&dir, now).unwrap();
+        schedule.set_time_zone("UTC").unwrap();
+        let time = schedule::TimeOfDay { minutes };
+        schedule.set_daily_prime(schedule::DailyPrime { enabled: true, time }, now).unwrap();
+        let schedule = Arc::new(Mutex::new(schedule));
+
+        // frank first, so the first try reaches it.
+        let fake = FakeFrank::with_state(FakeState { ack_reply: b"0".to_vec(), ..FakeState::default() });
+        for _ in 0..50 {
+            if socket.exists() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        fake.connect(&socket).unwrap();
+        thread::sleep(Duration::from_millis(1500));
+        spawn_scheduler(shared.clone(), schedule.clone(), tx, clock::Guard::new(None, None, 0));
+        let mut ran = None;
+        for _ in 0..100 {
+            let last = schedule.lock().unwrap().view().daily_prime.last;
+            if last.is_some() {
+                ran = last;
+                break;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        thread::sleep(Duration::from_millis(1500));
+        let _ = std::fs::remove_file(&socket);
+        let ran = ran.expect("the daily prime never ran");
+        assert_eq!(ran.outcome, schedule::prime::Outcome::Ran, "{ran:?}");
+        let primes = fake.state().commands().into_iter().filter(|c| *c == frank_proto::Command::Prime).count();
+        assert_eq!(primes, 1);
+        assert!(fake.state().priming);
     }
 }

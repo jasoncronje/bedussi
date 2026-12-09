@@ -91,6 +91,7 @@ Schedule (stored in either mode; run only in control mode):
 | `{"type":"saveProfile","profile":{...}}` | BedussiKit's `Profile` JSON, dates as Unix ms. Adds or replaces by `id` (any case). Levels and minutes are clamped; name 1–64 characters; at most 8 profiles and 16 alarms each. Fields the hub does not use (`base`, `audio`, `soundID`) are stored and returned as sent. Alarm `vibrationIntensity` is clamped to 1–100 and an unknown `vibrationPattern` becomes `rise`. The hub sets `isPaused`: a profile that takes a side pauses the other profile there. |
 | `{"type":"deleteProfile","id":"<id>"}` | 404 unknown id. |
 | `{"type":"cancelNap","profileId":"<id>"}` | Ends the nap timer; the side keeps running until the night or a command changes it. |
+| `{"type":"setDailyPrime","enabled":true,"time":{"minutes":840}}` | Daily prime, hub-wide. `time` is minutes after local midnight (BedussiKit's `TimeOfDay`). Off by default, 14:00. See Daily prime. |
 | `{"type":"setTapAction","zone":"left","gesture":"triple","action":{"type":"warmer","steps":1}}` | What a tap gesture does on a side (`both` sets both). `gesture`: `double`, `triple`, `quad`. No `action` (or `null`) clears it. See Tap gestures. |
 
 | Reply | When |
@@ -193,6 +194,34 @@ Eight Sleep's software handles taps.
 tap also stops frank's own vibration. Until checked on the bed, treat this
 as untested hardware behaviour.
 
+## Daily prime
+
+In control mode, with `dailyPrime.enabled` and a time zone set, the hub sends
+frank `13` (prime) once a day at `dailyPrime.time` in the bed's time zone
+(`crates/bedussi-hub/src/schedule/prime.rs`). In shadow mode Eight Sleep's
+software primes.
+
+- **Window.** It may start from the set time until 30 minutes after, once
+  per local date. A hub that restarts inside the window primes then; one
+  that restarts later waits for tomorrow. A window that starts before
+  midnight counts for the day it started.
+- **Setting it.** A time already more than a minute past today waits for
+  tomorrow; the current minute primes now. Changing the time re-arms a day
+  that has not primed yet; a day that primed does not prime again.
+- **DST.** A time inside the spring-forward gap primes just after it (02:30
+  → 03:30); a time that happens twice primes at the first.
+- **Skips** (recorded with the reason, and the day counts as done): frank
+  already priming, the tank empty, a side on, Cool fast on a side, a nap
+  running, a night running or starting within the hour, or someone in bed.
+  Presence is not calibrated yet, so the last never fires; the schedule and
+  frank's on/off decide.
+- **Failures.** If frank does not take the command, it is tried again every
+  5 minutes while the window is open.
+- **Clock.** Nothing primes while the clock is not trusted (see Schedules); a
+  window that passes meanwhile is not made up.
+- Unlike free-sleep, the hub does not reboot before priming. Recalibrating
+  presence after a prime (free-sleep does it per side) is not built yet.
+
 ## State object
 
 ```json
@@ -217,6 +246,11 @@ as untested hardware behaviour.
   "timeZone": "America/Los_Angeles",
   "profiles": [ { "id": "...", "name": "Alex", "zone": "left", "isPaused": false, "...": "BedussiKit Profile" } ],
   "coolFastUntilMs": [null, null],
+  "dailyPrime": {
+    "enabled": true,
+    "time": {"minutes": 840},
+    "last": {"atMs": 1796853600000, "date": "2026-12-09", "outcome": "skipped", "reason": "the left side is on"}
+  },
   "alarmRingingUntilMs": [null, null],
   "taps": {
     "left": {"double": {"type": "stopAlarm"}, "triple": null, "quad": null},
@@ -248,6 +282,7 @@ Every value can be `null` until the hub has seen its source (within ~10 s).
 | `frank.connected` | frank is on the hub's `dac.sock` | `null` |
 | `timeZone`, `profiles` | the hub's schedule (`schedule.json`) | same, not run |
 | `coolFastUntilMs` | left, right: Cool fast ends (Unix ms) | `[null, null]` |
+| `dailyPrime` | the setting, and `last`: `null` or the last day's result, `outcome` `ran`, `skipped` or `failed`, with `reason` unless it ran | same, never runs |
 | `alarmRingingUntilMs` | left, right: an alarm vibrates until (Unix ms) | `[null, null]` |
 | `taps` | tap actions per side (Tap gestures) | same, not run |
 | `clock` | whether schedules run, and why (Clock); `lastJumpMs` is the last jump's size (negative: back) | `null` |

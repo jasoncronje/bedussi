@@ -25,6 +25,9 @@ use crate::control::{MANUAL_ON_SECONDS, Zone};
 use crate::files;
 use crate::taps::{Gesture, Tap, TapAction, TapSettings};
 
+pub mod prime;
+pub use prime::{Conditions, DailyPrime, Presence};
+
 const MINUTE_MS: i64 = 60_000;
 const MAX_PROFILES: usize = 8;
 const MAX_ALARMS: usize = 16;
@@ -317,6 +320,9 @@ pub struct Stored {
     pub profiles: Vec<Profile>,
     #[serde(default)]
     pub taps: TapSettings,
+    /// The daily prime's setting and last result.
+    #[serde(default, rename = "dailyPrime")]
+    pub prime: prime::Stored,
 }
 
 /// What the API shows of the schedule.
@@ -334,6 +340,8 @@ pub struct View {
     pub alarm_ringing_until_ms: [Option<i64>; 2],
     /// What each tap gesture does, per side.
     pub taps: TapSettings,
+    /// The daily prime's setting and last result.
+    pub daily_prime: prime::View,
 }
 
 pub struct Scheduler {
@@ -354,6 +362,7 @@ pub struct Scheduler {
     ringing: [Option<Ringing>; 2],
     /// Snoozed alarms (alarm id, vibration due at `at_ms`).
     snoozes: Vec<(String, Buzz)>,
+    prime_rt: prime::Runtime,
     last_ms: i64,
     clock: Option<ClockView>,
 }
@@ -393,6 +402,7 @@ impl Scheduler {
             buzzes: Vec::new(),
             ringing: [None, None],
             snoozes: Vec::new(),
+            prime_rt: prime::Runtime::default(),
             last_ms: now_ms,
             clock: None,
         }
@@ -407,6 +417,7 @@ impl Scheduler {
             clock: self.clock,
             alarm_ringing_until_ms: self.ringing.clone().map(|r| r.map(|r| r.until)),
             taps: self.stored.taps,
+            daily_prime: self.prime_view(),
         }
     }
 
@@ -846,11 +857,11 @@ impl Scheduler {
 mod tests {
     use super::*;
 
-    const LIMITS: (i32, i32) = (-100, 100);
+    pub(super) const LIMITS: (i32, i32) = (-100, 100);
     const TZ: &str = "America/Los_Angeles";
 
     /// Unix ms of a wall-clock time in Los Angeles. 2026-12-07 is a Monday.
-    fn at(day: i8, hour: i8, minute: i8) -> i64 {
+    pub(super) fn at(day: i8, hour: i8, minute: i8) -> i64 {
         civil::date(2026, 12, day)
             .at(hour, minute, 0, 0)
             .to_zoned(time_zone(TZ).unwrap())
@@ -866,7 +877,7 @@ mod tests {
     /// A profile as BedussiKit encodes it: bedtime 22:00, levels 0 / -20 / 0,
     /// lead 30, Night after 60, Dawn after 240, off 30 after the alarm,
     /// fallback 600, one weekday alarm at 07:00 with a 20-minute warm-up to 30.
-    fn jason(zone: &str) -> Profile {
+    pub(super) fn jason(zone: &str) -> Profile {
         profile(&format!(
             r#"{{"id":"A1","name":" Alex ","zone":"{zone}","isPaused":false,"isAway":false,
             "night":{{"bedtime":{{"minutes":1320}},"bedtimeLevel":0,"nightLevel":-20,"dawnLevel":0,
@@ -877,7 +888,7 @@ mod tests {
         ))
     }
 
-    fn scheduler(now: i64) -> Scheduler {
+    pub(super) fn scheduler(now: i64) -> Scheduler {
         let mut s = Scheduler::new(Stored::default(), now);
         s.set_time_zone(TZ).unwrap();
         s

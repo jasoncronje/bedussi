@@ -20,7 +20,7 @@ use frank_proto::{AlarmPayload, Command, FrankConnection, Level, Settings, Side,
 use serde::{Deserialize, Serialize};
 
 use crate::api::Shared;
-use crate::schedule::{Buzz, Effect, Profile, TapEffect};
+use crate::schedule::{Buzz, DailyPrime, Effect, Profile, TapEffect};
 use crate::taps::{Gesture, TapAction};
 
 pub const DAC_SOCKET: &str = "/persistent/deviceinfo/dac.sock";
@@ -85,6 +85,8 @@ pub enum Cmd {
     /// The bed's IANA time zone, for schedules.
     #[serde(rename_all = "camelCase")]
     SetTimeZone { time_zone: String },
+    /// Primes once a day at `time` (`{"minutes": ...}` after local midnight).
+    SetDailyPrime(DailyPrime),
     /// Any other `type`: known to the app, not built on the hub yet.
     #[serde(other)]
     Unsupported,
@@ -356,6 +358,11 @@ mod tests {
             Cmd::SetTapAction { zone: Zone::Left, gesture: Gesture::Double, action: None }
         );
         assert!(serde_json::from_str::<Cmd>(r#"{"type":"setTapAction","zone":"left","gesture":"single"}"#).is_err());
+        assert_eq!(
+            cmd(r#"{"type":"setDailyPrime","enabled":true,"time":{"minutes":840}}"#),
+            Cmd::SetDailyPrime(DailyPrime { enabled: true, time: crate::schedule::TimeOfDay { minutes: 840 } })
+        );
+        assert!(serde_json::from_str::<Cmd>(r#"{"type":"setDailyPrime","enabled":true}"#).is_err());
         assert_eq!(cmd(r#"{"type":"moveBase","head":10}"#), Cmd::Unsupported);
         assert!(serde_json::from_str::<Cmd>(r#"{"type":"setLevel","zone":"middle","level":1}"#).is_err());
         assert!(serde_json::from_str::<Cmd>(r#"{"zone":"left"}"#).is_err());
