@@ -23,8 +23,8 @@ export default defineConfig({
           label: 'Start here',
           items: [
             { label: 'Compatibility', slug: 'compatibility' },
-            { label: 'Install Bedussi', slug: 'install' },
             { label: 'Root the hub', slug: 'runbooks/root-pod4' },
+            { label: 'Install Bedussi', slug: 'install' },
             { label: 'Pair the app', slug: 'pair' },
           ],
         },
