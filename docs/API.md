@@ -80,6 +80,8 @@ On iOS this means a `URLSessionDelegate` that handles `NSURLAuthenticationMethod
 | `GET /v1/sessions` | yes | `{"sessions":[...]}`, newest first. `?side=left\|right\|bed`, `?from=` / `?to=` wake dates (`YYYY-MM-DD`, inclusive), `?fromMs=` (ends at or after) / `?toMs=` (starts before), `?limit=` (default 100, at most 1000). See [Sessions and metrics](#sessions-and-metrics) |
 | `GET /v1/sessions/<id>` | yes | `{"session":{...},"windowSecs":10,"points":[...]}`: the session and its 10 s points from in to out time (at most 36 h); 404 unknown id |
 | `GET /v1/metrics` | yes | `{"uncalibrated":true,"windowSecs":10,"points":[...]}` for `?fromMs=&toMs=` (required, at most 36 h apart), `?side=left\|right` (default both) |
+| `GET /v1/mqtt` | yes | Home Assistant over MQTT: the broker settings without the password, and the link's status. See [MQTT](#mqtt) |
+| `PUT /v1/mqtt` | yes | Changes the broker settings (only the fields sent). The same reply as `GET`; 400 bad settings |
 | `GET /v1/devices` | yes | `{"devices":[{"id","name","createdMs","lastSeenMs"}],"you":"<your id>"}` |
 | `DELETE /v1/devices/<id>` | yes | `{"ok":true}`; 404 unknown id |
 | `POST /v1/imports/eight-sleep` | yes | `{"profileId":"<id>","nights":[...]}`, at most 60 nights. Stores each night under the profile, replacing the same day. `{"saved":n}`; 400 if the profile id or any night is bad (then none is stored). See Eight Sleep import |
@@ -446,6 +448,75 @@ Files in the state directory: `presence.json` (baselines, last automatic try, tr
 | Take over / give back | `tools/hub/takeover.sh`, `tools/hub/restore.sh` |
 | Remove | `tools/hub/remove.sh` (restores `dac` first; `PURGE=1` also deletes the identity and devices) |
 | Logs | `journalctl -u bedussi-hub`. The service runs at `Nice=10`, `CPUQuota=20%`, `MemoryMax=64M`. |
+
+## MQTT
+
+Home Assistant over MQTT ([HOME-ASSISTANT.md](HOME-ASSISTANT.md) is the user
+guide). Off by default. `PUT /v1/mqtt` takes any of:
+
+```json
+{
+  "enabled": true,
+  "host": "192.168.1.50",
+  "port": 1883,
+  "tls": false,
+  "username": "bedussi",
+  "password": "…",
+  "caCert": "-----BEGIN CERTIFICATE-----\n…",
+  "discoveryPrefix": "homeassistant"
+}
+```
+
+- Fields left out keep their value. `username`, `password` and `caCert` are
+  cleared with `null` or `""`.
+- `tls` without `port` moves a default port: 1883 ↔ 8883.
+- `caCert` is PEM, the CA that signed the broker's certificate. Without it,
+  TLS trusts the hub's system CAs.
+- 400: no `host` when enabling, a `password` without a `username`, a
+  `discoveryPrefix` with `+`, `#` or slashes at the ends, or `caCert` not PEM.
+- The settings, password included, are stored in
+  `/persistent/bedussi/mqtt.json` (mode 600, on the card). The password is
+  never in a reply or a log line.
+- A change reconnects at once.
+
+`GET /v1/mqtt` (and the `PUT` reply):
+
+```json
+{
+  "enabled": true, "host": "192.168.1.50", "port": 1883, "tls": false,
+  "username": "bedussi", "hasPassword": true, "hasCaCert": false,
+  "discoveryPrefix": "homeassistant", "baseTopic": "bedussi/bedussi_0123456789ab",
+  "status": {"state": "connected", "connectedSinceMs": 1765177200000, "lastError": null, "lastErrorMs": null}
+}
+```
+
+`status.state` is `off`, `connecting`, `connected` or `error` (`lastError`
+says why, e.g. `wrong username or password`; the hub retries after 2 s,
+doubling to 60 s).
+
+**On the broker.** The hub's client id and topic root use its node id,
+`bedussi_` plus the first 12 hex digits of its TLS certificate fingerprint.
+
+| Topic | Retained | What |
+|---|---|---|
+| `bedussi/<node>/availability` | yes | `online` once connected; `offline` as the last will (the broker sends it if the program stops or the link dies) and when MQTT is turned off |
+| `bedussi/<node>/<object>` | yes | Each entity's state, published when it changes (checked once a second). `None` means unknown |
+| `bedussi/<node>/<object>/set` | no | Commands from HA. Retained messages here are ignored |
+| `<prefix>/<component>/<node>/<object>/config` | yes | HA discovery. An entity that goes away (a deleted profile or preset) gets an empty config, which removes it from HA |
+| `<prefix>/status` | | HA's birth: on `online` the hub sends discovery and every state again |
+
+A command on a `set` topic becomes the matching `POST /v1/commands` body
+(`setLevel`, `setPower`, `moveBase`, `setVolume`, `playSound`, `stopSound`,
+`stopAlarm`, `snoozeAlarm`, or `saveProfile` with `isPaused` / `isAway`
+changed; the Snooze button sends one `snoozeAlarm` per alarm ringing now)
+and runs through the same code as the app's, so the same rules
+apply: shadow mode refuses direct control, and a profile change that would
+put two active profiles on a side is refused. A refusal is logged and shown
+on the `last_error` entity; the entity keeps its real state. Commands run in
+order on their own thread, so a slow Base move doesn't stall the link.
+
+The client is the hub's own (MQTT 3.1.1, QoS 0, keepalive 60 s, TLS through
+the API's rustls): no new crates.
 
 ## Storage
 

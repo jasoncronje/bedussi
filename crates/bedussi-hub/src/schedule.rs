@@ -985,6 +985,25 @@ impl Scheduler {
         Ok(())
     }
 
+    /// Per side, left then right: when the next alarm of the profile that
+    /// runs there fires (Unix ms). None without a time zone, a running
+    /// profile or an alarm. A snooze pending counts as the next alarm.
+    #[must_use]
+    pub fn next_alarms(&self, now: i64) -> [Option<i64>; 2] {
+        let Some(tz) = &self.tz else { return [None, None] };
+        Side::BOTH.map(|side| {
+            let next = self
+                .owner(side)
+                .filter(|p| p.is_running())
+                .and_then(|p| p.next_alarm(now, tz));
+            let snoozed = self.snoozes.iter().filter(|(_, b)| b.side == side).map(|(_, b)| b.at_ms).min();
+            match (next, snoozed) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            }
+        })
+    }
+
     /// Runs a tap gesture's action. `target_level` is the side's set point
     /// as frank last reported it. Returns what frank should do, if anything.
     pub fn tap(&mut self, tap: Tap, target_level: Option<i32>, now: i64, limits: (i32, i32)) -> Option<TapEffect> {
@@ -1604,6 +1623,30 @@ pub(crate) mod tests {
         s.alarm_stopped();
         run(&mut s, at(8, 7, 12), at(8, 7, 30));
         assert!(s.take_buzzes().is_empty());
+    }
+
+    /// The next alarm per side, for Home Assistant: a snooze shows as the
+    /// next one; a paused profile has none.
+    #[test]
+    fn api_snooze_and_next_alarm() {
+        let mut s = scheduler(at(8, 6, 58));
+        assert_eq!(s.next_alarms(at(8, 6, 58)), [None, None]);
+        s.save_profile(alex("left"), LIMITS).unwrap();
+        assert_eq!(s.next_alarms(at(8, 6, 58)), [Some(at(8, 7, 0)), None]);
+        s.tick(at(8, 7, 0), LIMITS);
+        s.take_buzzes();
+        assert!(s.snooze_alarm("W1", 9, at(8, 7, 1)).is_some());
+        assert_eq!(s.next_alarms(at(8, 7, 2)), [Some(at(8, 7, 10)), None]);
+        run(&mut s, at(8, 7, 2), at(8, 7, 9));
+        assert!(s.take_buzzes().is_empty());
+        s.tick(at(8, 7, 10), LIMITS);
+        assert_eq!(s.take_buzzes().len(), 1);
+        // A paused profile has no next alarm.
+        let mut paused = alex("left");
+        paused.is_paused = true;
+        s.save_profile(paused, LIMITS).unwrap();
+        s.alarm_stopped();
+        assert_eq!(s.next_alarms(at(8, 7, 20)), [None, None]);
     }
 
     /// The test profile with its alarm sounding `sound`.

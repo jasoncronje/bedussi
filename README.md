@@ -27,7 +27,7 @@ The Pod is a good bed run from someone else's servers. Bedussi keeps the hardwar
 - Base control (head and feet angles, presets) and the speaker (soundscapes, alarm sounds).
 - Nightly metrics: time in bed, heart rate, breathing rate and bed temperature, all labelled uncalibrated.
 - Signed releases with rollback, installed from the app.
-- Home Assistant over MQTT.
+- Home Assistant over MQTT ([setup](docs/HOME-ASSISTANT.md)).
 
 The full plan is in [docs/PRD.md](docs/PRD.md). What waits until later, and why, is in [docs/DEFERRED.md](docs/DEFERRED.md).
 

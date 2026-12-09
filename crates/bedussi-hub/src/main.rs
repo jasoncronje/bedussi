@@ -22,6 +22,7 @@ mod imports;
 mod labels;
 mod level;
 mod metrics;
+mod mqtt;
 mod nats;
 mod occupancy;
 mod schedule;
@@ -457,7 +458,9 @@ fn serve(args: &Args, identity: &tls::Identity, name: String) {
         fingerprint: identity.fingerprint(),
         update_lock: Mutex::new(()),
         spawn_guard: update::spawn_guard,
+        mqtt: Arc::new(mqtt::Mqtt::load(&args.dir, &identity.fingerprint())),
     });
+    mqtt::spawn(app.clone());
     eprintln!(
         "bedussi-hub {} ({mode:?} mode) on https://{}, cert sha256 {}, reading nats {}",
         update::VERSION,

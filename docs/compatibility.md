@@ -52,7 +52,7 @@ What Bedussi has been tested on so far. It is early, and everything below comes 
 | Alarms (vibration) | 🔜 | Protocol decoded, not on the hub yet |
 | Presence and sleep tracking | 🔜 | Detector built and tested on recordings. See [Presence](PRESENCE.md) and [Sleep sessions](SESSIONS.md). |
 | Import Eight Sleep history | 🟡 | [Import](IMPORT.md) |
-| Home Assistant (over MQTT) | 🔜 | Planned for v1 |
+| Home Assistant (over MQTT) | 🟡 | [Home Assistant](HOME-ASSISTANT.md). Tested against a local Mosquitto, not yet with a real Home Assistant |
 
 ## Computer and phone
 

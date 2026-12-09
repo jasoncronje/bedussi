@@ -55,6 +55,11 @@ impl Shared {
         (serde_json::to_string(&g.0).unwrap_or_default(), g.1)
     }
 
+    /// A copy of the whole state (the MQTT bridge reads it once a second).
+    pub fn state(&self) -> HubState {
+        lock(&self.inner).0.clone()
+    }
+
     fn health(&self) -> String {
         let g = lock(&self.inner);
         json!({"ok": true, "name": g.0.hub.name, "version": g.0.hub.version, "mode": g.0.hub.mode})
@@ -134,6 +139,8 @@ pub struct App {
     pub update_lock: Mutex<()>,
     /// Starts the update guard (`update::spawn_guard`; a no-op in tests).
     pub spawn_guard: crate::update::Spawn,
+    /// Home Assistant over MQTT: settings and link status.
+    pub mqtt: Arc<crate::mqtt::Mqtt>,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -320,6 +327,14 @@ pub fn route(app: &App, req: &Request, now_ms: u64) -> Reply {
         }
         ("POST", "/v1/commands") => command(app, &req.body),
         ("POST", PRESENCE_CALIBRATE) => calibrate(app, &req.body, now_ms),
+        ("GET", MQTT) => ok(&app.mqtt.view()),
+        ("PUT", MQTT) => match app.mqtt.change(&req.body) {
+            Ok(v) => {
+                eprintln!("bedussi-hub: MQTT settings changed");
+                ok(&v)
+            }
+            Err((code, e)) => err(code, &e),
+        },
         ("POST", "/v1/pairing-codes") => match devices::create_code(&app.dir, now_ms) {
             Ok(new) => {
                 let host = req
@@ -356,7 +371,7 @@ pub fn route(app: &App, req: &Request, now_ms: u64) -> Reply {
         (_, p) if p == LABELS || p == LABELS_TEXT || p.starts_with(LABELS_ONE) => labels_route(app, m, p, &req.query, &req.body, &device, now_ms),
         (_, p) if p == IMPORTS || p.starts_with(IMPORTS_PROFILE) => imports_route(app, m, p, &req.query, &req.body),
         (_, p) if p == UPDATE || p.starts_with("/v1/update/") => update_route(app, m, p, &req.body, now_ms),
-        (_, "/v1/state" | "/v1/events" | "/v1/commands" | "/v1/pairing-codes" | "/v1/devices" | "/v1/storage" | "/v1/export" | PRESENCE_CALIBRATE) => {
+        (_, "/v1/state" | "/v1/events" | "/v1/commands" | "/v1/pairing-codes" | "/v1/devices" | "/v1/storage" | "/v1/export" | PRESENCE_CALIBRATE | MQTT) => {
             err(405, "method not allowed")
         }
         _ => err(404, "not found"),
@@ -446,6 +461,7 @@ fn metrics_route(app: &App, m: &str, path: &str, query: &str) -> Reply {
         Err(e) => err(500, &e.to_string()),
     }
 }
+const MQTT: &str = "/v1/mqtt";
 
 /// "Bed is empty, calibrate now" (docs/PRESENCE.md, Calibration). Body
 /// `{"side": "left" | "right" | "both"}`; empty means both.
@@ -664,7 +680,9 @@ pub fn run_frank(control: &Mutex<Sender<control::Request>>, cmds: Vec<frank_prot
 
 const SHADOW: &str = "shadow mode: Eight Sleep's software is running the bed, so this hub only reads";
 
-fn command(app: &App, body: &[u8]) -> Reply {
+/// `POST /v1/commands`. The MQTT bridge sends Home Assistant's commands
+/// here too, so they get the same checks.
+pub fn command(app: &App, body: &[u8]) -> Reply {
     let cmd: Cmd = match serde_json::from_slice(body) {
         Ok(c) => c,
         Err(e) => return err(400, &format!("bad command: {e}")),
@@ -950,7 +968,7 @@ pub fn serve(listener: &TcpListener, cfg: &Arc<ServerConfig>, app: &Arc<App>) ->
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::files;
     use crate::state::Mode;
@@ -977,7 +995,7 @@ mod tests {
         assert!(read_request(&mut Cursor::new(&b"POST / HTTP/1.1\r\nContent-Length: 5\r\n\r\nab"[..])).is_err());
     }
 
-    fn app(control: Option<Sender<control::Request>>) -> App {
+    pub(crate) fn app(control: Option<Sender<control::Request>>) -> App {
         let dir = files::test_dir("api");
         App {
             shared: Shared::new(HubState::new("pod".into(), if control.is_some() { Mode::Control } else { Mode::Shadow })),
@@ -988,6 +1006,7 @@ mod tests {
             speaker: Arc::new(crate::speaker::Speaker::new(&dir)),
             store: Arc::new(crate::store::Store::open(&dir).unwrap()),
             presence: Arc::new(Mutex::new(crate::occupancy::Occupancy::load(&dir, presence::Config::default()))),
+            mqtt: Arc::new(crate::mqtt::Mqtt::load(&dir, &"ab".repeat(32))),
             dir,
             port: 8790,
             fingerprint: "ab".repeat(32),
