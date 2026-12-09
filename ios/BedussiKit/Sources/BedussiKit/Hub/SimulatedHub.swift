@@ -29,6 +29,9 @@ public actor SimulatedHub: HubClient {
     private var ticker: Task<Void, Never>?
     private let storageURL: URL?
     private let calendar: Calendar
+    /// Presence labels. Kept in memory only: the demo bed has no sensors to tune.
+    private var labels: [PresenceLabel] = []
+    private var nextLabelID: Int64 = 1
 
     public init(storageURL: URL? = nil, calendar: Calendar = .current, now: Date = .now) {
         self.storageURL = storageURL
@@ -67,6 +70,21 @@ public actor SimulatedHub: HubClient {
 
     public func nights(for side: Side) -> [NightSummary] {
         SimulatedNights.make(side: side, endingOn: .now, calendar: calendar)
+    }
+
+    public func presenceLabels(limit: Int = 100) -> [PresenceLabel] {
+        Array(labels.reversed().prefix(limit))
+    }
+
+    public func addPresenceLabel(side: Side, state: PresenceLabel.State) -> PresenceLabel {
+        let label = PresenceLabel(id: nextLabelID, side: side, state: state, at: .now, device: "demo")
+        nextLabelID += 1
+        labels.append(label)
+        return label
+    }
+
+    public func removePresenceLabel(id: Int64) {
+        labels.removeAll { $0.id == id }
     }
 
     // MARK: Commands

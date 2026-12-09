@@ -6,4 +6,12 @@ public protocol HubClient: Sendable {
     func send(_ command: HubCommand) async throws
     /// Most recent night first.
     func nights(for side: Side) async throws -> [NightSummary]
+
+    // Presence labels (`docs/API.md`, Presence labels). They change nothing on the bed.
+
+    /// Most recent first.
+    func presenceLabels(limit: Int) async throws -> [PresenceLabel]
+    /// Labels `side` as `state` now, on the hub's clock.
+    func addPresenceLabel(side: Side, state: PresenceLabel.State) async throws -> PresenceLabel
+    func removePresenceLabel(id: Int64) async throws
 }

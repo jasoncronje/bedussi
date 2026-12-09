@@ -181,6 +181,41 @@ public actor NetworkHub: HubClient {
         []
     }
 
+    // MARK: Presence labels
+
+    public func presenceLabels(limit: Int = 100) async throws -> [PresenceLabel] {
+        var request = request("v1/presence/labels")
+        request.url?.append(queryItems: [URLQueryItem(name: "limit", value: String(limit))])
+        let (data, status) = try await Self.perform(request, session: session, trust: trust)
+        if status == 404 { throw HubError.notFound("presence labels; update the hub first") }
+        try Self.check(status: status, data: data)
+        guard let reply = try? HubJSON.decoder.decode(WireLabels.self, from: data) else {
+            throw HubError.unreachable("The hub sent a reply this app doesn't understand.")
+        }
+        return reply.labels
+    }
+
+    public func addPresenceLabel(side: Side, state: PresenceLabel.State) async throws -> PresenceLabel {
+        var request = request("v1/presence/labels", method: "POST")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(["side": side.rawValue, "state": state.rawValue])
+        let (data, status) = try await Self.perform(request, session: session, trust: trust)
+        if status == 404 { throw HubError.notFound("presence labels; update the hub first") }
+        try Self.check(status: status, data: data)
+        guard let reply = try? HubJSON.decoder.decode(WireLabel.self, from: data) else {
+            throw HubError.unreachable("The hub sent a reply this app doesn't understand.")
+        }
+        return reply.label
+    }
+
+    public func removePresenceLabel(id: Int64) async throws {
+        let request = request("v1/presence/labels/\(id)", method: "DELETE")
+        let (data, status) = try await Self.perform(request, session: session, trust: trust)
+        // Already gone counts as removed.
+        if status == 404, (try? JSONDecoder().decode(WireError.self, from: data))?.error == "no such label" { return }
+        try Self.check(status: status, data: data)
+    }
+
     // MARK: Eight Sleep import
 
     /// Stores one profile's nights on the hub, replacing any of the same
@@ -464,6 +499,14 @@ public actor NetworkHub: HubClient {
 private struct WireImport: Encodable {
     var profileId: String
     var nights: [ImportedNight]
+}
+
+private struct WireLabels: Decodable {
+    var labels: [PresenceLabel]
+}
+
+private struct WireLabel: Decodable {
+    var label: PresenceLabel
 }
 
 private struct WireNights: Decodable {

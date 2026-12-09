@@ -6,4 +6,5 @@ enum Route: Hashable {
     case audio
     case settings
     case metric(Metric, nightID: String)
+    case labels
 }

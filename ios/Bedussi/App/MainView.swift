@@ -27,6 +27,7 @@ struct MainView: View {
         case .elevation: ElevationView(snapshot: snapshot, profile: profile)
         case .audio: AudioView(snapshot: snapshot, profile: profile)
         case .settings: SettingsView(snapshot: snapshot)
+        case .labels: LabelsView(snapshot: snapshot)
         case .metric(let metric, let nightID):
             MetricView(metric: metric, night: store.nights[profile.id]?.first { $0.id == nightID })
         }

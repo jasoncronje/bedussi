@@ -21,6 +21,15 @@ final class HubSession {
     }
 
     init() {
+        #if DEBUG
+        // `-demo` shows the demo bed for one launch, leaving the pairing alone
+        // (for looking at screens on a simulator paired with the real hub).
+        if ProcessInfo.processInfo.arguments.contains("-demo") {
+            client = SimulatedHub()
+            isDemo = true
+            return
+        }
+        #endif
         if let credentials = HubKeychain.load() {
             connect(credentials)
         } else if UserDefaults.standard.bool(forKey: SettingsKey.usesDemoHub) {

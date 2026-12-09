@@ -13,7 +13,7 @@ Tracked in Todoist, project Bedussi:
 
 1. **Empty-bed temperature sweep.** Done 2026-12-09: **one baseline per side**, no temperature bands. See [Empty-bed sweep](#empty-bed-sweep-2026-12-09).
 2. **Scripted 20-minute test** (see [Validation](#validation)).
-3. **7 labelled nights** (see [Validation](#validation)). Needs the label button first.
+3. **7 labelled nights** (see [Validation](#validation)). The label keys are built ([How to label](#how-to-label)).
 4. **Check sitting and pets** once 2 and 3 are done.
 
 Only about 3 minutes of real sensor data exist so far (2026-12-08; the recording was cut short). The Pod 4 sends legacy `capSense` (`out`, `cen`, `in` per side) at about 2 Hz and `piezo-dual` at 1 record per second.
@@ -86,7 +86,15 @@ Both sides empty. Five 25-minute steps, the sides in opposite directions (left �
 ## Overrides and labels
 
 - **No "I'm in bed" override in v1.** Nothing acts on presence, so wrong sessions are fixed with session edits.
-- **Labels:** "In bed" and "Out of bed" taps in the app record ground truth for tuning and change nothing. They live in a debug menu once Validation is done.
+- **Labels:** "In bed" and "Out of bed" taps in the app record ground truth for tuning and change nothing. They live in a debug menu once Validation is done. The hub stores them ([API](API.md#presence-labels)).
+
+### How to label
+
+1. In the app, open **Sleep**. "Who's in bed" has an **In bed** and an **Out** key for each side.
+2. Tap **In bed** for your side once you are lying down for the night, and **Out** when you get up for good. Also tap Out and In for getting up in the night (bathroom), if you can. The partner taps their side, or you tap it for them.
+3. A wrong tap: **Undo** under the keys (20 s), or open the panel's chevron (Labels) and remove it.
+4. The night recorder must run that night (raw data is what gets replayed).
+5. Score it: `GET /v1/presence/labels.txt` gives the `<unix secs> <side> <in|out>` lines; pass them to `presence-replay --labels` with that night's capture ([API](API.md#presence-labels)).
 
 ## Validation
 
@@ -104,4 +112,5 @@ Until it passes, presence and everything built on it is labelled "uncalibrated",
 - Done (hub, `crates/bedussi-hub/src/occupancy.rs`): live presence. Every 10 s the hub classifies the buckets just closed (3 s after each window ends), feeds known readings to the session trackers for the bed mode, and shows the result as `presence` in `/v1/state` ([API.md](API.md#presence)). The last day of buckets stays in memory (reloaded from the database at start). Daily calibration runs every 24 h per side (hourly until a side has its first baseline) over that day, preferring 10:00–18:00 in the bed's time zone, through the sanity guard. `POST /v1/presence/calibrate` is the manual button. Baselines, the last automatic try and the trackers survive restarts in `presence.json`; closed sessions go to `sessions.jsonl`. Bed mode comes from the profiles (a `both` profile is one sleeper; otherwise the sides that have a profile; none is two sleepers), since the hub has no bed-mode setting yet. Default `Config` and session settings; no way to change them on the hub yet.
 - Empty-bed sweep done (2026-12-09): one baseline per side, guard 8. See [Empty-bed sweep](#empty-bed-sweep-2026-12-09).
 - First look at real data (3 minutes, 2026-12-09 05:07 UTC): the piezo per-second-mean range sits at about 2.6–4 million on the left and 0.09–0.7 million on the right. free-sleep's 10,000 is far below both, so either both sides had someone on them, or our piezo scale differs from free-sleep's. The scripted test settles it.
-- Left: the HA presence entity, the label button and API, a sessions API and app screens, the scripted test and labelled nights.
+- Label keys in the app and the label store and API on the hub: done 2026-12-09 ([How to label](#how-to-label)).
+- Left: the HA presence entity, a sessions API and app screens, the scripted test and labelled nights.

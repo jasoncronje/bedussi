@@ -9,6 +9,10 @@ final class BedStore {
     /// Per profile, most recent first: the hub's nights for the profile's
     /// side, plus the profile's nights imported from Eight Sleep.
     private(set) var nights: [UUID: [NightSummary]] = [:]
+    /// Presence labels, most recent first (`loadLabels`).
+    private(set) var labels: [PresenceLabel] = []
+    /// False when the hub is too old to keep labels; the label keys hide.
+    private(set) var hasLabels = true
     /// How the link to a real hub stands. Nil for the demo bed.
     private(set) var connection: HubConnection?
     var errorMessage: String?
@@ -89,6 +93,40 @@ final class BedStore {
             nights[profile.id] = list.sorted { $0.bedOut > $1.bedOut }.filter {
                 seen.insert(Calendar.current.dateComponents([.year, .month, .day], from: $0.bedOut)).inserted || !$0.isImported
             }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: Presence labels
+
+    func loadLabels() async {
+        do {
+            labels = try await client.presenceLabels(limit: 200)
+            hasLabels = true
+        } catch HubError.notFound {
+            hasLabels = false
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Records "in bed" or "out of bed" on a side now. Changes nothing on the bed.
+    func addLabel(_ side: Side, _ state: PresenceLabel.State) async -> PresenceLabel? {
+        do {
+            let label = try await client.addPresenceLabel(side: side, state: state)
+            labels.insert(label, at: 0)
+            return label
+        } catch {
+            errorMessage = error.localizedDescription
+            return nil
+        }
+    }
+
+    func removeLabel(_ label: PresenceLabel) async {
+        do {
+            try await client.removePresenceLabel(id: label.id)
+            labels.removeAll { $0.id == label.id }
         } catch {
             errorMessage = error.localizedDescription
         }
