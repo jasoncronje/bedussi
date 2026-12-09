@@ -29,22 +29,33 @@ import Testing
 }
 
 @Suite struct BuiltInPresetTests {
-    private func applied(_ json: String, to snapshot: HubSnapshot = HubSnapshot(hubName: "h", hubVersion: "")) throws -> HubSnapshot {
-        var snapshot = snapshot
-        try HubJSON.decoder.decode(WireState.self, from: Data(json.utf8)).apply(to: &snapshot)
-        return snapshot
+    @Test func presetsShowOnlyWithABaseAndInsideItsLimits() throws {
+        let limits = BaseLimits(maxHead: 30, maxFeet: 20)
+        let shown = NetworkHub.shownPresets(BasePreset.builtIn, hasBase: true, limits: limits)
+        #expect(shown.map(\.name) == ["Flat", "Sleep", "Relax", "Read"])
+        #expect(shown.map(\.id) == BasePreset.builtIn.map(\.id))
+        #expect(shown[3].head == 30)
+        #expect(NetworkHub.shownPresets(BasePreset.builtIn, hasBase: false, limits: limits).isEmpty)
+
+        func base(_ json: String) throws -> WireState.Base {
+            try JSONDecoder().decode(WireState.Base.self, from: Data(json.utf8))
+        }
+        #expect(try base(#"{"connected":true,"head":0,"feet":0}"#).isThere)
+        #expect(try base(#"{"connected":null,"head":3,"feet":0}"#).isThere)
+        #expect(try !base(#"{"connected":false,"head":0,"feet":0}"#).isThere)
+        #expect(try !base(#"{"connected":null,"head":null,"feet":null}"#).isThere)
     }
 
-    @Test func aConnectedBaseGetsTheBuiltInPresets() throws {
-        let there = try applied(#"{"base":{"connected":true,"head":0,"feet":0,"maxHead":30,"maxFeet":20}}"#)
-        #expect(there.presets.map(\.name) == ["Flat", "Sleep", "Relax", "Read"])
-        #expect(there.presets.map(\.id) == BasePreset.builtIn.map(\.id))
-        #expect(there.presets[3].head == 30)
-        #expect(there.currentPreset?.name == "Flat")
-
-        let away = try applied(#"{"base":{"connected":false,"head":0,"feet":0}}"#, to: there)
-        #expect(away.presets.isEmpty)
-        #expect(try applied(#"{"base":{"connected":null,"head":null,"feet":null}}"#).presets.isEmpty)
+    @Test func savedPresetsStayOnThePhone() async throws {
+        let url = URL.temporaryDirectory.appending(path: "presets-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let credentials = HubCredentials(host: "127.0.0.1", port: 9, fingerprint: String(repeating: "a", count: 64), token: "t", deviceID: "d", hubName: "h")
+        var read = BasePreset.builtIn[3]
+        read.head = 33
+        try await NetworkHub(credentials: credentials, base: HubSnapshot(hubName: "h", hubVersion: ""), presetsURL: url).send(.savePreset(read))
+        let saved = try JSONDecoder().decode([BasePreset].self, from: Data(contentsOf: url))
+        #expect(saved.count == 4)
+        #expect(saved[3].head == 33)
     }
 
     @Test func presetsHaveSymbols() {

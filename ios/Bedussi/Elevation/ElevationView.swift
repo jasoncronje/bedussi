@@ -14,6 +14,12 @@ struct ElevationView: View {
     private var shownHead: Double { pendingHead ?? snapshot.base.targetHead }
     private var shownFeet: Double { pendingFeet ?? snapshot.base.targetFeet }
     private var pending: [Double?] { [pendingHead, pendingFeet] }
+    @State private var editing: BasePreset?
+
+    /// Every preset but Flat, which is always 0° and 0°.
+    private var editable: [BasePreset] {
+        snapshot.presets.filter { $0.id != BasePreset.builtIn[0].id && $0.name != BasePreset.builtIn[0].name }
+    }
 
     var body: some View {
         let base = snapshot.base
@@ -25,8 +31,23 @@ struct ElevationView: View {
                 store.send(.moveBase(head: preset.head, feet: preset.feet))
             }
             .padding(.vertical, 16)
-            angle("Head", shownHead, at: base.head, limit: snapshot.baseLimits.maxHead) { pendingHead = $0 }
-            angle("Feet", shownFeet, at: base.feet, limit: snapshot.baseLimits.maxFeet) { pendingFeet = $0 }
+            AngleRow(name: "Head", target: shownHead, current: base.head, limit: snapshot.baseLimits.maxHead) { pendingHead = $0 }
+            AngleRow(name: "Feet", target: shownFeet, current: base.feet, limit: snapshot.baseLimits.maxFeet) { pendingFeet = $0 }
+            }
+
+            SectionLabel("Presets")
+            Panel {
+            ForEach(editable) { preset in
+                Button {
+                    editing = preset
+                } label: {
+                    Row(title: preset.name, icon: preset.icon, showsLine: preset.id != editable.first?.id) {
+                        RowValue("\(Int(preset.head.rounded()))° · \(Int(preset.feet.rounded()))°")
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(preset.name), head \(Int(preset.head.rounded())) degrees, feet \(Int(preset.feet.rounded())) degrees")
+            }
             }
 
             if store.movesBaseBySchedule {
@@ -82,30 +103,10 @@ struct ElevationView: View {
             if snapshot.base.targetFeet == pendingFeet { pendingFeet = nil }
         }
         .sensoryFeedback(.selection, trigger: pending)
-    }
-
-    /// One angle with a key either side: a degree a tap, stopping at the limits.
-    private func angle(_ name: String, _ target: Double, at current: Double, limit: Double, set: @escaping (Double) -> Void) -> some View {
-        let isMoving = Int(current.rounded()) != Int(target.rounded())
-        return Row(title: name, subtitle: isMoving ? "At \(Int(current.rounded()))°" : nil) {
-            HStack(spacing: 0) {
-                GlassKey(symbol: "minus", label: "\(name) lower", size: 44) {
-                    set(max(0, target.rounded() - 1))
-                }
-                .disabled(target <= 0)
-                Text("\(Int(target.rounded()))°")
-                    .font(.numeral(28))
-                    .foregroundStyle(Theme.ink)
-                    .contentTransition(.numericText(value: target))
-                    .animation(.snappy(duration: 0.25), value: Int(target.rounded()))
-                    .frame(width: 64)
-                    .accessibilityLabel("\(name) \(Int(target.rounded())) degrees")
-                GlassKey(symbol: "plus", label: "\(name) higher", size: 44) {
-                    set(min(limit, target.rounded() + 1))
-                }
-                .disabled(target >= limit)
+        .sheet(item: $editing) { preset in
+            PresetEditor(preset: preset, base: snapshot.base, limits: snapshot.baseLimits) { saved in
+                store.send(.savePreset(saved))
             }
         }
-        .frame(minHeight: 72)
     }
 }

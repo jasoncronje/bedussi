@@ -38,14 +38,23 @@ public actor NetworkHub: HubClient {
     private var connectionSubscribers: [UUID: AsyncStream<HubConnection>.Continuation] = [:]
     private var reader: Task<Void, Never>?
     private var sentTimeZone = false
+    /// The Base's presets. The hub stores none yet, so they live on this
+    /// phone, in `presetsURL` when one is given.
+    private var presets: [BasePreset]
+    private let presetsURL: URL?
+    private var hasBase = false
 
     static let eventsIdleTimeout: TimeInterval = 45
     static let maxRetryDelay: Duration = .seconds(15)
 
-    public init(credentials: HubCredentials, base: HubSnapshot) {
+    public init(credentials: HubCredentials, base: HubSnapshot, presetsURL: URL? = nil) {
         self.credentials = credentials
         (session, trust) = PinnedTrust.session(fingerprint: credentials.fingerprint)
+        self.presetsURL = presetsURL
+        let saved = presetsURL.flatMap { try? Data(contentsOf: $0) }.flatMap { try? JSONDecoder().decode([BasePreset].self, from: $0) }
+        presets = saved ?? (base.presets.isEmpty ? BasePreset.builtIn : base.presets)
         var base = base
+        base.presets = []
         base.hubName = credentials.hubName
         snapshot = base
     }
@@ -71,6 +80,20 @@ public actor NetworkHub: HubClient {
     }
 
     public func send(_ command: HubCommand) async throws {
+        switch command {
+        case .savePreset(let preset):
+            if let index = presets.firstIndex(where: { $0.id == preset.id }) {
+                presets[index] = preset
+            } else {
+                presets.append(preset)
+            }
+            return presetsChanged()
+        case .deletePreset(let id):
+            presets.removeAll { $0.id == id }
+            return presetsChanged()
+        default:
+            break
+        }
         guard let wire = WireCommand(command) else {
             throw HubError.rejected("The hub can't do this yet.")
         }
@@ -79,6 +102,28 @@ public actor NetworkHub: HubClient {
         request.httpBody = try HubJSON.encoder.encode(wire)
         let (data, status) = try await Self.perform(request, session: session, trust: trust)
         try Self.check(status: status, data: data)
+    }
+
+    /// Keeps the presets on this phone and shows them at once.
+    private func presetsChanged() {
+        if let presetsURL, let data = try? JSONEncoder().encode(presets) {
+            try? data.write(to: presetsURL, options: .atomic)
+        }
+        guard hasState else { return }
+        snapshot.presets = Self.shownPresets(presets, hasBase: hasBase, limits: snapshot.baseLimits)
+        for subscriber in snapshotSubscribers.values { subscriber.yield(snapshot) }
+    }
+
+    /// The presets to show: none without a Base (which hides Elevation),
+    /// else each one held inside what the Base can reach.
+    static func shownPresets(_ presets: [BasePreset], hasBase: Bool, limits: BaseLimits) -> [BasePreset] {
+        guard hasBase else { return [] }
+        return presets.map { preset in
+            var preset = preset
+            preset.head = min(max(preset.head, 0), limits.maxHead)
+            preset.feet = min(max(preset.feet, 0), limits.maxFeet)
+            return preset
+        }
     }
 
     /// Sets the time zone the hub's schedules run in, as an IANA name.
@@ -265,6 +310,8 @@ public actor NetworkHub: HubClient {
         }
         var next = snapshot
         state.apply(to: &next)
+        hasBase = state.base?.isThere ?? false
+        next.presets = Self.shownPresets(presets, hasBase: hasBase, limits: next.baseLimits)
         setConnection(.live(isControlling: state.isControlling))
         guard !hasState || next != snapshot else { return }
         snapshot = next

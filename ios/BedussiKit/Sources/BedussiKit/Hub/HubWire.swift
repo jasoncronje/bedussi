@@ -97,20 +97,12 @@ struct WireState: Decodable, Equatable {
 }
 
 extension WireState.Base {
-    /// Nothing until the hub has heard from the Base. The hub stores no
-    /// presets yet, so a connected Base gets the built-in ones; a Base known
-    /// to be away gets none, which hides Elevation.
+    /// Whether there is a Base to move: connected (or not yet checked) and
+    /// reporting where it is.
+    var isThere: Bool { connected != false && head != nil }
+
+    /// Nothing until the hub has heard from the Base.
     func apply(to snapshot: inout HubSnapshot) {
-        if connected == false {
-            snapshot.presets = []
-        } else if snapshot.presets.isEmpty, head != nil {
-            snapshot.presets = BasePreset.builtIn.map { preset in
-                var preset = preset
-                preset.head = min(preset.head, maxHead ?? preset.head)
-                preset.feet = min(preset.feet, maxFeet ?? preset.feet)
-                return preset
-            }
-        }
         if let maxHead, let maxFeet, maxHead > 0, maxFeet > 0 {
             snapshot.baseLimits = BaseLimits(maxHead: maxHead, maxFeet: maxFeet)
         }

@@ -73,7 +73,11 @@ final class HubSession {
 
     private func connect(_ credentials: HubCredentials) {
         UserDefaults.standard.set(false, forKey: SettingsKey.usesDemoHub)
-        client = NetworkHub(credentials: credentials, base: HubSnapshot(hubName: credentials.hubName, hubVersion: ""))
+        client = NetworkHub(
+            credentials: credentials,
+            base: HubSnapshot(hubName: credentials.hubName, hubVersion: ""),
+            presetsURL: URL.applicationSupportDirectory.appending(path: "base-presets.json")
+        )
         isDemo = false
         generation += 1
     }

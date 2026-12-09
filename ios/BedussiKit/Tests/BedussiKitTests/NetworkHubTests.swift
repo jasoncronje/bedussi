@@ -93,7 +93,7 @@ import Testing
         #expect(try json(.startNap(profileID: id, minutes: 20)) == ["type": "startNap", "profileId": id.uuidString, "minutes": 20])
         #expect(try json(.cancelNap(profileID: id)) == ["type": "cancelNap", "profileId": id.uuidString])
         #expect(try json(.moveBase(head: 10, feet: 2.5)) == ["type": "moveBase", "head": 10, "feet": 2.5])
-        #expect(try json(.deletePreset(id: UUID())) == nil)
+        #expect(try json(.savePreset(BasePreset.builtIn[0])) == nil)
         #expect(try json(.stopAlarm(id: id)) == nil)
     }
 
@@ -188,7 +188,7 @@ import Testing
         let credentials = HubCredentials(host: "127.0.0.1", port: 9, fingerprint: Self.fp, token: "t", deviceID: "d", hubName: "h")
         let hub = NetworkHub(credentials: credentials, base: .demo)
         await #expect(throws: HubError.rejected("The hub can't do this yet.")) {
-            try await hub.send(.deletePreset(id: UUID()))
+            try await hub.send(.stopAlarm(id: UUID()))
         }
     }
 
