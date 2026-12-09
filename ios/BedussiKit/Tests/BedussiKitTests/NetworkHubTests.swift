@@ -101,8 +101,9 @@ import Testing
         let alarm = Alarm(id: id, vibrationIntensity: 70, vibrationPattern: .double, soundID: "chimes", soundVolume: 60)
         #expect(try json(.previewAlarm(alarm, zone: .left)) == [
             "type": "previewAlarm", "zone": "left", "vibrates": true, "vibrationIntensity": 70,
-            "vibrationPattern": "double", "soundID": "chimes", "soundVolume": 60, "seconds": 10,
+            "vibrationPattern": "double", "soundID": "chimes", "soundVolume": 60, "seconds": 180,
         ])
+        #expect(try json(.stopPreview) == ["type": "stopAlarm", "alarmId": "preview"])
         let silent = Alarm(id: id, soundID: nil)
         #expect(try json(.previewAlarm(silent, zone: .right))?["soundID"] == nil)
         #expect(try json(.previewAlarm(silent, zone: .right))?["soundVolume"] == nil)

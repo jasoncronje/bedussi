@@ -133,8 +133,8 @@ final class BedStore {
     // MARK: Custom tones
 
     /// Adds an audio file as an alarm tone. The hub converts it first.
-    func addTone(_ audio: Data, name: String) async throws -> Soundscape {
-        try await client.addTone(audio, name: name)
+    func addTone(_ audio: Data, name: String, progress: @escaping @Sendable (Double) -> Void) async throws -> Soundscape {
+        try await client.addTone(audio, name: name, progress: progress)
     }
 
     func renameTone(id: String, name: String) async throws {

@@ -118,6 +118,7 @@ const fn tone(id: &'static str, name: &'static str, symbol: &'static str, file: 
 pub const CHIMES: &str = "chimes";
 /// An alarm's sound rises from silence to the speaker volume over this long.
 const ALARM_FADE_IN_S: u32 = 30;
+const PREVIEW_FADE_IN_S: u32 = 2;
 const ALARM_FADE_OUT_S: u32 = 2;
 
 #[must_use]
@@ -231,10 +232,10 @@ pub fn ffmpeg_args(track: &Track, seconds: Option<u32>) -> Vec<String> {
 
 /// ffmpeg arguments for an alarm ringing `seconds` more: a slow rise from
 /// silence, so it wakes rather than startles, and a short fade at the end.
+/// A preview rises in a couple of seconds, so it is heard at once.
 #[must_use]
-pub fn alarm_args(track: &Track, seconds: u32) -> Vec<String> {
-    // A short preview rises over a quarter of its time, so it is heard.
-    let fade_in = ALARM_FADE_IN_S.min(seconds / 4).max(1);
+pub fn alarm_args(track: &Track, seconds: u32, preview: bool) -> Vec<String> {
+    let fade_in = if preview { PREVIEW_FADE_IN_S } else { ALARM_FADE_IN_S.min(seconds / 4) }.min(seconds).max(1);
     stream_args(track, Some(seconds), fade_in, ALARM_FADE_OUT_S)
 }
 
@@ -659,7 +660,7 @@ impl Speaker {
         }
         let volume = w.volume.map_or_else(|| "the speaker's volume".to_owned(), |v| format!("volume {v}"));
         eprintln!("bedussi-hub: alarm {} sounds {} for {seconds} s at {volume}", w.alarm, sound.id);
-        let result = Self::spawn(&mut g, &sound, &sink, alarm_args(&sound, seconds), Some(seconds), true, w.volume, now_ms);
+        let result = Self::spawn(&mut g, &sound, &sink, alarm_args(&sound, seconds, w.alarm == crate::schedule::PREVIEW), Some(seconds), true, w.volume, now_ms);
         if result.is_err() {
             g.alarm = None;
         }
@@ -830,18 +831,18 @@ mod tests {
 
     #[test]
     fn an_alarm_rises_slowly_and_ends_on_time() {
-        let a = alarm_args(&Track::of(sound(CHIMES).unwrap(), Path::new("/s")), 180).join(" ");
+        let a = alarm_args(&Track::of(sound(CHIMES).unwrap(), Path::new("/s")), 180, false).join(" ");
         assert!(a.contains("-i aevalsrc=exprs=0.3*("), "{a}");
         assert!(a.contains(":sample_rate=44100 -af afade=t=in:d=30,afade=t=out:st=178:d=2 -t 180"), "{a}");
-        // A preview of a few seconds rises quickly.
-        let p = alarm_args(&Track::of(sound(CHIMES).unwrap(), Path::new("/s")), 10).join(" ");
-        assert!(p.contains("afade=t=in:d=2,afade=t=out:st=8:d=2 -t 10"), "{p}");
+        // A preview rises quickly, however long it may play.
+        let p = alarm_args(&Track::of(sound(CHIMES).unwrap(), Path::new("/s")), 180, true).join(" ");
+        assert!(p.contains("afade=t=in:d=2,afade=t=out:st=178:d=2 -t 180"), "{p}");
         assert!(soundscapes().iter().any(|s| s.id == CHIMES && s.symbol == "bell"));
     }
 
     #[test]
     fn an_alarm_tone_loops_its_file() {
-        let a = alarm_args(&Track::of(sound("awaken").unwrap(), Path::new("/d/sounds")), 180).join(" ");
+        let a = alarm_args(&Track::of(sound("awaken").unwrap(), Path::new("/d/sounds")), 180, false).join(" ");
         assert!(a.contains("-stream_loop -1 -i /d/sounds/awaken.ogg -af aresample=44100,afade=t=in:d=30,afade=t=out:st=178:d=2 -t 180"), "{a}");
         assert!(!a.contains("lavfi"), "{a}");
         assert!(a.ends_with("-ac 2 -f s16le -"), "{a}");

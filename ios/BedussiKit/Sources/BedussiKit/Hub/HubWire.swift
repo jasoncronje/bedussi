@@ -225,6 +225,9 @@ struct WireCommand: Encodable, Equatable {
         case .stopAlarm(let id):
             self.init(type: "stopAlarm")
             alarmId = id.uuidString
+        case .stopPreview:
+            self.init(type: "stopAlarm")
+            alarmId = "preview"
         case .snoozeAlarm(let id):
             self.init(type: "snoozeAlarm", minutes: HubCommand.snoozeMinutes)
             alarmId = id.uuidString

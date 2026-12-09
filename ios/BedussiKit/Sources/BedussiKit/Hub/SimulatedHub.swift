@@ -32,6 +32,8 @@ public actor SimulatedHub: HubClient {
     private let calendar: Calendar
     /// Presence labels. Kept in memory only: the demo bed has no sensors to tune.
     private var labels: [PresenceLabel] = []
+    /// The sound a preview plays, so `stopPreview` stops only that.
+    private var previewSoundID: String?
     private var nextLabelID: Int64 = 1
 
     /// `initial` is the state a hub without a saved one starts from.
@@ -91,8 +93,9 @@ public actor SimulatedHub: HubClient {
 
     // MARK: Custom tones (the demo keeps only their names)
 
-    public func addTone(_ audio: Data, name: String) throws -> Soundscape {
+    public func addTone(_ audio: Data, name: String, progress: @escaping @Sendable (Double) -> Void) throws -> Soundscape {
         guard !audio.isEmpty else { throw HubError.rejected("that file has no audio the hub can play") }
+        progress(1)
         let tone = Soundscape(id: "custom-\(UUID().uuidString.prefix(8).lowercased())", name: name, symbol: "music.note", isCustom: true)
         stored.snapshot.alarmTones.append(tone)
         changed()
@@ -219,7 +222,15 @@ public actor SimulatedHub: HubClient {
             if let soundID = alarm.soundID {
                 stored.snapshot.speaker.playingID = soundID
                 stored.snapshot.speaker.stopsAt = now.addingTimeInterval(Double(HubCommand.previewSeconds))
+                previewSoundID = soundID
             }
+
+        case .stopPreview:
+            if let id = previewSoundID, stored.snapshot.speaker.playingID == id {
+                stored.snapshot.speaker.playingID = nil
+                stored.snapshot.speaker.stopsAt = nil
+            }
+            previewSoundID = nil
 
         case .snoozeAlarm(let id):
             guard let index = stored.snapshot.activeAlarms.firstIndex(where: { $0.id == id }) else {

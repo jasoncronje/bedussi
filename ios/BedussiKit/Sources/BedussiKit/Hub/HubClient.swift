@@ -20,7 +20,15 @@ public protocol HubClient: Sendable {
     // Custom alarm tones (`docs/API.md`, `/v1/sounds`).
 
     /// Adds `audio` (a whole audio file) as an alarm tone called `name`.
-    func addTone(_ audio: Data, name: String) async throws -> Soundscape
+    /// `progress` hears how much of the file has been sent (0 to 1); the hub
+    /// then converts it before this returns.
+    func addTone(_ audio: Data, name: String, progress: @escaping @Sendable (Double) -> Void) async throws -> Soundscape
     func renameTone(id: String, name: String) async throws
     func removeTone(id: String) async throws
+}
+
+extension HubClient {
+    public func addTone(_ audio: Data, name: String) async throws -> Soundscape {
+        try await addTone(audio, name: name) { _ in }
+    }
 }

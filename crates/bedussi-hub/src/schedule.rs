@@ -365,7 +365,9 @@ pub const PREVIEW: &str = "preview";
 /// Why a preview was refused while an alarm rings.
 pub const PREVIEW_BUSY: &str = "an alarm is ringing";
 const PREVIEW_MIN_SECONDS: i32 = 3;
-const PREVIEW_MAX_SECONDS: i32 = 30;
+/// As long as a real alarm vibrates. The app renews a preview that should
+/// play on, and stops it with `stopAlarm` for [`PREVIEW`].
+const PREVIEW_MAX_SECONDS: i32 = 180;
 
 /// What a preview rings: an alarm's vibration and sound, for a few seconds.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -958,7 +960,7 @@ impl Scheduler {
     }
 
     /// Rings a short preview of an alarm on `zone`'s sides: vibration and
-    /// sound for `seconds` (3 to 30), then it stops by itself. It replaces
+    /// sound for `seconds` (3 to 180), then it stops by itself. It replaces
     /// a preview in progress. Refused while a real alarm rings, and when
     /// it would neither vibrate nor sound.
     pub fn preview(&mut self, zone: Zone, preview: &Preview, now: i64) -> Result<(), String> {
@@ -2193,6 +2195,20 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_preview_plays_until_the_app_stops_it() {
+        let mut s = scheduler(at(8, 12, 0));
+        let now = at(8, 12, 0);
+        let p = preview(r#"{"vibrates":false,"soundID":"chimes","seconds":180}"#);
+        s.preview(Zone::Left, &p, now).unwrap();
+        assert_eq!(sound_of(&s, now + 60_000).map(|a| a.2), Some(now + 180_000));
+        // The app's pause.
+        assert_eq!(s.stop_alarm(PREVIEW, now + 60_000), Some(TapEffect::StopAlarm));
+        assert_eq!(sound_of(&s, now + 60_000), None);
+        // Already over: nothing to stop.
+        assert_eq!(s.stop_alarm(PREVIEW, now + 61_000), None);
+    }
+
+    #[test]
     fn a_preview_is_clamped_and_needs_something_to_ring() {
         let mut s = scheduler(at(8, 12, 0));
         let now = at(8, 12, 0);
@@ -2200,7 +2216,7 @@ pub(crate) mod tests {
         s.preview(Zone::Both, &p, now).unwrap();
         let buzzes = s.take_buzzes();
         assert_eq!(buzzes.len(), 2);
-        assert_eq!((buzzes[0].intensity, buzzes[0].pattern.as_str(), buzzes[0].seconds), (100, "rise", 30));
+        assert_eq!((buzzes[0].intensity, buzzes[0].pattern.as_str(), buzzes[0].seconds), (100, "rise", 180));
         assert_eq!(sound_of(&s, now), None, "no sound asked for");
         // Sound only does not vibrate.
         let p = preview(r#"{"vibrates":false,"soundID":"ocean","seconds":1}"#);

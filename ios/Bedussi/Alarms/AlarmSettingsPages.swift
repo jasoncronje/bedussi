@@ -49,6 +49,7 @@ struct AlarmSoundPage: View {
 
     var body: some View {
         Screen(title: "Sound") {
+            volume
             Panel {
                 row(id: nil, title: "None", showsLine: false)
                 ForEach(choices, id: \.id) { sound in
@@ -58,43 +59,47 @@ struct AlarmSoundPage: View {
                     Row(title: "No speaker", subtitle: "Sounds show here when the Base speaker is connected.")
                 }
             }
+            .padding(.top, 16)
             if !snapshot.alarmSounds.isEmpty {
                 SectionLabel("Your tones")
                 CustomTonesPanel(tones: snapshot.customTones, fallbackID: snapshot.alarmSounds.first?.id, soundID: $alarm.soundID)
             }
-            if alarm.soundID != nil {
-                Panel {
-                    let volume = alarm.soundVolume(speaker: snapshot.speaker.volume)
-                    HStack {
-                        Text("Volume")
-                            .foregroundStyle(Theme.ink)
-                        Spacer()
-                        Text("\(volume)%")
-                            .font(.numeral(20))
-                            .foregroundStyle(Theme.dim)
-                            .contentTransition(.numericText(value: Double(volume)))
-                    }
-                    .padding(.top, 16)
-                    Slider(
-                        value: Binding(get: { Double(volume) }, set: { alarm.soundVolume = Int($0) }),
-                        in: 10...100,
-                        step: 10
-                    ) {
-                        Text("Volume")
-                    } minimumValueLabel: {
-                        Text("Quiet").font(.caption).foregroundStyle(Theme.dim)
-                    } maximumValueLabel: {
-                        Text("Loud").font(.caption).foregroundStyle(Theme.dim)
-                    }
-                    .tint(Theme.cool)
-                    .padding(.bottom, 12)
-                }
-                .padding(.top, 16)
-            }
-            // The sound alone, without the vibration.
-            AlarmTryIt(alarm: alarm.with { $0.vibrates = false }, zone: zone)
-                .padding(.top, 16)
         }
+        // The sound alone, without the vibration.
+        .alarmPreview(alarm.with { $0.vibrates = false }, zone: zone)
+    }
+
+    /// The alarm's own volume. Dimmed, not hidden, with no sound, so the
+    /// list below doesn't jump.
+    private var volume: some View {
+        Panel {
+            let volume = alarm.soundVolume(speaker: snapshot.speaker.volume)
+            HStack {
+                Text("Volume")
+                    .foregroundStyle(Theme.ink)
+                Spacer()
+                Text("\(volume)%")
+                    .font(.numeral(20))
+                    .foregroundStyle(Theme.dim)
+                    .contentTransition(.numericText(value: Double(volume)))
+            }
+            .padding(.top, 16)
+            Slider(
+                value: Binding(get: { Double(volume) }, set: { alarm.soundVolume = Int($0) }),
+                in: 10...100,
+                step: 10
+            ) {
+                Text("Volume")
+            } minimumValueLabel: {
+                Text("Quiet").font(.caption).foregroundStyle(Theme.dim)
+            } maximumValueLabel: {
+                Text("Loud").font(.caption).foregroundStyle(Theme.dim)
+            }
+            .tint(Theme.cool)
+            .padding(.bottom, 12)
+        }
+        .disabled(alarm.soundID == nil)
+        .opacity(alarm.soundID == nil ? 0.5 : 1)
     }
 
     /// The built-in tones and Chimes, plus the alarm's own sound if it is
@@ -102,7 +107,9 @@ struct AlarmSoundPage: View {
     /// were tones, or a deleted custom tone).
     private var choices: [Soundscape] {
         var list = snapshot.alarmSounds
-        if let id = alarm.soundID, !list.contains(where: { $0.id == id }), !snapshot.customTones.contains(where: { $0.id == id }) {
+        // A custom tone shows under Your tones, even one just added that
+        // the hub's next state doesn't list yet.
+        if let id = alarm.soundID, !list.contains(where: { $0.id == id }), !id.hasPrefix("custom-") {
             list.append(Soundscape(id: id, name: snapshot.soundName(id) ?? id.capitalized, symbol: "speaker.wave.2"))
         }
         return list
@@ -155,10 +162,9 @@ struct AlarmVibrationPage: View {
                 }
             }
             .animation(.snappy(duration: 0.25), value: alarm.vibrates)
-            // The vibration alone, without the sound.
-            AlarmTryIt(alarm: alarm.with { $0.soundID = nil }, zone: zone)
-                .padding(.top, 16)
         }
+        // The vibration alone, without the sound.
+        .alarmPreview(alarm.with { $0.soundID = nil }, zone: zone)
     }
 }
 
@@ -219,71 +225,94 @@ extension Alarm {
     }
 }
 
-/// Rings the bed with `alarm` for a few seconds, saved or not.
-struct AlarmTryIt: View {
+extension View {
+    /// A play/pause button at the top right that rings the bed with `alarm`
+    /// (saved or not) until it is paused or the screen goes away.
+    func alarmPreview(_ alarm: Alarm, zone: Zone) -> some View {
+        modifier(AlarmPreview(alarm: alarm, zone: zone))
+    }
+}
+
+private struct AlarmPreview: ViewModifier {
     let alarm: Alarm
     let zone: Zone
 
-    @State private var tryingUntil: Date?
-    @State private var tryError: String?
+    @State private var isPlaying = false
+    /// Whether the hub may be playing a preview this screen asked for.
+    @State private var sent = false
+    @State private var problem: String?
     @Environment(BedStore.self) private var store
+    @Environment(\.scenePhase) private var scenePhase
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            // The button stays outside the TimelineView so a tick never
-            // rebuilds it mid-tap; only the label counts down.
-            Button(action: preview) {
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    let left = secondsLeft(at: context.date)
-                    Text(left > 0 ? "Ringing · \(left) s" : "Try it")
-                        .font(.headline)
-                        .monospacedDigit()
-                        .foregroundStyle(canTry ? Theme.ink : Theme.faint)
+    func body(content: Content) -> some View {
+        content
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(isPlaying ? "Pause" : "Play", systemImage: isPlaying ? "pause.fill" : "play.fill") {
+                        problem = nil
+                        isPlaying.toggle()
+                    }
+                    .contentTransition(.symbolEffect(.replace))
+                    .disabled(!canPlay && !isPlaying)
+                    .sensoryFeedback(.impact(weight: .light), trigger: isPlaying)
                 }
-                .frame(maxWidth: .infinity, minHeight: 56)
-                // The whole bar takes the tap, not just the words.
-                .contentShape(.rect)
             }
-            .buttonStyle(KeyPressStyle())
-            .glassEffect(.regular, in: .rect(cornerRadius: 12))
-            .disabled(!canTry || tryingUntil != nil)
-            .sensoryFeedback(.impact(weight: .light), trigger: tryingUntil) { _, new in new != nil }
-            if let problem = store.controlProblem ?? tryError {
-                Text(problem)
-                    .font(.subheadline)
-                    .foregroundStyle(Theme.warm)
-                    .padding(.horizontal, 20)
+            .safeAreaInset(edge: .bottom) {
+                if let problem {
+                    Text(problem)
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.warm)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 12)
+                        .glassEffect(.regular, in: .capsule)
+                        .padding(.bottom, 8)
+                }
             }
-        }
-        .task(id: tryingUntil) {
-            // Re-enables the button when the preview ends.
-            guard let tryingUntil else { return }
-            try? await Task.sleep(until: .now + .seconds(max(0, tryingUntil.timeIntervalSinceNow)))
-            if self.tryingUntil == tryingUntil { self.tryingUntil = nil }
-        }
+            // Plays, plays again before the hub's time runs out, and plays
+            // the new settings when they change.
+            .task(id: isPlaying ? alarm : nil) {
+                guard isPlaying else {
+                    stop()
+                    return
+                }
+                if sent {
+                    // A slider drag sends once it settles.
+                    try? await Task.sleep(for: .milliseconds(300))
+                }
+                while !Task.isCancelled {
+                    do {
+                        try await store.sendNow(.previewAlarm(alarm, zone: zone))
+                        sent = true
+                    } catch is CancellationError {
+                        return
+                    } catch {
+                        problem = "Didn't play: \(error.localizedDescription)"
+                        isPlaying = false
+                        return
+                    }
+                    try? await Task.sleep(for: .seconds(HubCommand.previewSeconds - 15))
+                }
+            }
+            .onChange(of: canPlay) { _, can in
+                if !can { isPlaying = false }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase != .active { isPlaying = false }
+            }
+            .onDisappear {
+                isPlaying = false
+                stop()
+            }
     }
 
     /// Off while there is nothing to ring (no sound, or vibration off).
-    private var canTry: Bool {
+    private var canPlay: Bool {
         (alarm.vibrates || alarm.soundID != nil) && store.canControl
     }
 
-    private func secondsLeft(at date: Date) -> Int {
-        tryingUntil.map { max(0, Int($0.timeIntervalSince(date).rounded(.up))) } ?? 0
-    }
-
-    private func preview() {
-        tryError = nil
-        let until = Date.now.addingTimeInterval(Double(HubCommand.previewSeconds))
-        tryingUntil = until
-        let command = HubCommand.previewAlarm(alarm, zone: zone)
-        Task {
-            do {
-                try await store.sendNow(command)
-            } catch {
-                if tryingUntil == until { tryingUntil = nil }
-                tryError = "Didn't ring: \(error.localizedDescription)"
-            }
-        }
+    private func stop() {
+        guard sent else { return }
+        sent = false
+        Task { try? await store.sendNow(.stopPreview) }
     }
 }

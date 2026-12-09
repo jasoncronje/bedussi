@@ -4,8 +4,9 @@ import Foundation
 public enum HubCommand: Equatable, Sendable {
     /// How long Snooze waits, on the hub and in the demo bed.
     public static let snoozeMinutes = 9
-    /// How long "Try it" rings.
-    public static let previewSeconds = 10
+    /// How long one preview rings: as long as a real alarm vibrates. The
+    /// app sends it again to play on, and `stopPreview` ends it.
+    public static let previewSeconds = 180
 
     case setPower(Zone, isOn: Bool)
     case setLevel(Zone, level: Int)
@@ -20,9 +21,12 @@ public enum HubCommand: Equatable, Sendable {
     case startNap(profileID: UUID, minutes: Int)
     case cancelNap(profileID: UUID)
 
-    /// "Try it": rings `alarm`'s vibration and sound on `zone` for a few
-    /// seconds, then stops by itself. The alarm need not be saved.
+    /// Rings `alarm`'s vibration and sound on `zone` for `previewSeconds`,
+    /// then stops by itself. Replaces a preview in progress. The alarm need
+    /// not be saved.
     case previewAlarm(Alarm, zone: Zone)
+    /// Ends a preview now. Nothing happens if none is playing.
+    case stopPreview
     /// Stops the ringing alarm and rings it again after `snoozeMinutes`.
     case snoozeAlarm(id: UUID)
     /// Stops the alarm, ringing or snoozed.

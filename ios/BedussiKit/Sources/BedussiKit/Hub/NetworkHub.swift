@@ -218,14 +218,22 @@ public actor NetworkHub: HubClient {
 
     // MARK: Custom tones
 
-    public func addTone(_ audio: Data, name: String) async throws -> Soundscape {
+    public func addTone(_ audio: Data, name: String, progress: @escaping @Sendable (Double) -> Void) async throws -> Soundscape {
         var request = request("v1/sounds", method: "POST")
         request.url?.append(queryItems: [URLQueryItem(name: "name", value: name)])
         request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-        request.httpBody = audio
         // The hub converts the file before it answers.
         request.timeoutInterval = 120
-        let (data, status) = try await Self.perform(request, session: session, trust: trust)
+        let data: Data
+        let status: Int
+        do {
+            let (body, response) = try await session.upload(for: request, from: audio, delegate: UploadProgress(progress))
+            (data, status) = (body, (response as? HTTPURLResponse)?.statusCode ?? 0)
+        } catch {
+            if trust.sawMismatch { throw HubError.untrusted }
+            if Task.isCancelled { throw CancellationError() }
+            throw HubError.unreachable(error.localizedDescription)
+        }
         if status == 404 || status == 405 { throw HubError.notFound("custom tones; update the hub first") }
         if status == 413 { throw HubError.rejected("That file is too large: a tone can be at most 25 MB.") }
         try Self.check(status: status, data: data)
@@ -528,6 +536,20 @@ public actor NetworkHub: HubClient {
             let text = (try? JSONDecoder().decode(WireError.self, from: data))?.error
             throw HubError.rejected(text ?? "The hub answered \(status).")
         }
+    }
+}
+
+/// Tells an upload's caller how much of the body has been sent.
+private final class UploadProgress: NSObject, URLSessionTaskDelegate, Sendable {
+    let report: @Sendable (Double) -> Void
+
+    init(_ report: @escaping @Sendable (Double) -> Void) {
+        self.report = report
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+        guard totalBytesExpectedToSend > 0 else { return }
+        report(Double(totalBytesSent) / Double(totalBytesExpectedToSend))
     }
 }
 
