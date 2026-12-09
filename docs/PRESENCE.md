@@ -62,3 +62,9 @@ Raw data is kept 30 days (PRD 5.8), so the hub can replay it and retune at no co
 3. **Pass mark:** bed in and out times within 5 minutes of the labels, and no false nights.
 
 Until it passes, presence and everything built on it is labelled "uncalibrated", like the rest of PRD 5.7.
+
+## Build status
+
+- Done (`crates/presence`): sample input, 10-second buckets, the detector, calibration (quiet window, sanity guard, staleness, manual baseline) and `presence-replay`, which runs it all over night-recorder captures or RAW files and can score against labels. Every threshold is a `Config` field and can be overridden in the replay tool with `--set`. Not wired into the hub yet.
+- First look at real data (3 minutes, 2026-12-09 05:07 UTC): the piezo per-second-mean range sits at about 2.6–4 million on the left and 0.09–0.7 million on the right. free-sleep's 10,000 is far below both, so either both sides had someone on them, or our piezo scale (or its unverified byte order) differs from free-sleep's. The scripted test settles it.
+- Left: feeding the session engine, the HA presence entity, the label button and API, the hub's daily calibration job.

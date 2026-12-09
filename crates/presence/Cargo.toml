@@ -1,0 +1,15 @@
+[package]
+name = "presence"
+version = "0.1.0"
+description = "Bed presence for Bedussi: capacitance plus piezo per side, empty-bed calibration, and a replay tool over recorded raw data. Rules in docs/PRESENCE.md."
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+raw-sensor = { path = "../raw-sensor" }
+serde = { version = "1", features = ["derive"] }
+
+[lints]
+workspace = true
