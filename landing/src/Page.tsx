@@ -1,3 +1,4 @@
+import Features from './Features'
 import Hero from './Hero'
 import wordmark from './assets/wordmark.svg'
 
@@ -11,21 +12,6 @@ function GitHubMark() {
     </svg>
   )
 }
-
-const POINTS = [
-  { title: 'Local', body: 'The hub runs the bed and keeps its data. Bedussi sends nothing off your network.' },
-  { title: 'Paired, not open', body: 'Phones pair by QR code. Every request is encrypted and pinned to the hub’s certificate.' },
-  { title: 'Small', body: 'One Rust program on the hub, instead of several runtimes.' },
-  { title: 'Safe to stop', body: 'If Bedussi stops, the bed keeps its state. Eight Sleep’s software goes back with one script.' },
-]
-
-const WORKS = [
-  'Temperature per side, from −10 to +10, with on, off and priming.',
-  'Profiles that run the night on the hub: bedtime, night and dawn for each side.',
-  'Vibration alarms on the hub.',
-  'The iPhone app, paired with the hub and following it live.',
-  'Shadow mode, where Eight Sleep’s software still runs the bed and Bedussi only watches.',
-]
 
 export default function Page() {
   return (
@@ -64,39 +50,7 @@ export default function Page() {
           <p className="pg-try">Press − or + on the phone to send a command and watch the hub log it.</p>
         </div>
 
-        <section className="pg-points">
-          {POINTS.map((p) => (
-            <div key={p.title} className="pg-point">
-              <h3>{p.title}</h3>
-              <p>{p.body}</p>
-            </div>
-          ))}
-        </section>
-
-        <section className="pg-split">
-          <div>
-            <h2>What works today</h2>
-            <ul>
-              {WORKS.map((w) => (
-                <li key={w}>{w}</li>
-              ))}
-            </ul>
-            <p className="pg-muted">
-              Coming in v1: Base and speaker control, nightly metrics, signed releases and Home Assistant.
-            </p>
-          </div>
-          <aside className="pg-warn">
-            <h2>Before you start</h2>
-            <p>
-              Bedussi needs root on the hub, which means opening it and using its serial console. That likely voids your
-              warranty. It is built for one bed (a Pod 4 hub with a Pod 5 Base) and comes with no support.
-            </p>
-            <p>To undo it, reset the firmware and set the Pod up again in the Eight Sleep app.</p>
-            <a href={REPO} className="pg-link">
-              Read the code on GitHub →
-            </a>
-          </aside>
-        </section>
+        <Features />
       </main>
 
       <footer className="pg-foot">
@@ -106,7 +60,7 @@ export default function Page() {
           with or endorsed by Eight Sleep. Eight Sleep and Pod are trademarks of their owner. MIT licensed.
         </p>
         <a href={REPO} className="pg-gh">
-          <GitHubMark /> jasoncronje/bedussi
+          <GitHubMark /> Source on GitHub
         </a>
       </footer>
     </div>
