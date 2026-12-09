@@ -144,12 +144,16 @@ The sleep service and the data logger ("Deep metrics mode" in [DEFERRED.md](DEFE
 - Phases only move forward: Bedtime → Night → Dawn.
 - Every verdict and what the hub did with it is logged, in shadow mode too.
 
+### In the app
+
+- A toggle per profile, off by default, so each sleeper chooses separately.
+- The night shows what happened, for example "Night started 23:42, sleep detected" or "Night started 23:55, 45 minutes after getting in".
+- A manual temperature change during the night behaves exactly as it does under a clock schedule today. Version one changes only when phases start.
+
 ## Open questions
 
 - How asleep/awake is detected (which signals and model).
-- How a manual change during the night interacts with Autopilot.
 - What "better sleep" means, and how nights are compared to show Autopilot helps.
-- How Autopilot is switched on and shown in the app.
 
 ## What it takes to match Eight Sleep
 
