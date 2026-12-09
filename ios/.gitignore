@@ -2,3 +2,4 @@ Bedussi.xcodeproj
 build/
 .build/
 DerivedData/
+.env.signing

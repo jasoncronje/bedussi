@@ -10,6 +10,8 @@ Checkpoint 4 of the [PRD](../docs/PRD.md), started 2026-12-08 before the hub pro
 
 Build: `xcodebuild -project Bedussi.xcodeproj -scheme Bedussi -destination 'generic/platform=iOS Simulator' -derivedDataPath build -jobs 4 build`
 
+Install on a phone: `scripts/phone-install.sh JDCDUO` (signs with the App Store Connect key named in `.env.signing`).
+
 ## Done
 
 - Every screen in PRD 5.14 except pairing and the update prompt, against the simulated hub: bed mode, profiles, temperature, weekly schedules, alarms (vibration, thermal wake, sound, snooze, stop), Base (angles, flat, presets), speaker (soundscapes, timer, volume), nightly metrics with charts.
@@ -19,7 +21,7 @@ Build: `xcodebuild -project Bedussi.xcodeproj -scheme Bedussi -destination 'gene
 
 ## Not done
 
-- **Never run on a simulator or phone.** The build passes; no screen has been looked at yet.
+- **No screen has been checked.** It installs and launches on the iPhone Duo (2026-12-08), but nobody has reviewed the screens yet.
 - Real hub client, QR pairing, encrypted transport (PRD 5.11). Blocked on the hub's local API, which is not designed.
 - Update prompt (PRD 5.13). Blocked on the release pipeline.
 - App icon.
