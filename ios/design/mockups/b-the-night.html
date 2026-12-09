@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Bedussi B: The night</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght,SOFT@9..144,300..600,100&family=Figtree:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root {
+  --canvas: oklch(0.17 0.004 260);
+  --note: oklch(0.66 0.008 90);
+  --screen: oklch(0.19 0.018 55);
+  --ink: oklch(0.94 0.03 85);
+  --dim: oklch(0.72 0.035 75);
+  --faint: oklch(0.5 0.03 65);
+  --line: oklch(0.32 0.025 60);
+  --cool: oklch(0.74 0.09 225);
+  --warm: oklch(0.8 0.12 60);
+}
+* { box-sizing: border-box; margin: 0; }
+body { background: var(--canvas); font-family: Figtree, system-ui, sans-serif; color: var(--ink); padding: 40px; }
+.board { display: flex; gap: 40px; align-items: flex-start; }
+.col { width: 390px; }
+.note { margin-top: 18px; font-size: 14px; line-height: 1.45; color: var(--note); }
+.note b { color: oklch(0.96 0.005 90); font-weight: 600; }
+.phone { width: 390px; height: 844px; border-radius: 54px; background: var(--screen); position: relative; overflow: hidden; outline: 1px solid oklch(0.32 0.006 260); }
+.status { position: absolute; inset: 0 0 auto 0; height: 54px; display: flex; justify-content: space-between; align-items: flex-end; padding: 0 34px 8px; font-size: 15px; font-weight: 600; }
+.status i { width: 26px; height: 12px; border: 1.5px solid var(--dim); border-radius: 4px; position: relative; }
+.status i::after { content: ""; position: absolute; inset: 1.5px 6px 1.5px 1.5px; background: var(--dim); border-radius: 1.5px; }
+.home { position: absolute; left: 50%; bottom: 8px; width: 134px; height: 5px; margin-left: -67px; border-radius: 3px; background: oklch(0.94 0.03 85 / .5); }
+.serif { font-family: Fraunces, serif; font-variation-settings: "SOFT" 100; font-weight: 400; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+
+.head { position: absolute; top: 76px; left: 28px; right: 28px; }
+.head h1 { font-size: 40px; line-height: 1; font-weight: 400; }
+.head p { margin-top: 10px; font-size: 15px; color: var(--dim); }
+.who { position: absolute; top: 86px; right: 28px; font-size: 15px; font-weight: 600; display: flex; gap: 14px; }
+.who span { color: var(--faint); font-weight: 500; }
+
+.night { position: absolute; top: 176px; left: 0; right: 0; height: 320px; }
+.night svg { display: block; }
+.night text { font-family: Figtree, sans-serif; }
+
+.rows { position: absolute; top: 508px; left: 28px; right: 28px; }
+.row { display: flex; align-items: center; justify-content: space-between; padding: 16px 0; border-top: 1px solid var(--line); }
+.row .k { font-size: 13px; color: var(--dim); }
+.row .v { font-size: 52px; line-height: 1; margin-top: 2px; }
+.row small { display: block; font-size: 13px; color: var(--dim); margin-top: 6px; }
+.pm { display: flex; gap: 12px; }
+.pm b { width: 52px; height: 52px; border-radius: 26px; border: 1px solid var(--faint); display: grid; place-items: center; font-size: 26px; font-weight: 400; color: var(--ink); }
+.foot { position: absolute; left: 28px; right: 28px; top: 742px; font-size: 14px; line-height: 1.4; color: var(--dim); }
+.foot u { color: var(--ink); text-underline-offset: 3px; text-decoration-color: var(--faint); }
+.nav { position: absolute; left: 34px; right: 34px; bottom: 30px; display: flex; justify-content: space-between; font-size: 15px; font-weight: 500; color: var(--faint); }
+.nav b { color: var(--ink); font-weight: 600; }
+
+.opts { position: absolute; top: 616px; left: 28px; right: 28px; }
+.opts div { display: flex; justify-content: space-between; padding: 14px 0; border-top: 1px solid var(--line); font-size: 16px; }
+.opts em { font-style: normal; color: var(--dim); }
+</style>
+</head>
+<body>
+<div class="board">
+  <div class="col">
+    <div class="phone">
+      <div class="status"><span>22:41</span><i></i></div>
+      <div class="head"><h1 class="serif">Tonight</h1><p>Nudged 2.5° cooler until 23:30.</p></div>
+      <div class="who">Alex <span>Partner</span></div>
+      <div class="night">
+        <svg width="390" height="320" viewBox="0 0 390 320">
+          <defs>
+            <linearGradient id="g" x1="0" x2="1" y1="0" y2="0">
+              <stop offset="0" stop-color="oklch(0.8 0.1 70)"/><stop offset=".22" stop-color="oklch(0.74 0.09 225)"/><stop offset=".78" stop-color="oklch(0.74 0.09 225)"/><stop offset="1" stop-color="oklch(0.8 0.12 60)"/>
+            </linearGradient>
+            <linearGradient id="a" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="oklch(0.74 0.09 225 / .22)"/><stop offset="1" stop-color="oklch(0.74 0.09 225 / 0)"/></linearGradient>
+          </defs>
+          <!-- hours 22:00 to 06:30 span x 28..362. 39.3px per hour. y: 29°=70, 27°=110, 24.5°=160, 23°=190 -->
+          <path d="M28 110 C40 110 44 160 55 160 L87 160 C100 160 100 190 120 190 L300 190 C318 190 318 70 334 70 L362 70 L362 268 L28 268 Z" fill="url(#a)"/>
+          <path d="M28 110 L87 110" stroke="oklch(0.5 0.03 65)" stroke-width="2" stroke-dasharray="3 5" fill="none"/>
+          <path d="M28 110 C40 110 44 160 55 160 L87 160 C100 160 100 190 120 190 L300 190 C318 190 318 70 334 70 L362 70" stroke="url(#g)" stroke-width="3.5" fill="none" stroke-linecap="round"/>
+          <line x1="28" x2="362" y1="268" y2="268" stroke="oklch(0.32 0.025 60)"/>
+          <g fill="oklch(0.72 0.035 75)" font-size="12" text-anchor="middle">
+            <text x="28" y="290">22</text><text x="107" y="290">00</text><text x="185" y="290">02</text><text x="264" y="290">04</text><text x="342" y="290">06</text>
+          </g>
+          <g fill="oklch(0.19 0.018 55)" stroke="oklch(0.94 0.03 85)" stroke-width="2">
+            <circle cx="28" cy="110" r="5"/><circle cx="87" cy="190" r="5" transform="translate(33 0)"/><circle cx="334" cy="70" r="5"/>
+          </g>
+          <circle cx="55" cy="160" r="9" fill="oklch(0.74 0.09 225)"/><circle cx="55" cy="160" r="16" fill="none" stroke="oklch(0.74 0.09 225 / .4)"/>
+          <g font-size="13" fill="oklch(0.94 0.03 85)">
+            <text x="28" y="92">27.0°</text>
+            <text x="126" y="214">23.0°</text>
+            <text x="316" y="52" text-anchor="end">29.0°</text>
+          </g>
+          <g font-size="12" fill="oklch(0.72 0.035 75)">
+            <text x="126" y="230">from 23:30</text>
+            <text x="316" y="36" text-anchor="end">from 05:30</text>
+            <text x="74" y="150">now</text>
+          </g>
+          <line x1="362" x2="362" y1="34" y2="268" stroke="oklch(0.8 0.12 60)" stroke-width="1.5"/>
+          <circle cx="362" cy="34" r="11" fill="oklch(0.8 0.12 60)"/>
+          <path d="M357 34h10M362 29v10" stroke="oklch(0.19 0.018 55)" stroke-width="0" />
+        </svg>
+      </div>
+      <div class="rows">
+        <div class="row"><div><span class="k">Now</span><div class="v serif">24.5°</div></div><div class="pm"><b>−</b><b>+</b></div></div>
+        <div class="row"><div><span class="k">Wake</span><div class="v serif">06:30</div></div><div class="pm"><b>−</b><b>+</b></div></div>
+      </div>
+      <div class="foot">Base in Sleep · Rain for 19 min. <u>Change routine</u></div>
+      <div class="nav"><b>Tonight</b><span>Routine</span><span>Sleep</span></div>
+      <div class="home"></div>
+    </div>
+    <p class="note"><b>B · The night.</b> The screen is tonight as one line from bedtime to wake. The dot is now. Two big rows do the daily jobs: nudge the temperature, move the alarm. Drag any point on the line to change the plan itself.</p>
+  </div>
+  <div class="col">
+    <div class="phone">
+      <div class="status"><span>22:41</span><i></i></div>
+      <div class="head"><h1 class="serif">Wake at 06:45</h1><p>In 8 h 4 min. The bed starts warming at 06:25.</p></div>
+      <div class="night">
+        <svg width="390" height="320" viewBox="0 0 390 320">
+          <path d="M28 110 C40 110 44 160 55 160 L87 160 C100 160 100 190 120 190 L300 190 C318 190 318 70 334 70 L352 70" stroke="oklch(0.5 0.03 65)" stroke-width="3" fill="none" stroke-linecap="round"/>
+          <path d="M357 190 C366 190 364 70 372 70" stroke="oklch(0.8 0.12 60)" stroke-width="0" fill="none"/>
+          <rect x="336" y="40" width="16" height="228" fill="oklch(0.8 0.12 60 / .16)"/>
+          <line x1="28" x2="362" y1="268" y2="268" stroke="oklch(0.32 0.025 60)"/>
+          <g fill="oklch(0.72 0.035 75)" font-size="12" text-anchor="middle">
+            <text x="28" y="290">22</text><text x="107" y="290">00</text><text x="185" y="290">02</text><text x="264" y="290">04</text><text x="342" y="290">06</text>
+          </g>
+          <line x1="352" x2="352" y1="34" y2="268" stroke="oklch(0.8 0.12 60)" stroke-width="2"/>
+          <circle cx="352" cy="34" r="30" fill="oklch(0.8 0.12 60 / .18)"/>
+          <circle cx="352" cy="34" r="15" fill="oklch(0.8 0.12 60)"/>
+          <text x="310" y="40" text-anchor="end" font-size="15" font-weight="600" fill="oklch(0.94 0.03 85)">06:45</text>
+          <text x="328" y="150" text-anchor="end" font-size="12" fill="oklch(0.8 0.12 60)">warming</text>
+        </svg>
+      </div>
+      <div class="rows">
+        <div class="row"><div><span class="k">Wake</span><div class="v serif" style="color: var(--warm)">06:45</div></div><div class="pm"><b>−</b><b>+</b></div></div>
+      </div>
+      <div class="opts">
+        <div><span>Days</span><em>Weekdays</em></div>
+        <div><span>Warm the bed first</span><em>20 min</em></div>
+        <div><span>Vibration</span><em>Rising</em></div>
+        <div><span>Sound</span><em>Chimes</em></div>
+      </div>
+      
+      <div class="home"></div>
+    </div>
+    <p class="note"><b>Changing the alarm.</b> Drag the wake marker at the end of the line, or tap − and +. The rest of the night greys out and the alarm's options slide in under it. Let go and it's saved.</p>
+  </div>
+</div>
+</body>
+</html>

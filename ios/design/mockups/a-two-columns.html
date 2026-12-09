@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Bedussi A: Two columns</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@200;300;400;500;600&display=swap" rel="stylesheet">
+<style>
+:root {
+  --canvas: oklch(0.17 0.004 260);
+  --ink: oklch(0.96 0.005 90);
+  --dim: oklch(0.66 0.008 90);
+  --faint: oklch(0.42 0.008 90);
+  --line: oklch(0.3 0.006 260);
+  --screen: oklch(0.11 0.004 260);
+  --cool: oklch(0.72 0.13 235);
+  --cool-deep: oklch(0.36 0.11 250);
+  --warm: oklch(0.8 0.13 70);
+}
+* { box-sizing: border-box; margin: 0; }
+body { background: var(--canvas); font-family: Geist, system-ui, sans-serif; color: var(--ink); padding: 40px; }
+.board { display: flex; gap: 40px; align-items: flex-start; }
+.col { width: 390px; }
+.note { margin-top: 18px; font-size: 14px; line-height: 1.45; color: var(--dim); }
+.note b { color: var(--ink); font-weight: 600; }
+.phone { width: 390px; height: 844px; border-radius: 54px; background: var(--screen); position: relative; overflow: hidden; outline: 1px solid oklch(0.32 0.006 260); }
+.status { position: absolute; inset: 0 0 auto 0; height: 54px; display: flex; justify-content: space-between; align-items: flex-end; padding: 0 34px 8px; font-size: 15px; font-weight: 600; }
+.status i { width: 26px; height: 12px; border: 1.5px solid var(--dim); border-radius: 4px; position: relative; }
+.status i::after { content: ""; position: absolute; inset: 1.5px 6px 1.5px 1.5px; background: var(--dim); border-radius: 1.5px; }
+.home { position: absolute; left: 50%; bottom: 8px; width: 134px; height: 5px; margin-left: -67px; border-radius: 3px; background: oklch(0.9 0 0 / .5); }
+.dot { font-family: Geist, sans-serif; font-weight: 300; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }
+.label { font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--dim); font-weight: 500; }
+
+.names { position: absolute; top: 74px; left: 20px; right: 20px; display: grid; grid-template-columns: 1fr 1fr; }
+.names div { display: flex; align-items: baseline; gap: 8px; padding: 0 14px; font-size: 17px; font-weight: 600; }
+.names .other { color: var(--faint); }
+.names small { font-size: 11px; font-weight: 500; color: var(--dim); letter-spacing: 0.08em; text-transform: uppercase; }
+
+.bed { position: absolute; top: 112px; left: 20px; right: 20px; height: 452px; }
+.headboard { height: 8px; border-radius: 4px; background: var(--line); margin: 0 10px 8px; }
+.mattress { height: 436px; border-radius: 30px; border: 1px solid var(--line); display: grid; grid-template-columns: 1fr 1fr; overflow: hidden; position: relative; }
+.half { position: relative; }
+.half + .half { border-left: 1px solid var(--line); }
+.pillow { position: absolute; top: 14px; left: 14px; right: 14px; height: 46px; border-radius: 14px; border: 1px solid var(--line); }
+.fill { position: absolute; left: 0; right: 0; bottom: 0; background: linear-gradient(to top, oklch(0.3 0.09 252 / .35), oklch(0.5 0.14 240 / .7)); }
+.fill::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--cool); }
+.grip { position: absolute; top: -9px; right: 12px; width: 34px; height: 18px; border-radius: 9px; background: var(--cool); }
+.grip::after { content: ""; position: absolute; inset: 7px 9px; border-top: 1.5px solid oklch(0.2 0.05 240); border-bottom: 1.5px solid oklch(0.2 0.05 240); height: 4px; }
+.read { position: absolute; left: 16px; right: 12px; }
+.read .dot { font-size: 68px; line-height: 0.9; }
+.read .dot sup { font-size: 34px; vertical-align: top; position: relative; top: 4px; color: var(--cool); }
+.read p { font-size: 13px; color: oklch(0.86 0.04 235); margin-top: 8px; }
+.ticks { position: absolute; left: 0; top: 74px; bottom: 14px; width: 8px; background: repeating-linear-gradient(to bottom, var(--faint) 0 1px, transparent 1px 17.4px); opacity: .7; }
+.half.off .read .dot { font-size: 40px; color: var(--faint); font-weight: 400; letter-spacing: 0; }
+.half.off .read p { color: var(--faint); }
+.power { position: absolute; bottom: 14px; left: 16px; width: 40px; height: 40px; border-radius: 20px; border: 1px solid oklch(0.9 0.02 235 / .5); display: grid; place-items: center; }
+.half.off .power { border-color: var(--line); }
+.power svg { width: 18px; height: 18px; stroke: var(--ink); fill: none; stroke-width: 1.6; stroke-linecap: round; }
+.half.off .power svg { stroke: var(--dim); }
+
+.wake { position: absolute; top: 582px; left: 20px; right: 20px; display: grid; grid-template-columns: 1fr 1fr; }
+.wake > div { padding: 0 14px; }
+.wake .dot { font-size: 46px; line-height: 1; margin-top: 6px; }
+.wake p { font-size: 13px; color: var(--dim); margin-top: 6px; }
+.wake .other .dot, .wake .other p { color: var(--faint); }
+
+.routine { position: absolute; left: 20px; right: 20px; top: 700px; border-top: 1px solid var(--line); padding: 14px 14px 0; display: flex; justify-content: space-between; font-size: 14px; }
+.routine span:last-child { color: var(--dim); }
+.nav { position: absolute; left: 34px; right: 34px; bottom: 30px; display: flex; justify-content: space-between; font-size: 15px; font-weight: 500; color: var(--faint); }
+.nav b { color: var(--ink); font-weight: 600; }
+
+/* Frame 2: changing the wake time */
+.mini { position: absolute; top: 74px; left: 20px; right: 20px; height: 96px; border-radius: 22px; border: 1px solid var(--line); display: grid; grid-template-columns: 1fr 1fr; opacity: .55; }
+.mini div { padding: 16px 14px; }
+.mini div + div { border-left: 1px solid var(--line); color: var(--faint); }
+.mini .dot { font-size: 30px; font-weight: 400; }
+.mini p { font-size: 12px; color: var(--dim); margin-top: 4px; }
+.big { position: absolute; top: 206px; left: 0; right: 0; text-align: center; }
+.big .dot { font-size: 124px; line-height: 0.9; color: var(--warm); font-weight: 200; }
+.big p { font-size: 15px; color: var(--dim); margin-top: 14px; }
+.ruler { position: absolute; top: 388px; left: 0; right: 0; height: 74px; }
+.ruler .marks { position: absolute; inset: 22px 0 22px 0; background:
+  repeating-linear-gradient(to right, var(--faint) 0 1px, transparent 1px 15px),
+  repeating-linear-gradient(to right, var(--ink) 0 1.5px, transparent 1.5px 180px);
+  background-position: 0 8px, 15px 0; background-size: auto 14px, auto 30px; background-repeat: repeat-x; }
+.ruler .needle { position: absolute; left: 50%; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--warm); }
+.ruler span { position: absolute; bottom: -4px; font-size: 12px; color: var(--dim); }
+.days { position: absolute; top: 488px; left: 34px; right: 34px; display: flex; justify-content: space-between; }
+.days span { width: 38px; height: 38px; border-radius: 19px; display: grid; place-items: center; font-size: 14px; font-weight: 600; border: 1px solid var(--line); color: var(--faint); }
+.days .on { background: var(--ink); color: var(--screen); border-color: var(--ink); }
+.opts { position: absolute; top: 552px; left: 34px; right: 34px; }
+.opts div { display: flex; justify-content: space-between; align-items: center; padding: 15px 0; border-top: 1px solid var(--line); font-size: 16px; }
+.opts em { font-style: normal; color: var(--dim); font-size: 15px; }
+.opts .sw { width: 46px; height: 26px; border-radius: 13px; background: var(--warm); position: relative; margin-left: 12px; flex: none; }
+.opts .sw::after { content: ""; position: absolute; top: 3px; right: 3px; width: 20px; height: 20px; border-radius: 10px; background: var(--screen); }
+.opts .r { display: flex; align-items: center; }
+.done { position: absolute; left: 34px; right: 34px; bottom: 34px; height: 54px; border-radius: 27px; background: var(--ink); color: var(--screen); display: grid; place-items: center; font-size: 17px; font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="board">
+  <div class="col">
+    <div class="phone">
+      <div class="status"><span>22:41</span><i></i></div>
+      <div class="names"><div>Alex <small>you</small></div><div class="other">Partner</div></div>
+      <div class="bed">
+        <div class="headboard"></div>
+        <div class="mattress">
+          <div class="half">
+            <div class="pillow"></div>
+            <div class="ticks"></div>
+            <div class="fill" style="height: 38%"><div class="grip"></div></div>
+            <div class="read" style="bottom: calc(38% + 18px)">
+              <div class="dot">24.5<sup>°</sup></div>
+              <p>Cooling · bed is 26.0°</p>
+            </div>
+            <div class="power"><svg viewBox="0 0 24 24"><path d="M12 3v8M6.3 7.2a8 8 0 1 0 11.4 0"/></svg></div>
+          </div>
+          <div class="half off">
+            <div class="pillow"></div>
+            <div class="read" style="top: 150px">
+              <div class="dot">OFF</div>
+              <p>Was 27.0° last night</p>
+            </div>
+            <div class="power"><svg viewBox="0 0 24 24"><path d="M12 3v8M6.3 7.2a8 8 0 1 0 11.4 0"/></svg></div>
+          </div>
+        </div>
+      </div>
+      <div class="wake">
+        <div><span class="label">Wake</span><div class="dot">06:30</div><p>Weekdays</p></div>
+        <div class="other"><span class="label">Wake</span><div class="dot">07:15</div><p>Off</p></div>
+      </div>
+      <div class="routine"><span>Routine started 22:00</span><span>Base Sleep · Rain 19 min ›</span></div>
+      <div class="nav"><b>Bed</b><span>Routine</span><span>Sleep</span></div>
+      <div class="home"></div>
+    </div>
+    <p class="note"><b>A · Two columns.</b> The screen is the bed from above: one column per sleeper. Drag the level in your half up or down to change temperature. Your wake time sits at the foot of your column. Base and sound aren't controls here; they belong to the routine.</p>
+  </div>
+  <div class="col">
+    <div class="phone">
+      <div class="status"><span>22:41</span><i></i></div>
+      <div class="mini">
+        <div><span class="dot">24.5°</span><p>Alex · cooling</p></div>
+        <div><span class="dot">OFF</span><p>Partner</p></div>
+      </div>
+      <div class="big"><span class="label">Alex wakes at</span><div class="dot" style="margin-top:14px">06:45</div><p>in 8 h 4 min · bed warms from 06:25</p></div>
+      <div class="ruler"><div class="marks"></div><div class="needle"></div><span style="left:14px">06:00</span><span style="right:14px">07:30</span></div>
+      <div class="days"><span class="on">M</span><span class="on">T</span><span class="on">W</span><span class="on">T</span><span class="on">F</span><span>S</span><span>S</span></div>
+      <div class="opts">
+        <div><span>Thermal wake</span><span class="r"><em>20 min before</em><span class="sw"></span></span></div>
+        <div><span>Vibration</span><span class="r"><em>Rising</em><span class="sw"></span></span></div>
+        <div><span>Sound</span><span class="r"><em>Chimes</em><span class="sw"></span></span></div>
+      </div>
+      <div class="done">Done</div>
+      <div class="home"></div>
+    </div>
+    <p class="note"><b>Changing the alarm.</b> Tap a wake time and it takes over the screen. Drag the ruler; it clicks every 5 minutes. Everything an alarm does is on this one screen, no sub-pages.</p>
+  </div>
+</div>
+</body>
+</html>
