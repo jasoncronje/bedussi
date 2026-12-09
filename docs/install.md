@@ -16,7 +16,7 @@ else and tell me what to do one step at a time.
 > [!CAUTION]
 > The agent can't see the board. Measure **3.3 V** on the serial adapter yourself and never wire its VCC pin: either mistake can kill the hub for good.
 
-You still need the parts in [Root the hub, What you need](runbooks/root-pod4.md#what-you-need), and Xcode with an Apple ID for the iPhone app. The agent follows the [agent runbook](agent-runbook.md).
+You still need the parts in [Root the hub, What you need](runbooks/root-pod4.md#what-you-need), and Xcode with an Apple ID for the iPhone app. The agent follows the [agent runbook](agent-runbook.md). The same prompt covers [rooting the hub](runbooks/root-pod4.md), the hardest part.
 
 ## By hand
 

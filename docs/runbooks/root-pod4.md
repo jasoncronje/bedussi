@@ -9,6 +9,24 @@ This is a one-time job. Plan for about an hour the first time. The method is [fr
 
 Keep the hub **unplugged from the mattress cover** the whole time. The bed doesn't need to work while you do this.
 
+## With an AI coding agent (recommended)
+
+An AI coding agent can drive this whole guide for you: it runs the serial console and every command, and tells you what to do with your hands, one step at a time. It stops at each risky step until you confirm, and carries on to install Bedussi and pair your phone.
+
+Open an AI coding agent that can run commands on your Mac (Claude Code, Codex or similar) in an empty folder and paste this:
+
+```text
+Install Bedussi on my Eight Sleep Pod hub. Clone
+https://github.com/jasoncronje/bedussi if it isn't here yet, then follow
+docs/agent-runbook.md exactly. I do the physical steps; you run everything
+else and tell me what to do one step at a time.
+```
+
+> [!CAUTION]
+> The agent can't see the board. Measure **3.3 V** on the serial adapter yourself and never wire its VCC pin: either mistake can kill the hub for good.
+
+You still need everything in [What you need](#what-you-need) below. The agent follows the [agent runbook](../agent-runbook.md). To do it yourself, carry on below.
+
 ## Before you start
 
 Check [Compatibility](../compatibility.md) first: only the Pod 4 has been tested.
