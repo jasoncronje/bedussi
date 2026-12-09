@@ -58,3 +58,5 @@ Elevation has a Presets section: Sleep, Relax and Read each open `PresetEditor` 
 ## Eight Sleep history (2026-12-09)
 
 Settings → Eight Sleep history signs in to Eight Sleep from the phone, walks back a month at a time and sends each night to the hub (`docs/IMPORT.md`). `NetworkHub.nights(for:)` now returns those imported nights, so the Sleep screen shows them with "· Eight Sleep". BedussiKit: `EightSleepCloud`, `EightSleepImport`, `ImportedNight`. Checked: 41 BedussiKit tests, the parser against 9 real days (`realDays`), the sheet in light and dark on a throwaway Duo simulator paired to the Pod. Not checked: a full import, because the Pod's hub build has no import routes yet.
+
+The sheet signs in first, lists Eight Sleep's sleepers on that bed (`EightSleepCloud.sleepers`) and maps each to a profile or Skip (`EightSleepImport.Mapping`). Checked: 47 BedussiKit tests and the app build. Not checked on a simulator: the mapping step, since reaching it needs a real Eight Sleep sign-in.

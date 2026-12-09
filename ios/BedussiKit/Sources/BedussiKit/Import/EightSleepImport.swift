@@ -1,7 +1,7 @@
 import Foundation
 
-/// Copies a whole Eight Sleep history to the hub, as one profile's nights
-/// (`docs/IMPORT.md`).
+/// Copies Eight Sleep histories to the hub, each sleeper into the profile
+/// it is mapped to (`docs/IMPORT.md`).
 ///
 /// Walks back a month at a time from today, sending each month's nights to
 /// the hub as it goes, until Eight Sleep has had nothing for a year (or
@@ -9,11 +9,24 @@ import Foundation
 /// it is safe to repeat, and fills in the newest nights.
 public enum EightSleepImport {
     public struct Progress: Equatable, Sendable {
+        /// The sleeper being read now.
+        public var sleeper: String?
         public var monthsRead = 0
         public var nightsSaved = 0
         /// The oldest day saved so far, `YYYY-MM-DD`.
         public var oldestDay: String?
         public var isFinished = false
+    }
+
+    /// One Eight Sleep sleeper's nights going to one profile.
+    public struct Mapping: Sendable {
+        public var sleeper: EightSleepCloud.Sleeper
+        public var profileID: UUID
+
+        public init(sleeper: EightSleepCloud.Sleeper, profileID: UUID) {
+            self.sleeper = sleeper
+            self.profileID = profileID
+        }
     }
 
     /// Where something that sends imported nights to the hub plugs in.
@@ -23,24 +36,41 @@ public enum EightSleepImport {
     static let emptyWindowsToStop = 12
     static let earliest = "2014-01-01"
 
+    /// Imports each mapped sleeper in turn, after signing in.
     public static func run(
-        email: String,
-        password: String,
-        profileID: UUID,
+        _ mappings: [Mapping],
+        account: EightSleepCloud.Account,
         hub: NetworkHub,
         cloud: EightSleepCloud = EightSleepCloud(),
         timeZone: TimeZone = .current,
         now: Date = .now,
         progress: @Sendable (Progress) async -> Void
     ) async throws -> Progress {
-        let account = try await cloud.signIn(email: email, password: password)
-        return try await run(
-            fetch: { from, to in try await cloud.nights(account, from: from, to: to, timeZone: timeZone) },
-            send: { try await hub.importNights($0, profileID: profileID) },
-            timeZone: timeZone,
-            now: now,
-            progress: progress
-        )
+        var total = Progress()
+        for mapping in mappings {
+            let name = mapping.sleeper.name ?? "Eight Sleep"
+            let base = total
+            let done = try await run(
+                fetch: { from, to in try await cloud.nights(account, of: mapping.sleeper.id, from: from, to: to, timeZone: timeZone) },
+                send: { try await hub.importNights($0, profileID: mapping.profileID) },
+                timeZone: timeZone,
+                now: now,
+                progress: { p in
+                    var p = p
+                    p.sleeper = name
+                    p.monthsRead += base.monthsRead
+                    p.nightsSaved += base.nightsSaved
+                    p.isFinished = false
+                    await progress(p)
+                }
+            )
+            total.monthsRead += done.monthsRead
+            total.nightsSaved += done.nightsSaved
+            total.oldestDay = [total.oldestDay, done.oldestDay].compactMap(\.self).min()
+        }
+        total.isFinished = true
+        await progress(total)
+        return total
     }
 
     /// The walk itself, with the cloud and hub swapped out for tests.

@@ -1,17 +1,21 @@
 import BedussiKit
 import SwiftUI
 
-/// Copies the nights Eight Sleep has kept to the hub, as one profile's: an
-/// Eight Sleep login is one person, whichever side they slept on. The phone
-/// signs in once; the password is not kept, and the hub never talks to Eight
-/// Sleep (`docs/IMPORT.md`).
+/// Copies the nights Eight Sleep has kept to the hub. Signs in, lists the
+/// sleepers Eight Sleep has on that bed, and copies each one into the
+/// Bedussi profile picked for them, whichever side they slept on. The
+/// password is not kept, and the hub never talks to Eight Sleep
+/// (`docs/IMPORT.md`).
 struct EightSleepImportSheet: View {
     @Environment(BedStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @AppStorage(SettingsKey.profileID) private var phoneProfileID = ""
     @State private var email = ""
     @State private var password = ""
-    @State private var profileID: UUID?
+    @State private var account: EightSleepCloud.Account?
+    @State private var sleepers: [EightSleepCloud.Sleeper] = []
+    /// Sleeper id to profile id; missing means skip.
+    @State private var mapping: [String: UUID] = [:]
     @State private var summary: ImportedSummary?
     @State private var progress: EightSleepImport.Progress?
     @State private var problem: String?
@@ -25,8 +29,11 @@ struct EightSleepImportSheet: View {
 
     private var isRunning: Bool { task != nil }
     private var profiles: [Profile] { store.snapshot?.profiles ?? [] }
-    private var profile: Profile? { profiles.first { $0.id == profileID } }
-    private var isReady: Bool { email.contains("@") && !password.isEmpty && profile != nil && !isRunning }
+    private var canSignIn: Bool { email.contains("@") && !password.isEmpty && !isRunning }
+    private var mappings: [EightSleepImport.Mapping] {
+        sleepers.compactMap { sleeper in mapping[sleeper.id].map { .init(sleeper: sleeper, profileID: $0) } }
+    }
+    private var canImport: Bool { !mappings.isEmpty && !isRunning }
 
     var body: some View {
         NavigationStack {
@@ -36,8 +43,10 @@ struct EightSleepImportSheet: View {
                 }
                 if let progress, progress.isFinished, problem == nil {
                     finished(progress)
+                } else if account == nil {
+                    signInForm
                 } else {
-                    entry
+                    mapForm
                 }
             }
             .navigationTitle("Eight Sleep history")
@@ -53,12 +62,11 @@ struct EightSleepImportSheet: View {
         .presentationDetents([.large])
         .interactiveDismissDisabled(isRunning)
         .task {
-            profileID = profiles.first { $0.id.uuidString == phoneProfileID }?.id ?? profiles.first?.id
             summary = try? await store.importSummary()
         }
     }
 
-    @ViewBuilder private var entry: some View {
+    @ViewBuilder private var signInForm: some View {
         Panel {
             Row(title: "Email", showsLine: false) {
                 TextField("you@example.com", text: $email)
@@ -79,20 +87,38 @@ struct EightSleepImportSheet: View {
                     .textContentType(.password)
                     .submitLabel(.go)
                     .focused($focus, equals: .password)
-                    .onSubmit { if isReady { start() } }
+                    .onSubmit { if canSignIn { signIn() } }
             }
-            Menu {
-                Picker("Profile", selection: $profileID) {
-                    ForEach(profiles) { profile in
-                        Text(profile.name).tag(Optional(profile.id))
+        }
+        .disabled(isRunning)
+
+        if let problem {
+            note(problem, color: Theme.warm)
+        } else {
+            note("Sign in to see who sleeps on your Eight Sleep. Your password isn't saved.", color: Theme.dim)
+        }
+
+        key(isRunning ? "Signing in" : "Sign in", enabled: canSignIn, action: signIn)
+    }
+
+    @ViewBuilder private var mapForm: some View {
+        SectionLabel("Copy each sleeper to")
+        Panel {
+            ForEach(sleepers) { sleeper in
+                Menu {
+                    Picker("Profile", selection: choice(for: sleeper)) {
+                        ForEach(profiles) { profile in
+                            Text(profile.name).tag(Optional(profile.id))
+                        }
+                        Text("Skip").tag(UUID?.none)
+                    }
+                } label: {
+                    Row(title: title(sleeper), subtitle: sleeper.side.map { "\($0.rawValue.capitalized) side in Eight Sleep" }, showsLine: sleeper.id != sleepers.first?.id) {
+                        RowValue(mapping[sleeper.id].flatMap { id in profiles.first { $0.id == id }?.name } ?? "Skip")
                     }
                 }
-            } label: {
-                Row(title: "Profile") {
-                    RowValue(profile?.name ?? "None")
-                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
         }
         .disabled(isRunning)
 
@@ -100,17 +126,23 @@ struct EightSleepImportSheet: View {
             note(problem, color: Theme.warm)
         } else if let progress {
             note(progressText(progress), color: Theme.dim)
+        } else if sleepers.count == 1 {
+            note("Eight Sleep has nobody else on this bed. Each night goes to the profile you pick, whichever side it was on.", color: Theme.dim)
         } else {
-            note("All of this account's nights go to this profile, on either side. Your password isn't saved.", color: Theme.dim)
+            note("Each night goes to the profile you pick, whichever side it was on.", color: Theme.dim)
         }
 
-        Button(action: start) {
+        key(isRunning ? "Importing" : "Import", enabled: canImport, action: start)
+    }
+
+    private func key(_ label: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
             HStack(spacing: 10) {
                 if isRunning {
                     ProgressView()
                         .tint(Theme.background)
                 }
-                Text(isRunning ? "Importing" : "Import")
+                Text(label)
             }
             .font(.headline)
             .foregroundStyle(Theme.background)
@@ -118,8 +150,32 @@ struct EightSleepImportSheet: View {
             .background(Theme.ink, in: .rect(cornerRadius: 12))
         }
         .buttonStyle(KeyPressStyle())
-        .disabled(!isReady)
+        .disabled(!enabled)
         .padding(.top, 24)
+    }
+
+    private func title(_ sleeper: EightSleepCloud.Sleeper) -> String {
+        let name = sleeper.name ?? (sleeper.isYou ? "You" : "Other sleeper")
+        return sleeper.isYou && sleeper.name != nil ? "\(name) (you)" : name
+    }
+
+    private func choice(for sleeper: EightSleepCloud.Sleeper) -> Binding<UUID?> {
+        Binding(get: { mapping[sleeper.id] }, set: { mapping[sleeper.id] = $0 })
+    }
+
+    /// You go to this phone's profile; anyone else to the profile on their
+    /// side, if it isn't taken. Everyone else is skipped.
+    private func defaultMapping(_ sleepers: [EightSleepCloud.Sleeper]) -> [String: UUID] {
+        var out: [String: UUID] = [:]
+        for sleeper in sleepers {
+            let taken = Set(out.values)
+            let own = sleeper.isYou ? profiles.first { $0.id.uuidString == phoneProfileID } : nil
+            let onSide = profiles.first { sleeper.side != nil && $0.zone.profileSide == sleeper.side && !taken.contains($0.id) }
+            if let pick = own ?? onSide ?? (sleeper.isYou ? profiles.first : nil), !taken.contains(pick.id) {
+                out[sleeper.id] = pick.id
+            }
+        }
+        return out
     }
 
     private func held(_ summary: ImportedSummary) -> some View {
@@ -187,8 +243,10 @@ struct EightSleepImportSheet: View {
 
     private func progressText(_ p: EightSleepImport.Progress) -> String {
         let nights = "\(p.nightsSaved) \(p.nightsSaved == 1 ? "night" : "nights")"
-        guard let oldest = p.oldestDay.flatMap(Self.parse) else { return "Reading Eight Sleep… \(nights)" }
-        return "Reading Eight Sleep… \(nights), back to \(oldest.formatted(.dateTime.month(.abbreviated).year()))"
+        let who = mappings.count > 1 ? p.sleeper.map { "Reading \($0)’s nights…" } : nil
+        let lead = who ?? "Reading Eight Sleep…"
+        guard let oldest = p.oldestDay.flatMap(Self.parse) else { return "\(lead) \(nights)" }
+        return "\(lead) \(nights), back to \(oldest.formatted(.dateTime.month(.abbreviated).year()))"
     }
 
     /// Profiles that have imported nights.
@@ -206,19 +264,37 @@ struct EightSleepImportSheet: View {
         try? Date(day, strategy: Date.ISO8601FormatStyle().year().month().day())
     }
 
-    private func start() {
-        guard isReady, let profile else { return }
+    private func signIn() {
+        guard canSignIn else { return }
         focus = nil
         problem = nil
-        progress = nil
         let (email, password) = (email, password)
         task = Task {
             do {
-                let result = try await store.importFromEightSleep(email: email, password: password, profile: profile) { p in
+                let (account, found) = try await store.eightSleepSleepers(email: email, password: password)
+                self.password = ""
+                sleepers = found
+                mapping = defaultMapping(found)
+                self.account = account
+            } catch is CancellationError {
+            } catch {
+                problem = error.localizedDescription
+            }
+            task = nil
+        }
+    }
+
+    private func start() {
+        guard canImport, let account else { return }
+        problem = nil
+        progress = nil
+        let mappings = mappings
+        task = Task {
+            do {
+                let result = try await store.importFromEightSleep(mappings, account: account) { p in
                     await MainActor.run { withAnimation { progress = p } }
                 }
                 progress = result
-                self.password = ""
             } catch is CancellationError {
                 problem = progress.map { "Stopped after \($0.nightsSaved) nights. Import again to carry on." } ?? "Stopped."
             } catch {

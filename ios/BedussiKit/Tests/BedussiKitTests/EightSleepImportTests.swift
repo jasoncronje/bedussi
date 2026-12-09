@@ -114,6 +114,19 @@ private nonisolated(unsafe) let trendDay: [String: Any] = [
         #expect(summary.averageBedTemperature == 27.4)
     }
 
+    @Test func findsTheSleepersOnTheBed() {
+        let me: [String: Any] = ["firstName": "Alex", "currentDevice": ["id": "d1", "side": "solo"]]
+        #expect(EightSleepCloud.deviceID(me) == "d1")
+        let alone = EightSleepCloud.sleepers(userID: "u1", me: me, sides: ["leftUserId": "u1"])
+        #expect(alone == [.init(id: "u1", name: "Alex", side: .left, isYou: true)])
+        let shared = EightSleepCloud.sleepers(userID: "u1", me: me, sides: ["leftUserId": "u2", "rightUserId": "u1"])
+        #expect(shared.map(\.id) == ["u1", "u2"])
+        #expect(shared[0].side == .right)
+        #expect(shared[1] == .init(id: "u2", name: nil, side: .left, isYou: false))
+        // No device: just the signed-in person.
+        #expect(EightSleepCloud.sleepers(userID: "u1", me: [:], sides: [:]).count == 1)
+    }
+
     @Test func walksBackUntilAYearIsEmpty() async throws {
         let la = try #require(TimeZone(identifier: "America/Los_Angeles"))
         let windows = Windows()

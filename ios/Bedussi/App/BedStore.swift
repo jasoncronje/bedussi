@@ -103,16 +103,24 @@ final class BedStore {
         return try await hub.importSummary()
     }
 
-    /// Copies Eight Sleep's nights to the hub, then shows them.
+    /// Signs in to Eight Sleep and lists the sleepers on that login's bed.
+    func eightSleepSleepers(email: String, password: String) async throws -> (EightSleepCloud.Account, [EightSleepCloud.Sleeper]) {
+        let cloud = EightSleepCloud()
+        let account = try await cloud.signIn(email: email, password: password)
+        return (account, try await cloud.sleepers(account))
+    }
+
+    /// Copies each mapped sleeper's nights to the hub, then shows them.
     func importFromEightSleep(
-        email: String,
-        password: String,
-        profile: Profile,
+        _ mappings: [EightSleepImport.Mapping],
+        account: EightSleepCloud.Account,
         progress: @escaping @Sendable (EightSleepImport.Progress) async -> Void
     ) async throws -> EightSleepImport.Progress {
         guard let hub = client as? NetworkHub else { throw HubError.rejected("The demo bed can't import.") }
-        let result = try await EightSleepImport.run(email: email, password: password, profileID: profile.id, hub: hub, progress: progress)
-        await loadNights(for: profile)
+        let result = try await EightSleepImport.run(mappings, account: account, hub: hub, progress: progress)
+        for profile in snapshot?.profiles ?? [] where mappings.contains(where: { $0.profileID == profile.id }) {
+            await loadNights(for: profile)
+        }
         return result
     }
 

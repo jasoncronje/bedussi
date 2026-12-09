@@ -15,9 +15,9 @@ The Eight Sleep app's own client ID and secret are in the source (`EightSleepClo
 
 ## History on the hub
 
-**App:** Settings → Eight Sleep history. Email, password and the profile, then Import.
+**App:** Settings → Eight Sleep history. Sign in, then the sheet lists the sleepers Eight Sleep has on that login's bed: you, plus whoever Eight Sleep has on the other side (`GET /users/me`, then `GET /devices/{id}?filter=leftUserId,rightUserId`, then `GET /users/{id}` for a name). Pick a Bedussi profile for each, or Skip, then Import. Each mapped sleeper is imported in turn.
 
-An Eight Sleep login is one person, so every night it returns goes to that profile, whichever side it was slept on. A side swap in the past, or a profile moving sides later, doesn't move or hide any nights.
+Defaults: you go to this phone's profile; the other sleeper to the profile on their side, if it isn't already taken. Every night a sleeper has goes to their profile, whichever side it was slept on, so a side swap in the past, or a profile moving sides later, doesn't move or hide any nights. If Eight Sleep won't let your login read the other sleeper's nights, the import stops with a message; they can import with their own login instead.
 
 - The app walks back a month at a time from today (`EightSleepImport`), sending each month to the hub as it goes. It stops after 12 empty months in a row, or at 2014.
 - Each night keeps the side Eight Sleep says it was on (`sessions[].device.side`), for calibration. It doesn't decide where the night shows.
