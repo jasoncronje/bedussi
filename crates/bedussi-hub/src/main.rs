@@ -303,7 +303,6 @@ fn serve(args: &Args, identity: &tls::Identity, name: String) {
     let base = Arc::new(base::Base::new());
     base::spawn_watch(shared.clone(), base.clone());
     let speaker = Arc::new(speaker::Speaker::new(&args.dir));
-    speaker.resume(now_ms());
     speaker::spawn_watch(shared.clone(), speaker.clone());
     let app = Arc::new(api::App {
         shared,

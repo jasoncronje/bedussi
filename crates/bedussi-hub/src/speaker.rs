@@ -143,9 +143,10 @@ pub fn pa_volume(percent: i32) -> u32 {
 }
 
 #[must_use]
-pub fn pacat_args(volume: i32, stream: &str) -> Vec<String> {
+pub fn pacat_args(volume: i32, stream: &str, sink: &str) -> Vec<String> {
     vec![
         "--playback".into(),
+        format!("--device={sink}"),
         "--raw".into(),
         "--format=s16le".into(),
         "--rate=44100".into(),
@@ -171,10 +172,65 @@ pub fn our_sink_input(listing: &str) -> Option<u32> {
     None
 }
 
-/// Whether `pactl list short sinks` shows the Base.
+/// The Base's sink in `pactl list short sinks`, if connected.
 #[must_use]
-pub fn has_base_sink(listing: &str) -> bool {
-    listing.lines().any(|l| l.split_whitespace().nth(1).is_some_and(|n| n.starts_with(SINK_PREFIX)))
+pub fn base_sink(listing: &str) -> Option<String> {
+    listing
+        .lines()
+        .filter_map(|l| l.split_whitespace().nth(1))
+        .find(|n| n.starts_with(SINK_PREFIX))
+        .map(str::to_owned)
+}
+
+/// Capybara's record of the Base's speaker (classic Bluetooth address).
+const B12_CONFIG: &str = "/persistent/B12Configuration.json";
+
+#[derive(Deserialize)]
+struct B12Config {
+    #[serde(rename = "Address")]
+    address: String,
+}
+
+fn current_sink() -> Option<String> {
+    let out = pulse("pactl").args(["list", "short", "sinks"]).output().ok()?;
+    base_sink(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// Asks BlueZ to connect the Base's speaker. After a reboot nothing else
+/// does until Eight Sleep's player wants to play. bluetoothctl's exit status
+/// is unreliable, so callers check for the sink instead.
+fn connect_base() {
+    let Some(addr) = std::fs::read(B12_CONFIG)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<B12Config>(&b).ok())
+        .map(|c| c.address)
+    else {
+        return;
+    };
+    if addr.len() != 17 || !addr.chars().all(|c| c.is_ascii_hexdigit() || c == ':') {
+        return;
+    }
+    eprintln!("bedussi-hub: connecting the speaker {addr}");
+    let _ = Command::new("timeout")
+        .args(["10", "bluetoothctl", "connect", &addr])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+/// The Base's sink, connecting the speaker first if needed (up to ~15 s).
+fn ensure_sink() -> Result<String, String> {
+    if let Some(s) = current_sink() {
+        return Ok(s);
+    }
+    connect_base();
+    for _ in 0..10 {
+        if let Some(s) = current_sink() {
+            return Ok(s);
+        }
+        thread::sleep(Duration::from_millis(500));
+    }
+    Err("the Base speaker is not connected".into())
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -291,6 +347,7 @@ impl Speaker {
 
     fn start(&self, id: &str, seconds: Option<u32>, now_ms: u64) -> Result<(), String> {
         let sound = sound(id).ok_or_else(|| format!("unknown sound {id:?}"))?;
+        let sink = ensure_sink()?;
         let mut g = lock(&self.inner);
         if let Some(p) = g.playing.take() {
             p.kill();
@@ -307,7 +364,7 @@ impl Speaker {
             return Err("ffmpeg: no output".into());
         };
         let pacat = pulse("pacat")
-            .args(pacat_args(g.volume, sound.name))
+            .args(pacat_args(g.volume, sound.name, &sink))
             .stdin(pcm)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -389,19 +446,23 @@ impl Speaker {
     }
 }
 
-fn base_sink_present() -> Option<bool> {
-    let out = pulse("pactl").args(["list", "short", "sinks"]).output().ok()?;
-    Some(has_base_sink(&String::from_utf8_lossy(&out.stdout)))
-}
-
 /// Every 2 s: clears ended playback and shows the speaker in the state.
+/// Every 10 s: checks the Base's sink, reconnects it at most once a minute
+/// when it is gone, and once it is there resumes what played before a restart.
 pub fn spawn_watch(shared: Arc<Shared>, speaker: Arc<Speaker>) {
     thread::spawn(move || {
         let mut connected = None;
         let mut n = 0u32;
         loop {
             if n.is_multiple_of(5) {
-                connected = base_sink_present();
+                connected = Some(current_sink().is_some());
+                if connected == Some(false) && n.is_multiple_of(30) {
+                    connect_base();
+                    connected = Some(current_sink().is_some());
+                }
+                if connected == Some(true) {
+                    speaker.resume(crate::now_ms());
+                }
             }
             n = n.wrapping_add(1);
             speaker.reap();
@@ -444,7 +505,7 @@ mod tests {
         assert_eq!(pa_volume(100), 65536);
         assert_eq!(pa_volume(150), 65536);
         assert_eq!(pa_volume(-5), 0);
-        assert!(pacat_args(40, "Brown noise").contains(&"--volume=26214".to_owned()));
+        assert!(pacat_args(40, "Brown noise", "bluez_sink.x").contains(&"--volume=26214".to_owned()));
     }
 
     #[test]
@@ -456,8 +517,11 @@ mod tests {
 
     #[test]
     fn sees_the_base_sink() {
-        assert!(has_base_sink("1\tbluez_sink.YY_YY_YY_YY_YY_YY.a2dp_sink\tmodule-bluez5-device.c\ts16le 2ch 44100Hz\tSUSPENDED\n"));
-        assert!(!has_base_sink("0\tauto_null\tmodule-null-sink.c\ts16le 2ch 44100Hz\tIDLE\n"));
+        assert_eq!(
+            base_sink("0\tauto_null\tmodule-null-sink.c\ts16le 2ch 44100Hz\tIDLE\n1\tbluez_sink.YY_YY_YY_YY_YY_YY.a2dp_sink\tmodule-bluez5-device.c\ts16le 2ch 44100Hz\tSUSPENDED\n").as_deref(),
+            Some("bluez_sink.YY_YY_YY_YY_YY_YY.a2dp_sink")
+        );
+        assert_eq!(base_sink("0\tauto_null\tmodule-null-sink.c\ts16le 2ch 44100Hz\tIDLE\n"), None);
     }
 
     #[test]
