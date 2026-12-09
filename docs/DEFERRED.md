@@ -4,10 +4,21 @@ Things we decided to leave out of v1. Each entry says what it is, why it waits, 
 
 ## Sensor-driven autopilot
 
-- **What:** automatic overnight temperature changes driven by sleep stage or body temperature, like Eight Sleep's Autopilot.
-- **Why deferred:** it depends on sleep metrics that have not been validated yet.
-- **Unblocked by:** metrics passing the [PRD](PRD.md)'s accuracy targets on held-out nights.
+- **What:** the bed adjusts itself overnight from its own sensors, like Eight Sleep's Autopilot. The first version changes only when the night's phases start: Night begins when the sleeper falls asleep, and Dawn a set time after that.
+- **Why deferred:** it depends on sleep/wake detection that has not been validated yet, and on a helper service on the user's server (see Deep metrics mode below).
+- **Unblocked by:** sleep/wake detection passing validation against the Apple Watch, plus presence passing its validation.
 - **v1 instead:** manual per-side temperature and weekly schedules with timed temperature phases.
+- **Design notes:** [AUTOPILOT.md](AUTOPILOT.md).
+
+## Autopilot beyond phase timing
+
+- **What:** the steps after the first Autopilot version:
+  - Nudging the phase temperatures themselves, within a small band, from restlessness, heart rate or sleep stage.
+  - Head elevation under Autopilot.
+  - Alarm timing under Autopilot (waking in a light stretch of sleep).
+  - A hosted decision model as the policy layer, as a shadow experiment that only logs what it would have done.
+- **Why deferred:** one change at a time, so a worse night can be traced to its cause. Which temperature changes help is a guess until there are logged nights, and a wrong nudge can feed itself (colder bed, more stirring, colder again).
+- **Unblocked by:** the first Autopilot version running nightly, with logged nights that include manual temperature changes. Stage-driven nudges also need calibrated sleep stages.
 - **Design notes:** [AUTOPILOT.md](AUTOPILOT.md).
 
 ## Bed control driven by presence

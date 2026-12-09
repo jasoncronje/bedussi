@@ -107,15 +107,26 @@ Waking never changes the temperature at that moment and never sends the night ba
 - **Why pause:** Night is the cool phase that supports deep sleep, which depends on time actually asleep.
 - **Why cap:** the body clock does not shift when someone lies awake, and Dawn still has to arrive before the alarm.
 
+### Version one changes timing only
+
+The first version moves when phases start and leaves the phase temperatures as the profile sets them.
+
+- **One change at a time.** If timing and levels shipped together and sleep got worse, the cause would be unknown.
+- **Timing has a right answer.** "Night starts at sleep onset" is either correct or not. "Restless means too warm" is a guess: restlessness also comes from stress, alcohol, noise or a partner.
+- **Wrong nudges feed themselves.** A colder bed causes stirring, which reads as restlessness, which cools the bed again.
+- **Version one collects the evidence.** Logged nights, and above all the sleeper's own manual temperature changes, show what the levels should be.
+
+Level nudges, elevation, alarm timing and the decision-model experiment are in [DEFERRED.md](DEFERRED.md) under "Autopilot beyond phase timing".
+
 ## Open questions
 
-- Whether Autopilot also changes the phase levels, or only their timing.
-- The hub's limits: band around the schedule, rate of change, behaviour on an empty bed.
-- A general decision model (hosted) as the policy layer: at most a shadow experiment that logs what it would have done.
+- How asleep/awake is detected, and how it is validated before it may move a phase.
 - How a manual change during the night interacts with Autopilot.
+- The hub's limits on advice from the service.
 - What "better sleep" means, and how nights are compared to show Autopilot helps.
-- Whether the service and the data logger are one program or two.
+- Whether the service and the data logger ("Deep metrics mode" in [DEFERRED.md](DEFERRED.md)) are one program or two.
 - How the hub delivers raw data to the service.
+- How Autopilot is switched on and shown in the app.
 
 ## What it takes to match Eight Sleep
 
