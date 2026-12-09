@@ -150,10 +150,15 @@ The sleep service and the data logger ("Deep metrics mode" in [DEFERRED.md](DEFE
 - The night shows what happened, for example "Night started 23:42, sleep detected" or "Night started 23:55, 45 minutes after getting in".
 - A manual temperature change during the night behaves exactly as it does under a clock schedule today. Version one changes only when phases start.
 
+### Checking that it helps
+
+- Once live, Autopilot alternates on and off night by night for 4 weeks. The Apple Watch's time asleep and number of awakenings are compared between the two sets.
+- **Expect a small effect.** Version one only moves when phases start, so it matters mostly on nights when bedtime differs from the schedule. With 14 nights each way, the comparison is a check that it does no harm more than proof that it helps.
+- The larger value of version one is the groundwork: the service, sleep detection, shadow mode and the verdict path, which the later steps build on.
+
 ## Open questions
 
 - How asleep/awake is detected (which signals and model).
-- What "better sleep" means, and how nights are compared to show Autopilot helps.
 
 ## What it takes to match Eight Sleep
 
