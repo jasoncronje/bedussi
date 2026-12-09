@@ -118,9 +118,16 @@ The first version moves when phases start and leaves the phase temperatures as t
 
 Level nudges, elevation, alarm timing and the decision-model experiment are in [DEFERRED.md](DEFERRED.md) under "Autopilot beyond phase timing".
 
+### Going live needs 14 shadow nights
+
+Before sleep detection may move a phase on the real bed it runs in shadow mode: it logs "would have switched to Night at" and changes nothing.
+
+- **Pass mark:** over 14 shadow nights, sleep onset within 10 minutes of the Apple Watch on at least 12.
+- Until it passes, the bed follows the clock as in v1.
+
 ## Open questions
 
-- How asleep/awake is detected, and how it is validated before it may move a phase.
+- How asleep/awake is detected (which signals and model).
 - How a manual change during the night interacts with Autopilot.
 - The hub's limits on advice from the service.
 - What "better sleep" means, and how nights are compared to show Autopilot helps.
