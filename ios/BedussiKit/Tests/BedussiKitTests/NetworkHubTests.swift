@@ -96,7 +96,35 @@ import Testing
         #expect(try json(.deletePreset(id: id)) == ["type": "deletePreset", "id": id.uuidString])
         let tv = BasePreset(id: id, name: "TV", head: 30, feet: 10, symbol: "tv")
         #expect(try json(.savePreset(tv)) == ["type": "savePreset", "preset": ["id": id.uuidString, "name": "TV", "head": 30, "feet": 10, "symbol": "tv"] as [String: AnyHashable]])
-        #expect(try json(.stopAlarm(id: id)) == nil)
+        #expect(try json(.stopAlarm(id: id)) == ["type": "stopAlarm", "alarmId": id.uuidString])
+        #expect(try json(.snoozeAlarm(id: id)) == ["type": "snoozeAlarm", "alarmId": id.uuidString, "minutes": 9])
+        let alarm = Alarm(id: id, vibrationIntensity: 70, vibrationPattern: .double, soundID: "chimes")
+        #expect(try json(.previewAlarm(alarm, zone: .left)) == [
+            "type": "previewAlarm", "zone": "left", "vibrates": true, "vibrationIntensity": 70,
+            "vibrationPattern": "double", "soundID": "chimes", "seconds": 10,
+        ])
+        let silent = Alarm(id: id, soundID: nil)
+        #expect(try json(.previewAlarm(silent, zone: .right))?["soundID"] == nil)
+    }
+
+    @Test func readsTheHubsRingingAndSnoozedAlarms() throws {
+        var snapshot = HubSnapshot.demo
+        let profile = try #require(snapshot.profiles.first)
+        let alarm = try #require(profile.alarms.first)
+        let id = alarm.id.uuidString.lowercased()
+        let json = #"{"alarms":[{"id":"\#(id)","sides":["left"],"startedAtMs":1796853600000,"ringingUntilMs":1796853780000,"snoozedUntilMs":null},{"id":"gone","sides":["right"],"startedAtMs":null,"ringingUntilMs":null,"snoozedUntilMs":1796854000000}]}"#
+        try HubJSON.decoder.decode(WireState.self, from: Data(json.utf8)).apply(to: &snapshot)
+        #expect(snapshot.activeAlarms == [ActiveAlarm(
+            id: alarm.id, profileID: profile.id, startedAt: Date(timeIntervalSince1970: 1_796_853_600),
+            ringsUntil: Date(timeIntervalSince1970: 1_796_853_780)
+        )])
+        let snoozedJSON = #"{"alarms":[{"id":"\#(id)","sides":["left"],"startedAtMs":null,"ringingUntilMs":null,"snoozedUntilMs":1796854000000}]}"#
+        try HubJSON.decoder.decode(WireState.self, from: Data(snoozedJSON.utf8)).apply(to: &snapshot)
+        #expect(snapshot.activeAlarms.first?.snoozedUntil == Date(timeIntervalSince1970: 1_796_854_000))
+        #expect(snapshot.activeAlarms.first?.isRinging == false)
+        // A hub that does not list alarms leaves them as they are.
+        try HubJSON.decoder.decode(WireState.self, from: Data("{}".utf8)).apply(to: &snapshot)
+        #expect(snapshot.activeAlarms.count == 1)
     }
 
     @Test func followsTheBase() throws {
@@ -214,14 +242,6 @@ import Testing
             try NetworkHub.check(status: 409, data: Data(#"{"error":"shadow mode"}"#.utf8))
         }
         #expect(throws: HubError.rejected("The hub answered 502.")) { try NetworkHub.check(status: 502, data: Data()) }
-    }
-
-    @Test func refusesCommandsTheHubCannotRun() async {
-        let credentials = HubCredentials(host: "127.0.0.1", port: 9, fingerprint: Self.fp, token: "t", deviceID: "d", hubName: "h")
-        let hub = NetworkHub(credentials: credentials, base: .demo)
-        await #expect(throws: HubError.rejected("The hub can't do this yet.")) {
-            try await hub.send(.stopAlarm(id: UUID()))
-        }
     }
 
     /// Pairs with a real hub, reads one state, then unpairs.

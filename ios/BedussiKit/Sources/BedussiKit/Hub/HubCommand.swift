@@ -2,6 +2,11 @@ import Foundation
 
 /// Every change the app can ask the hub to make.
 public enum HubCommand: Equatable, Sendable {
+    /// How long Snooze waits, on the hub and in the demo bed.
+    public static let snoozeMinutes = 9
+    /// How long "Try it" rings.
+    public static let previewSeconds = 10
+
     case setPower(Zone, isOn: Bool)
     case setLevel(Zone, level: Int)
     /// Runs the zone at its coldest for a while, then hands back to the night.
@@ -15,9 +20,12 @@ public enum HubCommand: Equatable, Sendable {
     case startNap(profileID: UUID, minutes: Int)
     case cancelNap(profileID: UUID)
 
-    /// Rings the alarm now, without touching its schedule.
-    case previewAlarm(profileID: UUID, id: UUID)
+    /// "Try it": rings `alarm`'s vibration and sound on `zone` for a few
+    /// seconds, then stops by itself. The alarm need not be saved.
+    case previewAlarm(Alarm, zone: Zone)
+    /// Stops the ringing alarm and rings it again after `snoozeMinutes`.
     case snoozeAlarm(id: UUID)
+    /// Stops the alarm, ringing or snoozed.
     case stopAlarm(id: UUID)
 
     case moveBase(head: Double, feet: Double)

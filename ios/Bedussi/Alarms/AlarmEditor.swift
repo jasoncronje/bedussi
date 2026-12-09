@@ -9,6 +9,7 @@ struct AlarmEditor: View {
     @State private var alarm: Alarm
     @State private var date: Date
     @State private var isConfirmingDelete = false
+    @State private var tryingUntil: Date?
     @AppStorage(SettingsKey.temperatureUnit) private var unit = TemperatureUnit.scale
     @Environment(BedStore.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -35,6 +36,14 @@ struct AlarmEditor: View {
                     .padding(.top, 8)
                     .padding(.bottom, 24)
 
+                SectionLabel("Sound")
+                soundPanel
+                SectionLabel("Vibration")
+                vibrationPanel
+                tryIt
+                    .padding(.top, 12)
+
+                SectionLabel("Before it rings")
                 Panel {
                 Toggle(isOn: Binding(get: { alarm.thermalWakeMinutes > 0 }, set: { alarm.thermalWakeMinutes = $0 ? 30 : 0 })) {
                     Row(title: "Warm the bed first", showsLine: false)
@@ -71,40 +80,15 @@ struct AlarmEditor: View {
                     }
                     .buttonStyle(.plain)
                 }
-                Toggle(isOn: $alarm.vibrates) {
-                    Row(title: "Vibration")
-                }
-                .tint(Theme.cool)
-                Menu {
-                    Picker("Sound", selection: $alarm.soundID) {
-                        Text("None").tag(String?.none)
-                        ForEach(snapshot.soundscapes) { sound in
-                            Text(sound.name).tag(String?.some(sound.id))
-                        }
-                    }
-                } label: {
-                    Row(title: "Sound") {
-                        RowValue(snapshot.soundscapes.first { $0.id == alarm.soundID }?.name ?? "None")
-                    }
-                }
-                .buttonStyle(.plain)
                 }
                 if !isNew {
                     Panel {
-                    Button {
-                        store.send(.previewAlarm(profileID: profile.id, id: alarm.id))
-                        dismiss()
-                    } label: {
-                        Row(title: "Try it", showsLine: false)
-                    }
-                    .buttonStyle(.plain)
                     Button(role: .destructive) {
                         isConfirmingDelete = true
                     } label: {
                         Text("Delete alarm")
                             .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
                             .contentShape(.rect)
-                            .overlay(alignment: .top) { Hairline() }
                     }
                     .confirmationDialog("Delete this alarm?", isPresented: $isConfirmingDelete, titleVisibility: .visible) {
                         Button("Delete", role: .destructive) {
@@ -113,7 +97,7 @@ struct AlarmEditor: View {
                         }
                     }
                     }
-                    .padding(.top, 12)
+                    .padding(.top, 28)
                 }
             }
             .navigationTitle(isNew ? "New alarm" : "Alarm")
@@ -128,6 +112,122 @@ struct AlarmEditor: View {
                     Button("Done", action: save)
                 }
             }
+        }
+    }
+
+    /// Every sound the hub has, in the open: the first choice is no sound.
+    private var soundPanel: some View {
+        Panel {
+            soundRow(id: nil, title: "None", subtitle: alarm.vibrates ? "Vibration only" : nil, showsLine: false)
+            ForEach(soundChoices, id: \.id) { sound in
+                soundRow(id: sound.id, title: sound.name, subtitle: nil, showsLine: true)
+            }
+            if snapshot.soundscapes.isEmpty {
+                Row(title: "No speaker", subtitle: "Sounds show here when the Base speaker is connected.")
+            }
+        }
+    }
+
+    /// The hub's sounds, plus the alarm's own if the hub no longer lists it.
+    private var soundChoices: [Soundscape] {
+        var list = snapshot.soundscapes
+        if let id = alarm.soundID, !list.contains(where: { $0.id == id }) {
+            list.append(Soundscape(id: id, name: id.capitalized, symbol: "speaker.wave.2"))
+        }
+        return list
+    }
+
+    private func soundRow(id: String?, title: String, subtitle: String?, showsLine: Bool) -> some View {
+        Button {
+            alarm.soundID = id
+        } label: {
+            Row(title: title, subtitle: subtitle, showsLine: showsLine) {
+                if alarm.soundID == id {
+                    Image(systemName: "checkmark")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Theme.cool)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(alarm.soundID == id ? .isSelected : [])
+    }
+
+    private var vibrationPanel: some View {
+        Panel {
+            Toggle(isOn: $alarm.vibrates) {
+                Row(title: "Vibrate the bed", showsLine: false)
+            }
+            .tint(Theme.cool)
+            if alarm.vibrates {
+                Hairline()
+                Picker("Pattern", selection: $alarm.vibrationPattern) {
+                    Text("Rise").tag(VibrationPattern.rise)
+                    Text("Double").tag(VibrationPattern.double)
+                }
+                .pickerStyle(.segmented)
+                .padding(.vertical, 12)
+                Text(alarm.vibrationPattern == .rise ? "Starts soft and builds." : "Two firm pulses, again and again.")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.dim)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.bottom, 12)
+                Hairline()
+                HStack {
+                    Text("Strength")
+                        .foregroundStyle(Theme.ink)
+                    Spacer()
+                    Text("\(alarm.vibrationIntensity)%")
+                        .font(.numeral(20))
+                        .foregroundStyle(Theme.dim)
+                        .contentTransition(.numericText(value: Double(alarm.vibrationIntensity)))
+                }
+                .padding(.top, 16)
+                Slider(
+                    value: Binding(get: { Double(alarm.vibrationIntensity) }, set: { alarm.vibrationIntensity = Int($0) }),
+                    in: 10...100,
+                    step: 10
+                ) {
+                    Text("Strength")
+                } minimumValueLabel: {
+                    Text("Gentle").font(.caption).foregroundStyle(Theme.dim)
+                } maximumValueLabel: {
+                    Text("Strong").font(.caption).foregroundStyle(Theme.dim)
+                }
+                .tint(Theme.cool)
+                .padding(.bottom, 12)
+            }
+        }
+    }
+
+    private var rings: Bool {
+        alarm.vibrates || alarm.soundID != nil
+    }
+
+    /// Rings the bed with these settings for a few seconds, saved or not.
+    private var tryIt: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let left = tryingUntil.map { Int($0.timeIntervalSince(context.date).rounded(.up)) } ?? 0
+                Button {
+                    store.send(.previewAlarm(alarm, zone: profile.zone))
+                    tryingUntil = .now.addingTimeInterval(Double(HubCommand.previewSeconds))
+                } label: {
+                    Text(left > 0 ? "Ringing · \(left) s" : "Try it")
+                        .font(.headline)
+                        .monospacedDigit()
+                        .foregroundStyle(rings ? Theme.ink : Theme.faint)
+                        .frame(maxWidth: .infinity, minHeight: 56)
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 12))
+                .disabled(!rings || left > 0 || !store.canControl)
+            }
+            Text(rings ? "Rings \(profile.zone.phrase) for \(HubCommand.previewSeconds) seconds with these settings."
+                       : "This alarm won't ring: pick a sound or turn on vibration.")
+                .font(.subheadline)
+                .foregroundStyle(rings ? Theme.dim : Theme.warm)
+                .padding(.horizontal, 20)
         }
     }
 

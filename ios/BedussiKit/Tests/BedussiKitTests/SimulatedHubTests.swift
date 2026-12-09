@@ -59,6 +59,20 @@ import Testing
         #expect(await hub.snapshot.speaker.playingID == nil)
     }
 
+    @Test func previewPlaysTheSoundBriefly() async throws {
+        let (hub, profile) = try await makeHub()
+        var alarm = try #require(profile.alarms.first)
+        alarm.soundID = "ocean"
+        try await hub.apply(.previewAlarm(alarm, zone: .left), now: date(8, 1))
+        #expect(await hub.snapshot.speaker.playingID == "ocean")
+        #expect(await hub.snapshot.activeAlarms.isEmpty)
+        await hub.tick(at: date(8, 1, 0, second: 11))
+        #expect(await hub.snapshot.speaker.playingID == nil)
+        alarm.vibrates = false
+        alarm.soundID = nil
+        await #expect(throws: HubError.self) { try await hub.apply(.previewAlarm(alarm, zone: .left), now: date(8, 1, 1)) }
+    }
+
     @Test func bedtimeMovesTheBaseAndStartsAudio() async throws {
         let (hub, _) = try await makeHub { profile in
             profile.audio = AudioAutomation(playsAtBedtime: true, soundID: "rain", minutes: 30)

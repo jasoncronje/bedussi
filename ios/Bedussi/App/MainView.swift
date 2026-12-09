@@ -15,8 +15,14 @@ struct MainView: View {
         snapshot.profile(UUID(uuidString: profileID)) ?? snapshot.profiles.first
     }
 
+    /// The profile whose alarms ring on this phone. When the one chosen is
+    /// not on this bed (deleted, or the demo bed), the profile shown.
+    private var ringProfile: Profile? {
+        snapshot.profile(UUID(uuidString: ringProfileID)) ?? profile
+    }
+
     private var ringing: ActiveAlarm? {
-        snapshot.activeAlarms.first { $0.isRinging && $0.profileID.uuidString == ringProfileID }
+        snapshot.activeAlarms.first { $0.isRinging && $0.profileID == ringProfile?.id }
     }
 
     @ViewBuilder
@@ -56,6 +62,19 @@ struct MainView: View {
                 }
             }
             .animation(.easeOut(duration: 0.4), value: ringing?.id)
+            .onChange(of: snapshot, initial: true) {
+                // The demo bed rings nothing on the phone.
+                let ringsHere = store.isDemo ? nil : ringProfile
+                AlarmNotifications.shared.update(snapshot, profile: ringsHere)
+            }
+            .onChange(of: AlarmNotifications.shared.pending?.alarmID, initial: true) {
+                guard let pending = AlarmNotifications.shared.pending else { return }
+                AlarmNotifications.shared.pending = nil
+                switch pending.action {
+                case .stop: store.send(.stopAlarm(id: pending.alarmID))
+                case .snooze: store.send(.snoozeAlarm(id: pending.alarmID))
+                }
+            }
             .onAppear {
                 // The first profile this phone shows is the one whose alarms ring here.
                 if profileID.isEmpty { profileID = profile.id.uuidString }

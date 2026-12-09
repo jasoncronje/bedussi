@@ -21,12 +21,12 @@ Updated 2026-12-08.
 ## Checked
 
 - Every screen was looked at on the `Bedussi Duo` simulator (outer display, dark and light; Bed also unfolded). Build, install and relaunch there before anything goes to the phone.
-- Not checked: the ringing screen, the profile editor, first run in the new look, landscape.
+- Not checked: the profile editor, first run in the new look, landscape.
 
 ## Not done
 
 - An in-app QR scanner (pairing uses the Camera app and the `bedussi://pair` link), a device list, the update prompt, export.
-- "Copy settings from" in the profile editor, saving a new Base preset, vibration pattern and strength in the alarm editor.
+- "Copy settings from" in the profile editor, saving a new Base preset.
 - BedussiKit's level-to-degrees formula differs from what the hub measured on the Pod (0 → 27.0 °C, +50 → 36.2, −50 → 21.0).
 
 ## Decisions
@@ -76,3 +76,15 @@ The hub refuses (409) a new profile, a resume or a side change that would put tw
 - `SimulatedHub` follows the same rule.
 
 Checked on the Bedussi Duo simulator with the demo bed (`-demo`), dark and light (`design/screens/profile-side-claim-*`, `bed-paused-*`): Me to both sides pausing Partner, Partner turned back on pausing Me, "Pause Me instead". Not checked on screen: the hub's refusal text and the card for an already-stored clash, since the demo bed can't hold one.
+
+
+## Alarms on the phone (2026-12-09)
+
+- **Ringing screen** (`AlarmRingingView`): the time now, "Alarm · 6:30", who and which side, what rings ("Vibration and Chimes"), a bar to when the hub stops it by itself (3 min), Snooze (9 min) and Stop. Both go to the hub (`stopAlarm`/`snoozeAlarm` with the alarm's id, hub ba0ce99), and the screen leaves when the hub's `alarms` says so.
+- **Snoozed:** the Bed alarm panel shows the ring-again time in the warm colour, "Snoozed · rings again in 8 min", and Stop (which cancels the snooze).
+- **Editor:** Sound is its own list (None = vibration only, then every hub sound), first after the days; Vibration has the switch, Rise/Double and a Strength slider (10–100 %). Try it rings the profile's side for 10 s with the unsaved settings (`previewAlarm`), counting down on the button; it warns when the alarm would ring nothing.
+- **In the background:** local notifications (`AlarmNotifications`). The hub cannot wake a phone, so the phone schedules its own from the ringing profile's alarms (one per weekday, repeating; one for a one-time alarm; one at a snooze's ring-again time), refreshed on every hub state. Stop and Snooze on the notification open the app and send to the hub. Delivered ones are cleared when the alarm is no longer ringing. They are time-sensitive in intent, but without the Time Sensitive entitlement iOS treats them as ordinary (they still sound and show on the lock screen; Focus can hold them). The phone's clock and time zone are used, not the bed's. The demo bed schedules none.
+- If the profile chosen to ring on this phone is not on the bed, the profile shown rings.
+- Debug launch arguments: `-demo -demo-ringing` / `-demo -demo-snoozed` start the demo bed with its first alarm ringing or snoozed.
+
+Checked on the Bedussi Duo simulator, demo bed, dark and light (`design/screens/alarm-*`): editor, Try it countdown, ringing screen, Snooze to the snoozed panel, Stop. Not checked: notifications firing (simulator, real hub), Try it, Stop and Snooze on the real bed (it acts on the bed), whether the hub's `alarms` reaches the app from the Pod before the main session deploys ba0ce99.

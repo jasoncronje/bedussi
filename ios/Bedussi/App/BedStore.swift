@@ -23,6 +23,9 @@ final class BedStore {
         self.client = client
     }
 
+    /// The demo bed in the app, not a hub.
+    var isDemo: Bool { !(client is NetworkHub) }
+
     var isShowingError: Bool {
         get { errorMessage != nil }
         set {

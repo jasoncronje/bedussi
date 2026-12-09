@@ -73,6 +73,16 @@ struct WireState: Decodable, Equatable {
     /// preset store: the app then keeps them on the phone. A preset this app
     /// cannot read is left out.
     var presets: [Lossy<BasePreset>]?
+    /// Alarms ringing or snoozed. Nil from a hub that does not list them.
+    var alarms: [Lossy<Alarm>]?
+
+    /// An alarm ringing or snoozed on the hub.
+    struct Alarm: Decodable, Equatable {
+        var id: String
+        var startedAtMs: Double?
+        var ringingUntilMs: Double?
+        var snoozedUntilMs: Double?
+    }
 
     /// True when the hub runs the bed and accepts temperature commands.
     var isControlling: Bool { hub?.mode == "control" }
@@ -95,8 +105,25 @@ struct WireState: Decodable, Equatable {
         if !readable.isEmpty { snapshot.profiles = readable }
         if let base { base.apply(to: &snapshot) }
         if let speaker { speaker.apply(to: &snapshot) }
+        if let alarms { snapshot.activeAlarms = Self.activeAlarms(alarms.compactMap(\.value), in: snapshot.profiles) }
         snapshot.isPriming = water?.isPriming ?? false
         if let hasWater = water?.hasWater { snapshot.hasWater = hasWater }
+    }
+}
+
+extension WireState {
+    /// The hub's alarms as the app's, each matched to the profile that has
+    /// it. One no profile has (deleted meanwhile) is left out.
+    static func activeAlarms(_ alarms: [Alarm], in profiles: [Profile]) -> [ActiveAlarm] {
+        alarms.compactMap { alarm in
+            guard let id = UUID(uuidString: alarm.id),
+                  let profile = profiles.first(where: { $0.alarms.contains { $0.id == id } }) else { return nil }
+            let date = { (ms: Double) in Date(timeIntervalSince1970: ms / 1000) }
+            let snoozed = alarm.snoozedUntilMs.map(date)
+            let started = alarm.startedAtMs.map(date) ?? snoozed ?? .now
+            return ActiveAlarm(id: id, profileID: profile.id, startedAt: started, snoozedUntil: snoozed,
+                               ringsUntil: alarm.ringingUntilMs.map(date))
+        }
     }
 }
 
@@ -151,6 +178,12 @@ struct WireCommand: Encodable, Equatable {
     var feet: Double?
     var volume: Int?
     var preset: BasePreset?
+    var alarmId: String?
+    var vibrates: Bool?
+    var vibrationIntensity: Int?
+    var vibrationPattern: String?
+    var soundID: String?
+    var seconds: Int?
 
     /// Nil for commands the hub does not run yet.
     init?(_ command: HubCommand) {
@@ -186,8 +219,19 @@ struct WireCommand: Encodable, Equatable {
             self.init(type: "savePreset", preset: preset)
         case .deletePreset(let id):
             self.init(type: "deletePreset", id: id.uuidString)
-        default:
-            return nil
+        case .stopAlarm(let id):
+            self.init(type: "stopAlarm")
+            alarmId = id.uuidString
+        case .snoozeAlarm(let id):
+            self.init(type: "snoozeAlarm", minutes: HubCommand.snoozeMinutes)
+            alarmId = id.uuidString
+        case .previewAlarm(let alarm, let zone):
+            self.init(type: "previewAlarm", zone: zone.rawValue)
+            vibrates = alarm.vibrates
+            vibrationIntensity = alarm.vibrationIntensity
+            vibrationPattern = alarm.vibrationPattern.rawValue
+            soundID = alarm.soundID
+            seconds = HubCommand.previewSeconds
         }
     }
 

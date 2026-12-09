@@ -17,8 +17,9 @@ public actor SimulatedHub: HubClient {
         var lastTick: Date
     }
 
-    public static let snoozeInterval: TimeInterval = 9 * 60
-    public static let ringTimeout: TimeInterval = 10 * 60
+    public static let snoozeInterval = TimeInterval(HubCommand.snoozeMinutes * 60)
+    /// As on the hub: an alarm rings for 3 minutes unless stopped.
+    public static let ringTimeout: TimeInterval = 3 * 60
     static let primingDuration: TimeInterval = 20
     static let baseDegreesPerSecond = 4.0
     static let levelsPerSecond = 2
@@ -33,7 +34,8 @@ public actor SimulatedHub: HubClient {
     private var labels: [PresenceLabel] = []
     private var nextLabelID: Int64 = 1
 
-    public init(storageURL: URL? = nil, calendar: Calendar = .current, now: Date = .now) {
+    /// `initial` is the state a hub without a saved one starts from.
+    public init(storageURL: URL? = nil, calendar: Calendar = .current, now: Date = .now, initial: HubSnapshot = .demo) {
         self.storageURL = storageURL
         self.calendar = calendar
         if let storageURL,
@@ -43,7 +45,7 @@ public actor SimulatedHub: HubClient {
             // Time passed while the hub was down. Do not replay alarms from the gap.
             stored.lastTick = now
         } else {
-            stored = Stored(snapshot: .demo, lastTick: now)
+            stored = Stored(snapshot: initial, lastTick: now)
         }
     }
 
@@ -180,17 +182,25 @@ public actor SimulatedHub: HubClient {
             }
             stored.snapshot.profiles[index].napEndsAt = nil
 
-        case .previewAlarm(let profileID, let id):
-            guard stored.snapshot.profile(profileID)?.alarms.contains(where: { $0.id == id }) == true else {
-                throw HubError.notFound("that alarm")
+        case .previewAlarm(let alarm, _):
+            guard !stored.snapshot.activeAlarms.contains(where: \.isRinging) else {
+                throw HubError.rejected("an alarm is ringing")
             }
-            ring(ActiveAlarm(id: id, profileID: profileID, startedAt: now))
+            guard alarm.vibrates || alarm.soundID != nil else {
+                throw HubError.rejected("a preview needs vibration or a sound")
+            }
+            // The demo bed has no motor: only the sound shows, for a few seconds.
+            if let soundID = alarm.soundID {
+                stored.snapshot.speaker.playingID = soundID
+                stored.snapshot.speaker.stopsAt = now.addingTimeInterval(Double(HubCommand.previewSeconds))
+            }
 
         case .snoozeAlarm(let id):
             guard let index = stored.snapshot.activeAlarms.firstIndex(where: { $0.id == id }) else {
                 throw HubError.notFound("a ringing alarm")
             }
             stored.snapshot.activeAlarms[index].snoozedUntil = now.addingTimeInterval(Self.snoozeInterval)
+            stored.snapshot.activeAlarms[index].ringsUntil = nil
             stopAlarmSound(for: stored.snapshot.activeAlarms[index])
 
         case .stopAlarm(let id):
@@ -342,6 +352,7 @@ public actor SimulatedHub: HubClient {
                 if now >= until {
                     stored.snapshot.activeAlarms[index].snoozedUntil = nil
                     stored.snapshot.activeAlarms[index].startedAt = now
+                    stored.snapshot.activeAlarms[index].ringsUntil = now.addingTimeInterval(Self.ringTimeout)
                     startAlarmSound(for: active)
                 }
             } else if now.timeIntervalSince(active.startedAt) >= Self.ringTimeout {
@@ -365,6 +376,8 @@ public actor SimulatedHub: HubClient {
     }
 
     private func ring(_ active: ActiveAlarm) {
+        var active = active
+        active.ringsUntil = active.startedAt.addingTimeInterval(Self.ringTimeout)
         stored.snapshot.activeAlarms.removeAll { $0.id == active.id }
         stored.snapshot.activeAlarms.append(active)
         startAlarmSound(for: active)

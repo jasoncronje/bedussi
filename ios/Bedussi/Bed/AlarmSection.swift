@@ -23,7 +23,7 @@ struct AlarmSection: View {
                         Text(until, format: .dateTime.hour().minute())
                             .font(.numeral(44))
                             .foregroundStyle(Theme.warm)
-                        Text("Snoozed")
+                        Text("Snoozed · rings again \(Countdown.text(to: until, from: now))")
                             .font(.subheadline)
                             .foregroundStyle(Theme.dim)
                     }

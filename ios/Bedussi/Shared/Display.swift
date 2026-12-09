@@ -27,6 +27,15 @@ extension Zone {
         case .both: "Both sides"
         }
     }
+
+    /// "the left side", for a sentence.
+    var phrase: String {
+        switch self {
+        case .left: "the left side"
+        case .right: "the right side"
+        case .both: "both sides"
+        }
+    }
 }
 
 extension NightPhase {
