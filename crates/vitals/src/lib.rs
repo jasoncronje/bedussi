@@ -1,0 +1,663 @@
+//! Heart rate, breathing rate and HRV per side from the Pod's piezo stream
+//! (PRD 5.7). All uncalibrated; HRV is experimental.
+//!
+//! The approach follows free-sleep's vitals code (docs/RESEARCH.md §6), made
+//! cheap enough to run on the hub next to frank:
+//!
+//! - **Input:** each side's first piezo channel, 500 samples a second
+//!   (`piezo-dual`). Fill values ([`presence::input::is_fill`]) repeat the
+//!   last real sample. Every 5 samples are averaged to 100 Hz.
+//! - **Cardiac band:** a 4th-order 1 Hz high-pass (breathing is far
+//!   stronger than the heartbeat) and a 2nd-order 10 Hz low-pass (biquads,
+//!   run on every sample as it arrives).
+//! - **Respiration band:** two 0.8 Hz low-passes, then averaged to 5 Hz.
+//! - **Heart rate** (every window, over the last 30 s): the cardiac band's
+//!   envelope (rectified, clipped at [`Config::movement_ratio`] times the
+//!   median per-second RMS so a turn-over doesn't swamp it, smoothed with a
+//!   0.1 s triangle, minus a 2 s moving average); its autocorrelation's
+//!   highest peak between 40 and 180 bpm is the beat period. Quality is that
+//!   peak's correlation (0 to 1). The rate is the mean of the beat intervals
+//!   within 30 % of that period (as HeartPy does), or the period itself when
+//!   too few beats were found. free-sleep runs HeartPy's peak detection on a
+//!   0.5–20 Hz band; finding the period first is steadier on a
+//!   ballistocardiogram, whose beats have several bumps.
+//! - **Beats** are the envelope's peaks at least 0.6 of a period apart. Each
+//!   window adds the beats from its own 10 s (shifted 1 s back, so a peak
+//!   near the end is confirmed), so the beat list has no repeats.
+//! - **HRV** is SDNN of the beat-to-beat intervals in the last 300 s, after
+//!   dropping intervals more than 30 % off the median (missed or extra
+//!   beats). Needs half the 300 s covered by good intervals.
+//! - **Breathing** (over the last 60 s, not free-sleep's 30 s: 30 s only
+//!   resolves 2 breaths a minute): the respiration band, detrended and
+//!   Hann-windowed; the strongest frequency between 6 and 36 breaths a minute
+//!   on a 0.005 Hz grid. Quality is the share of the 3–60 /min power within
+//!   0.02 Hz of that peak.
+//!
+//! A value below its minimum quality is `None`; the quality is still
+//! reported. Breathing is also `None` in a window with no heart rate: on the
+//! empty bed the water pump's slow swing looks like 6 or 21 breaths a
+//! minute (2026-12-09 sweep). The caller decides when to compute (the hub: when the side is
+//! in bed or shows a pulse) and calls [`Engine::compute`] once per window.
+
+use std::collections::VecDeque;
+use std::f64::consts::PI;
+
+use presence::Side;
+use presence::input::is_fill;
+use raw_sensor::{Record, RecordKind};
+use serde::{Deserialize, Serialize};
+
+/// Cardiac band sample rate.
+pub const CARDIAC_HZ: f64 = 100.0;
+/// Respiration band sample rate.
+pub const RESP_HZ: f64 = 5.0;
+/// Raw samples averaged into one cardiac sample at 500 Hz.
+const DECIMATE: usize = 5;
+/// Cardiac samples averaged into one respiration sample.
+const RESP_EVERY: u32 = 20;
+/// A jump between records longer than this restarts a side's filters.
+const MAX_GAP_MS: i64 = 2_500;
+/// How far a window's end may trail the newest sample (the hub closes a
+/// window up to 3 s late).
+const SLACK_SECS: usize = 8;
+
+/// Every tunable number. Change them here or with the replay tool's
+/// `--set`, not in code.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Config {
+    /// Heart rate looks at this many seconds. free-sleep: HeartPy over its
+    /// whole batch; 30 s is enough beats for a steady period.
+    pub hr_window_secs: u32,
+    /// Breathing looks at this many seconds.
+    pub br_window_secs: u32,
+    /// HRV (SDNN) looks at this many seconds. free-sleep: 300.
+    pub hrv_window_secs: u32,
+    /// Heart rate below this quality is `None`.
+    pub min_hr_quality: f64,
+    /// Breathing below this quality is `None`.
+    pub min_br_quality: f64,
+    /// HRV needs this share of its window covered by good intervals.
+    pub min_hrv_coverage: f64,
+    /// A second whose cardiac RMS is above this many times the window's
+    /// median is movement. Over 30 % movement makes heart rate `None`.
+    pub movement_ratio: f64,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config {
+            hr_window_secs: 30,
+            br_window_secs: 60,
+            hrv_window_secs: 300,
+            min_hr_quality: 0.25,
+            min_br_quality: 0.25,
+            min_hrv_coverage: 0.5,
+            movement_ratio: 4.0,
+        }
+    }
+}
+
+/// One side's vitals for one window. Rates per minute, HRV in ms; quality
+/// 0 to 1 (for HRV, the share of its window covered by good intervals).
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Vitals {
+    pub hr: Option<f64>,
+    pub hr_quality: f64,
+    pub br: Option<f64>,
+    pub br_quality: f64,
+    pub hrv: Option<f64>,
+    pub hrv_quality: f64,
+}
+
+/// A 2nd-order IIR filter (RBJ cookbook), transposed direct form II.
+#[derive(Debug, Clone, Copy, Default)]
+struct Biquad {
+    b: [f64; 3],
+    a: [f64; 2],
+    z: [f64; 2],
+}
+
+impl Biquad {
+    fn new(fs: f64, f0: f64, high: bool) -> Biquad {
+        let w = 2.0 * PI * f0 / fs;
+        let (sin, cos) = w.sin_cos();
+        let alpha = sin / (2.0 * std::f64::consts::FRAC_1_SQRT_2);
+        let a0 = 1.0 + alpha;
+        let b = if high {
+            [(1.0 + cos) / 2.0, -(1.0 + cos), (1.0 + cos) / 2.0]
+        } else {
+            [(1.0 - cos) / 2.0, 1.0 - cos, (1.0 - cos) / 2.0]
+        };
+        Biquad { b: b.map(|v| v / a0), a: [-2.0 * cos / a0, (1.0 - alpha) / a0], z: [0.0; 2] }
+    }
+
+    fn run(&mut self, x: f64) -> f64 {
+        let y = self.b[0] * x + self.z[0];
+        self.z[0] = self.b[1] * x - self.a[0] * y + self.z[1];
+        self.z[1] = self.b[2] * x - self.a[1] * y;
+        y
+    }
+}
+
+/// One side's filters, recent samples and beats.
+#[derive(Debug, Clone)]
+struct SideState {
+    /// Subtracted from every sample so the filters start near rest.
+    offset: Option<f64>,
+    last_raw: f64,
+    /// Raw samples toward the next cardiac sample.
+    acc: f64,
+    acc_n: usize,
+    hp: [Biquad; 2],
+    lp: Biquad,
+    resp_lp: [Biquad; 2],
+    resp_acc: f64,
+    resp_n: u32,
+    cardiac: VecDeque<f32>,
+    resp: VecDeque<f32>,
+    /// Time just after the newest cardiac sample, Unix ms.
+    end_ms: i64,
+    /// Same for the newest respiration sample.
+    resp_end_ms: i64,
+    last_ts_ms: Option<i64>,
+    /// Beat times, Unix ms (fractional), oldest first.
+    beats: VecDeque<f64>,
+    cardiac_cap: usize,
+    resp_cap: usize,
+}
+
+impl SideState {
+    fn new(cfg: &Config) -> SideState {
+        let cardiac_cap = (cfg.hr_window_secs as usize + SLACK_SECS) * CARDIAC_HZ as usize;
+        let resp_cap = (cfg.br_window_secs as usize + SLACK_SECS) * RESP_HZ as usize;
+        SideState {
+            offset: None,
+            last_raw: 0.0,
+            acc: 0.0,
+            acc_n: 0,
+            hp: [Biquad::new(CARDIAC_HZ, 1.0, true); 2],
+            lp: Biquad::new(CARDIAC_HZ, 10.0, false),
+            resp_lp: [Biquad::new(CARDIAC_HZ, 0.8, false); 2],
+            resp_acc: 0.0,
+            resp_n: 0,
+            cardiac: VecDeque::with_capacity(cardiac_cap + 100),
+            resp: VecDeque::with_capacity(resp_cap + 5),
+            end_ms: 0,
+            resp_end_ms: 0,
+            last_ts_ms: None,
+            beats: VecDeque::new(),
+            cardiac_cap,
+            resp_cap,
+        }
+    }
+
+    /// One record's samples, covering `ts_ms` to `ts_ms + 1000`.
+    fn push(&mut self, cfg: &Config, ts_ms: i64, raw: &[i32]) {
+        if let Some(last) = self.last_ts_ms {
+            if ts_ms <= last {
+                return;
+            }
+            if ts_ms - last > MAX_GAP_MS {
+                *self = SideState::new(cfg);
+            }
+        }
+        self.last_ts_ms = Some(ts_ms);
+        let outputs = raw.len() / DECIMATE;
+        if outputs == 0 {
+            return;
+        }
+        let step = 1000.0 / outputs as f64;
+        let mut k = 0usize;
+        for &v in raw {
+            let x = if is_fill(v) { self.last_raw } else { f64::from(v) };
+            self.last_raw = x;
+            let off = *self.offset.get_or_insert(x);
+            self.acc += x - off;
+            self.acc_n += 1;
+            if self.acc_n < DECIMATE {
+                continue;
+            }
+            let s = self.acc / DECIMATE as f64;
+            self.acc = 0.0;
+            self.acc_n = 0;
+            k += 1;
+            let at = ts_ms + (k as f64 * step).round() as i64;
+            let h0 = self.hp[0].run(s);
+            let h1 = self.hp[1].run(h0);
+            let c = self.lp.run(h1);
+            self.cardiac.push_back(c as f32);
+            if self.cardiac.len() > self.cardiac_cap {
+                self.cardiac.pop_front();
+            }
+            self.end_ms = at;
+            let r0 = self.resp_lp[0].run(s);
+            let r = self.resp_lp[1].run(r0);
+            self.resp_acc += r;
+            self.resp_n += 1;
+            if self.resp_n == RESP_EVERY {
+                self.resp.push_back((self.resp_acc / f64::from(RESP_EVERY)) as f32);
+                if self.resp.len() > self.resp_cap {
+                    self.resp.pop_front();
+                }
+                self.resp_end_ms = at;
+                self.resp_acc = 0.0;
+                self.resp_n = 0;
+            }
+        }
+    }
+}
+
+/// The last `secs` of a buffer sampled at `fs` that ends at `end_ms`, up to
+/// `until_ms`. None when under 90 % of it is there.
+fn tail(buf: &mut VecDeque<f32>, fs: f64, end_ms: i64, until_ms: i64, secs: u32) -> Option<&[f32]> {
+    let want = (f64::from(secs) * fs) as usize;
+    let drop = (((end_ms - until_ms).max(0) as f64) * fs / 1000.0).round() as usize;
+    let have = buf.len().checked_sub(drop)?;
+    if have * 10 < want * 9 {
+        return None;
+    }
+    let s = buf.make_contiguous();
+    Some(&s[have.saturating_sub(want)..have])
+}
+
+fn median(v: &mut [f64]) -> Option<f64> {
+    if v.is_empty() {
+        return None;
+    }
+    v.sort_by(f64::total_cmp);
+    Some(v[v.len() / 2])
+}
+
+/// Vertex of a parabola through three equally spaced points, as an offset
+/// from the middle one (-0.5 to 0.5).
+fn vertex(l: f64, m: f64, r: f64) -> f64 {
+    let d = l - 2.0 * m + r;
+    if d.abs() < 1e-12 { 0.0 } else { (0.5 * (l - r) / d).clamp(-0.5, 0.5) }
+}
+
+/// Centred moving average over `2 * half + 1` samples (fewer at the edges).
+fn boxcar(v: &[f64], half: usize) -> Vec<f64> {
+    let mut prefix = Vec::with_capacity(v.len() + 1);
+    prefix.push(0.0);
+    for x in v {
+        prefix.push(prefix[prefix.len() - 1] + x);
+    }
+    (0..v.len())
+        .map(|i| {
+            let (a, b) = (i.saturating_sub(half), (i + half + 1).min(v.len()));
+            (prefix[b] - prefix[a]) / (b - a) as f64
+        })
+        .collect()
+}
+
+/// What heart rate found in one window.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Heart {
+    pub bpm: Option<f64>,
+    pub quality: f64,
+    /// Beat positions, in samples from the slice start.
+    pub beats: Vec<f64>,
+    /// Beat period, samples.
+    pub period: f64,
+}
+
+/// Heart rate from a cardiac-band slice sampled at `fs`.
+pub fn heart(x: &[f32], fs: f64, cfg: &Config) -> Heart {
+    let none = Heart::default();
+    let sec = fs as usize;
+    if x.len() < sec * 5 {
+        return none;
+    }
+    let mut rms: Vec<f64> = x
+        .chunks(sec)
+        .map(|c| (c.iter().map(|&v| f64::from(v).powi(2)).sum::<f64>() / c.len() as f64).sqrt())
+        .collect();
+    let seconds = rms.len();
+    let moving_limit = {
+        let Some(med) = median(&mut rms.clone()) else { return none };
+        if med <= 0.0 {
+            return none;
+        }
+        cfg.movement_ratio * med
+    };
+    let moving = rms.iter().filter(|&&r| r > moving_limit).count();
+    if moving * 10 > seconds * 3 {
+        return none;
+    }
+    rms.clear();
+    // Envelope: rectified, clipped at the movement limit, smoothed twice
+    // over 0.1 s (a triangle, so the ripple of the rectified burst doesn't
+    // move the peaks), minus a 2 s moving average (breathing leaks in).
+    let rect: Vec<f64> = x.iter().map(|&v| f64::from(v).abs().min(moving_limit)).collect();
+    let w = ((0.05 * fs) as usize).max(1);
+    let smooth = boxcar(&boxcar(&rect, w), w);
+    let slow = boxcar(&smooth, sec);
+    let env: Vec<f64> = smooth.iter().zip(&slow).map(|(a, b)| a - b).collect();
+    let e0: f64 = env.iter().map(|v| v * v).sum();
+    if e0 <= 0.0 {
+        return none;
+    }
+    // Autocorrelation over 40 to 180 bpm.
+    let lo = (fs * 60.0 / 180.0).floor() as usize;
+    let hi = (fs * 60.0 / 40.0).ceil() as usize;
+    if hi + 2 >= env.len() {
+        return none;
+    }
+    let acf: Vec<f64> =
+        (lo - 1..=hi + 1).map(|k| env[..env.len() - k].iter().zip(&env[k..]).map(|(a, b)| a * b).sum::<f64>() / e0).collect();
+    let mut best: Option<usize> = None;
+    for j in 1..acf.len() - 1 {
+        if acf[j] >= acf[j - 1] && acf[j] >= acf[j + 1] && best.is_none_or(|b| acf[j] > acf[b]) {
+            best = Some(j);
+        }
+    }
+    let Some(j) = best else { return none };
+    let quality = acf[j].clamp(0.0, 1.0);
+    let lag = (lo - 1 + j) as f64 + vertex(acf[j - 1], acf[j], acf[j + 1]);
+    if quality < cfg.min_hr_quality {
+        return Heart { quality, ..none };
+    }
+    // Beats: envelope peaks, each the highest within 0.4 of a period.
+    let half = (0.4 * lag) as usize;
+    let mut beats = Vec::new();
+    let mut i = half;
+    while i + half < env.len() {
+        let v = env[i];
+        if v > 0.0 && env[i - half..=i + half].iter().all(|&o| o <= v) {
+            beats.push(i as f64 + vertex(env[i - 1], v, env[i + 1]));
+            i += half;
+        } else {
+            i += 1;
+        }
+    }
+    // The rate is the mean of the intervals near the period (as HeartPy
+    // does), which follows an uneven rhythm better than the autocorrelation
+    // peak; with too few of them, the period.
+    let ibis: Vec<f64> =
+        beats.windows(2).map(|w| w[1] - w[0]).filter(|d| (d - lag).abs() <= 0.3 * lag).collect();
+    let expected = env.len() as f64 / lag;
+    let period = if ibis.len() as f64 >= 0.5 * expected { ibis.iter().sum::<f64>() / ibis.len() as f64 } else { lag };
+    Heart { bpm: Some(60.0 * fs / period), quality, beats, period }
+}
+
+/// Breathing rate from a respiration-band slice sampled at `fs`: (breaths a
+/// minute, quality).
+pub fn breathing(y: &[f32], fs: f64, cfg: &Config) -> (Option<f64>, f64) {
+    let n = y.len();
+    if n < 16 {
+        return (None, 0.0);
+    }
+    // Remove the straight-line trend, then a Hann window.
+    let nf = n as f64;
+    let tm = (nf - 1.0) / 2.0;
+    let ym = y.iter().map(|&v| f64::from(v)).sum::<f64>() / nf;
+    let (mut sxy, mut sxx) = (0.0, 0.0);
+    for (i, &v) in y.iter().enumerate() {
+        let t = i as f64 - tm;
+        sxy += t * (f64::from(v) - ym);
+        sxx += t * t;
+    }
+    let slope = if sxx > 0.0 { sxy / sxx } else { 0.0 };
+    let z: Vec<f64> = y
+        .iter()
+        .enumerate()
+        .map(|(i, &v)| {
+            let t = i as f64 - tm;
+            let hann = 0.5 - 0.5 * (2.0 * PI * i as f64 / (nf - 1.0)).cos();
+            (f64::from(v) - ym - slope * t) * hann
+        })
+        .collect();
+    // Power on a 0.005 Hz grid from 0.05 to 1 Hz (3 to 60 a minute).
+    const STEP: f64 = 0.005;
+    let bins: Vec<f64> = (10..=200).map(|k| f64::from(k) * STEP).filter(|&f| f < fs / 2.0).collect();
+    let power: Vec<f64> = bins
+        .iter()
+        .map(|&f| {
+            let (s, c) = (2.0 * PI * f / fs).sin_cos();
+            let (mut pr, mut pi) = (1.0, 0.0);
+            let (mut re, mut im) = (0.0, 0.0);
+            for &v in &z {
+                re += v * pr;
+                im += v * pi;
+                (pr, pi) = (pr * c - pi * s, pr * s + pi * c);
+            }
+            re * re + im * im
+        })
+        .collect();
+    let total: f64 = power.iter().sum();
+    if total <= 0.0 {
+        return (None, 0.0);
+    }
+    let mut best: Option<usize> = None;
+    for k in 1..power.len() - 1 {
+        if (0.1..=0.6).contains(&bins[k]) && best.is_none_or(|b| power[k] > power[b]) {
+            best = Some(k);
+        }
+    }
+    let Some(k) = best else { return (None, 0.0) };
+    let near = (0.02 / STEP).round() as usize;
+    let around: f64 = power[k.saturating_sub(near)..(k + near + 1).min(power.len())].iter().sum();
+    let quality = (around / total).clamp(0.0, 1.0);
+    let f = bins[k] + STEP * vertex(power[k - 1], power[k], power[k + 1]);
+    if quality < cfg.min_br_quality { (None, quality) } else { (Some(f * 60.0), quality) }
+}
+
+/// SDNN of the beats' intervals, ms, and the share of `span_ms` its good
+/// intervals cover.
+pub fn sdnn(beats: &VecDeque<f64>, span_ms: f64, cfg: &Config) -> (Option<f64>, f64) {
+    let ibis: Vec<f64> = beats
+        .iter()
+        .zip(beats.iter().skip(1))
+        .map(|(a, b)| b - a)
+        .filter(|d| (333.0..=1500.0).contains(d))
+        .collect();
+    let Some(med) = median(&mut ibis.clone()) else { return (None, 0.0) };
+    let good: Vec<f64> = ibis.iter().copied().filter(|&d| (d - med).abs() <= 0.3 * med).collect();
+    if good.len() < 20 {
+        return (None, 0.0);
+    }
+    let coverage = (good.iter().sum::<f64>() / span_ms).min(1.0);
+    let n = good.len() as f64;
+    let mean = good.iter().sum::<f64>() / n;
+    let sd = (good.iter().map(|d| (d - mean).powi(2)).sum::<f64>() / (n - 1.0)).sqrt();
+    if coverage < cfg.min_hrv_coverage { (None, coverage) } else { (Some(sd), coverage) }
+}
+
+/// Both sides' running state.
+#[derive(Debug, Clone)]
+pub struct Engine {
+    cfg: Config,
+    sides: [SideState; 2],
+}
+
+impl Engine {
+    pub fn new(cfg: Config) -> Engine {
+        let sides = [SideState::new(&cfg), SideState::new(&cfg)];
+        Engine { cfg, sides }
+    }
+
+    pub fn config(&self) -> &Config {
+        &self.cfg
+    }
+
+    /// Feeds one record. Anything but `piezo-dual` is ignored.
+    pub fn push(&mut self, rec: &Record) {
+        let RecordKind::PiezoDual(p) = &rec.kind else { return };
+        let Some(ts) = rec.ts.map(|t| t.as_f64()).filter(|t| t.is_finite()) else { return };
+        let ts_ms = (ts * 1000.0).round() as i64;
+        for (side, ch) in [(Side::Left, &p.left1), (Side::Right, &p.right1)] {
+            if let Some(ch) = ch {
+                self.push_side(side, ts_ms, ch);
+            }
+        }
+    }
+
+    /// One second of one side's raw piezo samples, starting at `ts_ms`.
+    pub fn push_side(&mut self, side: Side, ts_ms: i64, raw: &[i32]) {
+        self.sides[side.index()].push(&self.cfg, ts_ms, raw);
+    }
+
+    /// The side's vitals for the window ending at `end_ms`. Call it once per
+    /// window, in time order: it also adds the window's beats for HRV.
+    pub fn compute(&mut self, side: Side, end_ms: i64) -> Vitals {
+        let cfg = &self.cfg;
+        let st = &mut self.sides[side.index()];
+        let mut out = Vitals::default();
+        let card_end = st.end_ms;
+        if let Some(x) = tail(&mut st.cardiac, CARDIAC_HZ, card_end, end_ms, cfg.hr_window_secs) {
+            let n = x.len();
+            let h = heart(x, CARDIAC_HZ, cfg);
+            out.hr = h.bpm;
+            out.hr_quality = h.quality;
+            if h.bpm.is_some() {
+                let slice_end = end_ms.min(card_end) as f64;
+                let ms = 1000.0 / CARDIAC_HZ;
+                let period_ms = h.period * ms;
+                let (from, to) = (slice_end - 11_000.0, slice_end - 1_000.0);
+                for b in h.beats {
+                    let t = slice_end - (n as f64 - b) * ms;
+                    if t >= from && t < to && st.beats.back().is_none_or(|&last| t - last > 0.5 * period_ms) {
+                        st.beats.push_back(t);
+                    }
+                }
+            }
+        }
+        let span = f64::from(cfg.hrv_window_secs) * 1000.0;
+        let cut = end_ms as f64 - span;
+        while st.beats.front().is_some_and(|&t| t < cut) {
+            st.beats.pop_front();
+        }
+        (out.hrv, out.hrv_quality) = sdnn(&st.beats, span, cfg);
+        let resp_end = st.resp_end_ms;
+        if let Some(y) = tail(&mut st.resp, RESP_HZ, resp_end, end_ms, cfg.br_window_secs) {
+            (out.br, out.br_quality) = breathing(y, RESP_HZ, cfg);
+        }
+        // Without a heartbeat the slow swing is the water pump, not a
+        // breath (the empty-bed sweep found 6 and 21 a minute that way).
+        if out.hr.is_none() {
+            out.br = None;
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A ballistocardiogram-like signal: a damped 6 Hz burst per beat (with a
+    /// smaller echo 0.25 s later), a breathing swell, a large DC offset and
+    /// some noise. `ibi(k)` is the k-th beat interval in seconds.
+    fn synth(secs: usize, ibi: impl Fn(usize) -> f64, breaths_per_min: f64, seed: u64) -> Vec<i32> {
+        let n = secs * 500;
+        let mut x = vec![0.0_f64; n];
+        let (mut t, mut k) = (0.3, 0);
+        while t < secs as f64 {
+            for (delay, amp) in [(0.0, 40_000.0), (0.25, 15_000.0)] {
+                let start = ((t + delay) * 500.0) as usize;
+                for j in 0..100 {
+                    if start + j < n {
+                        let tt = j as f64 / 500.0;
+                        x[start + j] += amp * (2.0 * PI * 6.0 * tt).sin() * (-tt / 0.05).exp();
+                    }
+                }
+            }
+            t += ibi(k);
+            k += 1;
+        }
+        let mut s = seed;
+        for (i, v) in x.iter_mut().enumerate() {
+            s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            let noise = ((s >> 33) as f64 / (1u64 << 31) as f64 - 0.5) * 6_000.0;
+            let tt = i as f64 / 500.0;
+            *v += 3_000_000.0 + 200_000.0 * (2.0 * PI * breaths_per_min / 60.0 * tt).sin() + noise;
+        }
+        x.into_iter().map(|v| v as i32).collect()
+    }
+
+    fn run(raw: &[i32], every: usize) -> Vec<Vitals> {
+        let mut e = Engine::new(Config::default());
+        let t0 = 1_765_000_000_000_i64;
+        let mut out = Vec::new();
+        for (s, chunk) in raw.chunks(500).enumerate() {
+            e.push_side(Side::Left, t0 + s as i64 * 1000, chunk);
+            let end = t0 + (s as i64 + 1) * 1000;
+            if (s + 1) % every == 0 {
+                out.push(e.compute(Side::Left, end));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn steady_heart_and_breathing() {
+        let raw = synth(400, |_| 60.0 / 62.0, 14.0, 1);
+        let v = run(&raw, 10);
+        let last = v.last().unwrap();
+        let hr = last.hr.unwrap();
+        assert!((hr - 62.0).abs() < 1.0, "{last:?}");
+        assert!(last.hr_quality > 0.5, "{last:?}");
+        let br = last.br.unwrap();
+        assert!((br - 14.0).abs() < 0.5, "{last:?}");
+        // A metronome heart: almost no variability, but enough beats.
+        let hrv = last.hrv.unwrap();
+        assert!(hrv < 15.0, "{last:?}");
+        // Not enough data yet in the first window.
+        assert_eq!(v[0].hr, None);
+    }
+
+    #[test]
+    fn variable_heart_has_hrv() {
+        // Intervals alternate 0.9 and 1.1 s around 60 bpm: SDNN 100 ms.
+        let raw = synth(400, |k| if k % 2 == 0 { 0.9 } else { 1.1 }, 12.0, 2);
+        let v = run(&raw, 10);
+        let last = v.last().unwrap();
+        assert!((last.hr.unwrap() - 60.0).abs() < 4.0, "{last:?}");
+        let hrv = last.hrv.unwrap();
+        assert!((hrv - 100.0).abs() < 25.0, "{last:?}");
+    }
+
+    #[test]
+    fn empty_bed_gives_nothing() {
+        let mut s = 7_u64;
+        let raw: Vec<i32> = (0..200 * 500)
+            .map(|_| {
+                s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                3_000_000 + ((s >> 33) as i64 % 4000) as i32
+            })
+            .collect();
+        let v = run(&raw, 10);
+        let last = v.last().unwrap();
+        assert_eq!((last.hr, last.hrv), (None, None), "{last:?}");
+        assert!(last.hr_quality < 0.25, "{last:?}");
+    }
+
+    #[test]
+    fn fill_values_and_gaps() {
+        let mut raw = synth(120, |_| 1.0, 15.0, 3);
+        raw[30_000..30_026].fill(i32::MAX);
+        let mut e = Engine::new(Config::default());
+        let t0 = 1_765_000_000_000_i64;
+        for (s, chunk) in raw.chunks(500).enumerate() {
+            e.push_side(Side::Right, t0 + s as i64 * 1000, chunk);
+        }
+        let v = e.compute(Side::Right, t0 + 120_000);
+        assert!((v.hr.unwrap() - 60.0).abs() < 1.5, "{v:?}");
+        // A 10 s gap restarts the side: no window until it refills.
+        e.push_side(Side::Right, t0 + 130_000, &raw[..500]);
+        assert_eq!(e.compute(Side::Right, t0 + 131_000).hr, None);
+    }
+
+    #[test]
+    fn movement_is_not_a_heartbeat() {
+        let mut raw = synth(60, |_| 1.0, 15.0, 4);
+        // Ten seconds of thrashing in the last 30.
+        for (i, v) in raw[20_000..25_000].iter_mut().enumerate() {
+            *v += ((i as f64 / 40.0).sin() * 3_000_000.0) as i32;
+        }
+        let v = run(&raw, 60);
+        assert_eq!(v[0].hr, None, "{v:?}");
+    }
+}

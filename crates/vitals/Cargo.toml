@@ -1,0 +1,16 @@
+[package]
+name = "vitals"
+version = "0.1.0"
+description = "Heart rate, breathing rate and HRV per side from the Pod's piezo stream, every 10 s, with a quality value. Uncalibrated; HRV experimental. Plus a replay tool over recorded raw data."
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+presence = { path = "../presence" }
+raw-sensor = { path = "../raw-sensor" }
+serde = { version = "1", features = ["derive"] }
+
+[lints]
+workspace = true
