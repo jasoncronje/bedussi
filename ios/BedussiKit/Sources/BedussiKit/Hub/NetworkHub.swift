@@ -1,0 +1,262 @@
+import Foundation
+
+/// How the connection to the hub stands, for the app to show.
+public enum HubConnection: Equatable, Sendable {
+    case connecting
+    /// Live state is arriving. `isControlling` is false while Eight Sleep's
+    /// software still runs the bed (shadow mode): the state is real, but the
+    /// hub refuses commands.
+    case live(isControlling: Bool)
+    /// Lost; retrying on its own.
+    case offline(String)
+    /// The hub revoked this phone. Pair again. No more retries.
+    case unauthorized
+    /// The certificate is not the paired one. No more retries.
+    case untrusted
+}
+
+/// The real hub, over HTTPS on the LAN (`docs/API.md`). Pins the paired
+/// certificate, sends the token, and follows `GET /v1/events`, reconnecting
+/// on its own.
+///
+/// The hub serves temperature, water and limits so far. Everything else in
+/// the snapshot (profiles, alarms, Base, speaker) comes from `base` and stays
+/// as it is; commands for it throw `HubError.rejected`.
+public actor NetworkHub: HubClient {
+    public nonisolated let credentials: HubCredentials
+    private let session: URLSession
+    private let trust: PinnedTrust
+    private var snapshot: HubSnapshot
+    private var hasState = false
+    private var connection: HubConnection = .connecting
+    private var snapshotSubscribers: [UUID: AsyncStream<HubSnapshot>.Continuation] = [:]
+    private var connectionSubscribers: [UUID: AsyncStream<HubConnection>.Continuation] = [:]
+    private var reader: Task<Void, Never>?
+
+    static let eventsIdleTimeout: TimeInterval = 45
+    static let maxRetryDelay: Duration = .seconds(15)
+
+    public init(credentials: HubCredentials, base: HubSnapshot) {
+        self.credentials = credentials
+        (session, trust) = PinnedTrust.session(fingerprint: credentials.fingerprint)
+        var base = base
+        base.hubName = credentials.hubName
+        snapshot = base
+    }
+
+    deinit {
+        reader?.cancel()
+        session.invalidateAndCancel()
+    }
+
+    // MARK: HubClient
+
+    /// Yields once the first live state arrives, then on every change.
+    public func snapshots() -> AsyncStream<HubSnapshot> {
+        let id = UUID()
+        let (stream, continuation) = AsyncStream.makeStream(of: HubSnapshot.self, bufferingPolicy: .bufferingNewest(1))
+        snapshotSubscribers[id] = continuation
+        continuation.onTermination = { [weak self] _ in
+            Task { await self?.unsubscribe(id) }
+        }
+        if hasState { continuation.yield(snapshot) }
+        startReading()
+        return stream
+    }
+
+    public func send(_ command: HubCommand) async throws {
+        guard let wire = WireCommand(command) else {
+            throw HubError.rejected("The hub can't do this yet.")
+        }
+        var request = request("v1/commands", method: "POST")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(wire)
+        let (data, status) = try await Self.perform(request, session: session, trust: trust)
+        try Self.check(status: status, data: data)
+    }
+
+    /// The hub keeps no sleep history yet.
+    public func nights(for side: Side) async throws -> [NightSummary] {
+        []
+    }
+
+    // MARK: Connection
+
+    public func connections() -> AsyncStream<HubConnection> {
+        let id = UUID()
+        let (stream, continuation) = AsyncStream.makeStream(of: HubConnection.self, bufferingPolicy: .bufferingNewest(1))
+        connectionSubscribers[id] = continuation
+        continuation.onTermination = { [weak self] _ in
+            Task { await self?.unsubscribe(id) }
+        }
+        continuation.yield(connection)
+        startReading()
+        return stream
+    }
+
+    /// Stops following the hub. Subscribing again starts over.
+    public func stop() {
+        reader?.cancel()
+        reader = nil
+    }
+
+    // MARK: Devices
+
+    /// Removes this phone from the hub. Its token stops working at once.
+    public func unpair() async throws {
+        let request = request("v1/devices/\(credentials.deviceID)", method: "DELETE")
+        let (data, status) = try await Self.perform(request, session: session, trust: trust)
+        try Self.check(status: status, data: data)
+        stop()
+    }
+
+    /// A one-time link for pairing another phone, to show as a QR code.
+    public func newPairingLink() async throws -> PairingLink {
+        let request = request("v1/pairing-codes", method: "POST")
+        let (data, status) = try await Self.perform(request, session: session, trust: trust)
+        try Self.check(status: status, data: data)
+        guard let reply = try? JSONDecoder().decode(WirePairingCode.self, from: data),
+              let link = PairingLink(string: reply.url)
+        else { throw HubError.unreachable("The hub sent a reply this app doesn't understand.") }
+        return link
+    }
+
+    /// Pairs this phone using the link from the hub's QR code.
+    public static func pair(_ link: PairingLink, deviceName: String) async throws -> HubCredentials {
+        let (session, trust) = PinnedTrust.session(fingerprint: link.fingerprint)
+        defer { session.finishTasksAndInvalidate() }
+        let name = String(deviceName.filter { !$0.isNewline }.prefix(64))
+        var request = URLRequest(url: HubCredentials.baseURL(host: link.host, port: link.port).appending(path: "v1/pair"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(WirePairBody(code: link.code, deviceName: name.isEmpty ? "iPhone" : name))
+        let (data, status) = try await perform(request, session: session, trust: trust)
+        if status == 403 {
+            throw HubError.rejected("This pairing code is wrong, used or expired. Make a new one on the hub.")
+        }
+        try check(status: status, data: data)
+        guard let reply = try? JSONDecoder().decode(WirePairReply.self, from: data),
+              reply.token.isHex(length: 64)
+        else { throw HubError.unreachable("The hub sent a reply this app doesn't understand.") }
+        return HubCredentials(
+            host: link.host, port: link.port, fingerprint: link.fingerprint,
+            token: reply.token, deviceID: reply.deviceId, hubName: link.hubName
+        )
+    }
+
+    // MARK: Reading events
+
+    private enum ReadOutcome {
+        case stop
+        case retry(hadState: Bool)
+    }
+
+    private func startReading() {
+        guard reader == nil else { return }
+        reader = Task { [weak self] in
+            var delay: Duration = .seconds(1)
+            while !Task.isCancelled {
+                guard let outcome = await self?.readEvents() else { return }
+                switch outcome {
+                case .stop:
+                    return
+                case .retry(let hadState):
+                    if hadState { delay = .seconds(1) }
+                    try? await Task.sleep(for: delay)
+                    delay = min(delay * 2, NetworkHub.maxRetryDelay)
+                }
+            }
+        }
+    }
+
+    private func readEvents() async -> ReadOutcome {
+        if case .live = connection { setConnection(.connecting) }
+        var request = request("v1/events")
+        request.timeoutInterval = Self.eventsIdleTimeout
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        var hadState = false
+        do {
+            let (bytes, response) = try await session.bytes(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if status == 401 {
+                setConnection(.unauthorized)
+                return .stop
+            }
+            guard status == 200 else {
+                setConnection(.offline("The hub answered \(status)."))
+                return .retry(hadState: false)
+            }
+            var parser = ServerSentEventParser()
+            for try await byte in bytes {
+                guard let event = parser.feed(byte), event.name == "state",
+                      let state = try? JSONDecoder().decode(WireState.self, from: Data(event.data.utf8))
+                else { continue }
+                receive(state)
+                hadState = true
+            }
+            setConnection(.offline("The hub closed the connection."))
+        } catch {
+            if trust.sawMismatch {
+                setConnection(.untrusted)
+                return .stop
+            }
+            if Task.isCancelled { return .stop }
+            setConnection(.offline(error.localizedDescription))
+        }
+        return .retry(hadState: hadState)
+    }
+
+    func receive(_ state: WireState) {
+        var next = snapshot
+        state.apply(to: &next)
+        setConnection(.live(isControlling: state.isControlling))
+        guard !hasState || next != snapshot else { return }
+        snapshot = next
+        hasState = true
+        for subscriber in snapshotSubscribers.values { subscriber.yield(next) }
+    }
+
+    private func setConnection(_ value: HubConnection) {
+        guard value != connection else { return }
+        connection = value
+        for subscriber in connectionSubscribers.values { subscriber.yield(value) }
+    }
+
+    private func unsubscribe(_ id: UUID) {
+        snapshotSubscribers[id] = nil
+        connectionSubscribers[id] = nil
+        if snapshotSubscribers.isEmpty, connectionSubscribers.isEmpty { stop() }
+    }
+
+    // MARK: HTTP
+
+    private func request(_ path: String, method: String = "GET") -> URLRequest {
+        var request = URLRequest(url: credentials.baseURL.appending(path: path))
+        request.httpMethod = method
+        request.setValue("Bearer \(credentials.token)", forHTTPHeaderField: "Authorization")
+        return request
+    }
+
+    private static func perform(_ request: URLRequest, session: URLSession, trust: PinnedTrust) async throws -> (Data, Int) {
+        do {
+            let (data, response) = try await session.data(for: request)
+            return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
+        } catch {
+            if trust.sawMismatch { throw HubError.untrusted }
+            if Task.isCancelled { throw CancellationError() }
+            throw HubError.unreachable(error.localizedDescription)
+        }
+    }
+
+    static func check(status: Int, data: Data) throws {
+        switch status {
+        case 200:
+            return
+        case 401:
+            throw HubError.unauthorized
+        default:
+            let text = (try? JSONDecoder().decode(WireError.self, from: data))?.error
+            throw HubError.rejected(text ?? "The hub answered \(status).")
+        }
+    }
+}
