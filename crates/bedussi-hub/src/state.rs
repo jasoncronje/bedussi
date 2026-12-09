@@ -63,6 +63,24 @@ pub struct Live {
     pub water: Water,
     pub room: Room,
     pub frank: Frank,
+    pub base: BaseState,
+}
+
+/// The adjustable Base, in the Eight Sleep app's units (head 0-45, feet
+/// 0-20), from its position reports (`crate::base`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BaseState {
+    /// A report arrived in the last 35 s. Null before the first.
+    pub connected: Option<bool>,
+    pub head: Option<f64>,
+    pub feet: Option<f64>,
+    /// Where it is going: the last move the hub sent, or where it stopped.
+    pub target_head: Option<f64>,
+    pub target_feet: Option<f64>,
+    pub is_moving: Option<bool>,
+    pub max_head: f64,
+    pub max_feet: f64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -195,6 +213,11 @@ impl HubState {
                     connected: (mode == Mode::Control).then_some(false),
                     led_brightness: None,
                 },
+                base: BaseState {
+                    max_head: crate::base::MAX_HEAD,
+                    max_feet: crate::base::MAX_FEET,
+                    ..BaseState::default()
+                },
                 ..Live::default()
             },
             schedule: crate::schedule::View::default(),
@@ -244,6 +267,38 @@ impl HubState {
             self.taps.push(tap);
         }
         self.finish(before, now_ms)
+    }
+
+    pub fn set_base_connected(&mut self, connected: bool) -> bool {
+        let before = self.live.clone();
+        self.live.base.connected = Some(connected);
+        self.finish(before, crate::now_ms())
+    }
+
+    /// A position report from the Base. Stopped, the targets follow the
+    /// position, so moves made from the Eight Sleep app show too.
+    pub fn set_base_position(&mut self, p: &base_proto::Position) -> bool {
+        use base_proto::Axis;
+        let before = self.live.clone();
+        let b = &mut self.live.base;
+        b.connected = Some(true);
+        b.head = Some(crate::base::degrees(Axis::Head, p.head));
+        b.feet = Some(crate::base::degrees(Axis::Feet, p.feet));
+        let moving = p.flags != 0;
+        b.is_moving = Some(moving);
+        if !moving {
+            b.target_head = b.head;
+            b.target_feet = b.feet;
+        }
+        self.finish(before, crate::now_ms())
+    }
+
+    pub fn set_base_target(&mut self, head: f64, feet: f64) -> bool {
+        let before = self.live.clone();
+        self.live.base.target_head = Some(head);
+        self.live.base.target_feet = Some(feet);
+        self.live.base.is_moving = Some(true);
+        self.finish(before, crate::now_ms())
     }
 
     pub fn set_frank_connected(&mut self, connected: bool) -> bool {

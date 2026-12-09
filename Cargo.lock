@@ -10,6 +10,7 @@ version = "0.1.0"
 name = "bedussi-hub"
 version = "0.1.0"
 dependencies = [
+ "base-proto",
  "frank-proto",
  "jiff",
  "raw-sensor",

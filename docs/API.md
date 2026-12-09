@@ -79,6 +79,7 @@ Direct control (control mode only; 409 in shadow mode):
 | `{"type":"setPower","zone":"both","isOn":true}` | `9` / `10` seconds | On = 12 hours (frank needs a duration). Off = 0. Ends Cool fast there. |
 | `{"type":"prime"}` | `13` | Starts priming. Not yet tried on hardware. |
 | `{"type":"stopAlarm"}` | `16 empty` | Stops a vibrating alarm on both sides, and cancels snoozes. |
+| `{"type":"moveBase","head":10,"feet":0}` | — | **Either mode.** Moves the Base, in the Eight Sleep app's units (head 0–45, feet 0–20; clamped). The hub writes to the Base through BlueZ while Capybara keeps the Bluetooth link (`docs/PROTOCOLS.md` §3). 502 when the Base is not connected or refuses. `base` in the state follows it. |
 | `{"type":"setLedBrightness","level":30}` | `8` settings | Hub light, 0–100. Resends frank's last reported settings map with `lb` changed; 502 until frank has reported one. `frank.ledBrightness` in the state shows the value. |
 | `{"type":"coolFast","zone":"left","minutes":10}` | level, duration | Coldest allowed level for 1–240 minutes, then the night's level, or off outside a night. |
 | `{"type":"startNap","profileId":"<id>","minutes":20}` | duration | Switches the profile's sides on at their level; off at the end unless a night runs. 404 unknown profile. |
@@ -242,7 +243,9 @@ software primes.
   "right": { "...": "same shape" },
   "water": {"hasWater": true, "isPriming": false, "needsPriming": false, "level": 0.81},
   "room": {"ambientC": 24.97, "humidityPct": 46.28},
-  "frank": {"up": true, "connected": true},
+  "frank": {"up": true, "connected": true, "ledBrightness": 10},
+  "base": {"connected": true, "head": 10.0, "feet": 0.0, "targetHead": 10.0,
+           "targetFeet": 0.0, "isMoving": false, "maxHead": 45.0, "maxFeet": 20.0},
   "timeZone": "America/Los_Angeles",
   "profiles": [ { "id": "...", "name": "Alex", "zone": "left", "isPaused": false, "...": "BedussiKit Profile" } ],
   "coolFastUntilMs": [null, null],

@@ -118,6 +118,7 @@ pub struct App {
     /// Present in control mode.
     pub control: Option<Mutex<Sender<control::Request>>>,
     pub schedule: Arc<Mutex<Scheduler>>,
+    pub base: Arc<crate::base::Base>,
     pub dir: PathBuf,
     pub port: u16,
     pub fingerprint: String,
@@ -377,6 +378,23 @@ fn command(app: &App, body: &[u8]) -> Reply {
         };
     }
 
+    // The Base is Capybara's Bluetooth link, not frank's: it moves in either mode.
+    if let Cmd::MoveBase { head, feet } = cmd {
+        if !head.is_finite() || !feet.is_finite() {
+            return err(400, "head and feet must be numbers");
+        }
+        let head = head.clamp(0.0, crate::base::MAX_HEAD);
+        let feet = feet.clamp(0.0, crate::base::MAX_FEET);
+        return match app.base.move_to(head, feet) {
+            Ok(()) => {
+                app.shared.update(|s| s.set_base_target(head, feet));
+                eprintln!("bedussi-hub: Base to head {head}, feet {feet}");
+                ok(&json!({"ok": true}))
+            }
+            Err(e) => err(502, &e),
+        };
+    }
+
     if cmd == Cmd::Unsupported {
         return err(501, "not supported by the hub yet");
     }
@@ -546,6 +564,7 @@ mod tests {
             devices: Mutex::new(Devices::load(&dir).unwrap()),
             control: control.map(Mutex::new),
             schedule: Arc::new(Mutex::new(Scheduler::load(&dir, 0).unwrap())),
+            base: Arc::new(crate::base::Base::new()),
             dir,
             port: 8790,
             fingerprint: "ab".repeat(32),
@@ -627,7 +646,7 @@ mod tests {
         let (c, v) = call(&a, "POST", "/v1/commands", Some(&t), set);
         assert_eq!((c, v["error"].as_str()), (502, Some("frank is not connected")));
         worker.join().unwrap();
-        assert_eq!(call(&a, "POST", "/v1/commands", Some(&t), r#"{"type":"moveBase"}"#).0, 501);
+        assert_eq!(call(&a, "POST", "/v1/commands", Some(&t), r#"{"type":"playSound","id":"rain"}"#).0, 501);
         assert_eq!(call(&a, "POST", "/v1/commands", Some(&t), r#"{"type":"setLevel"}"#).0, 400);
     }
 

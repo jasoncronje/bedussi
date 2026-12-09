@@ -10,6 +10,7 @@
 //! tokens from QR pairing. See `docs/API.md`.
 
 mod api;
+mod base;
 mod clock;
 mod control;
 mod devices;
@@ -297,11 +298,14 @@ fn serve(args: &Args, identity: &tls::Identity, name: String) {
     let listener = TcpListener::bind(&args.listen)
         .unwrap_or_else(|e| die(&format!("listen {}: {e}", args.listen)));
     let port = listener.local_addr().map_or(args.port, |a| a.port());
+    let base = Arc::new(base::Base::new());
+    base::spawn_watch(shared.clone(), base.clone());
     let app = Arc::new(api::App {
         shared,
         devices: Mutex::new(devices),
         control,
         schedule,
+        base,
         dir: args.dir.clone(),
         port,
         fingerprint: identity.fingerprint(),

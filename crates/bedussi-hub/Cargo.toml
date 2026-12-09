@@ -8,6 +8,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+base-proto = { path = "../base-proto" }
 frank-proto = { path = "../frank-proto" }
 # Time zones for schedules. The hub has no zoneinfo, so the database is built in.
 jiff = { version = "0.2", default-features = false, features = ["std", "tzdb-bundle-always"] }
