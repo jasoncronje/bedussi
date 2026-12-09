@@ -93,7 +93,9 @@ import Testing
         #expect(try json(.startNap(profileID: id, minutes: 20)) == ["type": "startNap", "profileId": id.uuidString, "minutes": 20])
         #expect(try json(.cancelNap(profileID: id)) == ["type": "cancelNap", "profileId": id.uuidString])
         #expect(try json(.moveBase(head: 10, feet: 2.5)) == ["type": "moveBase", "head": 10, "feet": 2.5])
-        #expect(try json(.savePreset(BasePreset.builtIn[0])) == nil)
+        #expect(try json(.deletePreset(id: id)) == ["type": "deletePreset", "id": id.uuidString])
+        let tv = BasePreset(id: id, name: "TV", head: 30, feet: 10, symbol: "tv")
+        #expect(try json(.savePreset(tv)) == ["type": "savePreset", "preset": ["id": id.uuidString, "name": "TV", "head": 30, "feet": 10, "symbol": "tv"] as [String: AnyHashable]])
         #expect(try json(.stopAlarm(id: id)) == nil)
     }
 
@@ -110,6 +112,36 @@ import Testing
         // Before the hub hears from the Base, the app keeps what it has.
         let quiet = try applied(#"{"base":{"connected":null,"head":null,"feet":null,"maxHead":45,"maxFeet":20}}"#)
         #expect(quiet.base == HubSnapshot.demo.base)
+    }
+
+    @Test func readsTheHubsPresets() throws {
+        let json = #"{"presets":[{"id":"BED00000-0000-4000-8000-000000000001","name":"Flat","head":0.0,"feet":0.0,"symbol":"bed.double.fill"},{"id":"not-a-uuid","name":"Bad","head":1,"feet":1},{"id":"BED00000-0000-4000-8000-000000000002","name":"Sleep","head":8.0,"feet":4.0,"extra":1}]}"#
+        let state = try HubJSON.decoder.decode(WireState.self, from: Data(json.utf8))
+        let presets = try #require(state.presets).compactMap(\.value)
+        #expect(presets.map(\.name) == ["Flat", "Sleep"])
+        #expect(presets[1] == BasePreset(id: BasePreset.builtIn[1].id, name: "Sleep", head: 8, feet: 4))
+        // An older hub sends no presets at all.
+        #expect(try HubJSON.decoder.decode(WireState.self, from: Data(Self.controlState.utf8)).presets == nil)
+    }
+
+    @Test func showsTheHubsPresetsAndItsBaseSchedule() async throws {
+        let credentials = HubCredentials(host: "127.0.0.1", port: 1, fingerprint: Self.fp, token: "", deviceID: "d", hubName: "h")
+        let hub = NetworkHub(credentials: credentials, base: HubSnapshot(hubName: "h", hubVersion: ""))
+        let base = #""base":{"connected":true,"head":0,"feet":0,"maxHead":45,"maxFeet":20},"timeZone":"UTC""#
+        func shown(_ json: String) async throws -> HubSnapshot {
+            await hub.receive(try HubJSON.decoder.decode(WireState.self, from: Data(json.utf8)))
+            var stream = await hub.snapshots().makeAsyncIterator()
+            return try #require(await stream.next())
+        }
+        // An older hub: the phone's presets (the built-ins), no schedule.
+        let older = try await shown("{\(base)}")
+        #expect(older.presets == BasePreset.builtIn)
+        #expect(older.runsBaseSchedule == false)
+        // A hub with a preset store: its presets, and it runs the schedule.
+        let tv = #"{"id":"BED00000-0000-4000-8000-0000000000AA","name":"TV","head":30,"feet":10}"#
+        let newer = try await shown("{\(base),\"presets\":[\(tv)]}")
+        #expect(newer.presets.map(\.name) == ["TV"])
+        #expect(newer.runsBaseSchedule == true)
     }
 
     @Test func speakerCommandsAndState() throws {

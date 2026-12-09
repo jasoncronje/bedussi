@@ -69,6 +69,10 @@ struct WireState: Decodable, Equatable {
     var profiles: [Lossy<Profile>]?
     /// Left, then right: Cool fast runs until here (Unix ms).
     var coolFastUntilMs: [Double?]?
+    /// The Base's presets, bed-wide. Nil from a hub older than 0.1.0's
+    /// preset store: the app then keeps them on the phone. A preset this app
+    /// cannot read is left out.
+    var presets: [Lossy<BasePreset>]?
 
     /// True when the hub runs the bed and accepts temperature commands.
     var isControlling: Bool { hub?.mode == "control" }
@@ -146,6 +150,7 @@ struct WireCommand: Encodable, Equatable {
     var head: Double?
     var feet: Double?
     var volume: Int?
+    var preset: BasePreset?
 
     /// Nil for commands the hub does not run yet.
     init?(_ command: HubCommand) {
@@ -177,6 +182,10 @@ struct WireCommand: Encodable, Equatable {
             self.init(type: "playSound", minutes: minutes, id: id)
         case .stopSound:
             self.init(type: "stopSound")
+        case .savePreset(let preset):
+            self.init(type: "savePreset", preset: preset)
+        case .deletePreset(let id):
+            self.init(type: "deletePreset", id: id.uuidString)
         default:
             return nil
         }
@@ -184,7 +193,8 @@ struct WireCommand: Encodable, Equatable {
 
     init(
         type: String, zone: String? = nil, level: Int? = nil, isOn: Bool? = nil, minutes: Int? = nil,
-        id: String? = nil, profileId: String? = nil, profile: Profile? = nil, timeZone: String? = nil
+        id: String? = nil, profileId: String? = nil, profile: Profile? = nil, timeZone: String? = nil,
+        preset: BasePreset? = nil
     ) {
         self.type = type
         self.zone = zone
@@ -195,6 +205,7 @@ struct WireCommand: Encodable, Equatable {
         self.profileId = profileId
         self.profile = profile
         self.timeZone = timeZone
+        self.preset = preset
     }
 }
 

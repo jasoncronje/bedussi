@@ -376,7 +376,7 @@ Shadow-mode levels use a provisional calibration measured on 2026-12-08: 0 → 2
 | Active alarms | `alarmRingingUntilMs` (not mapped by the app yet) |
 | Tap settings | `taps` (no screen in the app yet; see [TAPS.md](TAPS.md)) |
 | Base | `base` |
-| `presets` | `presets` (the app still keeps its own on the phone; see [notes/base-presets.md](notes/base-presets.md)) |
+| `presets` | `presets`; the app sends `savePreset`/`deletePreset` and shows "Automatic" when the state has them (see [notes/base-presets.md](notes/base-presets.md)) |
 | Speaker, soundscapes | `speaker` (`connected` is the Base's audio sink; null before the first check) |
 | Everything else | Not on the hub yet; the app keeps its own values |
 

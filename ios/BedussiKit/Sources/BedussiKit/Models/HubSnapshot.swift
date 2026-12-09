@@ -17,6 +17,10 @@ public struct HubSnapshot: Codable, Equatable, Sendable {
     public var soundscapes: [Soundscape]
     public var profiles: [Profile]
     public var activeAlarms: [ActiveAlarm]
+    /// Whether the hub moves the Base at bedtime and flattens it after an
+    /// alarm, as each profile's `base` asks. Nil means it does (the demo
+    /// bed); a hub that does not store presets yet says false.
+    public var runsBaseSchedule: Bool?
 
     public init(
         hubName: String,

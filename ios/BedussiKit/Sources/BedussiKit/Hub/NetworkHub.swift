@@ -19,8 +19,8 @@ public enum HubConnection: Equatable, Sendable {
 /// certificate, sends the token, and follows `GET /v1/events`, reconnecting
 /// on its own.
 ///
-/// The hub serves temperature, water, limits and profiles, and runs each
-/// profile's night itself. Alarms only warm the bed and end the night on the
+/// The hub serves temperature, water, limits, profiles and the Base's
+/// presets, and runs each profile's night itself (Base moves included). Alarms only warm the bed and end the night on the
 /// hub so far: they do not vibrate or ring. The Base and speaker come from
 /// `base` and stay as they are; commands for them, and for ringing alarms,
 /// throw `HubError.rejected`.
@@ -38,10 +38,18 @@ public actor NetworkHub: HubClient {
     private var connectionSubscribers: [UUID: AsyncStream<HubConnection>.Continuation] = [:]
     private var reader: Task<Void, Never>?
     private var sentTimeZone = false
-    /// The Base's presets. The hub stores none yet, so they live on this
-    /// phone, in `presetsURL` when one is given.
+    /// The Base's presets as this phone keeps them, in `presetsURL` when one
+    /// is given, for a hub that does not store them. Once the hub sends its
+    /// own, those are shown and the phone's are sent up once
+    /// (`uploadPhonePresets`).
     private var presets: [BasePreset]
     private let presetsURL: URL?
+    /// The phone's saved presets still to send to a hub that stores them.
+    /// Nil when there are none, or once they are sent.
+    private var phonePresets: [BasePreset]?
+    private var isUploadingPresets = false
+    /// The hub's presets, nil while it stores none (an older hub).
+    private var hubPresets: [BasePreset]?
     private var hasBase = false
 
     static let eventsIdleTimeout: TimeInterval = 45
@@ -53,8 +61,10 @@ public actor NetworkHub: HubClient {
         self.presetsURL = presetsURL
         let saved = presetsURL.flatMap { try? Data(contentsOf: $0) }.flatMap { try? JSONDecoder().decode([BasePreset].self, from: $0) }
         presets = saved ?? (base.presets.isEmpty ? BasePreset.builtIn : base.presets)
+        phonePresets = saved
         var base = base
         base.presets = []
+        base.runsBaseSchedule = false
         base.hubName = credentials.hubName
         snapshot = base
     }
@@ -80,23 +90,30 @@ public actor NetworkHub: HubClient {
     }
 
     public func send(_ command: HubCommand) async throws {
-        switch command {
-        case .savePreset(let preset):
-            if let index = presets.firstIndex(where: { $0.id == preset.id }) {
-                presets[index] = preset
-            } else {
-                presets.append(preset)
+        // A hub without a preset store: they stay on this phone.
+        if hubPresets == nil {
+            switch command {
+            case .savePreset(let preset):
+                if let index = presets.firstIndex(where: { $0.id == preset.id }) {
+                    presets[index] = preset
+                } else {
+                    presets.append(preset)
+                }
+                return presetsChanged()
+            case .deletePreset(let id):
+                presets.removeAll { $0.id == id }
+                return presetsChanged()
+            default:
+                break
             }
-            return presetsChanged()
-        case .deletePreset(let id):
-            presets.removeAll { $0.id == id }
-            return presetsChanged()
-        default:
-            break
         }
         guard let wire = WireCommand(command) else {
             throw HubError.rejected("The hub can't do this yet.")
         }
+        try await post(wire)
+    }
+
+    private func post(_ wire: WireCommand) async throws {
         var request = request("v1/commands", method: "POST")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try HubJSON.encoder.encode(wire)
@@ -104,11 +121,34 @@ public actor NetworkHub: HubClient {
         try Self.check(status: status, data: data)
     }
 
+    /// Sends the presets this phone kept before the hub stored them, once:
+    /// each one the hub lacks or holds differently, and deletes the built-ins
+    /// the phone had deleted. Presets another phone added stay. The file goes
+    /// once all are sent; a failure tries again on the next state.
+    private func uploadPhonePresets() async {
+        guard let saved = phonePresets, let onHub = hubPresets, !isUploadingPresets else { return }
+        isUploadingPresets = true
+        defer { isUploadingPresets = false }
+        let changed = saved.filter { preset in onHub.first { $0.id == preset.id } != preset }
+        let deleted = BasePreset.builtIn.filter { builtIn in
+            !saved.contains { $0.id == builtIn.id } && onHub.contains { $0.id == builtIn.id }
+        }
+        do {
+            for preset in changed { try await post(WireCommand(type: "savePreset", preset: preset)) }
+            for preset in deleted { try await post(WireCommand(type: "deletePreset", id: preset.id.uuidString)) }
+        } catch {
+            return
+        }
+        phonePresets = nil
+        if let presetsURL { try? FileManager.default.removeItem(at: presetsURL) }
+    }
+
     /// Keeps the presets on this phone and shows them at once.
     private func presetsChanged() {
         if let presetsURL, let data = try? JSONEncoder().encode(presets) {
             try? data.write(to: presetsURL, options: .atomic)
         }
+        phonePresets = presets
         guard hasState else { return }
         snapshot.presets = Self.shownPresets(presets, hasBase: hasBase, limits: snapshot.baseLimits)
         for subscriber in snapshotSubscribers.values { subscriber.yield(snapshot) }
@@ -363,7 +403,12 @@ public actor NetworkHub: HubClient {
         var next = snapshot
         state.apply(to: &next)
         hasBase = state.base?.isThere ?? false
-        next.presets = Self.shownPresets(presets, hasBase: hasBase, limits: next.baseLimits)
+        hubPresets = state.presets.map { $0.compactMap(\.value) }
+        next.presets = Self.shownPresets(hubPresets ?? presets, hasBase: hasBase, limits: next.baseLimits)
+        next.runsBaseSchedule = hubPresets != nil
+        if hubPresets != nil, phonePresets != nil {
+            Task { await self.uploadPhonePresets() }
+        }
         setConnection(.live(isControlling: state.isControlling))
         guard !hasState || next != snapshot else { return }
         snapshot = next
