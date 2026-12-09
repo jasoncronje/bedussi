@@ -9,7 +9,7 @@ enum Theme {
     static let line = Color.primary.opacity(0.1)
     static let key = Color.primary.opacity(0.1)
     static let cool = Color(red: 0.27, green: 0.5, blue: 0.88)
-    static let warm = Color(red: 0.9, green: 0.5, blue: 0.26)
+    static let warm = Color(red: 0.9, green: 0.3, blue: 0.26)
     static let night = Color(red: 0.4, green: 0.38, blue: 0.78)
 
     /// Blue below zero, amber above, grey at zero.

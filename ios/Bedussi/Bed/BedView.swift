@@ -6,6 +6,8 @@ struct BedView: View {
     let snapshot: HubSnapshot
     let profile: Profile
 
+    /// The target level just set, before the hub confirms it.
+    @State private var pendingLevel: Int?
     @State private var isPickingBedtime = false
     @State private var starts = 0
     @Environment(BedStore.self) private var store
@@ -20,7 +22,7 @@ struct BedView: View {
                 if isWide {
                     HStack(alignment: .top, spacing: 16) {
                         VStack(spacing: 12) {
-                            TemperatureSection(profile: profile, state: state, limits: snapshot.limits, now: context.date)
+                            TemperatureSection(profile: profile, state: state, limits: snapshot.limits, now: context.date, pending: $pendingLevel)
                             toolsPanel(now: context.date)
                         }
                         .frame(maxWidth: .infinity)
@@ -30,7 +32,7 @@ struct BedView: View {
                     .padding(.top, 8)
                 } else {
                     VStack(spacing: 24) {
-                        TemperatureSection(profile: profile, state: state, limits: snapshot.limits, now: context.date)
+                        TemperatureSection(profile: profile, state: state, limits: snapshot.limits, now: context.date, pending: $pendingLevel)
                         panels(now: context.date, showsTools: true)
                     }
                     .padding(.top, 8)
@@ -38,7 +40,7 @@ struct BedView: View {
             }
         }
         .background {
-            Ground(mood: state.isOn ? .temperature(state.targetLevel, limits: snapshot.limits) : .off)
+            Ground(mood: state.isOn ? .temperature(pendingLevel ?? state.targetLevel, limits: snapshot.limits) : .off)
         }
         .modifier(ProfileToolbar(snapshot: snapshot, profile: profile))
         .sensoryFeedback(.success, trigger: starts)

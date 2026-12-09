@@ -12,7 +12,9 @@ struct TemperatureSection: View {
 
     @AppStorage(SettingsKey.temperatureUnit) private var unit = TemperatureUnit.scale
     /// The level tapped to but not yet sent, so fast taps are not lost.
-    @State private var pending: Int?
+    /// The level just set and not yet confirmed by the hub; the bed screen's
+    /// sky follows it too.
+    @Binding var pending: Int?
     @State private var limitHits = 0
     @State private var isConfirmingOff = false
     @Environment(BedStore.self) private var store
