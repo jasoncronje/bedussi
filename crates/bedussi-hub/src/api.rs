@@ -4,7 +4,7 @@
 //! QR code. Every route but `/v1/health` and `/v1/pair` needs a paired
 //! device's token.
 
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -128,6 +128,10 @@ pub struct App {
     pub dir: PathBuf,
     pub port: u16,
     pub fingerprint: String,
+    /// One update action at a time.
+    pub update_lock: Mutex<()>,
+    /// Starts the update guard (`update::spawn_guard`; a no-op in tests).
+    pub spawn_guard: crate::update::Spawn,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -151,8 +155,23 @@ fn bad(msg: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, msg.to_owned())
 }
 
-/// Reads a request line, headers and a `Content-Length` body.
+/// Reads a request line, headers and a `Content-Length` body of at most
+/// [`MAX_BODY_BYTES`]. (`handle` does the same, streaming the update
+/// package.)
+#[cfg(test)]
 pub fn read_request<R: BufRead>(r: &mut R) -> io::Result<Request> {
+    let (mut req, length) = read_head(r)?;
+    if length > MAX_BODY_BYTES as u64 {
+        return Err(bad("body too large"));
+    }
+    req.body = vec![0; usize::try_from(length).map_err(|_| bad("body too large"))?];
+    r.read_exact(&mut req.body)?;
+    Ok(req)
+}
+
+/// Reads the request line and headers, and returns the `Content-Length`
+/// without reading the body.
+pub fn read_head<R: BufRead>(r: &mut R) -> io::Result<(Request, u64)> {
     let mut total = 0;
     let mut line = String::new();
     let mut next = |r: &mut R, line: &mut String| -> io::Result<()> {
@@ -176,7 +195,7 @@ pub fn read_request<R: BufRead>(r: &mut R) -> io::Result<Request> {
         query: query.to_owned(),
         ..Request::default()
     };
-    let mut length = 0usize;
+    let mut length = 0u64;
     loop {
         next(r, &mut line)?;
         let l = line.trim_end();
@@ -193,14 +212,9 @@ pub fn read_request<R: BufRead>(r: &mut R) -> io::Result<Request> {
             req.host = Some(v.to_owned());
         } else if k.eq_ignore_ascii_case("content-length") {
             length = v.parse().map_err(|_| bad("bad content-length"))?;
-            if length > MAX_BODY_BYTES {
-                return Err(bad("body too large"));
-            }
         }
     }
-    req.body = vec![0; length];
-    r.read_exact(&mut req.body)?;
-    Ok(req)
+    Ok((req, length))
 }
 
 /// What to send back: a plain response or the event stream.
@@ -281,11 +295,7 @@ pub fn route(app: &App, req: &Request, now_ms: u64) -> Reply {
         _ => {}
     }
 
-    let device = req
-        .bearer
-        .as_deref()
-        .and_then(|t| lock(&app.devices).authenticate(t, now_ms));
-    let Some(device) = device else {
+    let Some(device) = authenticate(app, req, now_ms) else {
         return err(401, "unauthorized");
     };
 
@@ -338,11 +348,67 @@ pub fn route(app: &App, req: &Request, now_ms: u64) -> Reply {
             }
         }
         (_, p) if p == IMPORTS || p.starts_with(IMPORTS_PROFILE) => imports_route(app, m, p, &req.query, &req.body),
+        (_, p) if p == UPDATE || p.starts_with("/v1/update/") => update_route(app, m, p, &req.body, now_ms),
         (_, "/v1/state" | "/v1/events" | "/v1/commands" | "/v1/pairing-codes" | "/v1/devices" | "/v1/storage" | "/v1/export") => {
             err(405, "method not allowed")
         }
         _ => err(404, "not found"),
     }
+}
+
+fn authenticate(app: &App, req: &Request, now_ms: u64) -> Option<String> {
+    req.bearer
+        .as_deref()
+        .and_then(|t| lock(&app.devices).authenticate(t, now_ms))
+}
+
+const UPDATE: &str = "/v1/update";
+/// Streamed to the card, not read into memory (`handle`).
+const UPDATE_PACKAGE: &str = "/v1/update/package";
+
+fn update_reply(r: Result<serde_json::Value, crate::update::Fail>, code: u16) -> Reply {
+    match r {
+        Ok(v) => Reply::Json(code, v.to_string()),
+        Err((c, e)) => err(c, &e),
+    }
+}
+
+/// Updates (`crate::update`, docs/API.md "Updates").
+fn update_route(app: &App, m: &str, path: &str, body: &[u8], now_ms: u64) -> Reply {
+    use crate::update;
+    let _one = lock(&app.update_lock);
+    match (m, path) {
+        ("GET", UPDATE) => ok(&update::status(&app.dir, now_ms)),
+        ("PUT", UPDATE_PACKAGE) => update_reply(update::receive(&app.dir, body, body.len() as u64, now_ms), 200),
+        ("POST", "/v1/update/install") => update_reply(update::install(&app.dir, body, now_ms, app.spawn_guard), 202),
+        ("POST", "/v1/update/rollback") => update_reply(update::rollback(&app.dir, now_ms, app.spawn_guard), 202),
+        ("POST", "/v1/update/channel") => {
+            let channel = serde_json::from_slice::<serde_json::Value>(body)
+                .ok()
+                .and_then(|v| v["channel"].as_str().and_then(|c| bedussi_release::Channel::parse(c).ok()));
+            let Some(channel) = channel else {
+                return err(400, "expected {\"channel\": \"stable\" | \"nightly\"}");
+            };
+            match update::set_channel(&app.dir, channel) {
+                Ok(()) => ok(&update::status(&app.dir, now_ms)),
+                Err(e) => err(500, &e.to_string()),
+            }
+        }
+        (_, UPDATE | UPDATE_PACKAGE | "/v1/update/install" | "/v1/update/rollback" | "/v1/update/channel") => {
+            err(405, "method not allowed")
+        }
+        _ => err(404, "not found"),
+    }
+}
+
+/// `PUT /v1/update/package`, streamed from the connection to the card.
+/// Checks the token before reading any of the body.
+fn upload<R: Read>(app: &App, req: &Request, body: R, len: u64, now_ms: u64) -> Reply {
+    if authenticate(app, req, now_ms).is_none() {
+        return err(401, "unauthorized");
+    }
+    let _one = lock(&app.update_lock);
+    update_reply(crate::update::receive(&app.dir, body.take(len), len, now_ms), 200)
 }
 
 const IMPORTS: &str = "/v1/imports/eight-sleep";
@@ -559,12 +625,14 @@ fn describe(cmd: &Cmd) -> String {
 fn status_text(code: u16) -> &'static str {
     match code {
         200 => "OK",
+        202 => "Accepted",
         400 => "Bad Request",
         401 => "Unauthorized",
         403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
         409 => "Conflict",
+        413 => "Content Too Large",
         501 => "Not Implemented",
         502 => "Bad Gateway",
         503 => "Service Unavailable",
@@ -599,10 +667,26 @@ fn handle(tcp: TcpStream, cfg: Arc<ServerConfig>, app: &App) -> io::Result<()> {
     tcp.set_write_timeout(Some(Duration::from_secs(10)))?;
     let conn = ServerConnection::new(cfg).map_err(io::Error::other)?;
     let mut tls = StreamOwned::new(conn, tcp);
-    let req = read_request(&mut BufReader::new(&mut tls));
-    let result = match req {
-        Err(_) => write_json(&mut tls, 400, r#"{"error":"bad request"}"#),
-        Ok(req) => match route(app, &req, crate::now_ms()) {
+    let reply = {
+        let mut r = BufReader::new(&mut tls);
+        match read_head(&mut r) {
+            Err(_) => None,
+            Ok((req, len)) if req.method == "PUT" && req.path == UPDATE_PACKAGE => {
+                Some(upload(app, &req, &mut r, len, crate::now_ms()))
+            }
+            Ok((_, len)) if len > MAX_BODY_BYTES as u64 => Some(err(413, "body too large")),
+            Ok((mut req, len)) => {
+                req.body = vec![0; usize::try_from(len).unwrap_or(0)];
+                match r.read_exact(&mut req.body) {
+                    Ok(()) => Some(route(app, &req, crate::now_ms())),
+                    Err(_) => None,
+                }
+            }
+        }
+    };
+    let result = match reply {
+        None => write_json(&mut tls, 400, r#"{"error":"bad request"}"#),
+        Some(reply) => match reply {
             Reply::Json(code, body) => write_json(&mut tls, code, &body),
             Reply::Events => events(&mut tls, &app.shared),
             Reply::TempFile(path, name) => {
@@ -694,6 +778,8 @@ mod tests {
             dir,
             port: 8790,
             fingerprint: "ab".repeat(32),
+            update_lock: Mutex::new(()),
+            spawn_guard: crate::update::tests::no_guard,
         }
     }
 
@@ -850,6 +936,42 @@ mod tests {
         assert_eq!(v["removed"], 2);
         let (_, v) = call(&a, "GET", "/v1/imports/eight-sleep", Some(&t), "");
         assert_eq!(v["profiles"], json!({}));
+    }
+
+    #[test]
+    fn update_routes() {
+        use crate::update::tests::elf;
+        let a = app(None);
+        assert_eq!(call(&a, "GET", "/v1/update", None, "").0, 401);
+        let t = paired(&a);
+        let (c, v) = call(&a, "GET", "/v1/update", Some(&t), "");
+        assert_eq!(c, 200);
+        assert_eq!(v["version"], crate::update::VERSION);
+        assert_eq!(v["channel"], "stable");
+        assert_eq!(v["keyIds"].as_array().unwrap().len(), bedussi_release::TRUSTED_KEYS.len());
+        let (c, v) = call(&a, "POST", "/v1/update/channel", Some(&t), r#"{"channel":"nightly"}"#);
+        assert_eq!((c, v["channel"].as_str()), (200, Some("nightly")));
+        assert_eq!(call(&a, "POST", "/v1/update/channel", Some(&t), r#"{"channel":"beta"}"#).0, 400);
+        assert_eq!(call(&a, "POST", "/v1/update/rollback", Some(&t), "").0, 409);
+        assert_eq!(call(&a, "POST", "/v1/update/install", Some(&t), "{}").0, 400);
+        assert_eq!(call(&a, "GET", "/v1/update/install", Some(&t), "").0, 405);
+        assert_eq!(call(&a, "GET", "/v1/update/nope", Some(&t), "").0, 404);
+
+        // The streamed upload checks the token before it reads anything.
+        let body = elf("hub");
+        let mut head = Request { method: "PUT".into(), path: UPDATE_PACKAGE.into(), ..Request::default() };
+        let Reply::Json(c, _) = upload(&a, &head, &body[..], body.len() as u64, 1) else { panic!() };
+        assert_eq!(c, 401);
+        head.bearer = Some(t.clone());
+        let Reply::Json(c, v) = upload(&a, &head, &body[..], body.len() as u64, 1) else { panic!() };
+        assert_eq!(c, 200, "{v}");
+        let (_, v) = call(&a, "GET", "/v1/update", Some(&t), "");
+        assert_eq!(v["package"]["size"], body.len());
+
+        // A raw request through the parser keeps the body for the stream.
+        let raw = format!("PUT /v1/update/package HTTP/1.1\r\nContent-Length: {}\r\n\r\n", 600_000);
+        let (req, len) = read_head(&mut Cursor::new(raw.as_bytes())).unwrap();
+        assert_eq!((req.path.as_str(), len, req.body.len()), (UPDATE_PACKAGE, 600_000, 0));
     }
 
     #[test]

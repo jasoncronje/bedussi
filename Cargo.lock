@@ -11,6 +11,7 @@ name = "bedussi-hub"
 version = "0.1.0"
 dependencies = [
  "base-proto",
+ "bedussi-release",
  "frank-proto",
  "jiff",
  "presence",
@@ -31,6 +32,15 @@ dependencies = [
  "raw-sensor",
  "rustix",
  "signal-hook",
+]
+
+[[package]]
+name = "bedussi-release"
+version = "0.1.0"
+dependencies = [
+ "ring",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

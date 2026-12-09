@@ -5,6 +5,12 @@ Description=Bedussi hub (shadow or control mode, see /persistent/bedussi/mode)
 Requires=persistent-bedussi.mount
 After=persistent-bedussi.mount nats-server.service network-online.target
 Wants=nats-server.service
+# A crash loop (5 starts in 2 minutes) fails the unit; bedussi-rollback then
+# puts the previous binary back if an update is still unconfirmed
+# (docs/RELEASES.md). Without the limit Restart=always would loop forever.
+StartLimitIntervalSec=120
+StartLimitBurst=5
+OnFailure=bedussi-rollback.service
 
 [Service]
 ExecStart=/persistent/bedussi/bin/bedussi-hub serve --listen 0.0.0.0:8790 --nats 127.0.0.1:4222 --dir /persistent/bedussi

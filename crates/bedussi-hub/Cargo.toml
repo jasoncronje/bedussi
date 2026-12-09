@@ -9,6 +9,7 @@ publish = false
 
 [dependencies]
 base-proto = { path = "../base-proto" }
+bedussi-release = { path = "../bedussi-release" }
 frank-proto = { path = "../frank-proto" }
 # Time zones for schedules. The hub has no zoneinfo, so the database is built in.
 jiff = { version = "0.2", default-features = false, features = ["std", "tzdb-bundle-always"] }
@@ -23,6 +24,11 @@ serde_json = "1"
 
 [dev-dependencies]
 frank-proto = { path = "../frank-proto", features = ["fake"] }
+
+[package.metadata.bedussi]
+# The oldest iOS app (CFBundleShortVersionString) that can drive this hub.
+# Each release manifest carries it as minAppVersion (docs/RELEASES.md).
+min-app-version = "0.1.0"
 
 [lints]
 workspace = true

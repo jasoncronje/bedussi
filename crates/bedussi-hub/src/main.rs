@@ -25,6 +25,7 @@ mod sessions;
 mod state;
 mod taps;
 mod tls;
+mod update;
 
 use std::fs;
 use std::net::{TcpListener, UdpSocket};
@@ -38,6 +39,9 @@ use state::Mode;
 const USAGE: &str = "usage:
   bedussi-hub [serve] [--listen ADDR] [--nats ADDR] [--dir DIR] [--name NAME] [--socket PATH]
   bedussi-hub pair [--dir DIR] [--host HOST] [--port PORT] [--name NAME]
+  bedussi-hub install [--dir DIR] MANIFEST   install DIR/update/package (signed)
+  bedussi-hub guard [--dir DIR]              watch a switch (started by one)
+  bedussi-hub version
 
   --listen  HTTPS address (default 0.0.0.0:8790)
   --nats    hub NATS server (default 127.0.0.1:4222)
@@ -45,7 +49,8 @@ const USAGE: &str = "usage:
             `control` to drive frank; anything else is shadow mode.
   --socket  dac.sock path for control mode (default /persistent/deviceinfo/dac.sock)
   --name    hub name (default: hostname)
-  pair      print a one-time pairing URL (valid 10 minutes) for the QR code";
+  pair      print a one-time pairing URL (valid 10 minutes) for the QR code
+  install   check and install a signed release the Mac copied over (docs/RELEASES.md)";
 
 struct Args {
     pair: bool,
@@ -240,6 +245,16 @@ fn die(msg: &str) -> ! {
 }
 
 fn main() {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    match argv.first().map(String::as_str) {
+        Some("guard") => std::process::exit(update::guard_main(&argv[1..])),
+        Some("install") => std::process::exit(update::install_main(&argv[1..])),
+        Some("version" | "--version") => {
+            println!("{}", update::VERSION);
+            return;
+        }
+        _ => {}
+    }
     let args = match parse_args() {
         Ok(a) => a,
         Err(e) => {
@@ -362,14 +377,17 @@ fn serve(args: &Args, identity: &tls::Identity, name: String) {
         dir: args.dir.clone(),
         port,
         fingerprint: identity.fingerprint(),
+        update_lock: Mutex::new(()),
+        spawn_guard: update::spawn_guard,
     });
     eprintln!(
         "bedussi-hub {} ({mode:?} mode) on https://{}, cert sha256 {}, reading nats {}",
-        env!("CARGO_PKG_VERSION"),
+        update::VERSION,
         args.listen,
         identity.fingerprint(),
         args.nats
     );
+    update::confirm_when_healthy(args.dir.clone(), port);
     let err = api::serve(&listener, &cfg, &app);
     die(&err.to_string());
 }

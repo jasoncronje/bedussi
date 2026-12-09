@@ -201,7 +201,7 @@ impl HubState {
         HubState {
             hub: HubInfo {
                 name,
-                version: env!("CARGO_PKG_VERSION").to_owned(),
+                version: crate::update::VERSION.to_owned(),
                 mode,
             },
             limits: Limits {
