@@ -27,3 +27,29 @@ import Testing
         #expect(link.hubName == "pod")
     }
 }
+
+@Suite struct BuiltInPresetTests {
+    private func applied(_ json: String, to snapshot: HubSnapshot = HubSnapshot(hubName: "h", hubVersion: "")) throws -> HubSnapshot {
+        var snapshot = snapshot
+        try HubJSON.decoder.decode(WireState.self, from: Data(json.utf8)).apply(to: &snapshot)
+        return snapshot
+    }
+
+    @Test func aConnectedBaseGetsTheBuiltInPresets() throws {
+        let there = try applied(#"{"base":{"connected":true,"head":0,"feet":0,"maxHead":30,"maxFeet":20}}"#)
+        #expect(there.presets.map(\.name) == ["Flat", "Sleep", "Relax", "Read"])
+        #expect(there.presets.map(\.id) == BasePreset.builtIn.map(\.id))
+        #expect(there.presets[3].head == 30)
+        #expect(there.currentPreset?.name == "Flat")
+
+        let away = try applied(#"{"base":{"connected":false,"head":0,"feet":0}}"#, to: there)
+        #expect(away.presets.isEmpty)
+        #expect(try applied(#"{"base":{"connected":null,"head":null,"feet":null}}"#).presets.isEmpty)
+    }
+
+    @Test func presetsHaveSymbols() {
+        #expect(BasePreset(name: "read", head: 1, feet: 1).icon == "book.fill")
+        #expect(BasePreset(name: "TV", head: 1, feet: 1).icon == "bookmark.fill")
+        #expect(BasePreset(name: "TV", head: 1, feet: 1, symbol: "tv.fill").icon == "tv.fill")
+    }
+}

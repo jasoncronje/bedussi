@@ -3,13 +3,8 @@ import Foundation
 extension HubSnapshot {
     /// The simulated hub's starting state.
     public static var demo: HubSnapshot {
-        let sleep = BasePreset(name: "Sleep", head: 8, feet: 4)
-        let presets = [
-            BasePreset(name: "Flat", head: 0, feet: 0),
-            sleep,
-            BasePreset(name: "Relax", head: 25, feet: 20),
-            BasePreset(name: "Read", head: 45, feet: 10),
-        ]
+        let presets = BasePreset.builtIn
+        let sleep = presets[1]
         let weekdays: Set<Weekday> = [.monday, .tuesday, .wednesday, .thursday, .friday]
 
         return HubSnapshot(

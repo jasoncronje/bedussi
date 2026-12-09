@@ -46,3 +46,7 @@ Onboarding has "Enter manually" in place of Paste: an address and the hub's 6-di
 ## Speaker on the real hub (2026-12-09)
 
 `NetworkHub` sends `setVolume`, `playSound` and `stopSound` and reads the hub's `speaker` state (hub ddc5b5e), so the Audio panel and screen show on the real hub with its four sounds. "Play at bedtime" is hidden there (`BedStore.playsAudioAtBedtime`): the hub stores it but doesn't run it. Checked: the simulator read the real hub's sounds and volume. Not checked: play, stop, volume and the sleep timer on the real speaker, since that makes sound in the bedroom.
+
+## Elevation on the real hub (2026-12-09)
+
+The Elevation panel and screen show on the real hub when its Base is connected. The hub stores no presets, so `WireState.Base.apply` gives a connected Base `BasePreset.builtIn` (Flat, Sleep, Relax, Read, fixed ids, clamped to the hub's limits); they live in the app only. Presets show SF Symbols (`BasePreset.icon`) and the screen's hero is two numerals; the bed-angle drawing (`BaseGlyph`) is gone. "Automatic" is hidden on the real hub (`BedStore.movesBaseBySchedule`) until the hub runs it. Checked: the simulator read the real Base (0°/0°) and showed the panel. Not checked from this session: moving the real Base, since someone may be on it.

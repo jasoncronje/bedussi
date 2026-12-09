@@ -1,7 +1,7 @@
 import BedussiKit
 import SwiftUI
 
-/// The Base positions as small drawings of the bed. Tapping one moves the Base there.
+/// The Base positions as keys, each with its symbol. Tapping one moves the Base there.
 struct PresetPicker: View {
     let snapshot: HubSnapshot
     let move: (BasePreset) -> Void
@@ -14,9 +14,10 @@ struct PresetPicker: View {
                     move(preset)
                 } label: {
                     VStack(spacing: 10) {
-                        BaseGlyph(head: preset.head, feet: preset.feet)
-                            .stroke(isOn ? Theme.background : Theme.dim, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
-                            .frame(width: 30, height: 14)
+                        Image(systemName: preset.icon)
+                            .font(.title3)
+                            .foregroundStyle(isOn ? Theme.background : Theme.ink)
+                            .accessibilityHidden(true)
                             .frame(maxWidth: .infinity, minHeight: 52)
                             .background(isOn ? Theme.ink : Theme.key, in: .rect(cornerRadius: 10))
                         Text(preset.name)

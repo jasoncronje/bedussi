@@ -11,20 +11,17 @@ struct ElevationView: View {
     var body: some View {
         let base = snapshot.base
         Screen(title: "Elevation") {
-            BaseGlyph(head: base.head, feet: base.feet)
-                .stroke(Theme.ink, style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
-                .frame(height: 90)
-                .padding(.horizontal, 48)
-                .padding(.top, 32)
-                .animation(.linear(duration: 1), value: base.head)
-                .animation(.linear(duration: 1), value: base.feet)
-                .accessibilityHidden(true)
-            Text(base.isMoving ? "Moving" : "Head \(Int(base.head))° · Feet \(Int(base.feet))°")
+            HStack(spacing: 0) {
+                reading("Head", base.head)
+                reading("Feet", base.feet)
+            }
+            .padding(.top, 24)
+            Text(base.isMoving ? "Moving" : " ")
                 .font(.subheadline)
-                .monospacedDigit()
                 .foregroundStyle(Theme.dim)
-                .padding(.top, 16)
-                .padding(.bottom, 32)
+                .padding(.top, 8)
+                .padding(.bottom, 20)
+                .accessibilityHidden(!base.isMoving)
             Panel {
             PresetPicker(snapshot: snapshot) { preset in
                 store.send(.moveBase(head: preset.head, feet: preset.feet))
@@ -35,39 +32,55 @@ struct ElevationView: View {
             angle("Feet", base.targetFeet, snapshot.baseLimits.maxFeet) { store.send(.moveBase(head: base.targetHead, feet: $0)) }
             }
 
-            SectionLabel("Automatic")
-            Panel {
-            Toggle(isOn: Binding(get: { profile.base.movesAtBedtime }, set: { isOn in
-                store.save(profile) {
-                    $0.base.movesAtBedtime = isOn
-                    if $0.base.bedtimePresetID == nil {
-                        $0.base.bedtimePresetID = snapshot.presets.first { $0.name == "Sleep" }?.id ?? snapshot.presets.first?.id
-                    }
-                }
-            })) {
-                Row(title: "Move at bedtime", showsLine: false)
-            }
-            .tint(Theme.cool)
-            if profile.base.movesAtBedtime {
-                Menu {
-                    Picker("Moves to", selection: Binding(get: { profile.base.bedtimePresetID }, set: { id in store.save(profile) { $0.base.bedtimePresetID = id } })) {
-                        ForEach(snapshot.presets) { preset in
-                            Text(preset.name).tag(Optional(preset.id))
+            if store.movesBaseBySchedule {
+                SectionLabel("Automatic")
+                Panel {
+                Toggle(isOn: Binding(get: { profile.base.movesAtBedtime }, set: { isOn in
+                    store.save(profile) {
+                        $0.base.movesAtBedtime = isOn
+                        if $0.base.bedtimePresetID == nil {
+                            $0.base.bedtimePresetID = snapshot.presets.first { $0.name == "Sleep" }?.id ?? snapshot.presets.first?.id
                         }
                     }
-                } label: {
-                    Row(title: "Moves to") {
-                        RowValue(snapshot.presets.first { $0.id == profile.base.bedtimePresetID }?.name ?? "Choose")
-                    }
+                })) {
+                    Row(title: "Move at bedtime", showsLine: false)
                 }
-                .buttonStyle(.plain)
-            }
-            Toggle(isOn: Binding(get: { profile.base.flatAfterAlarm }, set: { isOn in store.save(profile) { $0.base.flatAfterAlarm = isOn } })) {
-                Row(title: "Flat after the alarm")
-            }
-            .tint(Theme.cool)
+                .tint(Theme.cool)
+                if profile.base.movesAtBedtime {
+                    Menu {
+                        Picker("Moves to", selection: Binding(get: { profile.base.bedtimePresetID }, set: { id in store.save(profile) { $0.base.bedtimePresetID = id } })) {
+                            ForEach(snapshot.presets) { preset in
+                                Text(preset.name).tag(Optional(preset.id))
+                            }
+                        }
+                    } label: {
+                        Row(title: "Moves to") {
+                            RowValue(snapshot.presets.first { $0.id == profile.base.bedtimePresetID }?.name ?? "Choose")
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+                Toggle(isOn: Binding(get: { profile.base.flatAfterAlarm }, set: { isOn in store.save(profile) { $0.base.flatAfterAlarm = isOn } })) {
+                    Row(title: "Flat after the alarm")
+                }
+                .tint(Theme.cool)
+                }
             }
         }
+    }
+
+    private func reading(_ name: String, _ value: Double) -> some View {
+        VStack(spacing: 6) {
+            Text("\(Int(value.rounded()))°")
+                .font(.numeral(56))
+                .foregroundStyle(Theme.ink)
+                .contentTransition(.numericText(value: value))
+                .animation(.snappy(duration: 0.25), value: Int(value.rounded()))
+            Caps(name)
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(name) \(Int(value.rounded())) degrees")
     }
 
     private func angle(_ name: String, _ value: Double, _ limit: Double, _ commit: @escaping (Double) -> Void) -> some View {

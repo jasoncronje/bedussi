@@ -92,6 +92,10 @@ final class BedStore {
     /// only plays on demand so far; the demo bed does both.
     var playsAudioAtBedtime: Bool { !(client is NetworkHub) }
 
+    /// Whether the hub moves the Base at bedtime and after an alarm. The
+    /// real hub only moves it on demand so far.
+    var movesBaseBySchedule: Bool { !(client is NetworkHub) }
+
     /// A one-time pairing for another phone, or nil on the demo bed.
     func newPairing() async throws -> PairingLink? {
         guard let hub = client as? NetworkHub else { return nil }
