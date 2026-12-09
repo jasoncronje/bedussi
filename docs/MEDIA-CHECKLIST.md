@@ -29,13 +29,13 @@ Several shots also answer open questions (marked **Answers:**). Take those even 
 ## B. Opening the hub (runbook step 1)
 
 - [ ] **B1** Underside with the rubber feet still on.
-- [ ] **B2** Feet peeled back, showing the 4 screws.
+- [x] **B2** Feet peeled back, showing the 4 screws.
 - [ ] **B3** The bit seated in a screw, with the bit's size marking visible. **Answers:** is it really T10?
 - [ ] **B4** Lifting the hub off the bottom panel.
 - [ ] **B5** A side panel half slid off, showing which way it slides.
 - [ ] **B6** The front grille's top and bottom tabs, close up. The runbook calls them fiddly to reseat.
 - [ ] **B7** The opened hub, whole, from the front.
-- [ ] **B8** The whole board, straight on and high resolution: the base image for annotated diagrams. Shoot both sides if the back is reachable without unscrewing the board.
+- [x] **B8** The whole board, straight on and high resolution: the base image for annotated diagrams. Shoot both sides if the back is reachable without unscrewing the board.
 - [ ] **B9** Close-up of each chip's markings, one photo per chip:
   - [ ] The processor or SoM (Variscite module?). **Answers:** is it an i.MX8M Mini?
   - [ ] The flash chip. **Answers:** 8 GB or 32 GB, and which maker.
@@ -53,7 +53,7 @@ Several shots also answer open questions (marked **Answers:**). Take those even 
 ## D. Debug pads and pinout (steps 3–4)
 
 - [ ] **D1** The debug pad cluster, macro, with scale. **Answers:** pinout on a Pod 4 (open question 1).
-- [ ] **D2** The pad cluster with a little context around it, so people can find it on the board.
+- [x] **D2** The pad cluster with a little context around it, so people can find it on the board.
 - [ ] **D3** The continuity probe on the GND pad, with the meter visible.
 - [ ] **D4** If you probe TX while it boots: the meter on the TX pad reading about 3.3 V.
 - [ ] **D5** Your filled-in pinout ("GND = pad _, TX = pad _, RX = pad _"), as a photo of the note or a sketch. It becomes the guide's pinout diagram.
