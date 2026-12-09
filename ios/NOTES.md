@@ -14,7 +14,7 @@ Updated 2026-12-08.
 
 ## Not done
 
-- A network `HubClient` for the real hub (`docs/API.md`). The hub runs read-only on the Pod; the app still uses the demo bed.
+- A network `HubClient` for the real hub. Contract: `docs/API.md` (updated 2026-12-08): HTTPS on port 8790 with the certificate pinned from the QR code, `POST /v1/pair` for a per-phone token, SSE state, and `setLevel` / `setPower` / `prime` commands that work once the hub has taken over (`tools/hub/takeover.sh`, back with `restore.sh`). Make a pairing QR with `tools/hub/pair.sh`. The app still uses the demo bed.
 - Pairing, the update prompt, export, the app icon.
 - "Copy settings from" in the profile editor, saving a new Base preset, vibration pattern and strength in the alarm editor.
 - BedussiKit's level-to-degrees formula differs from what the hub measured on the Pod (0 → 27.0 °C, +50 → 36.2, −50 → 21.0).
