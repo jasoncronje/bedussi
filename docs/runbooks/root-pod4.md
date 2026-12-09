@@ -22,15 +22,15 @@ Keep the hub **unplugged from the mattress cover** the whole time. The bed doesn
 
 ### What can go wrong
 
-Worst first. Only the red rows can do lasting damage; take your time on those steps.
+Worst first. Only the red rows can do lasting damage; take your time on those steps. Everything else you can undo.
 
 | Severity | Risk | What happens | How to avoid it |
 |---|---|---|---|
 | <span class="risk fatal">🔴 Fatal</span> | 5 V instead of 3.3 V on the FTDI | Kills the board | [Step 2](#2-set-the-ftdi-to-33-v-and-measure-it): set the jumper to 3.3 V and measure it before any wire touches the hub. |
 | <span class="risk fatal">🔴 Fatal</span> | Wiring the FTDI's VCC pin | Can backfeed and damage the board | [Step 4](#4-solder-the-wires): wire only GND, RX and TX. Leave VCC unconnected. |
 | <span class="risk serious">🟠 Serious</span> | Editing files while `/` is writable | Can break the root filesystem, so the hub won't boot | [Steps 10](#10-make-the-filesystem-writable) and [11](#11-set-the-passwords): run only the exact commands given. |
-| <span class="risk serious">🟠 Serious</span> | Firmware update while rooted | Can undo root and re-lock the board | [Step 12](#12-block-firmware-updates): block updates as soon as you have a shell. |
 | <span class="risk minor">🟡 Redo</span> | Booting the wrong slot | Your password lands on a partition that doesn't boot | [Step 8](#8-check-the-boot-slot): check `current_slot` before you change anything. |
+| <span class="risk minor">🟡 Redo</span> | Firmware update while rooted | Undoes root, passwords and SSH | [Step 12](#12-block-firmware-updates): block updates as soon as you have a shell. If one gets through, redo steps 7 to 14. |
 | <span class="risk none">🟢 Harmless</span> | TX and RX swapped | Blank or garbled screen | [Step 4](#4-solder-the-wires): swap the two wires and try again. |
 | <span class="risk none">🟢 Harmless</span> | Missing the autoboot window | Normal boot | [Step 7](#7-interrupt-u-boot): power-cycle and try again. |
 
