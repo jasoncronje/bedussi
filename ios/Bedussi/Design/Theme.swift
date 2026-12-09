@@ -8,9 +8,9 @@ enum Theme {
     static let faint = Color.primary.opacity(0.3)
     static let line = Color.primary.opacity(0.1)
     static let key = Color.primary.opacity(0.1)
-    static let cool = Color(red: 0.22, green: 0.56, blue: 0.98)
-    static let warm = Color(red: 0.98, green: 0.52, blue: 0.2)
-    static let night = Color(red: 0.42, green: 0.4, blue: 0.95)
+    static let cool = Color(red: 0.27, green: 0.5, blue: 0.88)
+    static let warm = Color(red: 0.9, green: 0.5, blue: 0.26)
+    static let night = Color(red: 0.4, green: 0.38, blue: 0.78)
 
     /// Blue below zero, amber above, grey at zero.
     static func temperature(_ level: Int) -> Color {

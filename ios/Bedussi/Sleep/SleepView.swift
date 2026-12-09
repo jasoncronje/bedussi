@@ -25,8 +25,8 @@ struct SleepView: View {
                         VStack(spacing: 8) {
                             Rectangle()
                                 .fill(isOn ? Theme.ink : Theme.faint)
-                                .frame(width: 8, height: max(item.bedOut.timeIntervalSince(item.bedIn) / 3600 * 7, 8))
-                                .clipShape(.capsule)
+                                .frame(width: 6, height: max(item.bedOut.timeIntervalSince(item.bedIn) / 3600 * 7, 8))
+                                .clipShape(.rect(cornerRadius: 2))
                                 .frame(height: 70, alignment: .bottom)
                             Text(item.bedOut, format: .dateTime.weekday(.narrow))
                                 .font(.caption.weight(.semibold))

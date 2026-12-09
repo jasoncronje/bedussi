@@ -10,6 +10,6 @@ struct Panel<Content: View>: View {
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 8)
-        .glassEffect(.regular, in: .rect(cornerRadius: 28))
+        .glassEffect(.regular, in: .rect(cornerRadius: 12))
     }
 }

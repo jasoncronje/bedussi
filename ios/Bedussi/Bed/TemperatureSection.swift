@@ -112,7 +112,6 @@ struct TemperatureSection: View {
                         Rectangle()
                             .fill(isOn ? Theme.ink : Theme.line)
                             .frame(height: 3)
-                            .clipShape(.capsule)
                         Text(phase.name)
                             .font(.subheadline)
                             .foregroundStyle(isOn ? Theme.ink : Theme.dim)

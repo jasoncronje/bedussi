@@ -35,7 +35,7 @@ struct AlarmRingingView: View {
                         .frame(maxWidth: .infinity, minHeight: 60)
                 }
                 .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: .capsule)
+                .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 12))
                 Button {
                     store.send(.stopAlarm(id: active.id))
                 } label: {
@@ -43,7 +43,7 @@ struct AlarmRingingView: View {
                         .font(.headline)
                         .foregroundStyle(Theme.background)
                         .frame(maxWidth: .infinity, minHeight: 60)
-                        .background(Theme.ink, in: .capsule)
+                        .background(Theme.ink, in: .rect(cornerRadius: 12))
                 }
                 .buttonStyle(.plain)
             }

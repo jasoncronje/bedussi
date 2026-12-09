@@ -35,7 +35,7 @@ struct OnboardingView: View {
                     .font(.headline)
                     .foregroundStyle(Theme.background)
                     .frame(maxWidth: .infinity, minHeight: 60)
-                    .background(Theme.ink, in: .capsule)
+                    .background(Theme.ink, in: .rect(cornerRadius: 12))
             }
             .buttonStyle(.plain)
             .padding(.top, 24)

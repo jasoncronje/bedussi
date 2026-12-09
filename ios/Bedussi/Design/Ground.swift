@@ -11,11 +11,11 @@ struct Ground: View {
         ZStack {
             Theme.background
             LinearGradient(
-                colors: [tint.opacity(isDark ? 0.62 : 0.5), tint.opacity(isDark ? 0.22 : 0.2), tint.opacity(isDark ? 0.06 : 0.08)],
+                colors: [tint.opacity(isDark ? 0.36 : 0.3), tint.opacity(isDark ? 0.08 : 0.1), tint.opacity(isDark ? 0 : 0.04)],
                 startPoint: .top,
-                endPoint: .bottom
+                endPoint: UnitPoint(x: 0.5, y: 0.75)
             )
-            RadialGradient(colors: [tint.opacity(isDark ? 0.45 : 0.35), .clear], center: UnitPoint(x: 0.15, y: 0.05), startRadius: 0, endRadius: 420)
+            RadialGradient(colors: [tint.opacity(isDark ? 0.22 : 0.18), .clear], center: UnitPoint(x: 0.15, y: 0.05), startRadius: 0, endRadius: 420)
         }
         .ignoresSafeArea()
         .animation(.easeInOut(duration: 1), value: tint)

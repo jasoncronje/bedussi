@@ -7,7 +7,7 @@ struct PresetPicker: View {
     let move: (BasePreset) -> Void
 
     var body: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 8) {
             ForEach(snapshot.presets.prefix(4)) { preset in
                 let isOn = preset.id == snapshot.currentPreset?.id
                 Button {
@@ -17,8 +17,8 @@ struct PresetPicker: View {
                         BaseGlyph(head: preset.head, feet: preset.feet)
                             .stroke(isOn ? Theme.background : Theme.dim, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
                             .frame(width: 30, height: 14)
-                            .frame(width: 64, height: 64)
-                            .background(isOn ? Theme.ink : Theme.key, in: .circle)
+                            .frame(maxWidth: .infinity, minHeight: 52)
+                            .background(isOn ? Theme.ink : Theme.key, in: .rect(cornerRadius: 10))
                         Text(preset.name)
                             .font(.subheadline.weight(isOn ? .semibold : .regular))
                             .foregroundStyle(isOn ? Theme.ink : Theme.dim)
