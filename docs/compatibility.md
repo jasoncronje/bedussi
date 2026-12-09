@@ -54,12 +54,15 @@ What Bedussi has been tested on so far. It is early, and everything below comes 
 | Import Eight Sleep history | 🟡 | [Import](IMPORT.md) |
 | Home Assistant (over MQTT) | 🔜 | Planned for v1 |
 
-## Your Mac and phone
+## Computer and phone
 
-| | Status | Notes |
+| Device | Status | Notes |
 |---|---|---|
-| macOS for rooting and installing | ✅ | The scripts are written for macOS. Linux likely works for most steps, untested. |
+| macOS (rooting and installing) | ✅ | |
+| Linux (rooting and installing) | ❓ | Not tried. Most steps should work. |
 | iPhone app, iOS 26 or later | ✅ | |
+| Android app | 🔜 | Not supported yet. Coming later. |
+| Apple Watch app | 🔜 | Not supported yet. Coming later. |
 
 ## Tell us
 
