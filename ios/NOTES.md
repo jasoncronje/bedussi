@@ -25,7 +25,7 @@ Updated 2026-12-08.
 
 ## Not done
 
-- An in-app QR scanner (pairing uses the Camera app and the `bedussi://pair` link), a device list, the update prompt, export, the app icon.
+- An in-app QR scanner (pairing uses the Camera app and the `bedussi://pair` link), a device list, the update prompt, export.
 - "Copy settings from" in the profile editor, saving a new Base preset, vibration pattern and strength in the alarm editor.
 - BedussiKit's level-to-degrees formula differs from what the hub measured on the Pod (0 → 27.0 °C, +50 → 36.2, −50 → 21.0).
 
