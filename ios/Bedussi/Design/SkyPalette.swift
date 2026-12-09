@@ -17,14 +17,17 @@ enum SkyPalette {
     )
 
     /// Four sRGB colours, each red, green, blue from 0 to 1.
-    static func colors(warmth: Double, night: Double, isDark: Bool) -> [SIMD3<Float>] {
+    static func colors(warmth: Double, night: Double, strength: Double, isDark: Bool) -> [SIMD3<Float>] {
         let set = isDark ? dark : light
         let side = warmth < 0 ? set.cool : set.warm
         let amount = Float(min(abs(warmth), 1))
         let night = Float(min(max(night, 0), 1))
+        let strength = Float(min(max(strength, 0), 1))
+        // The screen's own background, which the sky fades to.
+        let plain = SIMD3<Float>(repeating: isDark ? 0 : 1)
         return (0..<4).map { index in
             let temperature = mix(rgb(set.neutral[index]), rgb(side[index]), amount)
-            return mix(temperature, rgb(set.night[index]), night)
+            return mix(plain, mix(temperature, rgb(set.night[index]), night), strength)
         }
     }
 

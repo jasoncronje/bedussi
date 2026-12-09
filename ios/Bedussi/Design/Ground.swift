@@ -7,7 +7,7 @@ struct Ground: View {
     var mood = Mood.neutral
 
     var body: some View {
-        Sky(warmth: mood.warmth, night: mood.night)
+        Sky(warmth: mood.warmth, night: mood.night, strength: mood.strength)
             .ignoresSafeArea()
             .animation(.easeInOut(duration: 1), value: mood)
             .accessibilityHidden(true)

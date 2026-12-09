@@ -8,8 +8,12 @@ struct Mood: Equatable {
     var warmth = 0.0
     /// 0 to 1: how much of the night's violet replaces the temperature.
     var night = 0.0
+    /// 0 to 1: how much sky shows; 0 is the plain background.
+    var strength = 1.0
 
     static let neutral = Mood()
+    /// No sky at all: the bed is off.
+    static let off = Mood(strength: 0)
     static let cool = Mood(warmth: -0.6)
     static let warm = Mood(warmth: 0.6)
     static let night = Mood(night: 1)

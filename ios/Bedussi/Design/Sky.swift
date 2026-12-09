@@ -5,19 +5,21 @@ import SwiftUI
 struct Sky: View, Animatable {
     var warmth: Double
     var night: Double
+    var strength: Double
 
     @Environment(\.colorScheme) private var colorScheme
 
-    var animatableData: AnimatablePair<Double, Double> {
-        get { AnimatablePair(warmth, night) }
+    var animatableData: AnimatablePair<Double, AnimatablePair<Double, Double>> {
+        get { AnimatablePair(warmth, AnimatablePair(night, strength)) }
         set {
             warmth = newValue.first
-            night = newValue.second
+            night = newValue.second.first
+            strength = newValue.second.second
         }
     }
 
     var body: some View {
         let isDark = colorScheme == .dark
-        SkyLayer(colors: SkyPalette.colors(warmth: warmth, night: night, isDark: isDark), grain: isDark ? 0.3 : 0.12)
+        SkyLayer(colors: SkyPalette.colors(warmth: warmth, night: night, strength: strength, isDark: isDark), grain: Float(strength) * (isDark ? 0.3 : 0.12))
     }
 }
