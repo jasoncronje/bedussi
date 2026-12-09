@@ -18,7 +18,8 @@ What Bedussi has been tested on so far. It is early, and everything below comes 
 | Pod 2 | ❌ | No known way to root it. |
 | Pod 3 | ❓ | free-sleep roots it the same way, but Bedussi hasn't been tried on one. |
 | Pod 4 | ✅ | The hub everything below was tested on. |
-| Pod 5 hub | ❓ | Not tried. free-sleep supports it. |
+| Pod 5 | ❓ | Not tried. free-sleep supports it. |
+| Pod 6 | ❓ | Not tried. |
 
 **The tested hub:** Pod 4, model 10504, Control Board 830-00067-00 REV-11 (HW G09), Eight Sleep firmware *Eight Layer 4.0.28*, tested 2026-12-08 and 2026-12-09.
 
