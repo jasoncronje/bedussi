@@ -21,7 +21,7 @@ struct OnboardingView: View {
                     .tracking(-1.5)
                     .foregroundStyle(Theme.ink)
                     .padding(.top, 72)
-                Text("Local control for the Eight Sleep Pod. Sleep on your own network.")
+                Text("Sleep on your own network. Local control for the Eight Sleep Pod.")
                     .font(.title3)
                     .foregroundStyle(Theme.dim)
                     .padding(.top, 4)
