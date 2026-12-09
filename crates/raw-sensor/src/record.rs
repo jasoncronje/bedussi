@@ -113,6 +113,10 @@ pub enum RecordKind {
     BedTemp(BedTemp),
     /// `frzTemp`
     FrzTemp(FrzTemp),
+    /// `frzTherm`
+    FrzTherm(FrzTherm),
+    /// `frzWater`
+    FrzWater(FrzWater),
     /// `log`
     Log(Log),
     /// Any other type, or a map with no text `type`. All its fields other than
@@ -239,6 +243,49 @@ pub struct FrzTemp {
     pub hs: Option<Number>,
 }
 
+/// `frzTherm`: what the thermal unit is driving each side to.
+///
+/// Seen on Pod 4 firmware (2026-12-08), published about every 10 s on NATS
+/// `raw.frz.therm`. This is the effective thermal state of each side.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct FrzTherm {
+    pub version: Option<i64>,
+    pub left: Option<FrzThermSide>,
+    pub right: Option<FrzThermSide>,
+}
+
+/// One side of a [`FrzTherm`] record.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct FrzThermSide {
+    /// `target`: water target in °C. 27.0 while the side is off.
+    pub target: Option<Number>,
+    /// `power`: heating (+) or cooling (−) drive, seen from −0.8 to 0.8.
+    pub power: Option<Number>,
+    pub valid: Option<bool>,
+    /// `enabled`: the side is on.
+    pub enabled: Option<bool>,
+    pub extra: Fields,
+}
+
+/// `frzWater`: the water tank.
+///
+/// Seen on Pod 4 firmware (2026-12-08). The flags are integers 0/1 on the
+/// wire, kept as such so a record re-encodes to the same bytes.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct FrzWater {
+    pub version: Option<i64>,
+    /// `isPriming`: 1 while priming.
+    pub is_priming: Option<i64>,
+    /// `hasWater`: 1 when the tank has water.
+    pub has_water: Option<i64>,
+    /// `capValid`: 1 when `capLevel` is meaningful.
+    pub cap_valid: Option<i64>,
+    /// `capLevel`: tank level, 0 to 1 (seen 0.81).
+    pub cap_level: Option<Number>,
+    /// `needsPriming`: 1 when the unit asks for a prime.
+    pub needs_priming: Option<i64>,
+}
+
 /// `log`: a log line from the firmware.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Log {
@@ -359,6 +406,13 @@ fn piezo_samples(v: &Value, order: ByteOrder) -> Option<Vec<i32>> {
     )
 }
 
+fn boolean(v: &Value) -> Option<bool> {
+    match v {
+        Value::Bool(b) => Some(*b),
+        _ => None,
+    }
+}
+
 fn floats(v: &Value) -> Option<Vec<f64>> {
     v.as_array()?.iter().map(Value::as_f64).collect()
 }
@@ -385,6 +439,16 @@ fn cap2_side(mut t: Taker) -> CapSense2Side {
     CapSense2Side {
         values: t.take("values", floats),
         status: t.take("status", text),
+        extra: t.rest(),
+    }
+}
+
+fn therm_side(mut t: Taker) -> FrzThermSide {
+    FrzThermSide {
+        target: t.take("target", Number::from_value),
+        power: t.take("power", Number::from_value),
+        valid: t.take("valid", boolean),
+        enabled: t.take("enabled", boolean),
         extra: t.rest(),
     }
 }
@@ -442,6 +506,19 @@ impl Record {
                 amb: t.take("amb", Number::from_value),
                 hs: t.take("hs", Number::from_value),
             }),
+            Some("frzTherm") => RecordKind::FrzTherm(FrzTherm {
+                version: t.take("version", Value::as_i64),
+                left: t.take_owned("left", sub_map(therm_side)),
+                right: t.take_owned("right", sub_map(therm_side)),
+            }),
+            Some("frzWater") => RecordKind::FrzWater(FrzWater {
+                version: t.take("version", Value::as_i64),
+                is_priming: t.take("isPriming", Value::as_i64),
+                has_water: t.take("hasWater", Value::as_i64),
+                cap_valid: t.take("capValid", Value::as_i64),
+                cap_level: t.take("capLevel", Number::from_value),
+                needs_priming: t.take("needsPriming", Value::as_i64),
+            }),
             Some("log") => RecordKind::Log(Log {
                 level: t.take("level", text),
                 msg: t.take("msg", text),
@@ -464,6 +541,8 @@ impl Record {
             RecordKind::CapSense2(_) => "capSense2",
             RecordKind::BedTemp(_) => "bedTemp",
             RecordKind::FrzTemp(_) => "frzTemp",
+            RecordKind::FrzTherm(_) => "frzTherm",
+            RecordKind::FrzWater(_) => "frzWater",
             RecordKind::Log(_) => "log",
             RecordKind::Unknown { type_name } => return type_name.as_deref(),
         })
@@ -545,6 +624,30 @@ impl Record {
                 m.num("right", z.right);
                 m.num("amb", z.amb);
                 m.num("hs", z.hs);
+            }
+            RecordKind::FrzTherm(z) => {
+                m.int("version", z.version);
+                for (name, side) in [("left", &z.left), ("right", &z.right)] {
+                    m.put(
+                        name,
+                        side.as_ref().map(|s| {
+                            let mut sm = Map::default();
+                            sm.num("target", s.target);
+                            sm.num("power", s.power);
+                            sm.put("valid", s.valid.map(Value::Bool));
+                            sm.put("enabled", s.enabled.map(Value::Bool));
+                            sm.finish(&s.extra)
+                        }),
+                    );
+                }
+            }
+            RecordKind::FrzWater(w) => {
+                m.int("version", w.version);
+                m.int("isPriming", w.is_priming);
+                m.int("hasWater", w.has_water);
+                m.int("capValid", w.cap_valid);
+                m.num("capLevel", w.cap_level);
+                m.int("needsPriming", w.needs_priming);
             }
             RecordKind::Log(l) => {
                 m.text("level", &l.level);
@@ -638,6 +741,32 @@ impl Record {
                     opt(z.right),
                     opt(z.amb),
                     opt(z.hs)
+                );
+            }
+            RecordKind::FrzTherm(z) => {
+                let _ = write!(s, "version={}", opt(z.version));
+                for (name, side) in [("left", &z.left), ("right", &z.right)] {
+                    if let Some(x) = side {
+                        let _ = write!(
+                            s,
+                            " {name}: target={} power={} valid={} enabled={}",
+                            opt(x.target),
+                            opt(x.power),
+                            opt(x.valid),
+                            opt(x.enabled)
+                        );
+                    }
+                }
+            }
+            RecordKind::FrzWater(w) => {
+                let _ = write!(
+                    s,
+                    "hasWater={} isPriming={} needsPriming={} capLevel={} capValid={}",
+                    opt(w.has_water),
+                    opt(w.is_priming),
+                    opt(w.needs_priming),
+                    opt(w.cap_level),
+                    opt(w.cap_valid)
                 );
             }
             RecordKind::Log(l) => {
@@ -898,6 +1027,58 @@ mod tests {
             ("right", int(1981)),
         ]));
         assert_eq!(r.summary(), "left=1975 right=1981 amb=2168 hs=31.5");
+    }
+
+    /// Real `rawmem.frz.therm` and `rawmem.frz.water` bodies from a Pod 4 hub
+    /// (2026-12-08), left side on at level 0.
+    const FRZ_THERM_ON: &str = "bf64747970656866727a546865726d6274731a6b18c80e6776657273696f6e01646c656674a466746172676574fa41d970a465706f776572fa3ee6fb826576616c6964f567656e61626c6564f5657269676874a466746172676574fa41d8000065706f776572fa000000006576616c6964f567656e61626c6564f4ff";
+    const FRZ_WATER: &str = "bf64747970656866727a57617465726776657273696f6e016274731a6b18c6f66969735072696d696e6700686861735761746572016863617056616c696401686361704c6576656cfa3f50d2e06c6e656564735072696d696e6700ff";
+
+    fn unhex(s: &str) -> Vec<u8> {
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn frz_therm_from_hub() {
+        let r = decode_record(&unhex(FRZ_THERM_ON)).unwrap();
+        let RecordKind::FrzTherm(z) = &r.kind else {
+            panic!("{:?}", r.kind)
+        };
+        let left = z.left.as_ref().unwrap();
+        assert_eq!(left.enabled, Some(true));
+        assert!((left.target.unwrap().as_f64() - 27.18).abs() < 0.01);
+        assert!((left.power.unwrap().as_f64() - 0.451).abs() < 0.001);
+        let right = z.right.as_ref().unwrap();
+        assert_eq!(right.enabled, Some(false));
+        assert_eq!(right.target.unwrap().as_f64(), 27.0);
+        assert!(r.extra.is_empty());
+        assert_eq!(r.type_name(), Some("frzTherm"));
+    }
+
+    #[test]
+    fn frz_water_from_hub() {
+        let r = decode_record(&unhex(FRZ_WATER)).unwrap();
+        let RecordKind::FrzWater(w) = &r.kind else {
+            panic!("{:?}", r.kind)
+        };
+        assert_eq!(w.has_water, Some(1));
+        assert_eq!(w.is_priming, Some(0));
+        assert_eq!(w.needs_priming, Some(0));
+        assert!((w.cap_level.unwrap().as_f64() - 0.8157).abs() < 0.001);
+        assert!(r.extra.is_empty());
+        assert!(r.summary().starts_with("hasWater=1 isPriming=0"));
+    }
+
+    #[test]
+    fn frz_therm_and_water_reencode() {
+        for hex in [FRZ_THERM_ON, FRZ_WATER] {
+            let r = decode_record(&unhex(hex)).unwrap();
+            let again = decode_record(&r.encode(&Options::default())).unwrap();
+            assert_eq!(again, r);
+        }
     }
 
     #[test]
