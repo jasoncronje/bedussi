@@ -55,6 +55,17 @@ import { CardGrid, Icon, LinkCard } from '@astrojs/starlight/components';
   <LinkCard title="Go back to stock" description="Undo everything and return the hub to factory firmware." href="/docs/runbooks/root-pod4/#15-go-back-to-stock" />
 </CardGrid>
 
+### Or do it with an AI coding agent
+
+Open an AI coding agent that can run commands on your Mac (Claude Code, Codex or similar) in an empty folder and paste this. It runs every command and tells you what to do with your hands. You still open the hub, solder three wires and measure 3.3 V yourself. [How it works](/docs/agent-install/).
+
+```text
+Install Bedussi on my Eight Sleep Pod hub. Clone
+https://github.com/jasoncronje/bedussi if it isn't here yet, then follow
+docs/agent-install.md exactly, section "For the agent". I do the physical
+steps; you run everything else and tell me what to do one step at a time.
+```
+
 ### For developers
 
 <div class="dev-links">

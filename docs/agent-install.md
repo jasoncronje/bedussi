@@ -13,20 +13,14 @@ Bedussi was built and installed hands-free with an AI coding agent (Claude Code)
 
 ## Start
 
-1. Clone the repo and open your agent in it:
-
-   ```sh
-   git clone https://github.com/jasoncronje/bedussi
-   cd bedussi
-   claude
-   ```
-
+1. Open your agent in an empty folder on your Mac (for example, run `claude` in Terminal).
 2. Paste this prompt:
 
    ```text
-   Install Bedussi on my Eight Sleep Pod hub. Follow docs/agent-install.md
-   exactly, section "For the agent". I do the physical steps; you run
-   everything else and tell me what to do one step at a time.
+   Install Bedussi on my Eight Sleep Pod hub. Clone
+   https://github.com/jasoncronje/bedussi if it isn't here yet, then follow
+   docs/agent-install.md exactly, section "For the agent". I do the physical
+   steps; you run everything else and tell me what to do one step at a time.
    ```
 
 The agent works through the [root guide](runbooks/root-pod4.md), [install](install.md) and [pairing](pair.md) for you, stopping each time it needs your hands or your OK. Plan for about two hours the first time, most of it the hardware.
