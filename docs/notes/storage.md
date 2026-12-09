@@ -63,9 +63,20 @@ About 650 MB a day, ~19 GB for 30 days, against 838 MB free on p8. The PRD's
 
 ## Metrics storage: two modes (decided 2026-12-09)
 
-- **Basic, on the hub:** per-second summaries and nightly results in SQLite
-  on the card, kept for a limited window. Enough to re-run presence and
-  sessions. Full-rate raw is not kept on the hub.
+- **Basic, on the hub:** SQLite on the card. Built 2026-12-09:
+  presence's 10-second buckets per side, about 2 MB a day, kept for 30
+  days and written once a minute (`crates/bedussi-hub/src/store.rs`,
+  `GET /v1/export`). Enough to re-run presence calibration and sessions.
+  Nightly session results get their own table when sessions are wired.
+  Full-rate raw is not kept on the hub.
 - **Deep, optional:** a helper in a Docker container on the user's server
   pulls the full raw stream from the hub and stores and aggregates all of it.
   Not built yet.
+
+## Building with SQLite
+
+The hub binary links SQLite statically (rusqlite `bundled`). The Mac's clang
+has no musl headers, so `build_hub` compiles C with `zig cc` through
+`tools/hub/zigcc`. zig comes from PATH, else from nixpkgs (`nix build
+nixpkgs#zig`): a brew install of zig was removed by nix-darwin's brew
+cleanup minutes after it was installed.

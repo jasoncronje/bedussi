@@ -124,6 +124,7 @@ pub struct App {
     pub schedule: Arc<Mutex<Scheduler>>,
     pub base: Arc<crate::base::Base>,
     pub speaker: Arc<crate::speaker::Speaker>,
+    pub store: Arc<crate::store::Store>,
     pub dir: PathBuf,
     pub port: u16,
     pub fingerprint: String,
@@ -207,6 +208,8 @@ pub fn read_request<R: BufRead>(r: &mut R) -> io::Result<Request> {
 pub enum Reply {
     Json(u16, String),
     Events,
+    /// A file to stream and then delete, with the name to save it as.
+    TempFile(PathBuf, String),
 }
 
 fn err(code: u16, msg: &str) -> Reply {
@@ -289,6 +292,18 @@ pub fn route(app: &App, req: &Request, now_ms: u64) -> Reply {
     match (m, req.path.as_str()) {
         ("GET", "/v1/state") => Reply::Json(200, app.shared.snapshot().0),
         ("GET", "/v1/events") => Reply::Events,
+        ("GET", "/v1/storage") => match app.store.stats() {
+            Ok(s) => ok(&json!({"retentionDays": crate::store::RETENTION_DAYS, "stats": s})),
+            Err(e) => err(500, &e.to_string()),
+        },
+        ("GET", "/v1/export") => {
+            // /tmp is RAM on the hub, roomy (2 GB) and gone at reboot.
+            let tmp = std::env::temp_dir().join(format!("bedussi-export-{now_ms}.db"));
+            match app.store.export(&tmp) {
+                Ok(()) => Reply::TempFile(tmp, format!("bedussi-{}.db", now_ms / 1000)),
+                Err(e) => err(500, &e.to_string()),
+            }
+        }
         ("POST", "/v1/commands") => command(app, &req.body),
         ("POST", "/v1/pairing-codes") => match devices::create_code(&app.dir, now_ms) {
             Ok(new) => {
@@ -323,7 +338,7 @@ pub fn route(app: &App, req: &Request, now_ms: u64) -> Reply {
             }
         }
         (_, p) if p == IMPORTS || p.starts_with(IMPORTS_SIDE) => imports_route(app, m, p, &req.query, &req.body),
-        (_, "/v1/state" | "/v1/events" | "/v1/commands" | "/v1/pairing-codes" | "/v1/devices") => {
+        (_, "/v1/state" | "/v1/events" | "/v1/commands" | "/v1/pairing-codes" | "/v1/devices" | "/v1/storage" | "/v1/export") => {
             err(405, "method not allowed")
         }
         _ => err(404, "not found"),
@@ -554,6 +569,17 @@ fn status_text(code: u16) -> &'static str {
     }
 }
 
+fn write_file<W: Write>(w: &mut W, path: &std::path::Path, name: &str) -> io::Result<()> {
+    let mut f = std::fs::File::open(path)?;
+    let len = f.metadata()?.len();
+    write!(
+        w,
+        "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.sqlite3\r\nContent-Disposition: attachment; filename=\"{name}\"\r\nCache-Control: no-store\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n"
+    )?;
+    io::copy(&mut f, w)?;
+    w.flush()
+}
+
 fn write_json<W: Write>(w: &mut W, code: u16, body: &str) -> io::Result<()> {
     write!(
         w,
@@ -575,6 +601,11 @@ fn handle(tcp: TcpStream, cfg: Arc<ServerConfig>, app: &App) -> io::Result<()> {
         Ok(req) => match route(app, &req, crate::now_ms()) {
             Reply::Json(code, body) => write_json(&mut tls, code, &body),
             Reply::Events => events(&mut tls, &app.shared),
+            Reply::TempFile(path, name) => {
+                let r = write_file(&mut tls, &path, &name);
+                let _ = std::fs::remove_file(&path);
+                r
+            }
         },
     };
     tls.conn.send_close_notify();
@@ -655,6 +686,7 @@ mod tests {
             schedule: Arc::new(Mutex::new(Scheduler::load(&dir, 0).unwrap())),
             base: Arc::new(crate::base::Base::new()),
             speaker: Arc::new(crate::speaker::Speaker::new(&dir)),
+            store: Arc::new(crate::store::Store::open(&dir).unwrap()),
             dir,
             port: 8790,
             fingerprint: "ab".repeat(32),
@@ -673,6 +705,11 @@ mod tests {
         match route(app, &r, 1000) {
             Reply::Json(c, b) => (c, serde_json::from_str(&b).unwrap()),
             Reply::Events => (0, serde_json::Value::Null),
+            Reply::TempFile(p, _) => {
+                let ok = p.exists();
+                let _ = std::fs::remove_file(&p);
+                (if ok { 200 } else { 500 }, serde_json::Value::Null)
+            }
         }
     }
 
@@ -694,6 +731,10 @@ mod tests {
         let t = paired(&a);
         assert_eq!(call(&a, "GET", "/v1/state", Some(&t), "").0, 200);
         assert_eq!(call(&a, "GET", "/v1/events", Some(&t), "").0, 0);
+        assert_eq!(call(&a, "GET", "/v1/export", Some(&t), "").0, 200);
+        assert_eq!(call(&a, "GET", "/v1/export", None, "").0, 401);
+        let (c, v) = call(&a, "GET", "/v1/storage", Some(&t), "");
+        assert_eq!((c, v["retentionDays"].as_i64()), (200, Some(30)));
         assert_eq!(call(&a, "GET", "/nope", Some(&t), "").0, 404);
         assert_eq!(call(&a, "PUT", "/v1/state", Some(&t), "").0, 405);
 

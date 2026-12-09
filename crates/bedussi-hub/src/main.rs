@@ -12,6 +12,7 @@
 mod api;
 mod base;
 mod speaker;
+mod store;
 mod clock;
 mod control;
 mod devices;
@@ -264,12 +265,21 @@ fn serve(args: &Args, identity: &tls::Identity, name: String) {
     };
     let shared = api::Shared::new(state::HubState::new(name, mode));
 
+    let store = Arc::new(
+        store::Store::open(&args.dir).unwrap_or_else(|e| die(&format!("database in {}: {e}", args.dir.display()))),
+    );
+    let recorder = Arc::new(store::Recorder::new(store.clone()));
+    store::spawn_writer(recorder.clone(), store.clone());
+
     let reader = shared.clone();
     let nats_addr = args.nats.clone();
+    let mut subjects: Vec<&str> = state::SUBJECTS.to_vec();
+    subjects.extend(store::SUBJECTS.iter().filter(|s| !state::SUBJECTS.contains(s)));
     thread::spawn(move || {
         let mut delay = Duration::from_secs(1);
         loop {
-            let err = nats::run(&nats_addr, state::SUBJECTS, |m| {
+            let err = nats::run(&nats_addr, &subjects, |m| {
+                recorder.push(&m.subject, &m.payload);
                 reader.update(|s| {
                     let first = !s.meta.nats_connected;
                     s.meta.nats_connected = true;
@@ -312,6 +322,7 @@ fn serve(args: &Args, identity: &tls::Identity, name: String) {
         schedule,
         base,
         speaker,
+        store,
         dir: args.dir.clone(),
         port,
         fingerprint: identity.fingerprint(),

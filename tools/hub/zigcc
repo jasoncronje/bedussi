@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# C compiler for the hub's static aarch64 musl build (ring, bundled SQLite).
+# zig ships musl headers, which the Mac's clang lacks. build_hub sets $ZIG.
+# cc-rs adds its own clang --target; zig wants -target, so that one is dropped.
+args=()
+for a in "$@"; do
+  case "$a" in --target=*) ;; *) args+=("$a") ;; esac
+done
+exec "${ZIG:-zig}" cc -target aarch64-linux-musl "${args[@]}"

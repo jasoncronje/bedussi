@@ -70,6 +70,8 @@ On iOS this means a `URLSessionDelegate` that handles `NSURLAuthenticationMethod
 | `GET /v1/events` | yes | SSE: `event: state` with the full state as `data`, on connect and after each change (at most 1/s); `: keepalive` every 15 s |
 | `POST /v1/commands` | yes | See [Commands](#commands) |
 | `POST /v1/pairing-codes` | yes | `{"code","shortCode","expiresMs","url"}`: a QR URL for another phone, using the `Host` the caller connected to |
+| `GET /v1/storage` | yes | `{"retentionDays":30,"stats":{"buckets","oldestMs","newestMs","fileBytes"}}`: the hub's SQLite store (see Storage) |
+| `GET /v1/export` | yes | The whole SQLite database as a download (`application/vnd.sqlite3`, `bedussi-<unix s>.db`), a consistent copy made with `VACUUM INTO` |
 | `GET /v1/devices` | yes | `{"devices":[{"id","name","createdMs","lastSeenMs"}],"you":"<your id>"}` |
 | `DELETE /v1/devices/<id>` | yes | `{"ok":true}`; 404 unknown id |
 | `POST /v1/imports/eight-sleep` | yes | `{"nights":[...]}`, at most 60. Stores each night, replacing the same side and day. `{"saved":n}`; 400 if any night is bad (then none is stored). See Eight Sleep import |
@@ -318,3 +320,19 @@ Shadow-mode levels use a provisional calibration measured on 2026-12-08: 0 → 2
 | Take over / give back | `tools/hub/takeover.sh`, `tools/hub/restore.sh` |
 | Remove | `tools/hub/remove.sh` (restores `dac` first; `PURGE=1` also deletes the identity and devices) |
 | Logs | `journalctl -u bedussi-hub`. The service runs at `Nice=10`, `CPUQuota=20%`, `MemoryMax=64M`. |
+
+## Storage
+
+Basic metrics mode (`docs/notes/storage.md`). The hub keeps SQLite at
+`/persistent/bedussi/bedussi.db`, on the card. Table `buckets`: one row per
+side per 10-second window, holding presence's summaries:
+
+- capacitance count, sums and sums of squares per channel (`out`, `cen`, `in`),
+- the count, min and max of the per-second piezo means,
+- the bed temperature count and sum,
+- whether the bed was priming.
+
+That is about 2 MB a day. Rows older than 30 days are pruned daily, and
+buckets are written once a minute. Full-rate raw data (~650 MB a day) is
+not kept; the v2 deep mode covers it (`docs/DEFERRED.md`).
+

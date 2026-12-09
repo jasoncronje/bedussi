@@ -12,9 +12,11 @@ base-proto = { path = "../base-proto" }
 frank-proto = { path = "../frank-proto" }
 # Time zones for schedules. The hub has no zoneinfo, so the database is built in.
 jiff = { version = "0.2", default-features = false, features = ["std", "tzdb-bundle-always"] }
+presence = { version = "0.1.0", path = "../presence" }
 raw-sensor = { path = "../raw-sensor" }
 rcgen = { version = "0.13", default-features = false, features = ["ring"] }
 ring = "0.17"
+rusqlite = { version = "0.43.0", features = ["bundled"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

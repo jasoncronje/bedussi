@@ -4,8 +4,10 @@ KEY="${KEY:-$HOME/.ssh/bedussi_pod}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 ssh_hub() { ssh -i "$KEY" -p 8822 -o ConnectTimeout=10 "root@$HUB" "$@"; }
 
-# Static aarch64 build. ring's C parts are compiled by the Mac's clang for
-# aarch64 Linux and archived with llvm-ar (`rustup component add llvm-tools`).
+# Static aarch64 build. The C parts (ring, bundled SQLite) are compiled with
+# zig cc against musl (tools/hub/zigcc) and archived with llvm-ar
+# (`rustup component add llvm-tools`). zig comes from PATH, else from nixpkgs
+# (brew installs don't last here: nix-darwin's brew cleanup removes them).
 build_hub() {
   local sysroot ar
   sysroot="$(rustc --print sysroot)"
@@ -14,8 +16,13 @@ build_hub() {
     echo "llvm-ar missing: run 'rustup component add llvm-tools'" >&2
     return 1
   fi
-  CC_aarch64_unknown_linux_musl=clang \
-  CFLAGS_aarch64_unknown_linux_musl="--target=aarch64-unknown-linux-gnu" \
+  ZIG="$(command -v zig || true)"
+  if [ -z "$ZIG" ]; then
+    ZIG="$(nix build --no-link --print-out-paths nixpkgs#zig)/bin/zig" \
+      || { echo "zig missing: install it or nix" >&2; return 1; }
+  fi
+  export ZIG
+  CC_aarch64_unknown_linux_musl="$ROOT/tools/hub/zigcc" \
   AR_aarch64_unknown_linux_musl="$ar" \
     cargo build -p bedussi-hub --release --target aarch64-unknown-linux-musl -j 2 \
       --manifest-path "$ROOT/Cargo.toml"
