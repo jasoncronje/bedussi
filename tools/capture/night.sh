@@ -1,7 +1,7 @@
 #!/bin/sh
 # Start or stop the whole-night recorder as a launchd job, so it outlives the
 # terminal or agent session that started it.
-# Usage: tools/capture/night.sh start <hub> [hours]   # records to captures/<today>/night
+# Usage: tools/capture/night.sh start <hub> [hours] [name]   # records to captures/<today>/<name or night>
 #        tools/capture/night.sh stop
 #        tools/capture/night.sh status
 set -eu
@@ -11,7 +11,7 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 case "${1:-}" in
 start)
   HUB=${2:?hub address}; HOURS=${3:-12}
-  OUT="$ROOT/captures/$(date +%Y-%m-%d)/night"; mkdir -p "$OUT"
+  OUT="$ROOT/captures/$(date +%Y-%m-%d)/${4:-night}"; mkdir -p "$OUT"
   launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
   cat > "$PLIST" <<P
 <?xml version="1.0" encoding="UTF-8"?>
@@ -36,5 +36,5 @@ stop)
   rm -f "$PLIST"; echo stopped ;;
 status)
   launchctl print "gui/$(id -u)/$LABEL" 2>/dev/null | grep -E "state|pid =" || echo "not running" ;;
-*) echo "usage: $0 start <hub> [hours] | stop | status" >&2; exit 2 ;;
+*) echo "usage: $0 start <hub> [hours] [name] | stop | status" >&2; exit 2 ;;
 esac
