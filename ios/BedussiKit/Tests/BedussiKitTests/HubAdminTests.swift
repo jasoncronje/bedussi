@@ -21,8 +21,9 @@ import Testing
         #expect(HubUpdater.offer(release, hubVersion: "0.2.0", appVersion: "0.1.0") == .available(release))
         #expect(HubUpdater.offer(release, hubVersion: "0.3.0", appVersion: "0.1.0") == .upToDate(newest: "0.3.0"))
         #expect(HubUpdater.offer(release, hubVersion: "0.4.0-nightly.1", appVersion: "0.1.0") == .upToDate(newest: "0.3.0"))
-        // A local build of the same version is older than the release.
-        #expect(HubUpdater.offer(release, hubVersion: "0.3.0-dev.gabc", appVersion: "0.1.0") == .available(release))
+        // A local build is offered only a later version than its own.
+        #expect(HubUpdater.offer(release, hubVersion: "0.3.0-dev.gabc", appVersion: "0.1.0") == .upToDate(newest: "0.3.0"))
+        #expect(HubUpdater.offer(release, hubVersion: "0.2.0-dev.gabc", appVersion: "0.1.0") == .available(release))
         #expect(HubUpdater.offer(nil, hubVersion: "0.2.0", appVersion: "0.1.0") == .upToDate(newest: nil))
         var needsApp = release
         needsApp.manifest.minAppVersion = "0.2.0"

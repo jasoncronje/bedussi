@@ -90,15 +90,16 @@ struct HubView: View {
         VStack(alignment: .leading, spacing: 6) {
             Caps(snapshot.hubName)
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(model.update?.version ?? model.logs?.version ?? (snapshot.hubVersion.isEmpty ? "–" : snapshot.hubVersion))
+                Text(version.map(\.core) ?? (versionText.isEmpty ? "–" : versionText))
                     .font(.numeral(44, weight: .semibold))
                     .foregroundStyle(Theme.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
                     .contentTransition(.numericText())
-                if let channel = model.update?.channel {
-                    Text(channel.name)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Theme.dim)
-                }
+                Text(versionDetail)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.dim)
+                    .lineLimit(1)
             }
             HStack(spacing: 8) {
                 Circle()
@@ -113,6 +114,19 @@ struct HubView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 20)
         .padding(.top, 12)
+    }
+
+    private var versionText: String {
+        model.update?.version ?? model.logs?.version ?? snapshot.hubVersion
+    }
+
+    private var version: ReleaseVersion? { ReleaseVersion(versionText) }
+
+    /// The channel, or what kind of build it is when it isn't a release.
+    private var versionDetail: String {
+        if let version, version.isDev { return "Local build · \(version.prerelease.dropFirst().joined(separator: ".").replacingOccurrences(of: "g", with: "", options: .anchored))" }
+        if let version, version.isNightly { return "Nightly · \(version.prerelease.dropFirst().joined(separator: "."))" }
+        return model.update?.channel.name ?? ""
     }
 
     private var health: (color: Color, text: String) {

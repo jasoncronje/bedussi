@@ -86,7 +86,7 @@ struct UpdatePanel: View {
                         .foregroundStyle(Theme.dim)
                 }
             }
-            if let notes = release.manifest.notes?.trimmingCharacters(in: .whitespacesAndNewlines), !notes.isEmpty {
+            if let notes = Self.notes(release.manifest.notes) {
                 Text(notes)
                     .font(.subheadline)
                     .foregroundStyle(Theme.ink.opacity(0.85))
@@ -111,6 +111,20 @@ struct UpdatePanel: View {
                 .foregroundStyle(Theme.dim)
         }
         .padding(.vertical, 12)
+    }
+
+    /// The release notes as shown: Markdown, without the quoted
+    /// disclosure banner GitHub notes start with.
+    static func notes(_ text: String?) -> AttributedString? {
+        guard let text else { return nil }
+        let body = text.split(separator: "\n", omittingEmptySubsequences: false)
+            .filter { !$0.hasPrefix(">") }
+            .map { line in line.hasPrefix("- ") ? "• " + line.dropFirst(2) : String(line) }
+            .joined(separator: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !body.isEmpty else { return nil }
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        return (try? AttributedString(markdown: body, options: options)) ?? AttributedString(body)
     }
 
     // MARK: Installing

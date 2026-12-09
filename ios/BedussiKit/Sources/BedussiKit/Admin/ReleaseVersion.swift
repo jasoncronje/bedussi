@@ -39,6 +39,15 @@ public struct ReleaseVersion: Comparable, Hashable, Sendable, CustomStringConver
     /// A nightly (`-nightly.`), as opposed to a stable release or a local build.
     public var isNightly: Bool { prerelease.first == "nightly" }
 
+    /// A local build (`tools/hub/install.sh --dev`): `-dev.g<commit>`.
+    public var isDev: Bool { prerelease.first == "dev" }
+
+    /// `1.2.3`, without any pre-release.
+    public var core: String { "\(major).\(minor).\(patch)" }
+
+    /// The pre-release part, if any: `nightly.20261210`, `dev.gabc1234`.
+    public var suffix: String? { prerelease.isEmpty ? nil : prerelease.joined(separator: ".") }
+
     public static func < (a: ReleaseVersion, b: ReleaseVersion) -> Bool {
         if (a.major, a.minor, a.patch) != (b.major, b.minor, b.patch) {
             return (a.major, a.minor, a.patch) < (b.major, b.minor, b.patch)

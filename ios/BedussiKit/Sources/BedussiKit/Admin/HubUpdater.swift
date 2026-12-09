@@ -41,8 +41,11 @@ public struct HubUpdater: Sendable {
     /// and only if this app is new enough to drive it.
     public static func offer(_ release: AvailableRelease?, hubVersion: String, appVersion: String) -> UpdateOffer {
         guard let release, let newest = release.manifest.releaseVersion else { return .upToDate(newest: nil) }
-        if let running = ReleaseVersion(hubVersion), newest <= running {
-            return .upToDate(newest: newest.description)
+        if let running = ReleaseVersion(hubVersion) {
+            // A local build holds code at least as new as the release of
+            // its own version, so only a later version replaces it.
+            let floor = running.isDev ? ReleaseVersion(running.core)! : running
+            if newest <= floor { return .upToDate(newest: newest.description) }
         }
         if let needed = ReleaseVersion(release.manifest.minAppVersion), let app = ReleaseVersion(appVersion), app < needed {
             return .needsNewerApp(release)
