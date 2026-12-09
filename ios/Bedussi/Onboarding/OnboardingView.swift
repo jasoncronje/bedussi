@@ -52,11 +52,6 @@ struct OnboardingView: View {
                     }
                     .buttonStyle(KeyPressStyle())
                     .disabled(session.isPairing)
-                    Text("Run tools/hub/pair.sh on your Mac to show it.")
-                        .font(.footnote)
-                        .foregroundStyle(Theme.dim)
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 12)
 
                     HStack {
                         Button("Try the demo bed") {
@@ -74,7 +69,7 @@ struct OnboardingView: View {
                         .tint(Theme.key)
                         .accessibilityLabel("Paste pairing link")
                     }
-                    .padding(.top, 28)
+                    .padding(.top, 16)
                 }
                 .frame(maxWidth: 560)
                 .padding(.horizontal, 16)
