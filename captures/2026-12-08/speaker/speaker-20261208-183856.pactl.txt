@@ -1,0 +1,43 @@
+=== initial sinks ===
+1	bluez_sink.YY_YY_YY_YY_YY_YY.a2dp_sink	module-bluez5-device.c	s16le 2ch 44100Hz	SUSPENDED
+=== initial sink-inputs ===
+=== subscribe ===
+Event 'new' on client #3
+Event 'change' on client #3
+Event 'change' on sink #1
+Event 'change' on source #1
+Event 'new' on sink-input #0
+Event 'change' on card #0
+Event 'change' on sink #1
+Event 'change' on sink #1
+Event 'change' on sink-input #0
+Event 'new' on client #4
+Event 'change' on client #4
+Event 'remove' on client #4
+Event 'new' on client #5
+Event 'change' on client #5
+Event 'remove' on client #5
+Event 'change' on sink-input #0
+Event 'change' on sink-input #0
+Event 'change' on sink-input #0
+Event 'change' on sink-input #0
+Event 'change' on sink-input #0
+Event 'change' on sink-input #0
+Event 'change' on sink-input #0
+Event 'change' on sink-input #0
+Event 'new' on client #6
+Event 'change' on client #6
+Event 'remove' on client #6
+Event 'change' on sink-input #0
+Event 'change' on sink #1
+Event 'change' on sink #1
+Event 'change' on source #1
+Event 'change' on card #0
+Event 'change' on sink #1
+Event 'new' on client #7
+Event 'change' on client #7
+Event 'remove' on client #7
+Event 'new' on client #8
+Event 'change' on client #8
+Event 'remove' on client #8
+Got SIGINT, exiting.
