@@ -17,7 +17,7 @@ h1{font-size:18px;font-weight:700;margin-bottom:4px}
 .r{display:flex;justify-content:space-between;align-items:center;gap:6px}
 .big{font-size:22px;font-weight:700;line-height:1.1}
 .huge{font-size:44px;font-weight:700;line-height:1.1;text-align:center}
-.k{display:inline-block;border:1px solid #1a1a1a;border-radius:14px;padding:3px 10px;font-weight:600;background:#fff}
+.k{display:inline-block;white-space:nowrap;border:1px solid #1a1a1a;border-radius:14px;padding:3px 10px;font-weight:600;background:#fff}
 .k.f{background:#1a1a1a;color:#fff}
 .k.l{padding:9px 22px;font-size:18px;border-radius:22px}
 .sw{display:inline-block;width:26px;height:14px;border:1px solid #1a1a1a;border-radius:7px;position:relative;vertical-align:middle}
@@ -41,14 +41,24 @@ h1{font-size:18px;font-weight:700;margin-bottom:4px}
 """
 
 def tabs(active):
-    names = ["Tonight", "Routine", "Sleep", "Settings"]
+    names = ["Bed", "Sleep"]
     return '<div class="tabs">' + "".join(f"<b>{n}</b>" if n == active else f"<span>{n}</span>" for n in names) + "</div>"
 
-# The profile picker sits at the top of every tab.
+# The profile picker sits top left on both tabs, like "Alexs Pod ▾ / Alex" in the Eight Sleep app.
 WHO = '<span class="k">Alex ▾</span>'
+GEAR = '<span class="k">⚙</span>'
 
-def head(title, right=""):
-    return f'<div class="r">{WHO}<span class="t">{title}</span><span style="min-width:52px;text-align:right">{right}</span></div>'
+def head(right=GEAR):
+    return f'<div class="r">{WHO}<span class="s">Left side</span>{right}</div>'
+
+def back(title, right=""):
+    return f'<div class="r"><span class="k">‹</span><b>{title}</b><span style="min-width:30px;text-align:right">{right}</span></div>'
+
+def card(title, body, sub=""):
+    return f'<div class="b"><div class="r"><b>{title}</b><span class="s">{sub} ›</span></div>{body}</div>'
+
+def chips(items, on):
+    return '<div class="r" style="margin-top:6px">' + "".join(f'<span class="k{" f" if i == on else ""}">{i}</span>' for i in items) + "</div>"
 
 def page(title, sub, frames):
     cols = "".join(
@@ -57,115 +67,123 @@ def page(title, sub, frames):
     )
     return f'<!doctype html><html><head><meta charset="utf-8"><title>{title}</title><style>{CSS}</style></head><body><h1>{title}</h1><p class="sub">{sub}</p><div class="board">{cols}</div></body></html>'
 
-TONIGHT = f"""{head("", '<span class="sw"></span>')}
-<div class="mid s" style="margin-top:8px">Left side · cooling · bed is 26.0°</div>
-<div class="huge">24.5°</div>
-<div class="r" style="justify-content:center;gap:28px"><span class="k l">−</span><span class="k l">+</span></div>
-<div class="b r" style="margin-top:10px"><div><div class="s">WAKE</div><div class="big">06:30</div></div><span class="s">Weekdays · in 7 h 49 min ›</span></div>
-<div class="s" style="margin-top:4px">RUNNING NOW (from your routine)</div>
-<div class="g"><div class="li"><span>Base · Sleep</span><span class="k">Change</span></div><div class="li"><span>Sound · Rain · 19 min</span><span class="k">Stop</span></div></div>
-<div class="d s">Next: 23:30 cool to 23.0°</div>"""
+PHASES = """<div class="r" style="margin-top:6px;text-align:center"><div><div class="s">BEDTIME</div><b>0</b></div><div><div class="s">NIGHT</div><b>−5</b></div><div><div class="s">DAWN</div><b>0</b></div></div>"""
 
-you = [
-(1, "Tonight (home)", TONIGHT + tabs("Tonight"),
- "The app is locked to one profile: yours. One temperature, one wake time, what your routine is running now."
- "<i>Nothing of your partner's is on this screen.</i>"),
-(2, "Profile picker", f"""<div class="dim" style="display:flex;flex-direction:column;gap:9px">{TONIGHT}</div>
-<div class="menu"><div class="li"><span><b>Alex</b> · Left side</span><span>24.5° ✓</span></div>
+TEMP_CARD = card("Temperature", PHASES + """<div class="r" style="justify-content:center;gap:18px;margin-top:8px"><span class="k l">−</span><div class="mid"><div class="big">−5</div><div class="s">Night · on</div></div><span class="k l">+</span></div>
+<div class="mid s" style="margin-top:4px">Tap the number to turn your side off</div>""")
+
+ALARM_CARD = card("Alarm", """<div class="r" style="margin-top:6px"><div><div class="big">06:30</div><div class="s">Weekdays · in 7 h 49 min</div></div><span class="sw"></span></div>
+<div class="r" style="margin-top:6px;justify-content:flex-start"><span class="k">Warm 06:00</span><span class="k">+4</span><span class="k">Vibrate</span></div>""")
+
+BED_TOP = head() + TEMP_CARD + ALARM_CARD
+
+bed = [
+(1, "Bed (home), top", BED_TOP + '<div class="d s mid">scrolls ↓</div>' + tabs("Bed"),
+ "Same shape as Eight Sleep's Pod tab: one scroll of cards. Each card has the quick control on it and a › into its own screen."
+ "<i>Temperature and Alarm are first because those are what you change most. Only your profile is here.</i>"),
+(2, "Bed (home), scrolled", head()
+ + card("Elevation", chips(["Flat", "Sleep", "Relax", "Read"], "Sleep"))
+ + card("Audio", """<div class="r" style="margin-top:6px"><span><span class="k f">▶</span> Brown noise</span><span class="s">Vol ──●──</span></div>""")
+ + """<div class="s">TOOLS</div><div class="two"><div class="b"><b>Nap</b><div class="s">Start now ›</div></div><div class="b"><b>Cool fast</b><div class="s">Start now ›</div></div></div>
+<div class="two"><div class="b"><div class="s">BEDTIME</div><b>21:20 ›</b></div><div class="b"><div class="s">AWAY</div><b>Off <span class="sw o"></span></b></div></div>"""
+ + tabs("Bed"),
+ "The rest of the same scroll. Elevation and Audio are remotes for right now; what they do at bedtime is set inside each one."
+ "<i>Elevation and Audio belong to the whole bed, so both profiles see the same state here.</i>"),
+(3, "Profile picker", f"""<div class="dim" style="display:flex;flex-direction:column;gap:9px">{BED_TOP}</div>
+<div class="menu"><div class="li"><span><b>Alex</b> · Left side</span><span>−5 ✓</span></div>
 <div class="li"><span><b>Partner</b> · Right side</span><span>Off</span></div>
 <div class="li"><span>+ Add profile</span><span></span></div>
-<div class="li"><span>Edit profiles</span><span>›</span></div></div>{tabs("Tonight")}""",
- "Tap your name, top left on every tab. Pick another profile and the whole app (Tonight, Routine, Sleep) switches to it."
- "<i>It stays there until you switch back. Each phone remembers its own choice. The list shows each side's state at a glance.</i>"),
-(3, "Add or edit a profile", """<div class="r"><span class="k">Cancel</span><b>Profile</b><span class="k f">Done</span></div>
+<div class="li"><span>Edit profiles</span><span>›</span></div></div>{tabs("Bed")}""",
+ "Tap your name, top left on both tabs. Pick another profile and the whole app switches to it until you switch back."
+ "<i>Each phone remembers its own choice.</i>"),
+]
+
+def phase(name, when, value):
+    return f'<div class="li"><span><b>{name}</b><div class="s">{when}</div></span><span><span class="k">−</span> <b style="display:inline-block;width:26px;text-align:center">{value}</b> <span class="k">+</span></span></div>'
+
+controls = [
+(4, "Temperature", back("Temperature", '<span class="sw"></span>')
+ + '<div class="b" style="padding:2px 8px">' + phase("Bedtime", "from 21:20", "0") + phase("Night", "1 h after bedtime", "−5") + phase("Dawn", "4 h after that", "0") + "</div>"
+ + """<div class="chart" style="height:46px"></div>
+<div class="g"><div class="li"><span>Bedtime</span><b>21:20 ›</b></div><div class="li"><span>Start warming or cooling</span><span>30 min before ›</span></div><div class="li"><span>Turn off</span><span>30 min after alarm ›</span></div></div>
+<div class="d s">We can't tell when you fall asleep yet, so Night and Dawn start by the clock.</div>""",
+ "Three phases with − and +, the same as Eight Sleep. This is the whole temperature schedule; there is no separate routine screen."
+ "<i>Open question: keep the −10 to +10 scale, or show degrees?</i>"),
+(5, "Alarm", back("Alarm", '<span class="k f">Done</span>')
+ + """<div class="huge" style="font-size:38px">06:30</div>
+<div class="r">""" + "".join(f'<span class="k{" f" if i < 5 else ""}" style="padding:3px 7px">{d}</span>' for i, d in enumerate("MTWTFSS")) + """</div>
+<div class="g"><div class="li"><span>Warm the bed first</span><span>30 min <span class="sw"></span></span></div><div class="li"><span>Wake temperature</span><span>+4 ›</span></div><div class="li"><span>Vibration</span><span>Gradual <span class="sw"></span></span></div><div class="li"><span>Sound</span><span>Chimes <span class="sw"></span></span></div><div class="li"><span>Base goes to</span><span>Flat ›</span></div></div>
+<div class="d mid">+ Add another alarm</div>""",
+ "Opens from the Alarm card. One alarm fills the screen; with more than one, this starts as a list and each row opens this."
+ "<i>Open question: is one alarm with a day picker enough, or do you want a second for weekends?</i>"),
+(6, "Alarm ringing", """<div style="margin-top:90px" class="mid s">Alex · alarm</div><div class="huge">06:30</div>
+<div class="mid s">Bed is at +4</div>
+<div style="margin-top:auto;display:flex;flex-direction:column;gap:10px"><div class="b mid" style="padding:16px;font-weight:700;font-size:15px">Snooze 9 min</div><div class="b mid" style="padding:16px;font-weight:700;font-size:15px;background:#1a1a1a;color:#fff">Stop</div></div>""",
+ "Takes over the app. Rings on the phone whose profile it is."
+ "<i>Your partner's alarm never takes over your phone.</i>"),
+]
+
+shared = [
+(7, "Elevation", back("Elevation")
+ + chips(["Flat", "Sleep", "Relax", "Read"], "Sleep")
+ + """<div class="g"><div class="li"><span>Head</span><span>8° ─●────</span></div><div class="li"><span>Feet</span><span>4° ●─────</span></div></div>
+<div class="d mid">Save as preset</div>
+<div class="s">BY ITSELF</div>
+<div class="g"><div class="li"><span>At bedtime</span><span>Sleep <span class="sw"></span></span></div><div class="li"><span>After the alarm</span><span>Flat <span class="sw"></span></span></div></div>
+<div class="d s">One Base for the whole bed. Moving it here moves it for both of you.</div>""",
+ "Presets and sliders on top for right now. Below, the two times it moves by itself, so you set it once."
+ "<i>Open question: if both profiles set an At bedtime position, whose wins? My pick: whoever's bedtime came last.</i>"),
+(8, "Audio", back("Audio")
+ + """<div class="b r"><span><span class="k f">▶</span> <b>Brown noise</b></span><span class="s">Vol ──●──</span></div>
+<div class="g"><div class="li"><span>Brown noise</span><span>✓</span></div><div class="li"><span>Rain</span><span></span></div><div class="li"><span>White noise</span><span></span></div><div class="li"><span>Ocean</span><span></span></div></div>
+<div class="g"><div class="li"><span>Stop after</span><span>30 min ›</span></div></div>
+<div class="s">BY ITSELF</div>
+<div class="g"><div class="li"><span>At bedtime</span><span>Brown noise · 30 min <span class="sw"></span></span></div></div>
+<div class="d s">One speaker for the whole bed.</div>""",
+ "Play, pick a sound, set a timer. Below, what starts by itself at bedtime."),
+(9, "Sleep", f"""<div class="r">{WHO}<span class="s">Last night</span><span style="min-width:30px"></span></div>
+<div class="r">""" + "".join(f'<span class="k{" f" if i == 6 else ""}" style="padding:3px 7px">{d}</span>' for i, d in enumerate("TWTFSSM")) + """</div>
+<div class="b"><div class="r"><div><div class="big">7 h 42</div><div class="s">In bed</div></div><div class="s" style="text-align:right">22:51 in<br>06:33 out</div></div><div class="chart" style="height:40px;margin-top:6px"></div></div>
+<div class="s">BIOMETRICS · uncalibrated</div>
+<div class="g"><div class="li"><span>Heart rate</span><b>56 bpm ›</b></div><div class="li"><span>Breath rate</span><b>13.8 / min ›</b></div><div class="li"><span>HRV · experimental</span><b>48 ms ›</b></div><div class="li"><span>Bed temperature</span><span>chart ›</span></div></div>""" + tabs("Sleep"),
+ "Eight Sleep's report without the score, stages, sleep debt or coaching: we don't measure those. A day strip, time in bed, then each biometric opens its chart."
+ "<i>There is no Home tab. That feed was scores and insights we can't produce.</i>"),
+]
+
+rest = [
+(10, "Settings (the gear)", back("Settings")
+ + """<div class="s">PROFILES</div>
+<div class="g"><div class="li"><span><b>Alex</b> · Left side</span><span>This phone ›</span></div><div class="li"><span><b>Partner</b> · Right side</span><span>›</span></div><div class="li"><span>+ Add profile</span><span></span></div></div>
+<div class="s">THIS PHONE</div>
+<div class="g"><div class="li"><span>Temperature shown as</span><span>−10 to +10 ›</span></div></div>
+<div class="s">THE BED</div>
+<div class="g"><div class="li"><span>Hub</span><span>Connected · v0.1 ›</span></div><div class="li"><span>Pair another phone</span><span>QR ›</span></div><div class="li"><span>Update</span><span>Up to date</span></div><div class="li"><span>Prime the water</span><span>›</span></div><div class="li"><span>Export data</span><span>›</span></div></div>""",
+ "Behind the gear on the Bed tab, not a tab of its own. Profiles, then what belongs to this phone, then what belongs to the bed."),
+(11, "Add or edit a profile", """<div class="r"><span class="k">Cancel</span><b>Profile</b><span class="k f">Done</span></div>
 <div class="g"><div class="li"><span>Name</span><b>Alex</b></div></div>
 <div class="s">THIS PROFILE SLEEPS ON</div>
 <div class="r"><span class="k f">Left side</span><span class="k">Right side</span><span class="k">Both sides</span></div>
 <div class="d s">Both sides: the whole bed follows this profile. A profile on a side you take over is paused, not deleted, and comes back when you give the side up.</div>
-<div class="g"><div class="li"><span>Copy routine from</span><span>Partner ›</span></div></div>
+<div class="g"><div class="li"><span>Copy settings from</span><span>Partner ›</span></div><div class="li"><span>Alarms ring on this phone</span><span class="sw"></span></div></div>
 <div class="d mid" style="margin-top:auto">Delete profile</div>""",
- "A profile is a name plus where it sleeps: left, right or both. This replaces a separate bed-mode setting."
+ "A profile is a name plus where it sleeps: left, right or both."
  "<i>Open question: when you pick Both sides (partner away), should the other profile pause by itself, as drawn?</i>"),
-]
-
-night = [
-(4, "Alarm", """<div class="r"><span class="k">Cancel</span><b>Wake at</b><span class="k f">Done</span></div>
-<div class="huge" style="margin:10px 0 0">06:30</div><div class="mid s">in 7 h 49 min</div>
-<div class="r" style="justify-content:center;gap:14px"><span class="k">− 5 min</span><span class="k">+ 5 min</span></div>
-<div class="r" style="margin-top:6px">""" + "".join(f'<span class="k{" f" if i < 5 else ""}" style="padding:3px 7px">{d}</span>' for i, d in enumerate("MTWTFSS")) + """</div>
-<div class="g"><div class="li"><span>Warm the bed first</span><span>20 min <span class="sw"></span></span></div><div class="li"><span>Vibration</span><span>Rising <span class="sw"></span></span></div><div class="li"><span>Sound</span><span>Chimes <span class="sw"></span></span></div></div>
-<div class="d s">Changing it here changes the Wake step in your routine.</div>""",
- "Opens when you tap the wake time on Tonight. Everything an alarm does is on this one sheet."
- "<i>Open question: one alarm per routine, or several?</i>"),
-(5, "Alarm ringing", """<div style="margin-top:90px" class="mid s">Alex · alarm</div><div class="huge">06:30</div>
-<div class="mid s">Bed is at 29.0°</div>
-<div style="margin-top:auto;display:flex;flex-direction:column;gap:10px"><div class="b mid" style="padding:16px;font-weight:700;font-size:15px">Snooze 9 min</div><div class="b mid" style="padding:16px;font-weight:700;font-size:15px;background:#1a1a1a;color:#fff">Stop</div></div>""",
- "Takes over the app. Rings on the phone whose profile it is, whichever profile the app is showing."
- "<i>Your partner's alarm never takes over your phone.</i>"),
-(6, "Change now (override)", """<div class="r"><b>Base</b><span class="k">Done</span></div>
-<div class="r">""" + "".join(f'<span class="k{" f" if p == "Sleep" else ""}">{p}</span>' for p in ["Flat", "Sleep", "Read", "Relax"]) + """</div>
-<div class="g"><div class="li"><span>Head</span><span>8° ─●────</span></div><div class="li"><span>Feet</span><span>4° ●─────</span></div></div>
-<div class="s">Holds until your routine's next Base step.</div>
-<div class="r" style="margin-top:10px"><b>Sound</b><span class="s">Volume ──●──</span></div>
-<div class="g"><div class="li"><span>Rain</span><span>Playing · 19 min</span></div><div class="li"><span>White noise</span><span></span></div><div class="li"><span>Ocean</span><span></span></div><div class="li"><span>Off</span><span></span></div></div>
-<div class="d s">Base and speaker are shared by the whole bed, so this affects both sleepers.</div>""",
- "The manual remote for Base and sound, one tap from Tonight for the odd night. It never edits the routine."
- "<i>Open question: the Base and speaker are one per bed. If both routines set them, whose wins?</i>"),
-]
-
-routine = [
-(7, "Routine", f"""{head("Routine")}
-<div class="r"><span><span class="k f">Weeknights</span> <span class="k">Weekends</span></span><span class="s">Mon–Fri ›</span></div>
-<div class="b" style="padding:2px 8px">
-<div class="step"><b>22:00</b><div><b>Bedtime</b><div class="s">27.0° · Base Sleep · Rain 30 min</div></div></div>
-<div class="step"><b>23:30</b><div><b>Change</b><div class="s">23.0°</div></div></div>
-<div class="step"><b>05:30</b><div><b>Change</b><div class="s">29.0°</div></div></div>
-<div class="step"><b>06:30</b><div><b>Wake</b><div class="s">Alarm · vibration · Chimes · Base Flat</div></div></div>
-</div><div class="d mid">+ Add a step</div>
-<div class="s">Your side turns off 30 min after Wake.</div>{tabs("Routine")}""",
- "Your night as timed steps, top to bottom. Two sets of nights (Weeknights, Weekends) instead of seven separate days."
- "<i>Open question: are two sets enough, or do you need per-day?</i>"),
-(8, "Step", """<div class="r"><span class="k">Cancel</span><b>Bedtime</b><span class="k f">Done</span></div>
-<div class="g"><div class="li"><span>Time</span><b>22:00</b></div></div>
-<div class="s">AT THIS TIME</div>
-<div class="g"><div class="li"><span>Temperature</span><span>27.0° <span class="sw"></span></span></div>
-<div class="li"><span>Base</span><span>Sleep <span class="sw"></span></span></div>
-<div class="li"><span>Sound</span><span>Rain · 30 min <span class="sw"></span></span></div></div>
-<div class="d s">Any step can change any of the three. Switched-off lines are left as they are.</div>
-<div class="d mid" style="margin-top:auto">Delete step</div>""",
- "One screen edits any step: a time plus what changes. Base and sound are set here once, then start by themselves."),
-(9, "Sleep", f"""{head("Sleep")}
-<div class="s">LAST NIGHT · uncalibrated</div>
-<div class="two"><div class="b"><div class="big">7 h 42</div><div class="s">In bed 22:51 – 06:33</div></div><div class="b"><div class="big">56 bpm</div><div class="s">Heart rate</div></div>
-<div class="b"><div class="big">13.8</div><div class="s">Breaths / min</div></div><div class="b"><div class="big">48 ms</div><div class="s">HRV · experimental</div></div></div>
-<div class="chart"></div>
-<div class="g"><div class="li"><span>Sun 7 Dec</span><span>7 h 10 ›</span></div><div class="li"><span>Sat 6 Dec</span><span>8 h 02 ›</span></div><div class="li"><span>Fri 5 Dec</span><span>6 h 48 ›</span></div></div>{tabs("Sleep")}""",
- "Your nights only. Last night first, then a list; tap one for its charts. Read-only."),
-]
-
-rest = [
-(10, "Settings", f"""{head("Settings")}
-<div class="s">THIS PHONE</div>
-<div class="g"><div class="li"><span>Temperature</span><span>°C ›</span></div><div class="li"><span>Alarms ring here for</span><b>Alex ›</b></div></div>
-<div class="s">THE BED</div>
-<div class="g"><div class="li"><span>Profiles</span><span>2 ›</span></div><div class="li"><span>Hub</span><span>Connected · v0.1 ›</span></div><div class="li"><span>Pair another phone</span><span>QR ›</span></div><div class="li"><span>Update</span><span>Up to date</span></div><div class="li"><span>Prime the water</span><span>›</span></div><div class="li"><span>Export data</span><span>›</span></div></div>{tabs("Settings")}""",
- "Split in two: what belongs to this phone, and what belongs to the bed and is shared by every phone."),
-(11, "First run", """<div class="b"><b>1 · Find the hub</b><div class="s">Looks on the home network. Shows it when found.</div></div>
+(12, "First run", """<div class="b"><b>1 · Find the hub</b><div class="s">Looks on the home network. Shows it when found.</div></div>
 <div class="mid s">↓</div>
 <div class="b"><b>2 · Pair</b><div class="s">Scan the QR from the Mac installer or another paired phone.</div></div>
 <div class="mid s">↓</div>
 <div class="b"><b>3 · Your profile</b><div class="s">Pick an existing one or add yours: name, then Left, Right or Both sides.</div></div>
 <div class="mid s">↓</div>
-<div class="b"><b>4 · Your nights</b><div class="s">Bedtime and wake time for Weeknights. Makes a starter routine.</div></div>
-<div class="d s" style="margin-top:auto">Then straight to Tonight, locked to the profile from step 3.</div>""",
+<div class="b"><b>4 · Your night</b><div class="s">Bedtime and alarm time. Phases start at 0, −2, 0.</div></div>
+<div class="d s" style="margin-top:auto">Then straight to Bed, locked to the profile from step 3.</div>""",
  "Four steps, once per phone. Step 3 is what locks the app to you."),
 ]
 
 boards = [
-    ("1-your-profile", "1 · Your profile", "The app shows one profile at a time. Yours, unless you switch.", you),
-    ("2-every-night", "2 · Every night", "Move the alarm, stop it in the morning, override Base or sound for the odd night.", night),
-    ("3-routine-and-sleep", "3 · Routine and sleep", "The night you set once, and how it went.", routine),
-    ("4-setup", "4 · Setup", "Settings and first run.", rest),
+    ("1-bed", "1 · Bed", "Home. One scroll of cards for your profile, modelled on Eight Sleep's Pod tab.", bed),
+    ("2-temperature-and-alarm", "2 · Temperature and alarm", "The two things you change most, each one tap from home.", controls),
+    ("3-base-audio-sleep", "3 · Elevation, audio and sleep", "Set once and they run at bedtime. Then how the night went.", shared),
+    ("4-setup", "4 · Setup", "Settings, profiles and first run.", rest),
 ]
 for file, title, sub, frames in boards:
     with open(f"{file}.html", "w") as out:

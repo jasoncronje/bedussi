@@ -15,7 +15,7 @@ h1{font-size:18px;font-weight:700;margin-bottom:4px}
 .r{display:flex;justify-content:space-between;align-items:center;gap:6px}
 .big{font-size:22px;font-weight:700;line-height:1.1}
 .huge{font-size:44px;font-weight:700;line-height:1.1;text-align:center}
-.k{display:inline-block;border:1px solid #1a1a1a;border-radius:14px;padding:3px 10px;font-weight:600;background:#fff}
+.k{display:inline-block;white-space:nowrap;border:1px solid #1a1a1a;border-radius:14px;padding:3px 10px;font-weight:600;background:#fff}
 .k.f{background:#1a1a1a;color:#fff}
 .k.l{padding:9px 22px;font-size:18px;border-radius:22px}
 .sw{display:inline-block;width:26px;height:14px;border:1px solid #1a1a1a;border-radius:7px;position:relative;vertical-align:middle}
@@ -36,15 +36,22 @@ h1{font-size:18px;font-weight:700;margin-bottom:4px}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .dim{opacity:.35}
 .menu{position:absolute;top:52px;left:12px;right:40px;background:#fff;border:1.5px solid #1a1a1a;border-radius:12px;padding:4px 10px;box-shadow:0 6px 0 rgba(0,0,0,.08)}
-</style></head><body><h1>4 · Setup</h1><p class="sub">Settings and first run.</p><div class="board"><div class="col"><div class="ph"><span class="n">10</span><div class="r"><span class="k">Alex ▾</span><span class="t">Settings</span><span style="min-width:52px;text-align:right"></span></div>
+</style></head><body><h1>4 · Setup</h1><p class="sub">Settings, profiles and first run.</p><div class="board"><div class="col"><div class="ph"><span class="n">10</span><div class="r"><span class="k">‹</span><b>Settings</b><span style="min-width:30px;text-align:right"></span></div><div class="s">PROFILES</div>
+<div class="g"><div class="li"><span><b>Alex</b> · Left side</span><span>This phone ›</span></div><div class="li"><span><b>Partner</b> · Right side</span><span>›</span></div><div class="li"><span>+ Add profile</span><span></span></div></div>
 <div class="s">THIS PHONE</div>
-<div class="g"><div class="li"><span>Temperature</span><span>°C ›</span></div><div class="li"><span>Alarms ring here for</span><b>Alex ›</b></div></div>
+<div class="g"><div class="li"><span>Temperature shown as</span><span>−10 to +10 ›</span></div></div>
 <div class="s">THE BED</div>
-<div class="g"><div class="li"><span>Profiles</span><span>2 ›</span></div><div class="li"><span>Hub</span><span>Connected · v0.1 ›</span></div><div class="li"><span>Pair another phone</span><span>QR ›</span></div><div class="li"><span>Update</span><span>Up to date</span></div><div class="li"><span>Prime the water</span><span>›</span></div><div class="li"><span>Export data</span><span>›</span></div></div><div class="tabs"><span>Tonight</span><span>Routine</span><span>Sleep</span><b>Settings</b></div></div><p class="note"><b>Settings</b>Split in two: what belongs to this phone, and what belongs to the bed and is shared by every phone.</p></div><div class="col"><div class="ph"><span class="n">11</span><div class="b"><b>1 · Find the hub</b><div class="s">Looks on the home network. Shows it when found.</div></div>
+<div class="g"><div class="li"><span>Hub</span><span>Connected · v0.1 ›</span></div><div class="li"><span>Pair another phone</span><span>QR ›</span></div><div class="li"><span>Update</span><span>Up to date</span></div><div class="li"><span>Prime the water</span><span>›</span></div><div class="li"><span>Export data</span><span>›</span></div></div></div><p class="note"><b>Settings (the gear)</b>Behind the gear on the Bed tab, not a tab of its own. Profiles, then what belongs to this phone, then what belongs to the bed.</p></div><div class="col"><div class="ph"><span class="n">11</span><div class="r"><span class="k">Cancel</span><b>Profile</b><span class="k f">Done</span></div>
+<div class="g"><div class="li"><span>Name</span><b>Alex</b></div></div>
+<div class="s">THIS PROFILE SLEEPS ON</div>
+<div class="r"><span class="k f">Left side</span><span class="k">Right side</span><span class="k">Both sides</span></div>
+<div class="d s">Both sides: the whole bed follows this profile. A profile on a side you take over is paused, not deleted, and comes back when you give the side up.</div>
+<div class="g"><div class="li"><span>Copy settings from</span><span>Partner ›</span></div><div class="li"><span>Alarms ring on this phone</span><span class="sw"></span></div></div>
+<div class="d mid" style="margin-top:auto">Delete profile</div></div><p class="note"><b>Add or edit a profile</b>A profile is a name plus where it sleeps: left, right or both.<i>Open question: when you pick Both sides (partner away), should the other profile pause by itself, as drawn?</i></p></div><div class="col"><div class="ph"><span class="n">12</span><div class="b"><b>1 · Find the hub</b><div class="s">Looks on the home network. Shows it when found.</div></div>
 <div class="mid s">↓</div>
 <div class="b"><b>2 · Pair</b><div class="s">Scan the QR from the Mac installer or another paired phone.</div></div>
 <div class="mid s">↓</div>
 <div class="b"><b>3 · Your profile</b><div class="s">Pick an existing one or add yours: name, then Left, Right or Both sides.</div></div>
 <div class="mid s">↓</div>
-<div class="b"><b>4 · Your nights</b><div class="s">Bedtime and wake time for Weeknights. Makes a starter routine.</div></div>
-<div class="d s" style="margin-top:auto">Then straight to Tonight, locked to the profile from step 3.</div></div><p class="note"><b>First run</b>Four steps, once per phone. Step 3 is what locks the app to you.</p></div></div></body></html>
+<div class="b"><b>4 · Your night</b><div class="s">Bedtime and alarm time. Phases start at 0, −2, 0.</div></div>
+<div class="d s" style="margin-top:auto">Then straight to Bed, locked to the profile from step 3.</div></div><p class="note"><b>First run</b>Four steps, once per phone. Step 3 is what locks the app to you.</p></div></div></body></html>
