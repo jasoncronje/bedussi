@@ -4,6 +4,8 @@ Copy a signed release of the hub program from your Mac to your rooted hub. The h
 
 > [!NOTE]
 > You need a rooted hub with SSH on port 8822 first. See [Root the hub](runbooks/root-pod4.md).
+>
+> To have an AI coding agent walk you through rooting and installing, see [Install with an AI coding agent](agent-install.md).
 
 ## What you need
 

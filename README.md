@@ -46,6 +46,8 @@ The full plan is in [docs/PRD.md](docs/PRD.md). What waits until later, and why,
 2. Read the hub API and its two modes: [docs/API.md](docs/API.md).
 3. Pair the app with `tools/hub/pair.sh`.
 
+Want an AI coding agent to do it with you, hands free? See [Install with an AI coding agent](docs/agent-install.md).
+
 ## Credits
 
 Bedussi builds on the protocol work and root method of [free-sleep](https://github.com/throwaway31265/free-sleep).
