@@ -4,8 +4,8 @@
 //! This is the temperature part of BedussiKit's `SimulatedHub` (and of
 //! `Profile`, `NightPlan` and `Alarm` there), ported so both behave alike:
 //! a three-phase night by the clock, the warm-up before an alarm, Cool fast,
-//! naps and Away. Alarms vibrate (no sound yet), end the night and warm the
-//! bed. Tap gestures run their side's action here too (`crate::taps`).
+//! naps and Away. Alarms vibrate, sound through the speaker, end the night
+//! and warm the bed. Tap gestures run their side's action here too (`crate::taps`).
 //!
 //! Times are wall-clock times in the bed's time zone, which the app sets.
 //! Without one nothing is scheduled. Instants are Unix milliseconds.
@@ -23,6 +23,7 @@ use serde_json::{Map, Value};
 use crate::clock::ClockView;
 use crate::control::{MANUAL_ON_SECONDS, Zone};
 use crate::files;
+use crate::speaker::AlarmSound;
 use crate::taps::{Gesture, Tap, TapAction, TapSettings};
 
 pub mod presets;
@@ -115,6 +116,10 @@ pub struct Alarm {
     pub vibration_pattern: String,
     pub thermal_wake_minutes: i32,
     pub thermal_wake_level: i32,
+    /// A sound from `speaker.soundscapes` played on the speaker while the
+    /// alarm rings. Absent is silent.
+    #[serde(default, rename = "soundID", skip_serializing_if = "Option::is_none")]
+    pub sound_id: Option<String>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -294,7 +299,8 @@ pub struct Buzz {
     pub at_ms: i64,
 }
 
-/// How long an alarm vibrates. frank stops sooner when told to (`stopAlarm`).
+/// How long an alarm rings: frank vibrates this long unless told to stop
+/// (`stopAlarm`), and the speaker sounds this long.
 pub const BUZZ_SECONDS: u32 = 180;
 /// A buzz frank missed is retried for this long after the alarm rang.
 const BUZZ_RETRY_MS: i64 = 2 * MINUTE_MS;
@@ -309,10 +315,20 @@ pub enum TapEffect {
     SetLevel { side: Side, level: i32 },
 }
 
-/// A vibration in progress on one side.
+/// What rings for an alarm on one side.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Ring {
+    alarm: String,
+    /// The bed vibrates. Without it only the sound rings.
+    vibrates: bool,
+    sound: Option<String>,
+}
+
+/// An alarm ringing on one side. `buzz` says when it started and for how
+/// long, whether or not the bed vibrates.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Ringing {
-    alarm: String,
+    ring: Ring,
     buzz: Buzz,
     until: i64,
 }
@@ -358,7 +374,8 @@ pub struct View {
     /// Whether the clock is trusted to run schedules (`crate::clock`).
     /// Absent until control mode checks it.
     pub clock: Option<ClockView>,
-    /// Per side, left then right: an alarm vibrates until here (Unix ms).
+    /// Per side, left then right: an alarm rings (vibrates, sounds, or both)
+    /// until here (Unix ms).
     pub alarm_ringing_until_ms: [Option<i64>; 2],
     /// What each tap gesture does, per side.
     pub taps: TapSettings,
@@ -384,8 +401,8 @@ pub struct Scheduler {
     buzzes: Vec<Buzz>,
     /// Per side: the alarm vibrating there.
     ringing: [Option<Ringing>; 2],
-    /// Snoozed alarms (alarm id, vibration due at `at_ms`).
-    snoozes: Vec<(String, Buzz)>,
+    /// Snoozed alarms, ringing again at `at_ms`.
+    snoozes: Vec<(Ring, Buzz)>,
     prime_rt: prime::Runtime,
     /// A Base move due, taken by `take_base_move`.
     base_move: Option<BaseMove>,
@@ -692,9 +709,9 @@ impl Scheduler {
         for slot in &mut self.ringing {
             if slot.as_ref().is_some_and(|r| now >= r.until)
                 && let Some(r) = slot.take()
-                && !over.contains(&r.alarm)
+                && !over.contains(&r.ring.alarm)
             {
-                over.push(r.alarm);
+                over.push(r.ring.alarm);
             }
         }
         for alarm in over {
@@ -704,10 +721,26 @@ impl Scheduler {
 
     // MARK: Alarms and taps
 
-    fn ring(&mut self, alarm: String, buzz: Buzz) {
+    fn ring(&mut self, ring: Ring, buzz: Buzz) {
         let until = buzz.at_ms + i64::from(buzz.seconds) * 1000;
-        self.ringing[side_index(buzz.side)] = Some(Ringing { alarm, buzz: buzz.clone(), until });
-        self.buzzes.push(buzz);
+        let side = side_index(buzz.side);
+        if ring.vibrates {
+            self.buzzes.push(buzz.clone());
+        }
+        self.ringing[side] = Some(Ringing { ring, buzz, until });
+    }
+
+    /// The alarm the speaker should sound now: of those ringing with a
+    /// sound, the one that started last.
+    #[must_use]
+    pub fn alarm_sound(&self, now: i64) -> Option<AlarmSound> {
+        self.ringing
+            .iter()
+            .flatten()
+            .filter(|r| now < r.until)
+            .filter_map(|r| Some((r, r.ring.sound.clone()?)))
+            .max_by_key(|(r, _)| r.buzz.at_ms)
+            .map(|(r, sound)| AlarmSound { alarm: r.ring.alarm.clone(), sound, until_ms: r.until })
     }
 
     fn ringing_on(&self, side: Side, now: i64) -> Option<&Ringing> {
@@ -717,8 +750,8 @@ impl Scheduler {
     /// frank was told to stop all vibration (the app's `stopAlarm`). Pending
     /// snoozes are cancelled too.
     pub fn alarm_stopped(&mut self) {
-        let mut over: Vec<String> = self.ringing.iter_mut().filter_map(|r| r.take().map(|r| r.alarm)).collect();
-        over.extend(self.snoozes.drain(..).map(|(a, _)| a));
+        let mut over: Vec<String> = self.ringing.iter_mut().filter_map(|r| r.take().map(|r| r.ring.alarm)).collect();
+        over.extend(self.snoozes.drain(..).map(|(r, _)| r.alarm));
         over.sort();
         over.dedup();
         for alarm in over {
@@ -732,7 +765,7 @@ impl Scheduler {
         let action = self.stored.taps.get(tap)?;
         match action {
             TapAction::StopAlarm | TapAction::SnoozeAlarm { .. } => {
-                let alarm = self.ringing_on(tap.side, now)?.alarm.clone();
+                let alarm = self.ringing_on(tap.side, now)?.ring.alarm.clone();
                 let snooze = match action {
                     TapAction::SnoozeAlarm { minutes } => Some(now + i64::from(minutes) * MINUTE_MS),
                     _ => None,
@@ -743,18 +776,21 @@ impl Scheduler {
                     if now >= r.until {
                         continue;
                     }
-                    if r.alarm == alarm {
+                    if r.ring.alarm == alarm {
                         if let Some(at) = snooze {
                             let buzz = Buzz { seconds: BUZZ_SECONDS, at_ms: at, ..r.buzz };
-                            self.snoozes.push((r.alarm, buzz));
+                            self.snoozes.push((r.ring, buzz));
                         } else {
                             over = true;
                         }
-                    } else {
+                    } else if r.ring.vibrates {
                         // Someone else's alarm: frank's stop has no side, so ring it again.
                         let seconds = u32::try_from((r.until - now).div_euclid(1000)).unwrap_or(1).max(1);
                         let buzz = Buzz { seconds, at_ms: now, ..r.buzz.clone() };
-                        self.ring(r.alarm, buzz);
+                        self.ring(r.ring, buzz);
+                    } else {
+                        // Sound only: nothing to ring again, it carries on.
+                        self.ringing[side_index(side)] = Some(r);
                     }
                 }
                 if over {
@@ -782,9 +818,9 @@ impl Scheduler {
             .into_iter()
             .partition(|(_, b)| b.at_ms <= now);
         self.snoozes = later;
-        for (alarm, buzz) in due {
-            eprintln!("bedussi-hub: snoozed alarm {alarm} rings again");
-            self.ring(alarm, buzz);
+        for (ring, buzz) in due {
+            eprintln!("bedussi-hub: snoozed alarm {} rings again", ring.alarm);
+            self.ring(ring, buzz);
         }
     }
 
@@ -943,14 +979,13 @@ impl Scheduler {
                 let alarm = &self.stored.profiles[pi].alarms[ai];
                 let Some(fire) = alarm.next_fire(last, tz) else { continue };
                 if fire <= now {
-                    // Rings: vibration only; no sound on the hub yet.
                     eprintln!("bedussi-hub: alarm {} of {:?} is due", alarm.id, self.stored.profiles[pi].name);
-                    if alarm.vibrates {
-                        let id = alarm.id.clone();
+                    if alarm.vibrates || alarm.sound_id.is_some() {
+                        let ring = Ring { alarm: alarm.id.clone(), vibrates: alarm.vibrates, sound: alarm.sound_id.clone() };
                         let (intensity, pattern) = (alarm.vibration_intensity, alarm.vibration_pattern.clone());
                         for &side in self.stored.profiles[pi].zone.sides() {
                             let buzz = Buzz { side, intensity, pattern: pattern.clone(), seconds: BUZZ_SECONDS, at_ms: fire };
-                            self.ring(id.clone(), buzz);
+                            self.ring(ring.clone(), buzz);
                         }
                     }
                     let alarm = &self.stored.profiles[pi].alarms[ai];
@@ -1304,6 +1339,108 @@ mod tests {
         s.alarm_stopped();
         run(&mut s, at(8, 7, 12), at(8, 7, 30));
         assert!(s.take_buzzes().is_empty());
+    }
+
+    /// The test profile with its alarm sounding `sound`.
+    fn sounding(zone: &str, sound: &str) -> Profile {
+        let mut p = jason(zone);
+        p.alarms[0].sound_id = Some(sound.into());
+        p
+    }
+
+    fn sound_of(s: &Scheduler, now: i64) -> Option<(String, String, i64)> {
+        s.alarm_sound(now).map(|a| (a.alarm, a.sound, a.until_ms))
+    }
+
+    #[test]
+    fn an_alarm_sounds_until_stopped() {
+        let mut s = scheduler(at(8, 6, 58));
+        s.save_profile(sounding("both", "chimes"), LIMITS).unwrap();
+        s.tick(at(8, 6, 59), LIMITS);
+        assert_eq!(s.alarm_sound(at(8, 6, 59)), None);
+        s.tick(at(8, 7, 0), LIMITS);
+        assert_eq!(s.take_buzzes().len(), 2);
+        let sound = Some(("W1".to_owned(), "chimes".to_owned(), at(8, 7, 3)));
+        assert_eq!(sound_of(&s, at(8, 7, 1)), sound);
+        // The app's stop ends it.
+        s.alarm_stopped();
+        assert_eq!(s.alarm_sound(at(8, 7, 1)), None);
+        // A tap does too.
+        let mut s = scheduler(at(8, 6, 58));
+        s.save_profile(sounding("left", "ocean"), LIMITS).unwrap();
+        s.tick(at(8, 7, 0), LIMITS);
+        assert!(s.alarm_sound(at(8, 7, 1)).is_some());
+        assert_eq!(s.tap(tap(Side::Left, Gesture::Double), Some(0), at(8, 7, 1), LIMITS), Some(TapEffect::StopAlarm));
+        assert_eq!(s.alarm_sound(at(8, 7, 1)), None);
+        // Left alone, it ends with the ringing window.
+        let mut s = scheduler(at(8, 6, 58));
+        s.save_profile(sounding("left", "ocean"), LIMITS).unwrap();
+        s.tick(at(8, 7, 0), LIMITS);
+        assert!(s.alarm_sound(at(8, 7, 2)).is_some());
+        assert_eq!(s.alarm_sound(at(8, 7, 3)), None);
+        // Without a sound it only vibrates.
+        let mut s = scheduler(at(8, 6, 58));
+        s.save_profile(jason("left"), LIMITS).unwrap();
+        s.tick(at(8, 7, 0), LIMITS);
+        assert_eq!(s.alarm_sound(at(8, 7, 1)), None);
+    }
+
+    #[test]
+    fn a_sound_only_alarm_rings_without_vibrating() {
+        let mut s = scheduler(at(8, 6, 58));
+        let mut p = sounding("left", "chimes");
+        p.alarms[0].vibrates = false;
+        s.save_profile(p, LIMITS).unwrap();
+        s.tick(at(8, 7, 0), LIMITS);
+        assert!(s.take_buzzes().is_empty());
+        assert_eq!(s.view().alarm_ringing_until_ms, [Some(at(8, 7, 3)), None]);
+        assert!(s.alarm_sound(at(8, 7, 1)).is_some());
+        assert_eq!(s.tap(tap(Side::Left, Gesture::Double), Some(0), at(8, 7, 1), LIMITS), Some(TapEffect::StopAlarm));
+        assert_eq!(s.alarm_sound(at(8, 7, 1)), None);
+        assert!(s.take_buzzes().is_empty());
+    }
+
+    #[test]
+    fn a_snoozed_alarm_is_quiet_until_it_rings_again() {
+        let mut s = scheduler(at(8, 6, 58));
+        s.save_profile(sounding("left", "chimes"), LIMITS).unwrap();
+        s.set_tap_action(Zone::Left, Gesture::Triple, Some(TapAction::SnoozeAlarm { minutes: 9 })).unwrap();
+        s.tick(at(8, 7, 0), LIMITS);
+        assert_eq!(s.tap(tap(Side::Left, Gesture::Triple), Some(0), at(8, 7, 1), LIMITS), Some(TapEffect::StopAlarm));
+        assert_eq!(s.alarm_sound(at(8, 7, 1)), None);
+        run(&mut s, at(8, 7, 2), at(8, 7, 9));
+        assert_eq!(s.alarm_sound(at(8, 7, 9)), None);
+        s.tick(at(8, 7, 10), LIMITS);
+        assert_eq!(sound_of(&s, at(8, 7, 10)), Some(("W1".to_owned(), "chimes".to_owned(), at(8, 7, 13))));
+    }
+
+    #[test]
+    fn a_partners_sound_carries_on_after_a_tap_stop() {
+        // Left vibrates; right only sounds. Stopping left leaves right's sound.
+        let mut s = scheduler(at(8, 6, 58));
+        s.save_profile(jason("left"), LIMITS).unwrap();
+        let mut partner = sounding("right", "ocean");
+        partner.id = "B2".into();
+        partner.alarms[0].id = "W2".into();
+        partner.alarms[0].vibrates = false;
+        s.save_profile(partner, LIMITS).unwrap();
+        s.tick(at(8, 7, 0), LIMITS);
+        assert_eq!(s.take_buzzes().len(), 1);
+        assert_eq!(s.tap(tap(Side::Left, Gesture::Double), Some(0), at(8, 7, 1), LIMITS), Some(TapEffect::StopAlarm));
+        assert!(s.take_buzzes().is_empty());
+        assert_eq!(sound_of(&s, at(8, 7, 1)), Some(("W2".to_owned(), "ocean".to_owned(), at(8, 7, 3))));
+    }
+
+    #[test]
+    fn the_alarm_sound_round_trips_for_the_app() {
+        let p = sounding("left", "chimes");
+        let out = serde_json::to_value(&p).unwrap();
+        assert_eq!(out["alarms"][0]["soundID"], "chimes");
+        assert_eq!(serde_json::from_value::<Profile>(out).unwrap(), p);
+        // Absent stays absent (Swift omits nil).
+        let out = serde_json::to_value(jason("left")).unwrap();
+        assert!(out["alarms"][0].get("soundID").is_none());
+        assert_eq!(jason("left").alarms[0].sound_id, None);
     }
 
     #[test]

@@ -12,7 +12,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
 
@@ -71,7 +71,28 @@ pub const SOUNDS: &[Sound] = &[
         // Swells every 8 s.
         filter: "lowpass=f=1200,volume=0.35+0.65*pow(sin(PI*t/8)\\,2):eval=frame",
     },
+    Sound {
+        id: CHIMES,
+        name: "Chimes",
+        symbol: "bell",
+        // C6, E6, G6 every 4 s, each a sine with a 2.76x bell partial that
+        // dies away. About −22 dB mean, peaks −6 dB.
+        source: concat!(
+            "aevalsrc=exprs=0.3*(",
+            "gte(mod(t\\,4)\\,0)*exp(-3*mod(t\\,4))*(sin(2*PI*1046.5*t)+0.25*sin(2*PI*2888.3*t))",
+            "+gte(mod(t\\,4)\\,0.35)*exp(-3*(mod(t\\,4)-0.35))*(sin(2*PI*1318.5*t)+0.25*sin(2*PI*3639.1*t))",
+            "+gte(mod(t\\,4)\\,0.7)*exp(-3*(mod(t\\,4)-0.7))*(sin(2*PI*1568*t)+0.25*sin(2*PI*4327.7*t))",
+            ")"
+        ),
+        filter: "",
+    },
 ];
+
+/// The sound an alarm plays when its `soundID` is not one of [`SOUNDS`].
+pub const CHIMES: &str = "chimes";
+/// An alarm's sound rises from silence to the speaker volume over this long.
+const ALARM_FADE_IN_S: u32 = 30;
+const ALARM_FADE_OUT_S: u32 = 2;
 
 #[must_use]
 pub fn sound(id: &str) -> Option<&'static Sound> {
@@ -115,13 +136,24 @@ pub fn soundscapes() -> Vec<SoundInfo> {
 /// for a timer, cut at `seconds` with a fade out.
 #[must_use]
 pub fn ffmpeg_args(sound: &Sound, seconds: Option<u32>) -> Vec<String> {
+    stream_args(sound, seconds, FADE_IN_S, FADE_OUT_S)
+}
+
+/// ffmpeg arguments for an alarm ringing `seconds` more: a slow rise from
+/// silence, so it wakes rather than startles, and a short fade at the end.
+#[must_use]
+pub fn alarm_args(sound: &Sound, seconds: u32) -> Vec<String> {
+    stream_args(sound, Some(seconds), ALARM_FADE_IN_S, ALARM_FADE_OUT_S)
+}
+
+fn stream_args(sound: &Sound, seconds: Option<u32>, fade_in: u32, fade_out: u32) -> Vec<String> {
     let mut chain: Vec<String> = Vec::new();
     if !sound.filter.is_empty() {
         chain.push(sound.filter.to_owned());
     }
-    chain.push(format!("afade=t=in:d={FADE_IN_S}"));
+    chain.push(format!("afade=t=in:d={fade_in}"));
     if let Some(s) = seconds {
-        let d = FADE_OUT_S.min(s);
+        let d = fade_out.min(s);
         chain.push(format!("afade=t=out:st={}:d={d}", s - d));
     }
     let mut args: Vec<String> = ["-hide_banner", "-nostats", "-loglevel", "error", "-f", "lavfi", "-i"]
@@ -244,8 +276,18 @@ struct Saved {
 struct Playing {
     id: String,
     stops_at_ms: Option<u64>,
+    /// An alarm's sound, not a soundscape the app started.
+    alarm: bool,
     ffmpeg: Child,
     pacat: Child,
+}
+
+/// An alarm that should be sounding: `sound` until `until_ms`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlarmSound {
+    pub alarm: String,
+    pub sound: String,
+    pub until_ms: i64,
 }
 
 impl Playing {
@@ -268,6 +310,11 @@ struct Inner {
     playing: Option<Playing>,
     /// What played before a restart: the sound and when its timer ends.
     resume: Option<(String, Option<u64>)>,
+    /// The alarm last asked for (alarm id, sound id), so a repeat of the
+    /// same request does nothing.
+    alarm: Option<(String, String)>,
+    /// The soundscape an alarm interrupted, played again when it ends.
+    before_alarm: Option<(String, Option<u64>)>,
 }
 
 pub struct Speaker {
@@ -303,6 +350,8 @@ impl Speaker {
                 volume: saved.volume.clamp(0, 100),
                 playing: None,
                 resume: saved.playing_id.map(|id| (id, saved.stops_at_ms)),
+                alarm: None,
+                before_alarm: None,
             }),
         }
     }
@@ -324,11 +373,17 @@ impl Speaker {
         }
     }
 
+    /// An alarm's sound is not saved: after a restart the alarm is over, and
+    /// the soundscape it interrupted plays again.
     fn save(&self, g: &Inner) {
+        let (playing_id, stops_at_ms) = match &g.playing {
+            Some(p) if !p.alarm => (Some(p.id.clone()), p.stops_at_ms),
+            _ => g.before_alarm.clone().map_or((None, None), |(id, s)| (Some(id), s)),
+        };
         let saved = Saved {
             volume: g.volume,
-            playing_id: g.playing.as_ref().map(|p| p.id.clone()),
-            stops_at_ms: g.playing.as_ref().and_then(|p| p.stops_at_ms),
+            playing_id,
+            stops_at_ms,
         };
         if let Ok(b) = serde_json::to_vec(&saved) {
             let _ = files::write_private(&self.path, &b);
@@ -349,11 +404,29 @@ impl Speaker {
         let sound = sound(id).ok_or_else(|| format!("unknown sound {id:?}"))?;
         let sink = ensure_sink()?;
         let mut g = lock(&self.inner);
+        // Chosen over a ringing alarm: the alarm's sound is done, and what
+        // it interrupted stays off.
+        g.before_alarm = None;
+        Self::spawn(&mut g, sound, &sink, ffmpeg_args(sound, seconds), seconds, false, now_ms)?;
+        self.save(&g);
+        Ok(())
+    }
+
+    /// Replaces what plays with `args` piped into pacat.
+    fn spawn(
+        g: &mut Inner,
+        sound: &Sound,
+        sink: &str,
+        args: Vec<String>,
+        seconds: Option<u32>,
+        alarm: bool,
+        now_ms: u64,
+    ) -> Result<(), String> {
         if let Some(p) = g.playing.take() {
             p.kill();
         }
         let mut ffmpeg = Command::new("ffmpeg")
-            .args(ffmpeg_args(sound, seconds))
+            .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -364,7 +437,7 @@ impl Speaker {
             return Err("ffmpeg: no output".into());
         };
         let pacat = pulse("pacat")
-            .args(pacat_args(g.volume, sound.name, &sink))
+            .args(pacat_args(g.volume, sound.name, sink))
             .stdin(pcm)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -378,12 +451,12 @@ impl Speaker {
             }
         };
         g.playing = Some(Playing {
-            id: id.to_owned(),
+            id: sound.id.to_owned(),
             stops_at_ms: seconds.map(|s| now_ms + u64::from(s) * 1000),
+            alarm,
             ffmpeg,
             pacat,
         });
-        self.save(&g);
         Ok(())
     }
 
@@ -392,7 +465,78 @@ impl Speaker {
         if let Some(p) = g.playing.take() {
             p.kill();
         }
+        g.before_alarm = None;
         self.save(&g);
+    }
+
+    /// Follows the alarm that should be sounding, called with it about once
+    /// a second. A new alarm starts its sound, rising from silence, and
+    /// pauses a soundscape; when no alarm should sound (stopped, snoozed or
+    /// rung out) the alarm's sound stops and the soundscape comes back while
+    /// its sleep timer has time left. Asking again for the same alarm does
+    /// nothing, so a soundscape chosen over a ringing alarm keeps playing.
+    /// An unknown `sound` plays [`CHIMES`].
+    pub fn alarm(&self, wanted: Option<&AlarmSound>, now_ms: u64) -> Result<(), String> {
+        let key = wanted.map(|w| (w.alarm.clone(), w.sound.clone()));
+        {
+            let mut g = lock(&self.inner);
+            if g.alarm == key {
+                return Ok(());
+            }
+            g.alarm = key;
+        }
+        let Some(w) = wanted else {
+            self.end_alarm(now_ms);
+            return Ok(());
+        };
+        let left_ms = u64::try_from(w.until_ms).unwrap_or(0).saturating_sub(now_ms);
+        let seconds = u32::try_from(left_ms / 1000).unwrap_or(u32::MAX);
+        if seconds == 0 {
+            self.end_alarm(now_ms);
+            return Ok(());
+        }
+        let sound = sound(&w.sound).or_else(|| sound(CHIMES)).ok_or("no alarm sound")?;
+        let sink = match ensure_sink() {
+            Ok(s) => s,
+            Err(e) => {
+                // Asked again, it tries again.
+                lock(&self.inner).alarm = None;
+                return Err(e);
+            }
+        };
+        let mut g = lock(&self.inner);
+        if g.alarm.as_ref().is_none_or(|(a, _)| *a != w.alarm) {
+            // Stopped while the speaker connected.
+            return Ok(());
+        }
+        if let Some(p) = g.playing.as_ref().filter(|p| !p.alarm) {
+            g.before_alarm = Some((p.id.clone(), p.stops_at_ms));
+        }
+        eprintln!("bedussi-hub: alarm {} sounds {} for {seconds} s", w.alarm, sound.id);
+        let result = Self::spawn(&mut g, sound, &sink, alarm_args(sound, seconds), Some(seconds), true, now_ms);
+        if result.is_err() {
+            g.alarm = None;
+        }
+        self.save(&g);
+        result
+    }
+
+    /// Stops an alarm's sound and plays again what it interrupted.
+    fn end_alarm(&self, now_ms: u64) {
+        let mut g = lock(&self.inner);
+        if g.playing.as_ref().is_some_and(|p| p.alarm)
+            && let Some(p) = g.playing.take()
+        {
+            eprintln!("bedussi-hub: alarm sound stopped");
+            p.kill();
+        }
+        if g.playing.is_none() && g.before_alarm.is_some() {
+            g.resume = g.before_alarm.take();
+        }
+        g.before_alarm = None;
+        self.save(&g);
+        drop(g);
+        self.resume(now_ms);
     }
 
     /// Sets the volume, and the playing stream's at once.
@@ -473,6 +617,36 @@ pub fn spawn_watch(shared: Arc<Shared>, speaker: Arc<Speaker>) {
     });
 }
 
+/// Plays alarms' sounds on their own thread, so connecting the speaker
+/// (up to ~15 s) never holds up the scheduler. Send the alarm that should
+/// sound, or None, when it changes; only the latest request counts. A sound
+/// that cannot start is tried again every 10 s while it is still wanted.
+pub fn spawn_alarm(shared: Arc<Shared>, speaker: Arc<Speaker>) -> mpsc::Sender<Option<AlarmSound>> {
+    let (tx, rx) = mpsc::channel::<Option<AlarmSound>>();
+    thread::spawn(move || {
+        let mut wanted: Option<AlarmSound> = None;
+        let mut retry = false;
+        loop {
+            match rx.recv_timeout(Duration::from_secs(10)) {
+                Ok(w) => wanted = rx.try_iter().last().unwrap_or(w),
+                Err(mpsc::RecvTimeoutError::Timeout) if retry => {}
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            }
+            let now = crate::now_ms();
+            retry = match speaker.alarm(wanted.as_ref(), now) {
+                Ok(()) => false,
+                Err(e) => {
+                    eprintln!("bedussi-hub: alarm sound failed: {e}");
+                    wanted.as_ref().is_some_and(|w| u64::try_from(w.until_ms).unwrap_or(0) > now)
+                }
+            };
+            show(&shared, &speaker);
+        }
+    });
+    tx
+}
+
 /// Updates the state at once after a command, without waiting for the watcher.
 pub fn show(shared: &Shared, speaker: &Speaker) {
     let connected = shared.speaker_connected();
@@ -496,6 +670,74 @@ mod tests {
         // A timer shorter than the fade fades over all of it.
         let c = ffmpeg_args(sound("white-noise").unwrap(), Some(4)).join(" ");
         assert!(c.contains("afade=t=out:st=0:d=4"), "{c}");
+    }
+
+    #[test]
+    fn an_alarm_rises_slowly_and_ends_on_time() {
+        let a = alarm_args(sound(CHIMES).unwrap(), 180).join(" ");
+        assert!(a.contains("-i aevalsrc=exprs=0.3*("), "{a}");
+        assert!(a.contains(":sample_rate=44100 -af afade=t=in:d=30,afade=t=out:st=178:d=2 -t 180"), "{a}");
+        assert!(soundscapes().iter().any(|s| s.id == CHIMES && s.symbol == "bell"));
+    }
+
+    /// Every sound's ffmpeg graph parses and makes a second of audio, when
+    /// ffmpeg is installed (it is on the Pod).
+    #[test]
+    fn every_sound_renders() {
+        for s in SOUNDS {
+            let Ok(out) = Command::new("ffmpeg").args(ffmpeg_args(s, Some(1))).stderr(Stdio::piped()).output() else {
+                return;
+            };
+            assert!(out.status.success(), "{}: {}", s.id, String::from_utf8_lossy(&out.stderr));
+            assert_eq!(out.stdout.len(), 44100 * 4, "{}", s.id);
+        }
+    }
+
+    fn fake(id: &str, alarm: bool) -> Playing {
+        let child = || Command::new("sleep").arg("30").spawn().unwrap();
+        Playing { id: id.into(), stops_at_ms: None, alarm, ffmpeg: child(), pacat: child() }
+    }
+
+    #[test]
+    fn an_alarm_is_not_resumed_after_a_restart_but_what_it_interrupted_is() {
+        let dir = files::test_dir("speaker-alarm");
+        let s = Speaker::new(&dir);
+        {
+            let mut g = lock(&s.inner);
+            g.playing = Some(fake(CHIMES, true));
+            g.before_alarm = Some(("ocean".into(), Some(9_000_000)));
+            s.save(&g);
+        }
+        let saved: Saved = serde_json::from_slice(&std::fs::read(dir.join("speaker.json")).unwrap()).unwrap();
+        assert_eq!((saved.playing_id.as_deref(), saved.stops_at_ms), (Some("ocean"), Some(9_000_000)));
+        assert_eq!(s.view(None).playing_id.as_deref(), Some(CHIMES));
+        // Asking again for the same alarm leaves it alone.
+        let w = AlarmSound { alarm: "W1".into(), sound: CHIMES.into(), until_ms: i64::MAX };
+        lock(&s.inner).alarm = Some(("W1".into(), CHIMES.into()));
+        s.alarm(Some(&w), 0).unwrap();
+        assert_eq!(s.view(None).playing_id.as_deref(), Some(CHIMES));
+        // stopSound ends the alarm's sound and what it interrupted.
+        s.stop();
+        assert_eq!(s.view(None).playing_id, None);
+        assert_eq!(Speaker::new(&dir).view(None).playing_id, None);
+        let saved: Saved = serde_json::from_slice(&std::fs::read(dir.join("speaker.json")).unwrap()).unwrap();
+        assert_eq!(saved.playing_id, None);
+    }
+
+    #[test]
+    fn an_alarm_that_ends_stops_its_sound_but_not_a_soundscape() {
+        let dir = files::test_dir("speaker-alarm-end");
+        let s = Speaker::new(&dir);
+        lock(&s.inner).playing = Some(fake(CHIMES, true));
+        lock(&s.inner).alarm = Some(("W1".into(), CHIMES.into()));
+        s.alarm(None, 0).unwrap();
+        assert_eq!(s.view(None).playing_id, None);
+        // A soundscape chosen over the alarm keeps playing when it ends.
+        lock(&s.inner).playing = Some(fake("ocean", false));
+        lock(&s.inner).alarm = Some(("W1".into(), CHIMES.into()));
+        s.alarm(None, 0).unwrap();
+        assert_eq!(s.view(None).playing_id.as_deref(), Some("ocean"));
+        s.stop();
     }
 
     #[test]

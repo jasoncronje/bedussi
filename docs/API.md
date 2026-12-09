@@ -119,11 +119,11 @@ Control mode only; 409 in shadow mode, except the commands marked **Either mode*
 | `{"type":"setLevel","zone":"left","level":-20}` | `11` / `12` level | Clamped to the hub's `limits`. Does not switch the side on. Ends Cool fast there. |
 | `{"type":"setPower","zone":"both","isOn":true}` | `9` / `10` seconds | On = 12 hours (frank needs a duration). Off = 0. Ends Cool fast there. |
 | `{"type":"prime"}` | `13` | Starts priming. Not yet tried on hardware. |
-| `{"type":"stopAlarm"}` | `16 empty` | Stops a vibrating alarm on both sides, and cancels snoozes. |
+| `{"type":"stopAlarm"}` | `16 empty` | Stops a ringing alarm on both sides (vibration and sound), and cancels snoozes. |
 | `{"type":"moveBase","head":10,"feet":0}` | — | **Either mode.** Moves the Base, in the Eight Sleep app's units (head 0–45, feet 0–20; clamped). The hub writes to the Base through BlueZ while Capybara keeps the Bluetooth link ([PROTOCOLS.md](PROTOCOLS.md) §3). 502 when the Base is not connected or refuses. `base` in the state follows it. |
 | `{"type":"setVolume","volume":40}` | — | **Either mode.** Speaker volume 0–100 (clamped), 1:1 with the hub's PulseAudio stream volume as Eight Sleep's player does it. Applies at once to what is playing. Saved across restarts. |
-| `{"type":"playSound","id":"ocean","minutes":30}` | — | **Either mode.** Plays a soundscape from `speaker.soundscapes` on the Base speaker (A2DP, [PROTOCOLS.md](PROTOCOLS.md) §4), fading in over 3 s. `minutes` (1–720) is the sleep timer: it fades out over the last 10 s and stops; without it, plays until `stopSound`. Replaces what was playing. Connects the Base speaker first if it is not connected (after a reboot nothing else does). 400 unknown `id` or bad `minutes`; 502 if the speaker does not connect within ~15 s or ffmpeg or pacat cannot start. Resumes after a hub restart while its timer has time left. |
-| `{"type":"stopSound"}` | — | **Either mode.** Stops playback. |
+| `{"type":"playSound","id":"ocean","minutes":30}` | — | **Either mode.** Plays a soundscape from `speaker.soundscapes` on the Base speaker (A2DP, [PROTOCOLS.md](PROTOCOLS.md) §4), fading in over 3 s. `minutes` (1–720) is the sleep timer: it fades out over the last 10 s and stops; without it, plays until `stopSound`. Replaces what was playing. Connects the Base speaker first if it is not connected (after a reboot nothing else does). 400 unknown `id` or bad `minutes`; 502 if the speaker does not connect within ~15 s or ffmpeg or pacat cannot start. Resumes after a hub restart while its timer has time left. Played over a ringing alarm, it replaces the alarm's sound. |
+| `{"type":"stopSound"}` | — | **Either mode.** Stops playback, an alarm's sound included. |
 | `{"type":"setLedBrightness","level":30}` | `8` settings | Hub light, 0–100. Resends frank's last reported settings map with `lb` changed; 502 until frank has reported one. `frank.ledBrightness` in the state shows the value. |
 | `{"type":"coolFast","zone":"left","minutes":10}` | level, duration | Coldest allowed level for 1–240 minutes, then the night's level, or off outside a night. |
 | `{"type":"startNap","profileId":"<id>","minutes":20}` | duration | Switches the profile's sides on at their level; off at the end unless a night runs. 404 unknown profile. |
@@ -135,7 +135,7 @@ Stored in either mode; run only in control mode.
 | Command | Notes |
 |---|---|
 | `{"type":"setTimeZone","timeZone":"Europe/London"}` | IANA name; 400 if unknown. Nothing is scheduled until it is set. `NetworkHub` sets the phone's zone when the hub has none. |
-| `{"type":"saveProfile","profile":{...}}` | BedussiKit's `Profile` JSON, dates as Unix ms. Adds or replaces by `id` (any case). Levels and minutes are clamped; name 1–64 characters; at most 8 profiles and 16 alarms each. Fields the hub does not use (`audio`, `soundID`) are stored and returned as sent. `base` is BedussiKit's `BaseAutomation`: `{"movesAtBedtime": true, "bedtimePresetID": "<preset id>", "flatAfterAlarm": true}`; each field may be left out (false, none), and other fields in it are kept. A profile without `base` never moves the Base. Alarm `vibrationIntensity` is clamped to 1–100 and an unknown `vibrationPattern` becomes `rise`. The hub sets `isPaused`: a profile that takes a side pauses the other profile there. |
+| `{"type":"saveProfile","profile":{...}}` | BedussiKit's `Profile` JSON, dates as Unix ms. Adds or replaces by `id` (any case). Levels and minutes are clamped; name 1–64 characters; at most 8 profiles and 16 alarms each. Fields the hub does not use (`audio`) are stored and returned as sent. Alarm `soundID` (optional) is the sound it plays ([Schedules](#schedules), Sound). `base` is BedussiKit's `BaseAutomation`: `{"movesAtBedtime": true, "bedtimePresetID": "<preset id>", "flatAfterAlarm": true}`; each field may be left out (false, none), and other fields in it are kept. A profile without `base` never moves the Base. Alarm `vibrationIntensity` is clamped to 1–100 and an unknown `vibrationPattern` becomes `rise`. The hub sets `isPaused`: a profile that takes a side pauses the other profile there. |
 | `{"type":"deleteProfile","id":"<id>"}` | 404 unknown id. |
 | `{"type":"savePreset","preset":{"id":"<id>","name":"TV","head":30,"feet":10,"symbol":"tv"}}` | BedussiKit's `BasePreset`. Adds or replaces by `id` (any case). The bed's presets are shared by every profile. Head and feet are clamped to the Base's limits (45, 20); name 1–64 characters; at most 16 presets; `symbol` is optional; other fields are kept. **Either mode.** |
 | `{"type":"deletePreset","id":"<id>"}` | 404 unknown id. A profile whose bedtime preset is gone no longer moves the Base at bedtime. **Either mode.** |
@@ -163,7 +163,7 @@ In control mode the hub runs each unpaused profile's night once a second, the wa
 - **Durations.** Each scheduled "on" tells frank to run until the night (or nap, or Cool fast) ends, so the bed still switches off on time if the hub stops.
 - **Thermal wake.** An alarm with `thermalWakeMinutes` sets `thermalWakeLevel` that long before it rings. A one-time alarm switches itself off once due.
 - **Vibration.** An alarm with `vibrates` sends frank `5` / `6` (left / right) when it rings: hex CBOR `{"pl": vibrationIntensity, "du": 180, "pi": vibrationPattern, "tt": ring time in Unix seconds}`. frank vibrates for up to 3 minutes; `stopAlarm` ends it sooner. A vibration frank misses is retried for 2 minutes. Proven on the Pod on 2026-12-09 (left side, `pl` 50, `du` 10, `double`). Whether a tap on the bed stops it is not checked yet.
-- **No sound yet.** Alarms only vibrate (`playSound` works on its own).
+- **Sound.** An alarm with `soundID` (a `speaker.soundscapes` id; absent is silent) plays it on the Base speaker while it rings: up to 3 minutes, rising from silence to the speaker `volume` over 30 s. `chimes` is made for this; an id the hub does not know plays `chimes`. It stops with `stopAlarm`, `stopSound`, a stop or snooze tap, or when the 3 minutes end, and plays again when a snooze rings again. A soundscape that was playing pauses and comes back afterwards while its sleep timer has time left. `speaker.playingId` shows the alarm's sound meanwhile. An alarm with a sound and without `vibrates` rings with sound only; one with neither does not ring. If the speaker does not connect, the hub tries again every 10 s while the alarm rings. The alarm's sound is not resumed after a hub restart.
 - **Away** switches the profile's sides off and skips its warm-ups.
 - **Base at bedtime.** At the bedtime of a running profile (not paused, not Away) with `base.movesAtBedtime`, the Base moves to the preset `base.bedtimePresetID` names. The Base is shared, so the last bedtime wins; two in the same second resolve to the later bedtime. Nothing moves if the preset is gone.
 - **Flat after the alarm.** When an alarm of a profile with `base.flatAfterAlarm` is over (it rang out after 3 minutes, a tap stopped it, or `stopAlarm`), the Base goes flat (0, 0). A snooze is not the end; the stop after it is. A failed Base move is logged, not retried. Bedtimes and alarms skipped by a restart or a clock jump do not move the Base later.
@@ -202,7 +202,7 @@ Actions, per side and gesture (`taps` in the state):
 |---|---|
 | `{"type":"warmer","steps":1}` | Set point up by `steps` × 10 levels (1–10 steps), clamped to `limits`. Like `setLevel`: does not switch the side on, ends Cool fast, holds until the night's next phase. Nothing if frank has not reported a set point or it is already at the limit. |
 | `{"type":"cooler","steps":1}` | The same, down. |
-| `{"type":"stopAlarm"}` | Stops the alarm vibrating on this side (frank `16`). Nothing if none rings there. |
+| `{"type":"stopAlarm"}` | Stops the alarm ringing on this side, vibration and sound (frank `16`). Nothing if none rings there. |
 | `{"type":"snoozeAlarm","minutes":9}` | Stops it and rings it again (3 minutes) after `minutes` (1–30). Nothing if none rings there. |
 
 By default a double tap stops a ringing alarm; triple and quad do nothing.
@@ -253,7 +253,8 @@ Open items are in [Daily prime notes](notes/daily-prime.md).
               "soundscapes": [{"id": "brown-noise", "name": "Brown noise", "symbol": "waveform"},
                               {"id": "pink-noise", "name": "Pink noise", "symbol": "waveform"},
                               {"id": "white-noise", "name": "White noise", "symbol": "waveform"},
-                              {"id": "ocean", "name": "Ocean", "symbol": "water.waves"}]},
+                              {"id": "ocean", "name": "Ocean", "symbol": "water.waves"},
+                              {"id": "chimes", "name": "Chimes", "symbol": "bell"}]},
   "timeZone": "Europe/London",
   "profiles": [ { "id": "...", "name": "Alex", "zone": "left", "isPaused": false, "...": "BedussiKit Profile" } ],
   "coolFastUntilMs": [null, null],
@@ -296,7 +297,7 @@ Every value can be `null` until the hub has seen its source (within ~10 s).
 | `timeZone`, `profiles` | The hub's schedule (`schedule.json`) | Same, not run |
 | `coolFastUntilMs` | Left, right: Cool fast ends (Unix ms) | `[null, null]` |
 | `dailyPrime` | The setting, and `last`: `null` or the last day's result, `outcome` `ran`, `skipped` or `failed`, with `reason` unless it ran | Same, never runs |
-| `alarmRingingUntilMs` | Left, right: an alarm vibrates until (Unix ms) | `[null, null]` |
+| `alarmRingingUntilMs` | Left, right: an alarm rings (vibrates, sounds, or both) until (Unix ms) | `[null, null]` |
 | `presets` | The Base's presets (`schedule.json`). A hub starts with BedussiKit's built-ins (Flat, Sleep, Relax, Read, same fixed ids), so a profile saved against them finds them | Same |
 | `taps` | Tap actions per side ([Tap gestures](#tap-gestures)) | Same, not run |
 | `clock` | Whether schedules run, and why ([Clock](#clock)); `lastJumpMs` is the last jump's size (negative: back) | `null` |
