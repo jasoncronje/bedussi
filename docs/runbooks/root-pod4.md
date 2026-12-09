@@ -26,7 +26,17 @@ box. Where a fact is still Pod-3-only it says so. Go slow; when a step says
 >   `usermod -p`, then read `/etc/shadow` back and string-compare. Never pipe the
 >   plaintext through `printf` on-device — `%`/`\` in the password get mangled.
 > - `current_slot=a` confirmed; `rootfs_a` = `mmcblk0p5` (ext4). A/B layout exists.
-> - Root achieved, passwords set, update units masked, sshd on 8822 installed.
+> - Root achieved, passwords set, update units masked.
+> - **SSH, big correction to Step 14:** the stock system **already runs sshd on
+>   port 8822** via a socket-activated `sshd.socket` (enabled by default, survives
+>   reboot). Do **not** add a custom `sshd.service` — it just fights `sshd.socket`
+>   for the port and fails (255/EXCEPTION, "Address in use"). Instead just: write
+>   `/etc/ssh/sshd_config` (Port 8822, `AuthorizedKeysFile /home/root/ssh/authorized_keys`,
+>   `PasswordAuthentication no`), drop your pubkey in `/home/root/ssh/authorized_keys`,
+>   `sync`, reboot. The stock socket picks up the config and your key. Verified:
+>   after a clean reboot, `ssh -i <key> -p 8822 root@<wlan-ip>` returns `uid=0` with
+>   no manual start. Wi-Fi (`wlan0`) was already joined, so the hub was reachable on
+>   the LAN straight away.
 
 Do the whole thing with the hub **unplugged from the mattress cover**. The bed does
 not need to work during this. Plan for ~1 hour the first time.
