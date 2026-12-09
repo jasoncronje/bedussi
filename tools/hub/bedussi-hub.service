@@ -1,10 +1,10 @@
 [Unit]
-Description=Bedussi hub (shadow mode: reads NATS, changes nothing)
+Description=Bedussi hub (shadow or control mode, see /persistent/bedussi/mode)
 After=nats-server.service network-online.target
 Wants=nats-server.service
 
 [Service]
-ExecStart=/persistent/bedussi/bin/bedussi-hub --listen 0.0.0.0:8790 --nats 127.0.0.1:4222 --token-file /persistent/bedussi/token
+ExecStart=/persistent/bedussi/bin/bedussi-hub serve --listen 0.0.0.0:8790 --nats 127.0.0.1:4222 --dir /persistent/bedussi
 Restart=always
 RestartSec=3
 # Stay out of frank's way.

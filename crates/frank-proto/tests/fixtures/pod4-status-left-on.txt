@@ -1,0 +1,26 @@
+tgHeatLevelR = 0
+heatTimeL = 596
+rightPillowOrientation = null
+leftPillowOrientation = null
+tripleTap = {"l":0,"r":0,"s":0}
+doubleTap = {"l":0,"r":0,"s":0}
+dismissAlarm = {"l":0,"r":0,"s":0}
+rightPillowLabel = null
+peripheralState = {"v":2,"leftSensor":{"label":"20600-0001-I14-A7304A48","state":"connected"},"rightSensor":{"label":"20600-0001-I14-A7304A48","state":"connected"}}
+tgHeatLevelL = -20
+sensorLabel = "20600-0001-I14-A7304A48"
+quadTap = {"l":0,"r":0,"s":0}
+waterLevel = true
+rightSensorLabel = null
+leftSensorLabel = null
+priming = false
+heatLevelR = -42
+leftPillowLabel = null
+needsPrime = 0
+primingState = {}
+hasCap = unknown
+settings = "BF61760162676C190190626772190190626C621864FF"
+heatTimeR = 0
+heatLevelL = -41
+blanketState = {"left":{"correct_orientation":null,"error_string":"[tmag disconnected]","flow_direction":null,"is_connected":false,"sensor":"unknown","sensor_id":1,"x":-3.4028234663852886e+38,"y":-3.4028234663852886e+38,"z":-3.4028234663852886e+38},"right":{"correct_orientation":null,"error_string":"[tmag disconnected]","flow_direction":null,"is_connected":false,"sensor":"unknown","sensor_id":1,"x":-3.4028234663852886e+38,"y":-3.4028234663852886e+38,"z":-3.4028234663852886e+38}}
+

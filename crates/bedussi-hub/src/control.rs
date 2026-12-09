@@ -1,0 +1,279 @@
+//! Control mode: the hub serves `dac.sock` in place of Eight Sleep's `dac`
+//! and drives `frank` with free-sleep's numbered commands.
+//!
+//! One thread owns the socket. It polls `DEVICE_STATUS` once a second and
+//! runs commands sent from the API over a channel. If `frank` drops, it waits
+//! for the next connection; `frank` keeps the bed as it was meanwhile
+//! (`captures/2026-12-08/cutover/FINDINGS.md`).
+
+use std::fs;
+use std::io::{self, ErrorKind};
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use frank_proto::{Command, FrankConnection, Level, Side};
+use serde::Deserialize;
+
+use crate::api::Shared;
+
+pub const DAC_SOCKET: &str = "/persistent/deviceinfo/dac.sock";
+
+/// How long a side stays on after `setPower on`. frank needs a duration; this
+/// is long enough not to switch anyone off overnight. Schedules will set it.
+pub const MANUAL_ON_SECONDS: u32 = 12 * 60 * 60;
+
+const POLL: Duration = Duration::from_secs(1);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Zone {
+    Left,
+    Right,
+    Both,
+}
+
+impl Zone {
+    fn sides(self) -> &'static [Side] {
+        match self {
+            Zone::Left => &[Side::Left],
+            Zone::Right => &[Side::Right],
+            Zone::Both => &Side::BOTH,
+        }
+    }
+}
+
+/// A command the API accepts, as JSON `{"type": ..., ...}`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum Cmd {
+    #[serde(rename_all = "camelCase")]
+    SetLevel { zone: Zone, level: i32 },
+    #[serde(rename_all = "camelCase")]
+    SetPower { zone: Zone, is_on: bool },
+    Prime,
+    /// Any other `type`: known to the app, not built on the hub yet.
+    #[serde(other)]
+    Unsupported,
+}
+
+pub struct Request {
+    pub cmd: Cmd,
+    pub reply: Sender<Result<(), String>>,
+}
+
+/// The frank commands for one API command, after the hub's hard limits.
+fn frank_commands(cmd: &Cmd, min_level: i32, max_level: i32) -> Result<Vec<Command>, String> {
+    Ok(match *cmd {
+        Cmd::SetLevel { zone, level } => {
+            let level = Level::clamped(level.clamp(min_level, max_level));
+            zone.sides()
+                .iter()
+                .map(|&side| Command::TempLevel { side, level })
+                .collect()
+        }
+        Cmd::SetPower { zone, is_on } => {
+            let seconds = if is_on { MANUAL_ON_SECONDS } else { 0 };
+            zone.sides()
+                .iter()
+                .map(|&side| Command::TempDuration { side, seconds })
+                .collect()
+        }
+        Cmd::Prime => vec![Command::Prime],
+        Cmd::Unsupported => return Err("not supported by the hub yet".into()),
+    })
+}
+
+/// Starts the control thread. Returns the channel the API sends commands on.
+pub fn spawn(socket: PathBuf, shared: Arc<Shared>) -> Sender<Request> {
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || run(&socket, &shared, &rx));
+    tx
+}
+
+fn run(socket: &Path, shared: &Shared, rx: &Receiver<Request>) {
+    loop {
+        let listener = match bind(socket) {
+            Ok(l) => l,
+            Err(e) => {
+                eprintln!("bedussi-hub: cannot serve {}: {e}", socket.display());
+                refuse_for(rx, Duration::from_secs(5), "cannot serve dac.sock");
+                continue;
+            }
+        };
+        eprintln!("bedussi-hub: serving {}, waiting for frank", socket.display());
+        loop {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    eprintln!("bedussi-hub: frank connected");
+                    let err = session(stream, shared, rx);
+                    shared.update(|s| s.set_frank_connected(false));
+                    eprintln!("bedussi-hub: frank disconnected: {err}");
+                }
+                Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                    refuse_for(rx, Duration::from_millis(200), "frank is not connected");
+                }
+                Err(e) => {
+                    eprintln!("bedussi-hub: accept on dac.sock: {e}");
+                    break;
+                }
+            }
+            if !socket.exists() {
+                eprintln!("bedussi-hub: {} was removed; serving it again", socket.display());
+                break;
+            }
+        }
+    }
+}
+
+fn bind(socket: &Path) -> io::Result<UnixListener> {
+    match fs::remove_file(socket) {
+        Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    let l = UnixListener::bind(socket)?;
+    fs::set_permissions(socket, fs::Permissions::from_mode(0o755))?;
+    l.set_nonblocking(true)?;
+    Ok(l)
+}
+
+/// Answers every command that arrives within `wait` with an error.
+fn refuse_for(rx: &Receiver<Request>, wait: Duration, why: &str) {
+    let until = Instant::now() + wait;
+    while let Some(left) = until.checked_duration_since(Instant::now()) {
+        match rx.recv_timeout(left) {
+            Ok(r) => {
+                let _ = r.reply.send(Err(why.into()));
+            }
+            Err(_) => break,
+        }
+    }
+}
+
+fn session(stream: UnixStream, shared: &Shared, rx: &Receiver<Request>) -> io::Error {
+    if let Err(e) = stream
+        .set_nonblocking(false)
+        .and_then(|()| stream.set_read_timeout(Some(Duration::from_secs(5))))
+        .and_then(|()| stream.set_write_timeout(Some(Duration::from_secs(5))))
+    {
+        return e;
+    }
+    let mut conn = FrankConnection::new(stream);
+    loop {
+        if let Err(e) = poll(&mut conn, shared) {
+            return e;
+        }
+        // Wait for a command until the next poll is due. After a command,
+        // poll at once so the app sees the change.
+        match rx.recv_timeout(POLL) {
+            Ok(req) => {
+                let (min, max) = shared.limits();
+                let result = match frank_commands(&req.cmd, min, max) {
+                    Ok(cmds) => run_commands(&mut conn, &cmds),
+                    Err(e) => Err(e),
+                };
+                let io_failed = matches!(&result, Err(e) if e.starts_with("frank:"));
+                let _ = req.reply.send(result);
+                if io_failed {
+                    return io::Error::other("lost frank while sending a command");
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => {
+                return io::Error::other("hub is shutting down");
+            }
+        }
+    }
+}
+
+fn run_commands(conn: &mut FrankConnection<UnixStream>, cmds: &[Command]) -> Result<(), String> {
+    for c in cmds {
+        let reply = conn.send(c).map_err(|e| format!("frank: {e}"))?;
+        let body = String::from_utf8_lossy(reply.as_bytes());
+        let req = c.to_request();
+        eprintln!(
+            "bedussi-hub: sent {} {} -> {body:?}",
+            req.number,
+            req.arg_lossy().unwrap_or_default()
+        );
+        if body.trim() != "0" {
+            return Err(format!("frank answered {body:?} to {}", c.number()));
+        }
+    }
+    Ok(())
+}
+
+fn poll(conn: &mut FrankConnection<UnixStream>, shared: &Shared) -> io::Result<()> {
+    match conn.device_status() {
+        Ok(status) => {
+            shared.update(|s| s.apply_status(&status, crate::now_ms()));
+            Ok(())
+        }
+        Err(frank_proto::ClientError::Io(e)) => Err(e),
+        Err(e) => {
+            eprintln!("bedussi-hub: unreadable status from frank: {e}");
+            Ok(())
+        }
+    }
+}
+
+/// True when Eight Sleep's `dac.service` is running. Control mode refuses to
+/// start then, so the two never fight over `dac.sock`.
+#[must_use]
+pub fn dac_service_active() -> bool {
+    std::process::Command::new("systemctl")
+        .args(["is-active", "--quiet", "dac.service"])
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cmd(json: &str) -> Cmd {
+        serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn parses_api_commands() {
+        assert_eq!(
+            cmd(r#"{"type":"setLevel","zone":"left","level":-20}"#),
+            Cmd::SetLevel { zone: Zone::Left, level: -20 }
+        );
+        assert_eq!(
+            cmd(r#"{"type":"setPower","zone":"both","isOn":true}"#),
+            Cmd::SetPower { zone: Zone::Both, is_on: true }
+        );
+        assert_eq!(cmd(r#"{"type":"prime"}"#), Cmd::Prime);
+        assert_eq!(cmd(r#"{"type":"moveBase","head":10}"#), Cmd::Unsupported);
+        assert!(serde_json::from_str::<Cmd>(r#"{"type":"setLevel","zone":"middle","level":1}"#).is_err());
+        assert!(serde_json::from_str::<Cmd>(r#"{"zone":"left"}"#).is_err());
+    }
+
+    fn wire(cmd: &Cmd, min: i32, max: i32) -> Vec<String> {
+        frank_commands(cmd, min, max)
+            .unwrap()
+            .iter()
+            .map(|c| String::from_utf8(c.to_request().encode().unwrap()).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn maps_to_frank_frames_within_limits() {
+        assert_eq!(wire(&Cmd::SetLevel { zone: Zone::Left, level: -20 }, -100, 100), ["11\n-20\n\n"]);
+        assert_eq!(
+            wire(&Cmd::SetLevel { zone: Zone::Both, level: 90 }, -100, 50),
+            ["11\n50\n\n", "12\n50\n\n"]
+        );
+        assert_eq!(wire(&Cmd::SetLevel { zone: Zone::Right, level: -500 }, -100, 100), ["12\n-100\n\n"]);
+        assert_eq!(wire(&Cmd::SetPower { zone: Zone::Right, is_on: false }, -100, 100), ["10\n0\n\n"]);
+        assert_eq!(wire(&Cmd::SetPower { zone: Zone::Left, is_on: true }, -100, 100), ["9\n43200\n\n"]);
+        assert_eq!(wire(&Cmd::Prime, -100, 100), ["13\nempty\n\n"]);
+        assert!(frank_commands(&Cmd::Unsupported, -100, 100).is_err());
+    }
+}

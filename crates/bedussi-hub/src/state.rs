@@ -1,5 +1,6 @@
 //! The hub's view of the bed, built from NATS messages.
 
+use frank_proto::DeviceStatus;
 use raw_sensor::{Number, RecordKind, decode_record};
 use serde::Serialize;
 
@@ -11,6 +12,7 @@ use crate::level;
 #[serde(rename_all = "camelCase")]
 pub struct HubState {
     pub hub: HubInfo,
+    pub limits: Limits,
     #[serde(flatten)]
     pub live: Live,
     pub meta: Meta,
@@ -21,8 +23,25 @@ pub struct HubState {
 pub struct HubInfo {
     pub name: String,
     pub version: String,
-    /// `shadow`: Eight Sleep's software runs the bed; this program only reads.
-    pub mode: &'static str,
+    pub mode: Mode,
+}
+
+/// Who runs the bed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Mode {
+    /// Eight Sleep's software runs the bed; the hub only reads NATS.
+    Shadow,
+    /// The hub serves `dac.sock` and drives `frank`.
+    Control,
+}
+
+/// Hard limits no client can exceed (PRD 5.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Limits {
+    pub min_level: i32,
+    pub max_level: i32,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -40,11 +59,15 @@ pub struct Live {
 pub struct SideState {
     /// The side is heating or cooling. From `frzTherm.enabled`.
     pub is_on: Option<bool>,
-    /// The set point as a level, -100 to 100, rounded to the app's steps of 10.
-    /// Only while on. Derived from `target_c` with a provisional calibration.
+    /// The set point as a level, -100 to 100. Control mode: frank's
+    /// `tgHeatLevel`. Shadow mode: derived from `target_c` (provisional
+    /// calibration, rounded to steps of 10, only while on).
     pub target_level: Option<i32>,
-    /// Where the water is now, as a level. Derived from `water_c`.
+    /// Where the bed is now, as a level. Control mode: frank's `heatLevel`.
+    /// Shadow mode: derived from `water_c`.
     pub current_level: Option<i32>,
+    /// Seconds until frank switches the side off. Control mode only.
+    pub seconds_remaining: Option<u32>,
     /// `frzTherm.target`, °C. Reads 27.0 while off.
     pub target_c: Option<f64>,
     /// `frzTemp`, the water loop, °C.
@@ -99,6 +122,8 @@ pub struct Room {
 pub struct Frank {
     /// `frank`'s thermal subsystem reports up in its heartbeat.
     pub up: Option<bool>,
+    /// Control mode: frank is connected to the hub's `dac.sock`.
+    pub connected: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -140,16 +165,63 @@ fn flag(n: Option<i64>) -> Option<bool> {
 
 impl HubState {
     #[must_use]
-    pub fn new(name: String) -> Self {
+    pub fn new(name: String, mode: Mode) -> Self {
         HubState {
             hub: HubInfo {
                 name,
                 version: env!("CARGO_PKG_VERSION").to_owned(),
-                mode: "shadow",
+                mode,
             },
-            live: Live::default(),
+            limits: Limits {
+                min_level: -100,
+                max_level: 100,
+            },
+            live: Live {
+                frank: Frank {
+                    up: None,
+                    connected: (mode == Mode::Control).then_some(false),
+                },
+                ..Live::default()
+            },
             meta: Meta::default(),
         }
+    }
+
+    fn control(&self) -> bool {
+        self.hub.mode == Mode::Control
+    }
+
+    /// Applies a `DEVICE_STATUS` reply from frank (control mode).
+    pub fn apply_status(&mut self, st: &DeviceStatus, now_ms: u64) -> bool {
+        let before = self.live.clone();
+        for (side, s) in [(&mut self.live.left, &st.left), (&mut self.live.right, &st.right)] {
+            side.is_on = s.is_on();
+            side.target_level = s.target_level;
+            side.current_level = s.current_level;
+            side.seconds_remaining = s.seconds_remaining;
+        }
+        if st.priming.is_some() {
+            self.live.water.is_priming = st.priming;
+        }
+        if st.water_level.is_some() {
+            self.live.water.has_water = st.water_level;
+        }
+        self.live.frank.connected = Some(true);
+        self.finish(before, now_ms)
+    }
+
+    pub fn set_frank_connected(&mut self, connected: bool) -> bool {
+        let before = self.live.clone();
+        self.live.frank.connected = Some(connected);
+        self.finish(before, crate::now_ms())
+    }
+
+    fn finish(&mut self, before: Live, now_ms: u64) -> bool {
+        let changed = self.live != before;
+        if changed {
+            self.meta.changed_ms = Some(now_ms);
+        }
+        changed
     }
 
     /// Applies one NATS message. Returns whether `live` changed.
@@ -164,32 +236,33 @@ impl HubState {
         } else if let Ok(rec) = decode_record(payload) {
             self.apply_record(rec.kind);
         }
-        let changed = self.live != before;
-        if changed {
-            self.meta.changed_ms = Some(now_ms);
-        }
-        changed
+        self.finish(before, now_ms)
     }
 
     fn apply_record(&mut self, kind: RecordKind) {
+        let shadow = !self.control();
         let l = &mut self.live;
         match kind {
             RecordKind::FrzTherm(t) => {
                 for (side, s) in [(&mut l.left, t.left), (&mut l.right, t.right)] {
                     let Some(s) = s else { continue };
-                    side.is_on = s.enabled;
                     side.target_c = s.target.map(|n| round2(n.as_f64()));
                     side.power = s.power.map(|n| round2(n.as_f64()));
-                    side.target_level = match (s.enabled, side.target_c) {
-                        (Some(true), Some(c)) => Some(level::step_level(c)),
-                        _ => None,
-                    };
+                    if shadow {
+                        side.is_on = s.enabled;
+                        side.target_level = match (s.enabled, side.target_c) {
+                            (Some(true), Some(c)) => Some(level::step_level(c)),
+                            _ => None,
+                        };
+                    }
                 }
             }
             RecordKind::FrzTemp(t) => {
                 for (side, c) in [(&mut l.left, centi(t.left)), (&mut l.right, centi(t.right))] {
                     side.water_c = c;
-                    side.current_level = c.map(level::level);
+                    if shadow {
+                        side.current_level = c.map(level::level);
+                    }
                 }
             }
             RecordKind::FrzWater(w) => {
@@ -250,7 +323,7 @@ mod tests {
     }
 
     fn fed() -> HubState {
-        let mut s = HubState::new("eight-pod".into());
+        let mut s = HubState::new("eight-pod".into(), Mode::Shadow);
         s.apply("rawmem.frz.therm", &unhex(THERM_LEFT_ON), 1);
         s.apply("rawmem.frz.temp", &unhex(FRZ_TEMP), 2);
         s.apply("rawmem.frz.water", &unhex(FRZ_WATER), 3);
@@ -303,10 +376,34 @@ mod tests {
         assert_eq!(s.meta.changed_ms, Some(13));
     }
 
+    const STATUS_LEFT_ON: &[u8] = include_bytes!("../../frank-proto/tests/fixtures/pod4-status-left-on.txt");
+
+    #[test]
+    fn control_mode_takes_sides_from_frank() {
+        let mut s = HubState::new("eight-pod".into(), Mode::Control);
+        assert_eq!(s.live.frank.connected, Some(false));
+        let st = DeviceStatus::parse(STATUS_LEFT_ON.strip_suffix(b"\n\n").unwrap()).unwrap();
+        assert!(s.apply_status(&st, 10));
+        // NATS no longer decides on/off or levels, only temperatures.
+        s.apply("rawmem.frz.therm", &unhex(THERM_LEFT_ON), 11);
+        s.apply("rawmem.frz.temp", &unhex(FRZ_TEMP), 12);
+        let l = &s.live.left;
+        assert_eq!((l.is_on, l.target_level, l.current_level), (Some(true), Some(-20), Some(-41)));
+        assert_eq!(l.seconds_remaining, Some(596));
+        assert_eq!(l.target_c, Some(27.18));
+        assert_eq!(l.water_c, Some(22.56));
+        assert_eq!(s.live.right.is_on, Some(false));
+        assert_eq!(s.live.frank.connected, Some(true));
+        assert!(!s.apply_status(&st, 13));
+        assert!(s.set_frank_connected(false));
+    }
+
     #[test]
     fn json_shape() {
         let v = serde_json::to_value(fed()).unwrap();
         assert_eq!(v["hub"]["mode"], "shadow");
+        assert_eq!(v["limits"]["minLevel"], -100);
+        assert!(v["frank"]["connected"].is_null());
         assert_eq!(v["left"]["isOn"], true);
         assert_eq!(v["left"]["targetLevel"], 0);
         assert_eq!(v["left"]["bedC"]["center"], 25.7);

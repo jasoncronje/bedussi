@@ -1,27 +1,34 @@
-//! The local HTTP API.
+//! The local API, HTTPS only. Routes are listed in `docs/API.md`.
 //!
-//! - `GET /v1/health`: no auth. Name, version, mode.
-//! - `GET /v1/state`: the full [`HubState`] as JSON.
-//! - `GET /v1/events`: Server-Sent Events. A `state` event with the full state
-//!   on connect and after every change (at most one a second), and a comment
-//!   line every 15 s to keep the connection open.
-//! - `POST /v1/commands`: refused with 409 while in shadow mode.
-//!
-//! Every route but health needs `Authorization: Bearer <token>`.
+//! The certificate is self-signed and pinned by the app through the pairing
+//! QR code. Every route but `/v1/health` and `/v1/pair` needs a paired
+//! device's token.
 
 use std::io::{self, BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
+use rustls::{ServerConfig, ServerConnection, StreamOwned};
+use serde::Deserialize;
+use serde_json::json;
+
+use crate::control::{self, Cmd};
+use crate::devices::{self, Devices, PairError};
 use crate::state::HubState;
 
 /// The state plus a counter bumped on every change, for SSE clients to wait on.
 pub struct Shared {
-    pub inner: Mutex<(HubState, u64)>,
-    pub changed: Condvar,
+    inner: Mutex<(HubState, u64)>,
+    changed: Condvar,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Shared {
@@ -35,7 +42,7 @@ impl Shared {
 
     /// Runs `f` on the state; if it returns true, wakes the SSE clients.
     pub fn update(&self, f: impl FnOnce(&mut HubState) -> bool) {
-        let mut g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut g = lock(&self.inner);
         if f(&mut g.0) {
             g.1 += 1;
             self.changed.notify_all();
@@ -43,77 +50,112 @@ impl Shared {
     }
 
     fn snapshot(&self) -> (String, u64) {
-        let g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let g = lock(&self.inner);
         (serde_json::to_string(&g.0).unwrap_or_default(), g.1)
     }
 
     fn health(&self) -> String {
-        let g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        serde_json::json!({"ok": true, "name": g.0.hub.name, "version": g.0.hub.version, "mode": g.0.hub.mode})
+        let g = lock(&self.inner);
+        json!({"ok": true, "name": g.0.hub.name, "version": g.0.hub.version, "mode": g.0.hub.mode})
             .to_string()
+    }
+
+    pub fn limits(&self) -> (i32, i32) {
+        let g = lock(&self.inner);
+        (g.0.limits.min_level, g.0.limits.max_level)
+    }
+
+    fn name(&self) -> String {
+        lock(&self.inner).0.hub.name.clone()
     }
 
     /// Waits up to `timeout` for the counter to move past `seen`.
     fn wait_change(&self, seen: u64, timeout: Duration) -> bool {
-        let g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let g = lock(&self.inner);
         let (g, _) = self
             .changed
             .wait_timeout_while(g, timeout, |g| g.1 == seen)
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+            .unwrap_or_else(PoisonError::into_inner);
         g.1 != seen
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+pub struct App {
+    pub shared: Arc<Shared>,
+    pub devices: Mutex<Devices>,
+    /// Present in control mode.
+    pub control: Option<Mutex<Sender<control::Request>>>,
+    pub dir: PathBuf,
+    pub port: u16,
+    pub fingerprint: String,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct Request {
     pub method: String,
     pub path: String,
     pub bearer: Option<String>,
+    pub host: Option<String>,
+    pub body: Vec<u8>,
 }
 
 const MAX_HEADER_BYTES: usize = 8 * 1024;
+const MAX_BODY_BYTES: usize = 16 * 1024;
 const MAX_CONNECTIONS: usize = 16;
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Reads a request line and headers. The body, if any, is ignored.
+fn bad(msg: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, msg.to_owned())
+}
+
+/// Reads a request line, headers and a `Content-Length` body.
 pub fn read_request<R: BufRead>(r: &mut R) -> io::Result<Request> {
     let mut total = 0;
     let mut line = String::new();
-    let mut next = |line: &mut String| -> io::Result<()> {
+    let mut next = |r: &mut R, line: &mut String| -> io::Result<()> {
         line.clear();
         let n = r.read_line(line)?;
         total += n;
         if n == 0 || total > MAX_HEADER_BYTES {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "bad request"));
+            return Err(bad("bad request"));
         }
         Ok(())
     };
-    next(&mut line)?;
+    next(r, &mut line)?;
     let mut parts = line.split_ascii_whitespace();
     let (Some(method), Some(target)) = (parts.next(), parts.next()) else {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "bad request line"));
+        return Err(bad("bad request line"));
     };
-    let method = method.to_owned();
-    let path = target.split('?').next().unwrap_or_default().to_owned();
-    let mut bearer = None;
+    let mut req = Request {
+        method: method.to_owned(),
+        path: target.split('?').next().unwrap_or_default().to_owned(),
+        ..Request::default()
+    };
+    let mut length = 0usize;
     loop {
-        next(&mut line)?;
+        next(r, &mut line)?;
         let l = line.trim_end();
         if l.is_empty() {
             break;
         }
-        if let Some((k, v)) = l.split_once(':')
-            && k.trim().eq_ignore_ascii_case("authorization")
-            && let Some(t) = v.trim().get(7..).filter(|_| v.trim()[..7].eq_ignore_ascii_case("bearer "))
-        {
-            bearer = Some(t.trim().to_owned());
+        let Some((k, v)) = l.split_once(':') else { continue };
+        let (k, v) = (k.trim(), v.trim());
+        if k.eq_ignore_ascii_case("authorization") {
+            if let Some(t) = v.get(7..).filter(|_| v[..7].eq_ignore_ascii_case("bearer ")) {
+                req.bearer = Some(t.trim().to_owned());
+            }
+        } else if k.eq_ignore_ascii_case("host") {
+            req.host = Some(v.to_owned());
+        } else if k.eq_ignore_ascii_case("content-length") {
+            length = v.parse().map_err(|_| bad("bad content-length"))?;
+            if length > MAX_BODY_BYTES {
+                return Err(bad("body too large"));
+            }
         }
     }
-    Ok(Request { method, path, bearer })
-}
-
-/// Compares in time that depends only on the lengths.
-fn token_eq(a: &str, b: &str) -> bool {
-    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+    req.body = vec![0; length];
+    r.read_exact(&mut req.body)?;
+    Ok(req)
 }
 
 /// What to send back: a plain response or the event stream.
@@ -123,68 +165,195 @@ pub enum Reply {
     Events,
 }
 
-pub fn route(req: &Request, token: &str, shared: &Shared) -> Reply {
-    let err = |code, msg: &str| Reply::Json(code, serde_json::json!({ "error": msg }).to_string());
-    if req.path == "/v1/health" {
-        return match req.method.as_str() {
-            "GET" => Reply::Json(200, shared.health()),
-            _ => err(405, "method not allowed"),
-        };
+fn err(code: u16, msg: &str) -> Reply {
+    Reply::Json(code, json!({ "error": msg }).to_string())
+}
+
+fn ok(v: &serde_json::Value) -> Reply {
+    Reply::Json(200, v.to_string())
+}
+
+/// Percent-encodes everything but unreserved characters.
+fn query_escape(s: &str) -> String {
+    s.bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
+}
+
+/// The URL a pairing QR code holds.
+#[must_use]
+pub fn pair_url(host: &str, port: u16, fingerprint: &str, code: &str, name: &str) -> String {
+    format!(
+        "bedussi://pair?host={}&port={port}&fp={fingerprint}&code={code}&name={}",
+        query_escape(host),
+        query_escape(name)
+    )
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PairBody {
+    code: String,
+    device_name: String,
+}
+
+pub fn route(app: &App, req: &Request, now_ms: u64) -> Reply {
+    let m = req.method.as_str();
+    match req.path.as_str() {
+        "/v1/health" => {
+            return if m == "GET" { Reply::Json(200, app.shared.health()) } else { err(405, "method not allowed") };
+        }
+        "/v1/pair" => {
+            if m != "POST" {
+                return err(405, "method not allowed");
+            }
+            let Ok(body) = serde_json::from_slice::<PairBody>(&req.body) else {
+                return err(400, "expected {\"code\": ..., \"deviceName\": ...}");
+            };
+            return match lock(&app.devices).pair(&body.code, &body.device_name, now_ms) {
+                Ok((device, token)) => {
+                    eprintln!("bedussi-hub: paired {:?} as {}", device.name, device.id);
+                    ok(&json!({"deviceId": device.id, "token": token}))
+                }
+                Err(PairError::BadCode) => {
+                    // Slow down guessing; codes are 128-bit anyway.
+                    thread::sleep(Duration::from_millis(250));
+                    err(403, "invalid or expired pairing code")
+                }
+                Err(PairError::BadName) => err(400, "deviceName must be 1 to 64 printable characters"),
+                Err(PairError::Io(e)) => err(500, &e),
+            };
+        }
+        _ => {}
     }
-    let authorized = req.bearer.as_deref().is_some_and(|b| token_eq(b, token));
-    if !authorized {
+
+    let device = req
+        .bearer
+        .as_deref()
+        .and_then(|t| lock(&app.devices).authenticate(t, now_ms));
+    let Some(device) = device else {
         return err(401, "unauthorized");
-    }
-    match (req.method.as_str(), req.path.as_str()) {
-        ("GET", "/v1/state") => Reply::Json(200, shared.snapshot().0),
+    };
+
+    match (m, req.path.as_str()) {
+        ("GET", "/v1/state") => Reply::Json(200, app.shared.snapshot().0),
         ("GET", "/v1/events") => Reply::Events,
-        ("POST", "/v1/commands") => err(
-            409,
-            "shadow mode: Eight Sleep's software is running the bed, so this hub only reads",
-        ),
-        (_, "/v1/state" | "/v1/events" | "/v1/commands") => err(405, "method not allowed"),
+        ("POST", "/v1/commands") => command(app, &req.body),
+        ("POST", "/v1/pairing-codes") => match devices::create_code(&app.dir, now_ms) {
+            Ok((code, expires_ms)) => {
+                let host = req
+                    .host
+                    .as_deref()
+                    .map(|h| h.rsplit_once(':').map_or(h, |(h, _)| h))
+                    .unwrap_or_default();
+                let name = app.shared.name();
+                ok(&json!({
+                    "code": code,
+                    "expiresMs": expires_ms,
+                    "url": pair_url(host, app.port, &app.fingerprint, &code, &name),
+                }))
+            }
+            Err(e) => err(500, &e.to_string()),
+        },
+        ("GET", "/v1/devices") => {
+            let list = lock(&app.devices).list();
+            ok(&json!({"devices": list, "you": device}))
+        }
+        ("DELETE", p) if p.starts_with("/v1/devices/") => {
+            let id = &p["/v1/devices/".len()..];
+            match lock(&app.devices).revoke(id) {
+                Ok(true) => {
+                    eprintln!("bedussi-hub: revoked device {id}");
+                    ok(&json!({"ok": true}))
+                }
+                Ok(false) => err(404, "no such device"),
+                Err(e) => err(500, &e.to_string()),
+            }
+        }
+        (_, "/v1/state" | "/v1/events" | "/v1/commands" | "/v1/pairing-codes" | "/v1/devices") => {
+            err(405, "method not allowed")
+        }
         _ => err(404, "not found"),
+    }
+}
+
+fn command(app: &App, body: &[u8]) -> Reply {
+    let Some(control) = &app.control else {
+        return err(409, "shadow mode: Eight Sleep's software is running the bed, so this hub only reads");
+    };
+    let cmd: Cmd = match serde_json::from_slice(body) {
+        Ok(c) => c,
+        Err(e) => return err(400, &format!("bad command: {e}")),
+    };
+    if cmd == Cmd::Unsupported {
+        return err(501, "not supported by the hub yet");
+    }
+    let (tx, rx) = mpsc::channel();
+    if lock(control).send(control::Request { cmd: cmd.clone(), reply: tx }).is_err() {
+        return err(503, "control thread is not running");
+    }
+    match rx.recv_timeout(COMMAND_TIMEOUT) {
+        Ok(Ok(())) => {
+            eprintln!("bedussi-hub: command {cmd:?} done");
+            ok(&json!({"ok": true}))
+        }
+        Ok(Err(e)) => err(502, &e),
+        Err(_) => err(504, "frank did not answer in time"),
     }
 }
 
 fn status_text(code: u16) -> &'static str {
     match code {
         200 => "OK",
+        400 => "Bad Request",
         401 => "Unauthorized",
+        403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
         409 => "Conflict",
-        _ => "Bad Request",
+        501 => "Not Implemented",
+        502 => "Bad Gateway",
+        503 => "Service Unavailable",
+        504 => "Gateway Timeout",
+        _ => "Internal Server Error",
     }
 }
 
-fn handle(stream: TcpStream, token: &str, shared: &Shared) -> io::Result<()> {
-    stream.set_read_timeout(Some(Duration::from_secs(10)))?;
-    stream.set_write_timeout(Some(Duration::from_secs(10)))?;
-    let mut w = stream.try_clone()?;
-    let req = match read_request(&mut BufReader::new(stream)) {
-        Ok(r) => r,
-        Err(_) => {
-            let body = r#"{"error":"bad request"}"#;
-            return write!(
-                w,
-                "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-        }
+fn write_json<W: Write>(w: &mut W, code: u16, body: &str) -> io::Result<()> {
+    write!(
+        w,
+        "HTTP/1.1 {code} {}\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        status_text(code),
+        body.len()
+    )?;
+    w.flush()
+}
+
+fn handle(tcp: TcpStream, cfg: Arc<ServerConfig>, app: &App) -> io::Result<()> {
+    tcp.set_read_timeout(Some(Duration::from_secs(10)))?;
+    tcp.set_write_timeout(Some(Duration::from_secs(10)))?;
+    let conn = ServerConnection::new(cfg).map_err(io::Error::other)?;
+    let mut tls = StreamOwned::new(conn, tcp);
+    let req = read_request(&mut BufReader::new(&mut tls));
+    let result = match req {
+        Err(_) => write_json(&mut tls, 400, r#"{"error":"bad request"}"#),
+        Ok(req) => match route(app, &req, crate::now_ms()) {
+            Reply::Json(code, body) => write_json(&mut tls, code, &body),
+            Reply::Events => events(&mut tls, &app.shared),
+        },
     };
-    match route(&req, token, shared) {
-        Reply::Json(code, body) => write!(
-            w,
-            "HTTP/1.1 {code} {}\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            status_text(code),
-            body.len()
-        ),
-        Reply::Events => events(&mut w, shared),
-    }
+    tls.conn.send_close_notify();
+    let _ = tls.flush();
+    result
 }
 
-fn events(w: &mut TcpStream, shared: &Shared) -> io::Result<()> {
+fn events<W: Write>(w: &mut W, shared: &Shared) -> io::Result<()> {
     w.write_all(
         b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: keep-alive\r\n\r\n",
     )?;
@@ -203,18 +372,17 @@ fn events(w: &mut TcpStream, shared: &Shared) -> io::Result<()> {
 }
 
 /// Serves until the listener fails.
-pub fn serve(listener: &TcpListener, token: Arc<String>, shared: Arc<Shared>) -> io::Error {
+pub fn serve(listener: &TcpListener, cfg: &Arc<ServerConfig>, app: &Arc<App>) -> io::Error {
     let active = Arc::new(AtomicUsize::new(0));
     for conn in listener.incoming() {
         let Ok(stream) = conn else { continue };
         if active.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
             active.fetch_sub(1, Ordering::SeqCst);
-            drop(stream);
             continue;
         }
-        let (token, shared, active) = (token.clone(), shared.clone(), active.clone());
+        let (cfg, app, active) = (cfg.clone(), app.clone(), active.clone());
         thread::spawn(move || {
-            let _ = handle(stream, &token, &shared);
+            let _ = handle(stream, cfg, &app);
             active.fetch_sub(1, Ordering::SeqCst);
         });
     }
@@ -224,6 +392,8 @@ pub fn serve(listener: &TcpListener, token: Arc<String>, shared: Arc<Shared>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::files;
+    use crate::state::Mode;
     use std::io::Cursor;
 
     fn req(raw: &str) -> Request {
@@ -232,46 +402,111 @@ mod tests {
 
     #[test]
     fn parses_request() {
-        let r = req("GET /v1/state?x=1 HTTP/1.1\r\nHost: h\r\nauthorization: Bearer  abc \r\n\r\n");
-        assert_eq!(
-            r,
-            Request { method: "GET".into(), path: "/v1/state".into(), bearer: Some("abc".into()) }
-        );
+        let r = req("POST /v1/pair?x=1 HTTP/1.1\r\nHost: 10.0.0.2:8790\r\nauthorization: Bearer  abc \r\nContent-Length: 2\r\n\r\n{}");
+        assert_eq!(r.method, "POST");
+        assert_eq!(r.path, "/v1/pair");
+        assert_eq!(r.bearer.as_deref(), Some("abc"));
+        assert_eq!(r.host.as_deref(), Some("10.0.0.2:8790"));
+        assert_eq!(r.body, b"{}");
         assert!(read_request(&mut Cursor::new(&b"GET\r\n\r\n"[..])).is_err());
         assert!(read_request(&mut Cursor::new(&b"GET / HTTP/1.1\r\n"[..])).is_err());
         let huge = format!("GET / HTTP/1.1\r\nX: {}\r\n\r\n", "a".repeat(9000));
         assert!(read_request(&mut Cursor::new(huge.as_bytes())).is_err());
+        assert!(read_request(&mut Cursor::new(&b"POST / HTTP/1.1\r\nContent-Length: 99999\r\n\r\n"[..])).is_err());
+        assert!(read_request(&mut Cursor::new(&b"POST / HTTP/1.1\r\nContent-Length: 5\r\n\r\nab"[..])).is_err());
+    }
+
+    fn app(control: Option<Sender<control::Request>>) -> App {
+        let dir = files::test_dir("api");
+        App {
+            shared: Shared::new(HubState::new("pod".into(), if control.is_some() { Mode::Control } else { Mode::Shadow })),
+            devices: Mutex::new(Devices::load(&dir).unwrap()),
+            control: control.map(Mutex::new),
+            dir,
+            port: 8790,
+            fingerprint: "ab".repeat(32),
+        }
+    }
+
+    fn call(app: &App, m: &str, p: &str, bearer: Option<&str>, body: &str) -> (u16, serde_json::Value) {
+        let r = Request {
+            method: m.into(),
+            path: p.into(),
+            bearer: bearer.map(Into::into),
+            host: Some("10.0.0.2:8790".into()),
+            body: body.as_bytes().to_vec(),
+        };
+        match route(app, &r, 1000) {
+            Reply::Json(c, b) => (c, serde_json::from_str(&b).unwrap()),
+            Reply::Events => (0, serde_json::Value::Null),
+        }
+    }
+
+    fn paired(app: &App) -> String {
+        let (code, _) = devices::create_code(&app.dir, 900).unwrap();
+        let (c, v) = call(app, "POST", "/v1/pair", None, &format!(r#"{{"code":"{code}","deviceName":"phone"}}"#));
+        assert_eq!(c, 200);
+        v["token"].as_str().unwrap().to_owned()
     }
 
     #[test]
-    fn routes_and_auth() {
-        let shared = Shared::new(HubState::new("pod".into()));
-        let r = |m: &str, p: &str, b: Option<&str>| {
-            route(
-                &Request { method: m.into(), path: p.into(), bearer: b.map(Into::into) },
-                "secret",
-                &shared,
-            )
-        };
-        let code = |reply: Reply| match reply {
-            Reply::Json(c, _) => c,
-            Reply::Events => 0,
-        };
-        assert_eq!(code(r("GET", "/v1/health", None)), 200);
-        assert_eq!(code(r("GET", "/v1/state", None)), 401);
-        assert_eq!(code(r("GET", "/v1/state", Some("wrong!"))), 401);
-        assert_eq!(code(r("GET", "/v1/state", Some("secret"))), 200);
-        assert_eq!(r("GET", "/v1/events", Some("secret")), Reply::Events);
-        assert_eq!(code(r("POST", "/v1/commands", Some("secret"))), 409);
-        assert_eq!(code(r("DELETE", "/v1/state", Some("secret"))), 405);
-        assert_eq!(code(r("GET", "/nope", Some("secret"))), 404);
-        // Unknown paths reveal nothing without the token.
-        assert_eq!(code(r("GET", "/nope", None)), 401);
+    fn pairing_and_auth() {
+        let a = app(None);
+        assert_eq!(call(&a, "GET", "/v1/health", None, "").0, 200);
+        assert_eq!(call(&a, "GET", "/v1/state", None, "").0, 401);
+        assert_eq!(call(&a, "GET", "/nope", None, "").0, 401);
+        assert_eq!(call(&a, "POST", "/v1/pair", None, r#"{"code":"x","deviceName":"p"}"#).0, 403);
+        assert_eq!(call(&a, "POST", "/v1/pair", None, "nonsense").0, 400);
+        let t = paired(&a);
+        assert_eq!(call(&a, "GET", "/v1/state", Some(&t), "").0, 200);
+        assert_eq!(call(&a, "GET", "/v1/events", Some(&t), "").0, 0);
+        assert_eq!(call(&a, "GET", "/nope", Some(&t), "").0, 404);
+        assert_eq!(call(&a, "PUT", "/v1/state", Some(&t), "").0, 405);
+
+        // A paired phone can invite another, with a QR URL for this host.
+        let (c, v) = call(&a, "POST", "/v1/pairing-codes", Some(&t), "");
+        assert_eq!(c, 200);
+        let url = v["url"].as_str().unwrap();
+        assert!(url.starts_with("bedussi://pair?host=10.0.0.2&port=8790&fp=abab"), "{url}");
+        let (c, v) = call(&a, "POST", "/v1/pair", None, &format!(r#"{{"code":"{}","deviceName":"second"}}"#, v["code"].as_str().unwrap()));
+        assert_eq!(c, 200);
+        let second = v["deviceId"].as_str().unwrap().to_owned();
+
+        let (_, v) = call(&a, "GET", "/v1/devices", Some(&t), "");
+        assert_eq!(v["devices"].as_array().unwrap().len(), 2);
+        assert!(v.to_string().find("tokenSha256").is_none());
+        assert_eq!(call(&a, "DELETE", &format!("/v1/devices/{second}"), Some(&t), "").0, 200);
+        assert_eq!(call(&a, "DELETE", &format!("/v1/devices/{second}"), Some(&t), "").0, 404);
+    }
+
+    #[test]
+    fn commands_in_shadow_and_control() {
+        let a = app(None);
+        let t = paired(&a);
+        let set = r#"{"type":"setLevel","zone":"left","level":-20}"#;
+        assert_eq!(call(&a, "POST", "/v1/commands", Some(&t), set).0, 409);
+
+        let (tx, rx) = mpsc::channel::<control::Request>();
+        let a = app(Some(tx));
+        let t = paired(&a);
+        let worker = thread::spawn(move || {
+            let r = rx.recv().unwrap();
+            assert_eq!(r.cmd, Cmd::SetLevel { zone: control::Zone::Left, level: -20 });
+            r.reply.send(Ok(())).unwrap();
+            let r = rx.recv().unwrap();
+            r.reply.send(Err("frank is not connected".into())).unwrap();
+        });
+        assert_eq!(call(&a, "POST", "/v1/commands", Some(&t), set).0, 200);
+        let (c, v) = call(&a, "POST", "/v1/commands", Some(&t), set);
+        assert_eq!((c, v["error"].as_str()), (502, Some("frank is not connected")));
+        worker.join().unwrap();
+        assert_eq!(call(&a, "POST", "/v1/commands", Some(&t), r#"{"type":"moveBase"}"#).0, 501);
+        assert_eq!(call(&a, "POST", "/v1/commands", Some(&t), r#"{"type":"setLevel"}"#).0, 400);
     }
 
     #[test]
     fn change_wakes_waiters() {
-        let shared = Shared::new(HubState::new("pod".into()));
+        let shared = Shared::new(HubState::new("pod".into(), Mode::Shadow));
         assert!(!shared.wait_change(0, Duration::from_millis(10)));
         shared.update(|_| false);
         assert!(!shared.wait_change(0, Duration::from_millis(10)));
@@ -280,9 +515,7 @@ mod tests {
     }
 
     #[test]
-    fn token_compare() {
-        assert!(token_eq("abc", "abc"));
-        assert!(!token_eq("abc", "abd"));
-        assert!(!token_eq("abc", "abcd"));
+    fn url_escaping() {
+        assert_eq!(pair_url("h", 1, "f", "c", "eight pod&x"), "bedussi://pair?host=h&port=1&fp=f&code=c&name=eight%20pod%26x");
     }
 }

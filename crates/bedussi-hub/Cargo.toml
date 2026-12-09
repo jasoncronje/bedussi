@@ -1,14 +1,18 @@
 [package]
 name = "bedussi-hub"
 version = "0.1.0"
-description = "The Bedussi hub program. Shadow mode: reads the Pod's live state from the hub's NATS bus and serves it to the app over a local HTTP API, changing nothing."
+description = "The Bedussi hub program: reads the Pod's live state from NATS, drives frank over dac.sock in control mode, and serves the app over a paired, TLS-encrypted local API."
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
 
 [dependencies]
+frank-proto = { path = "../frank-proto" }
 raw-sensor = { path = "../raw-sensor" }
+rcgen = { version = "0.13", default-features = false, features = ["ring"] }
+ring = "0.17"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
