@@ -1,5 +1,5 @@
 # Builds the GitHub Pages site: the landing page (landing/) at the root and the
-# Starlight docs (docs-site/, reading docs/) at /bedussi/docs/.
+# Starlight docs (docs-site/, reading docs/) at /docs/ (https://bedussi.app/docs/).
 name: Pages
 
 on:

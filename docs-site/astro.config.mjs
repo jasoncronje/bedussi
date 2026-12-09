@@ -3,8 +3,8 @@ import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 
 export default defineConfig({
-  site: 'https://jasoncronje.github.io',
-  base: '/bedussi/docs',
+  site: 'https://bedussi.app',
+  base: '/docs',
   integrations: [
     starlight({
       title: 'Bedussi',
@@ -16,7 +16,7 @@ export default defineConfig({
       },
       social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/jasoncronje/bedussi' }],
       customCss: ['./src/styles/theme.css'],
-      head: [{ tag: 'script', attrs: { type: 'module', src: '/bedussi/docs/zoom.js' } }],
+      head: [{ tag: 'script', attrs: { type: 'module', src: '/docs/zoom.js' } }],
       lastUpdated: false,
       sidebar: [
         {

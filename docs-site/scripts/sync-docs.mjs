@@ -8,8 +8,9 @@ import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 const src = join(here, '../../docs');
 const out = join(here, '../src/content/docs');
-const base = '/bedussi/docs';
+const base = '/docs';
 const skipDirs = new Set(['brand']);
+const repoBlob = 'https://github.com/jasoncronje/bedussi/blob/main/';
 const editBase = 'https://github.com/jasoncronje/bedussi/edit/main/docs/';
 
 const slug = (p) => p.replace(/\.md$/, '').split('/').map((s) => s.toLowerCase()).join('/');
@@ -55,6 +56,12 @@ for (const file of walk(src)) {
     const resolved = posix.normalize(posix.join(posix.dirname(rel), target));
     const page = slug(resolved) === 'index' ? '' : `${slug(resolved)}/`;
     return `](${base}/${page}${hash})`;
+  });
+  // [x](../crates/foo.rs) -> GitHub, since only docs/ is on the site.
+  text = text.replace(/\]\((?!https?:|#|\/)([^)\s#]+)(#[^)]*)?\)/g, (match, target, hash = '') => {
+    const resolved = posix.normalize(posix.join('docs', posix.dirname(rel), target));
+    if (resolved.startsWith('docs/')) return match;
+    return `](${repoBlob}${resolved}${hash})`;
   });
   writeFileSync(dest, text);
 }
