@@ -40,6 +40,13 @@ struct WireState: Decodable, Equatable {
     var right: Side?
     var water: Water?
     var frank: Frank?
+    /// The bed's IANA time zone, which the hub's schedules run in. Nil until a phone sets it.
+    var timeZone: String?
+    /// Stored and run by the hub. Empty until a phone saves one. A profile
+    /// this app cannot read is left out rather than losing the whole state.
+    var profiles: [Lossy<Profile>]?
+    /// Left, then right: Cool fast runs until here (Unix ms).
+    var coolFastUntilMs: [Double?]?
 
     /// True when the hub runs the bed and accepts temperature commands.
     var isControlling: Bool { hub?.mode == "control" }
@@ -54,6 +61,12 @@ struct WireState: Decodable, Equatable {
         }
         if let left { left.apply(to: &snapshot.left) }
         if let right { right.apply(to: &snapshot.right) }
+        if let coolFastUntilMs, coolFastUntilMs.count == 2 {
+            snapshot.left.coolFastUntil = coolFastUntilMs[0].map { Date(timeIntervalSince1970: $0 / 1000) }
+            snapshot.right.coolFastUntil = coolFastUntilMs[1].map { Date(timeIntervalSince1970: $0 / 1000) }
+        }
+        let readable = profiles?.compactMap(\.value) ?? []
+        if !readable.isEmpty { snapshot.profiles = readable }
         snapshot.isPriming = water?.isPriming ?? false
         if let hasWater = water?.hasWater { snapshot.hasWater = hasWater }
     }
@@ -73,6 +86,11 @@ struct WireCommand: Encodable, Equatable {
     var zone: String?
     var level: Int?
     var isOn: Bool?
+    var minutes: Int?
+    var id: String?
+    var profileId: String?
+    var profile: Profile?
+    var timeZone: String?
 
     /// Nil for commands the hub does not run yet.
     init?(_ command: HubCommand) {
@@ -81,18 +99,60 @@ struct WireCommand: Encodable, Equatable {
             self.init(type: "setLevel", zone: zone.rawValue, level: level)
         case .setPower(let zone, let isOn):
             self.init(type: "setPower", zone: zone.rawValue, isOn: isOn)
+        case .coolFast(let zone, let minutes):
+            self.init(type: "coolFast", zone: zone.rawValue, minutes: minutes)
         case .prime:
             self.init(type: "prime")
+        case .saveProfile(let profile):
+            self.init(type: "saveProfile", profile: profile)
+        case .deleteProfile(let id):
+            self.init(type: "deleteProfile", id: id.uuidString)
+        case .startNap(let profileID, let minutes):
+            self.init(type: "startNap", minutes: minutes, profileId: profileID.uuidString)
+        case .cancelNap(let profileID):
+            self.init(type: "cancelNap", profileId: profileID.uuidString)
         default:
             return nil
         }
     }
 
-    init(type: String, zone: String? = nil, level: Int? = nil, isOn: Bool? = nil) {
+    init(
+        type: String, zone: String? = nil, level: Int? = nil, isOn: Bool? = nil, minutes: Int? = nil,
+        id: String? = nil, profileId: String? = nil, profile: Profile? = nil, timeZone: String? = nil
+    ) {
         self.type = type
         self.zone = zone
         self.level = level
         self.isOn = isOn
+        self.minutes = minutes
+        self.id = id
+        self.profileId = profileId
+        self.profile = profile
+        self.timeZone = timeZone
+    }
+}
+
+/// The hub's JSON coders. Dates go over the wire as Unix milliseconds.
+enum HubJSON {
+    static var encoder: JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .millisecondsSince1970
+        return encoder
+    }
+
+    static var decoder: JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .millisecondsSince1970
+        return decoder
+    }
+}
+
+/// Decodes to nil instead of failing.
+struct Lossy<Value: Decodable & Equatable>: Decodable, Equatable {
+    var value: Value?
+
+    init(from decoder: any Decoder) throws {
+        value = try? Value(from: decoder)
     }
 }
 

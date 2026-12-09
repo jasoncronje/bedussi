@@ -18,6 +18,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::control::{self, Cmd};
+use crate::schedule::{Effect, Scheduler};
 use crate::devices::{self, Devices, PairError};
 use crate::state::HubState;
 
@@ -85,6 +86,7 @@ pub struct App {
     pub devices: Mutex<Devices>,
     /// Present in control mode.
     pub control: Option<Mutex<Sender<control::Request>>>,
+    pub schedule: Arc<Mutex<Scheduler>>,
     pub dir: PathBuf,
     pub port: u16,
     pub fingerprint: String,
@@ -283,28 +285,107 @@ pub fn route(app: &App, req: &Request, now_ms: u64) -> Reply {
     }
 }
 
+/// Shows the scheduler's state in the API state.
+pub fn publish(shared: &Shared, schedule: &Scheduler) {
+    let view = schedule.view();
+    shared.update(|s| s.set_schedule(view, crate::now_ms()));
+}
+
+/// Runs frank commands on the control thread and waits for frank's answer.
+pub fn run_frank(control: &Mutex<Sender<control::Request>>, cmds: Vec<frank_proto::Command>) -> Result<(), (u16, String)> {
+    if cmds.is_empty() {
+        return Ok(());
+    }
+    let (tx, rx) = mpsc::channel();
+    if lock(control).send(control::Request { cmds, reply: tx }).is_err() {
+        return Err((503, "control thread is not running".into()));
+    }
+    match rx.recv_timeout(COMMAND_TIMEOUT) {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(e)) => Err((502, e)),
+        Err(_) => Err((504, "frank did not answer in time".into())),
+    }
+}
+
+const SHADOW: &str = "shadow mode: Eight Sleep's software is running the bed, so this hub only reads";
+
 fn command(app: &App, body: &[u8]) -> Reply {
-    let Some(control) = &app.control else {
-        return err(409, "shadow mode: Eight Sleep's software is running the bed, so this hub only reads");
-    };
     let cmd: Cmd = match serde_json::from_slice(body) {
         Ok(c) => c,
         Err(e) => return err(400, &format!("bad command: {e}")),
     };
+    let limits = app.shared.limits();
+    let now = i64::try_from(crate::now_ms()).unwrap_or(i64::MAX);
+
+    // Schedule changes are stored in either mode; the hub runs them once it
+    // controls the bed.
+    let stored = {
+        let mut schedule = lock(&app.schedule);
+        let result = match &cmd {
+            Cmd::SaveProfile { profile } => Some(schedule.save_profile((**profile).clone(), limits)),
+            Cmd::DeleteProfile { id } => Some(schedule.delete_profile(id)),
+            Cmd::CancelNap { profile_id } => Some(schedule.cancel_nap(profile_id)),
+            Cmd::SetTimeZone { time_zone } => Some(schedule.set_time_zone(time_zone)),
+            _ => None,
+        };
+        if result.is_some() {
+            publish(&app.shared, &schedule);
+        }
+        result
+    };
+    if let Some(result) = stored {
+        return match result {
+            Ok(()) => {
+                eprintln!("bedussi-hub: {}", describe(&cmd));
+                ok(&json!({"ok": true}))
+            }
+            Err(e) if e == "no such profile" => err(404, &e),
+            Err(e) => err(400, &e),
+        };
+    }
+
     if cmd == Cmd::Unsupported {
         return err(501, "not supported by the hub yet");
     }
-    let (tx, rx) = mpsc::channel();
-    if lock(control).send(control::Request { cmd: cmd.clone(), reply: tx }).is_err() {
-        return err(503, "control thread is not running");
-    }
-    match rx.recv_timeout(COMMAND_TIMEOUT) {
-        Ok(Ok(())) => {
-            eprintln!("bedussi-hub: command {cmd:?} done");
+    let Some(control) = &app.control else {
+        return err(409, SHADOW);
+    };
+    let cmds = {
+        let mut schedule = lock(&app.schedule);
+        let effects: Result<Vec<Effect>, String> = match &cmd {
+            Cmd::CoolFast { zone, minutes } => Ok(schedule.cool_fast(*zone, *minutes, now, limits)),
+            Cmd::StartNap { profile_id, minutes } => schedule.start_nap(profile_id, *minutes, now),
+            Cmd::SetLevel { zone, .. } | Cmd::SetPower { zone, .. } => {
+                schedule.manual(*zone);
+                Ok(Vec::new())
+            }
+            _ => Ok(Vec::new()),
+        };
+        publish(&app.shared, &schedule);
+        match effects {
+            Ok(e) if !e.is_empty() => control::effect_commands(&e, limits.0, limits.1),
+            Ok(_) => match control::frank_commands(&cmd, limits.0, limits.1) {
+                Ok(c) => c,
+                Err(e) => return err(400, &e),
+            },
+            Err(e) => return err(404, &e),
+        }
+    };
+    match run_frank(control, cmds) {
+        Ok(()) => {
+            eprintln!("bedussi-hub: {} done", describe(&cmd));
             ok(&json!({"ok": true}))
         }
-        Ok(Err(e)) => err(502, &e),
-        Err(_) => err(504, "frank did not answer in time"),
+        Err((code, e)) => err(code, &e),
+    }
+}
+
+/// A log line for a command, without whole profiles.
+fn describe(cmd: &Cmd) -> String {
+    match cmd {
+        Cmd::SaveProfile { profile } => format!("saved profile {:?}", profile.name),
+        Cmd::DeleteProfile { id } => format!("deleted profile {id}"),
+        other => format!("command {other:?}"),
     }
 }
 
@@ -422,6 +503,7 @@ mod tests {
             shared: Shared::new(HubState::new("pod".into(), if control.is_some() { Mode::Control } else { Mode::Shadow })),
             devices: Mutex::new(Devices::load(&dir).unwrap()),
             control: control.map(Mutex::new),
+            schedule: Arc::new(Mutex::new(Scheduler::load(&dir, 0).unwrap())),
             dir,
             port: 8790,
             fingerprint: "ab".repeat(32),
@@ -491,7 +573,10 @@ mod tests {
         let t = paired(&a);
         let worker = thread::spawn(move || {
             let r = rx.recv().unwrap();
-            assert_eq!(r.cmd, Cmd::SetLevel { zone: control::Zone::Left, level: -20 });
+            assert_eq!(
+                r.cmds,
+                [frank_proto::Command::TempLevel { side: frank_proto::Side::Left, level: frank_proto::Level::clamped(-20) }]
+            );
             r.reply.send(Ok(())).unwrap();
             let r = rx.recv().unwrap();
             r.reply.send(Err("frank is not connected".into())).unwrap();
@@ -502,6 +587,28 @@ mod tests {
         worker.join().unwrap();
         assert_eq!(call(&a, "POST", "/v1/commands", Some(&t), r#"{"type":"moveBase"}"#).0, 501);
         assert_eq!(call(&a, "POST", "/v1/commands", Some(&t), r#"{"type":"setLevel"}"#).0, 400);
+    }
+
+    #[test]
+    fn schedules_are_kept_in_shadow_mode() {
+        let a = app(None);
+        let t = paired(&a);
+        let post = |body: &str| call(&a, "POST", "/v1/commands", Some(&t), body);
+        assert_eq!(post(r#"{"type":"setTimeZone","timeZone":"Europe/Nowhere"}"#).0, 400);
+        assert_eq!(post(r#"{"type":"setTimeZone","timeZone":"America/Los_Angeles"}"#).0, 200);
+        let profile = r#"{"type":"saveProfile","profile":{"id":"P1","name":"Alex","zone":"left","isPaused":false,"isAway":false,
+            "night":{"bedtime":{"minutes":1320},"bedtimeLevel":0,"nightLevel":-20,"dawnLevel":0,"leadMinutes":30,
+            "nightAfterMinutes":60,"dawnAfterMinutes":240,"offAfterAlarmMinutes":30,"fallbackMinutes":600},
+            "alarms":[],"base":{"x":1},"audio":{}}}"#;
+        assert_eq!(post(profile).0, 200);
+        let (_, state) = call(&a, "GET", "/v1/state", Some(&t), "");
+        assert_eq!(state["timeZone"], "America/Los_Angeles");
+        assert_eq!(state["profiles"][0]["name"], "Alex");
+        assert_eq!(state["profiles"][0]["base"]["x"], 1);
+        assert_eq!(state["coolFastUntilMs"], serde_json::json!([null, null]));
+        assert_eq!(post(r#"{"type":"deleteProfile","id":"nope"}"#).0, 404);
+        assert_eq!(post(r#"{"type":"startNap","profileId":"P1","minutes":20}"#).0, 409);
+        assert_eq!(post(r#"{"type":"deleteProfile","id":"p1"}"#).0, 200);
     }
 
     #[test]

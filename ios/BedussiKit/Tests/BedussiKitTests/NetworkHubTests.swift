@@ -87,8 +87,37 @@ import Testing
         #expect(try json(.setLevel(.left, level: -20)) == ["type": "setLevel", "zone": "left", "level": -20])
         #expect(try json(.setPower(.both, isOn: true)) == ["type": "setPower", "zone": "both", "isOn": true])
         #expect(try json(.prime) == ["type": "prime"])
+        #expect(try json(.coolFast(.left, minutes: 10)) == ["type": "coolFast", "zone": "left", "minutes": 10])
+        let id = UUID()
+        #expect(try json(.deleteProfile(id: id)) == ["type": "deleteProfile", "id": id.uuidString])
+        #expect(try json(.startNap(profileID: id, minutes: 20)) == ["type": "startNap", "profileId": id.uuidString, "minutes": 20])
+        #expect(try json(.cancelNap(profileID: id)) == ["type": "cancelNap", "profileId": id.uuidString])
         #expect(try json(.setVolume(3)) == nil)
-        #expect(try json(.coolFast(.left, minutes: 10)) == nil)
+        #expect(try json(.stopAlarm(id: id)) == nil)
+    }
+
+    @Test func profilesComeBackFromTheHub() throws {
+        var profile = try #require(HubSnapshot.demo.profiles.first)
+        profile.napEndsAt = Date(timeIntervalSince1970: 1_796_786_728.488)
+        let sent = try HubJSON.encoder.encode(try #require(WireCommand(.saveProfile(profile))))
+        let object = try #require(try JSONSerialization.jsonObject(with: sent) as? [String: Any])
+        #expect((object["profile"] as? [String: Any])?["napEndsAt"] as? Double == 1_796_786_728_488)
+
+        // The hub echoes the profile in `profiles`, plus one it cannot be read.
+        let state: [String: Any] = [
+            "profiles": [object["profile"] as Any, ["id": "x"]],
+            "coolFastUntilMs": [1_796_786_728_000.0, NSNull()],
+            "timeZone": "America/Los_Angeles",
+        ]
+        let data = try JSONSerialization.data(withJSONObject: state)
+        let wire = try HubJSON.decoder.decode(WireState.self, from: data)
+        var snapshot = HubSnapshot.demo
+        snapshot.profiles = []
+        wire.apply(to: &snapshot)
+        #expect(snapshot.profiles == [profile])
+        #expect(snapshot.left.coolFastUntil == Date(timeIntervalSince1970: 1_796_786_728))
+        #expect(snapshot.right.coolFastUntil == nil)
+        #expect(wire.timeZone == "America/Los_Angeles")
     }
 
     @Test func parsesTheEventStream() {
@@ -146,6 +175,23 @@ import Testing
         let snapshot = try #require(await first.value, "no state within 20 s")
         print("live:", snapshot.hubName, snapshot.hubVersion, snapshot.left, snapshot.right, snapshot.limits, "priming", snapshot.isPriming)
         #expect(snapshot.hubName == link.hubName || !snapshot.hubName.isEmpty)
+        // Profiles are stored in either mode and come back whole.
+        var profile = try #require(HubSnapshot.demo.profiles.first)
+        profile.id = UUID()
+        profile.name = "BedussiKit test"
+        profile.isPaused = false
+        try await hub.send(.saveProfile(profile))
+        var stored: Profile?
+        for _ in 0..<50 where stored == nil {
+            try await Task.sleep(for: .milliseconds(100))
+            stored = await hub.currentSnapshot.profiles.first { $0.id == profile.id }
+        }
+        let saved = try #require(stored, "the saved profile did not come back")
+        print("live profile:", saved.name, saved.zone, saved.isPaused, saved.night.bedtime.minutes)
+        profile.isPaused = saved.isPaused
+        #expect(saved == profile)
+        try await hub.send(.deleteProfile(id: profile.id))
+
         let wrong = HubCredentials(host: link.host, port: link.port, fingerprint: Self.fp, token: credentials.token, deviceID: "x", hubName: "h")
         await #expect(throws: HubError.untrusted) { try await NetworkHub(credentials: wrong, base: .demo).send(.prime) }
         try await hub.unpair()

@@ -15,6 +15,9 @@ pub struct HubState {
     pub limits: Limits,
     #[serde(flatten)]
     pub live: Live,
+    /// Profiles, time zone and Cool fast, from the hub's scheduler.
+    #[serde(flatten)]
+    pub schedule: crate::schedule::View,
     pub meta: Meta,
 }
 
@@ -183,8 +186,19 @@ impl HubState {
                 },
                 ..Live::default()
             },
+            schedule: crate::schedule::View::default(),
             meta: Meta::default(),
         }
+    }
+
+    /// Shows the scheduler's profiles and Cool fast. Returns whether they changed.
+    pub fn set_schedule(&mut self, view: crate::schedule::View, now_ms: u64) -> bool {
+        if self.schedule == view {
+            return false;
+        }
+        self.schedule = view;
+        self.meta.changed_ms = Some(now_ms);
+        true
     }
 
     fn control(&self) -> bool {

@@ -1,0 +1,869 @@
+//! Schedules: the hub runs each profile's night itself, so the bed follows
+//! the plan without the phone and without Eight Sleep's software.
+//!
+//! This is the temperature part of BedussiKit's `SimulatedHub` (and of
+//! `Profile`, `NightPlan` and `Alarm` there), ported so both behave alike:
+//! a three-phase night by the clock, the warm-up before an alarm, Cool fast,
+//! naps and Away. Alarms do not vibrate or play sound yet; they only end the
+//! night and warm the bed.
+//!
+//! Times are wall-clock times in the bed's time zone, which the app sets.
+//! Without one nothing is scheduled. Instants are Unix milliseconds.
+
+use std::collections::HashMap;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use frank_proto::Side;
+use jiff::tz::TimeZone;
+use jiff::{Timestamp, ToSpan, civil};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use crate::control::{MANUAL_ON_SECONDS, Zone};
+use crate::files;
+
+const MINUTE_MS: i64 = 60_000;
+const MAX_PROFILES: usize = 8;
+const MAX_ALARMS: usize = 16;
+/// An alarm ends a night only when it rings within this long after bedtime.
+const ALARM_WINDOW_MS: i64 = 16 * 60 * MINUTE_MS;
+
+/// A wall-clock time, minutes after midnight. Matches BedussiKit's `TimeOfDay`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TimeOfDay {
+    pub minutes: i32,
+}
+
+impl TimeOfDay {
+    fn on(self, date: civil::Date, tz: &TimeZone) -> Option<i64> {
+        let m = self.minutes.rem_euclid(1440);
+        let time = date.at(i8::try_from(m / 60).ok()?, i8::try_from(m % 60).ok()?, 0, 0);
+        Some(time.to_zoned(tz.clone()).ok()?.timestamp().as_millisecond())
+    }
+}
+
+/// Fields the hub does not use are kept as the app sent them (`extra`), so
+/// the app gets its profiles back whole.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NightPlan {
+    pub bedtime: TimeOfDay,
+    pub bedtime_level: i32,
+    pub night_level: i32,
+    pub dawn_level: i32,
+    pub lead_minutes: i32,
+    pub night_after_minutes: i32,
+    pub dawn_after_minutes: i32,
+    pub off_after_alarm_minutes: i32,
+    pub fallback_minutes: i32,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Phase {
+    Bedtime,
+    Night,
+    Dawn,
+}
+
+impl NightPlan {
+    fn phase(&self, minutes_after_bedtime: i64) -> Phase {
+        let night = i64::from(self.night_after_minutes);
+        if minutes_after_bedtime < night {
+            Phase::Bedtime
+        } else if minutes_after_bedtime < night + i64::from(self.dawn_after_minutes) {
+            Phase::Night
+        } else {
+            Phase::Dawn
+        }
+    }
+
+    fn level(&self, phase: Phase) -> i32 {
+        match phase {
+            Phase::Bedtime => self.bedtime_level,
+            Phase::Night => self.night_level,
+            Phase::Dawn => self.dawn_level,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Alarm {
+    pub id: String,
+    pub time: TimeOfDay,
+    /// 1 is Sunday, as in `Calendar`. Empty means once.
+    pub weekdays: Vec<i8>,
+    pub is_enabled: bool,
+    pub thermal_wake_minutes: i32,
+    pub thermal_wake_level: i32,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl Alarm {
+    /// The first time this alarm rings strictly after `after`.
+    fn next_fire(&self, after: i64, tz: &TimeZone) -> Option<i64> {
+        if !self.is_enabled {
+            return None;
+        }
+        let day = local_date(after, tz)?;
+        for offset in 0..=7 {
+            let candidate = self.time.on(day.checked_add(offset.days()).ok()?, tz)?;
+            if candidate > after
+                && (self.weekdays.is_empty() || self.weekdays.contains(&weekday(candidate, tz)?))
+            {
+                return Some(candidate);
+            }
+        }
+        None
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Profile {
+    pub id: String,
+    pub name: String,
+    pub zone: Zone,
+    pub is_paused: bool,
+    pub is_away: bool,
+    pub night: NightPlan,
+    pub alarms: Vec<Alarm>,
+    /// A nap in progress ends here (Unix ms).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nap_ends_at: Option<f64>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl Profile {
+    fn is_running(&self) -> bool {
+        !self.is_paused && !self.is_away
+    }
+
+    fn nap_end(&self) -> Option<i64> {
+        #[allow(clippy::cast_possible_truncation)]
+        self.nap_ends_at.map(|ms| ms as i64)
+    }
+
+    fn next_alarm(&self, after: i64, tz: &TimeZone) -> Option<i64> {
+        self.alarms.iter().filter_map(|a| a.next_fire(after, tz)).min()
+    }
+
+    /// Bedtime and end of the night running at `now`. A night runs from the
+    /// lead-in before bedtime until a while after the morning's alarm, or for
+    /// `fallback_minutes` when no alarm ends it.
+    fn night_at(&self, now: i64, tz: &TimeZone) -> Option<(i64, i64)> {
+        let today = local_date(now, tz)?;
+        for offset in [0, 1, -1] {
+            let Some(bedtime) = today
+                .checked_add(offset.days())
+                .ok()
+                .and_then(|d| self.night.bedtime.on(d, tz))
+            else {
+                continue;
+            };
+            let start = bedtime - i64::from(self.night.lead_minutes) * MINUTE_MS;
+            let mut end = bedtime + i64::from(self.night.fallback_minutes) * MINUTE_MS;
+            if let Some(alarm) = self.next_alarm(bedtime, tz)
+                && alarm < bedtime + ALARM_WINDOW_MS
+            {
+                end = alarm + i64::from(self.night.off_after_alarm_minutes) * MINUTE_MS;
+            }
+            if now >= start && now < end {
+                return Some((bedtime, end));
+            }
+        }
+        None
+    }
+
+    /// The phase and level the night asks for at `now`.
+    fn target(&self, now: i64, tz: &TimeZone) -> Option<(Phase, i32)> {
+        let (bedtime, _) = self.night_at(now, tz)?;
+        let phase = self.night.phase((now - bedtime).div_euclid(MINUTE_MS));
+        Some((phase, self.night.level(phase)))
+    }
+
+    /// Clamps what the app sent to what the hub accepts.
+    fn checked(mut self, min_level: i32, max_level: i32) -> Result<Profile, String> {
+        self.name = self.name.trim().to_owned();
+        if self.name.is_empty() || self.name.chars().count() > 64 {
+            return Err("a profile needs a name of 1 to 64 characters".into());
+        }
+        if self.id.is_empty() || self.id.len() > 64 {
+            return Err("a profile needs an id".into());
+        }
+        if self.alarms.len() > MAX_ALARMS {
+            return Err(format!("a profile can have at most {MAX_ALARMS} alarms"));
+        }
+        let n = &mut self.night;
+        n.bedtime.minutes = n.bedtime.minutes.rem_euclid(1440);
+        for level in [&mut n.bedtime_level, &mut n.night_level, &mut n.dawn_level] {
+            *level = (*level).clamp(min_level, max_level);
+        }
+        n.lead_minutes = n.lead_minutes.clamp(0, 240);
+        n.night_after_minutes = n.night_after_minutes.clamp(0, 1440);
+        n.dawn_after_minutes = n.dawn_after_minutes.clamp(0, 1440);
+        n.off_after_alarm_minutes = n.off_after_alarm_minutes.clamp(0, 240);
+        n.fallback_minutes = n.fallback_minutes.clamp(30, 1440);
+        for a in &mut self.alarms {
+            a.time.minutes = a.time.minutes.rem_euclid(1440);
+            a.weekdays.retain(|d| (1..=7).contains(d));
+            a.weekdays.sort_unstable();
+            a.weekdays.dedup();
+            a.thermal_wake_minutes = a.thermal_wake_minutes.clamp(0, 120);
+            a.thermal_wake_level = a.thermal_wake_level.clamp(min_level, max_level);
+        }
+        Ok(self)
+    }
+}
+
+fn local_date(ms: i64, tz: &TimeZone) -> Option<civil::Date> {
+    Some(Timestamp::from_millisecond(ms).ok()?.to_zoned(tz.clone()).date())
+}
+
+fn weekday(ms: i64, tz: &TimeZone) -> Option<i8> {
+    Some(
+        Timestamp::from_millisecond(ms)
+            .ok()?
+            .to_zoned(tz.clone())
+            .weekday()
+            .to_sunday_one_offset(),
+    )
+}
+
+fn side_index(side: Side) -> usize {
+    usize::from(side == Side::Right)
+}
+
+/// What the schedule wants frank to do with one side. `seconds` 0 is off;
+/// otherwise the side runs that long unless told again. `level` None keeps
+/// the side's current set point.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Effect {
+    pub side: Side,
+    pub level: Option<i32>,
+    pub seconds: u32,
+}
+
+/// What survives a restart: the profiles and the time zone.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Stored {
+    pub time_zone: Option<String>,
+    pub profiles: Vec<Profile>,
+}
+
+/// What the API shows of the schedule.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct View {
+    pub time_zone: Option<String>,
+    pub profiles: Vec<Profile>,
+    /// Per side, left then right: Cool fast runs until here (Unix ms).
+    pub cool_fast_until_ms: [Option<i64>; 2],
+}
+
+pub struct Scheduler {
+    stored: Stored,
+    tz: Option<TimeZone>,
+    path: Option<PathBuf>,
+    /// The level each profile's night last applied. Absent: none. A manual
+    /// change holds until the night moves to another level.
+    applied: HashMap<String, i32>,
+    /// Alarm id → the ring time whose warm-up has started.
+    warmups: HashMap<String, i64>,
+    cool_fast_until: [Option<i64>; 2],
+    /// Effects frank did not take, sent again at the next tick.
+    pending: [Option<Effect>; 2],
+    last_ms: i64,
+}
+
+fn time_zone(name: &str) -> Result<TimeZone, String> {
+    jiff::tz::db()
+        .get(name)
+        .map_err(|_| format!("unknown time zone {name:?}"))
+}
+
+impl Scheduler {
+    /// Loads `dir/schedule.json`. The night's progress is not stored: after a
+    /// restart the hub applies the current phase again and does not replay
+    /// alarms from the gap.
+    pub fn load(dir: &Path, now_ms: i64) -> io::Result<Scheduler> {
+        let path = dir.join("schedule.json");
+        let stored = match std::fs::read(&path) {
+            Ok(b) => serde_json::from_slice(&b).map_err(io::Error::other)?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Stored::default(),
+            Err(e) => return Err(e),
+        };
+        let mut s = Scheduler::new(stored, now_ms);
+        s.path = Some(path);
+        Ok(s)
+    }
+
+    fn new(stored: Stored, now_ms: i64) -> Scheduler {
+        let tz = stored.time_zone.as_deref().and_then(|n| time_zone(n).ok());
+        Scheduler {
+            stored,
+            tz,
+            path: None,
+            applied: HashMap::new(),
+            warmups: HashMap::new(),
+            cool_fast_until: [None; 2],
+            pending: [None; 2],
+            last_ms: now_ms,
+        }
+    }
+
+    #[must_use]
+    pub fn view(&self) -> View {
+        View {
+            time_zone: self.stored.time_zone.clone(),
+            profiles: self.stored.profiles.clone(),
+            cool_fast_until_ms: self.cool_fast_until,
+        }
+    }
+
+    fn save(&self) -> Result<(), String> {
+        let Some(path) = &self.path else { return Ok(()) };
+        let bytes = serde_json::to_vec_pretty(&self.stored).map_err(|e| e.to_string())?;
+        files::write_atomic(path, &bytes).map_err(|e| format!("saving the schedule: {e}"))
+    }
+
+    fn index(&self, id: &str) -> Option<usize> {
+        self.stored
+            .profiles
+            .iter()
+            .position(|p| p.id.eq_ignore_ascii_case(id))
+    }
+
+    /// The unpaused profile that has `side`.
+    fn owner(&self, side: Side) -> Option<&Profile> {
+        self.stored
+            .profiles
+            .iter()
+            .find(|p| !p.is_paused && p.zone.sides().contains(&side))
+    }
+
+    /// How long frank should keep a side on for `profile` from `now`: to the
+    /// end of its night, nap or Cool fast, whichever is last. If the hub
+    /// stops, the bed still switches off on time.
+    fn on_seconds(&self, profile: Option<&Profile>, side: Side, now: i64) -> u32 {
+        let mut end = self.cool_fast_until[side_index(side)];
+        if let Some(p) = profile {
+            if let Some(tz) = &self.tz
+                && let Some((_, night_end)) = p.night_at(now, tz)
+            {
+                end = end.max(Some(night_end));
+            }
+            end = end.max(p.nap_end());
+        }
+        end.filter(|&e| e > now).map_or(MANUAL_ON_SECONDS, |e| {
+            u32::try_from((e - now) / 1000).unwrap_or(MANUAL_ON_SECONDS).clamp(60, 24 * 3600)
+        })
+    }
+
+    // MARK: Commands
+
+    pub fn set_time_zone(&mut self, name: &str) -> Result<(), String> {
+        let tz = time_zone(name)?;
+        self.stored.time_zone = Some(name.to_owned());
+        self.tz = Some(tz);
+        self.applied.clear();
+        self.save()
+    }
+
+    pub fn save_profile(&mut self, profile: Profile, limits: (i32, i32)) -> Result<(), String> {
+        let mut profile = profile.checked(limits.0, limits.1)?;
+        let id = profile.id.clone();
+        if let Some(i) = self.index(&id) {
+            let old = &self.stored.profiles[i];
+            profile.id.clone_from(&old.id);
+            profile.nap_ends_at = old.nap_ends_at;
+            profile.is_paused = old.is_paused && old.zone == profile.zone;
+            for a in &old.alarms {
+                if !profile.alarms.contains(a) {
+                    self.warmups.remove(&a.id);
+                }
+            }
+            self.stored.profiles[i] = profile;
+        } else {
+            if self.stored.profiles.len() >= MAX_PROFILES {
+                return Err(format!("the bed can have at most {MAX_PROFILES} profiles"));
+            }
+            profile.is_paused = false;
+            self.stored.profiles.push(profile);
+        }
+        self.settle_sides(Some(&id));
+        self.save()
+    }
+
+    pub fn delete_profile(&mut self, id: &str) -> Result<(), String> {
+        let i = self.index(id).ok_or("no such profile")?;
+        let p = self.stored.profiles.remove(i);
+        self.applied.remove(&p.id);
+        self.settle_sides(None);
+        self.save()
+    }
+
+    /// Keeps one unpaused profile per side. `winner` takes its side; profiles
+    /// it displaces pause, and paused profiles whose side is free come back.
+    fn settle_sides(&mut self, winner: Option<&str>) {
+        let profiles = &self.stored.profiles;
+        let mut order: Vec<usize> = (0..profiles.len()).collect();
+        order.sort_by_key(|&i| {
+            let p = &profiles[i];
+            (Some(p.id.as_str()) != winner, p.is_paused, i)
+        });
+        let mut taken: Vec<Side> = Vec::new();
+        for i in order {
+            let sides = self.stored.profiles[i].zone.sides();
+            let free = sides.iter().all(|s| !taken.contains(s));
+            self.stored.profiles[i].is_paused = !free;
+            if free {
+                taken.extend_from_slice(sides);
+            } else {
+                self.applied.remove(&self.stored.profiles[i].id);
+            }
+        }
+    }
+
+    /// The app changed a side by hand: Cool fast ends there.
+    pub fn manual(&mut self, zone: Zone) {
+        for &side in zone.sides() {
+            self.cool_fast_until[side_index(side)] = None;
+        }
+    }
+
+    pub fn cool_fast(&mut self, zone: Zone, minutes: i32, now: i64, limits: (i32, i32)) -> Vec<Effect> {
+        let until = now + i64::from(minutes.clamp(1, 240)) * MINUTE_MS;
+        zone.sides()
+            .iter()
+            .map(|&side| {
+                self.cool_fast_until[side_index(side)] = Some(until);
+                let seconds = self.on_seconds(self.owner(side), side, now);
+                Effect { side, level: Some(limits.0), seconds }
+            })
+            .collect()
+    }
+
+    pub fn start_nap(&mut self, id: &str, minutes: i32, now: i64) -> Result<Vec<Effect>, String> {
+        let i = self.index(id).ok_or("no such profile")?;
+        let end = now + i64::from(minutes.clamp(1, 240)) * MINUTE_MS;
+        #[allow(clippy::cast_precision_loss)]
+        let end_ms = end as f64;
+        self.stored.profiles[i].nap_ends_at = Some(end_ms);
+        self.save()?;
+        let p = &self.stored.profiles[i];
+        Ok(p.zone
+            .sides()
+            .iter()
+            .map(|&side| Effect { side, level: None, seconds: self.on_seconds(Some(p), side, now) })
+            .collect())
+    }
+
+    pub fn cancel_nap(&mut self, id: &str) -> Result<(), String> {
+        let i = self.index(id).ok_or("no such profile")?;
+        self.stored.profiles[i].nap_ends_at = None;
+        self.save()
+    }
+
+    // MARK: Time
+
+    /// Moves the schedule to `now`. Returns what frank should do, at most
+    /// one effect per side (the last one wins). Call about once a second.
+    pub fn tick(&mut self, now: i64, limits: (i32, i32)) -> (Vec<Effect>, bool) {
+        let last = std::mem::replace(&mut self.last_ms, now);
+        let mut out = std::mem::take(&mut self.pending);
+        let mut changed = false;
+        if let Some(tz) = self.tz.clone() {
+            self.run_cool_fast(now, &tz, &mut out, &mut changed);
+            self.run_nights(now, &tz, limits, &mut out);
+            changed |= self.run_alarms(last, now, &tz, limits, &mut out);
+            changed |= self.run_naps(now, &tz, &mut out);
+        }
+        if changed && let Err(e) = self.save() {
+            eprintln!("bedussi-hub: {e}");
+        }
+        (out.into_iter().flatten().collect(), changed)
+    }
+
+    /// frank did not take `effects`; the next tick sends them again unless
+    /// the schedule has moved on.
+    pub fn failed(&mut self, effects: &[Effect]) {
+        for e in effects {
+            self.pending[side_index(e.side)] = Some(*e);
+        }
+    }
+
+    fn run_cool_fast(&mut self, now: i64, tz: &TimeZone, out: &mut [Option<Effect>; 2], changed: &mut bool) {
+        for side in Side::BOTH {
+            let i = side_index(side);
+            if self.cool_fast_until[i].is_none_or(|u| now < u) {
+                continue;
+            }
+            self.cool_fast_until[i] = None;
+            *changed = true;
+            let owner = self.owner(side);
+            if let Some(p) = owner {
+                let id = p.id.clone();
+                let off = p.is_away || p.target(now, tz).is_none();
+                self.applied.remove(&id);
+                if !off {
+                    continue;
+                }
+            }
+            out[i] = Some(Effect { side, level: None, seconds: 0 });
+        }
+    }
+
+    fn run_nights(&mut self, now: i64, tz: &TimeZone, limits: (i32, i32), out: &mut [Option<Effect>; 2]) {
+        for p in self.stored.profiles.iter().filter(|p| !p.is_paused) {
+            let wanted = if p.is_away { None } else { p.target(now, tz).map(|t| t.1) };
+            if wanted == self.applied.get(&p.id).copied() {
+                continue;
+            }
+            match wanted {
+                Some(l) => self.applied.insert(p.id.clone(), l),
+                None => self.applied.remove(&p.id),
+            };
+            for &side in p.zone.sides() {
+                if self.cool_fast_until[side_index(side)].is_some() {
+                    continue;
+                }
+                let effect = match wanted {
+                    Some(l) => Effect {
+                        side,
+                        level: Some(l.clamp(limits.0, limits.1)),
+                        seconds: self.on_seconds(Some(p), side, now),
+                    },
+                    None if p.nap_ends_at.is_none() => Effect { side, level: None, seconds: 0 },
+                    None => continue,
+                };
+                out[side_index(side)] = Some(effect);
+            }
+        }
+    }
+
+    fn run_alarms(
+        &mut self,
+        last: i64,
+        now: i64,
+        tz: &TimeZone,
+        limits: (i32, i32),
+        out: &mut [Option<Effect>; 2],
+    ) -> bool {
+        let mut changed = false;
+        for pi in 0..self.stored.profiles.len() {
+            if !self.stored.profiles[pi].is_running() {
+                continue;
+            }
+            for ai in 0..self.stored.profiles[pi].alarms.len() {
+                let alarm = &self.stored.profiles[pi].alarms[ai];
+                let Some(fire) = alarm.next_fire(last, tz) else { continue };
+                if fire <= now {
+                    // Rings: no vibration or sound on the hub yet.
+                    eprintln!("bedussi-hub: alarm {} of {:?} is due", alarm.id, self.stored.profiles[pi].name);
+                    self.warmups.remove(&alarm.id);
+                    if alarm.weekdays.is_empty() {
+                        self.stored.profiles[pi].alarms[ai].is_enabled = false;
+                        changed = true;
+                    }
+                } else if alarm.thermal_wake_minutes > 0
+                    && now >= fire - i64::from(alarm.thermal_wake_minutes) * MINUTE_MS
+                    && self.warmups.get(&alarm.id) != Some(&fire)
+                {
+                    let level = alarm.thermal_wake_level.clamp(limits.0, limits.1);
+                    self.warmups.insert(alarm.id.clone(), fire);
+                    let p = &self.stored.profiles[pi];
+                    for &side in p.zone.sides() {
+                        self.cool_fast_until[side_index(side)] = None;
+                        let seconds = self.on_seconds(Some(p), side, now);
+                        out[side_index(side)] = Some(Effect { side, level: Some(level), seconds });
+                    }
+                }
+            }
+        }
+        changed
+    }
+
+    fn run_naps(&mut self, now: i64, tz: &TimeZone, out: &mut [Option<Effect>; 2]) -> bool {
+        let mut changed = false;
+        for p in &mut self.stored.profiles {
+            if p.nap_end().is_none_or(|e| now < e) {
+                continue;
+            }
+            p.nap_ends_at = None;
+            changed = true;
+            eprintln!("bedussi-hub: nap of {:?} ended", p.name);
+            if !p.is_paused && p.target(now, tz).is_none() {
+                for &side in p.zone.sides() {
+                    out[side_index(side)] = Some(Effect { side, level: None, seconds: 0 });
+                }
+            }
+        }
+        changed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LIMITS: (i32, i32) = (-100, 100);
+    const TZ: &str = "America/Los_Angeles";
+
+    /// Unix ms of a wall-clock time in Los Angeles. 2026-12-07 is a Monday.
+    fn at(day: i8, hour: i8, minute: i8) -> i64 {
+        civil::date(2026, 12, day)
+            .at(hour, minute, 0, 0)
+            .to_zoned(time_zone(TZ).unwrap())
+            .unwrap()
+            .timestamp()
+            .as_millisecond()
+    }
+
+    fn profile(json: &str) -> Profile {
+        serde_json::from_str(json).unwrap()
+    }
+
+    /// A profile as BedussiKit encodes it: bedtime 22:00, levels 0 / -20 / 0,
+    /// lead 30, Night after 60, Dawn after 240, off 30 after the alarm,
+    /// fallback 600, one weekday alarm at 07:00 with a 20-minute warm-up to 30.
+    fn jason(zone: &str) -> Profile {
+        profile(&format!(
+            r#"{{"id":"A1","name":" Alex ","zone":"{zone}","isPaused":false,"isAway":false,
+            "night":{{"bedtime":{{"minutes":1320}},"bedtimeLevel":0,"nightLevel":-20,"dawnLevel":0,
+              "leadMinutes":30,"nightAfterMinutes":60,"dawnAfterMinutes":240,"offAfterAlarmMinutes":30,"fallbackMinutes":600}},
+            "alarms":[{{"id":"W1","time":{{"minutes":420}},"weekdays":[2,3,4,5,6],"isEnabled":true,"vibrates":true,
+              "vibrationIntensity":50,"vibrationPattern":"rise","thermalWakeMinutes":20,"thermalWakeLevel":30}}],
+            "base":{{"movesAtBedtime":false}},"audio":{{"playsAtBedtime":false,"minutes":30}}}}"#
+        ))
+    }
+
+    fn scheduler(now: i64) -> Scheduler {
+        let mut s = Scheduler::new(Stored::default(), now);
+        s.set_time_zone(TZ).unwrap();
+        s
+    }
+
+    fn on(side: Side, level: i32, seconds: u32) -> Effect {
+        Effect { side, level: Some(level), seconds }
+    }
+
+    fn off(side: Side) -> Effect {
+        Effect { side, level: None, seconds: 0 }
+    }
+
+    /// Ticks once a minute from `from` to `to`, collecting (time, effect).
+    fn run(s: &mut Scheduler, from: i64, to: i64) -> Vec<(i64, Effect)> {
+        let mut seen = Vec::new();
+        let mut t = from;
+        while t <= to {
+            for e in s.tick(t, LIMITS).0 {
+                seen.push((t, e));
+            }
+            t += MINUTE_MS;
+        }
+        seen
+    }
+
+    #[test]
+    fn keeps_what_the_app_sent() {
+        let p = jason("left");
+        let out = serde_json::to_value(&p).unwrap();
+        assert_eq!(out["base"]["movesAtBedtime"], false);
+        assert_eq!(out["alarms"][0]["vibrationPattern"], "rise");
+        assert!(out.get("napEndsAt").is_none());
+        let back: Profile = serde_json::from_value(out).unwrap();
+        assert_eq!(back, p);
+    }
+
+    #[test]
+    fn runs_a_weeknight() {
+        // Monday 21:00 to Tuesday 08:00. The alarm is Tuesday 07:00.
+        let mut s = scheduler(at(7, 21, 0));
+        s.save_profile(jason("left"), LIMITS).unwrap();
+        assert_eq!(s.stored.profiles[0].name, "Alex");
+        let seen = run(&mut s, at(7, 21, 0), at(8, 8, 0));
+        let end = at(8, 7, 30);
+        let secs = |t: i64| u32::try_from((end - t) / 1000).unwrap();
+        assert_eq!(
+            seen,
+            [
+                (at(7, 21, 30), on(Side::Left, 0, secs(at(7, 21, 30)))),
+                (at(7, 23, 0), on(Side::Left, -20, secs(at(7, 23, 0)))),
+                (at(8, 3, 0), on(Side::Left, 0, secs(at(8, 3, 0)))),
+                (at(8, 6, 40), on(Side::Left, 30, secs(at(8, 6, 40)))),
+                (at(8, 7, 30), off(Side::Left)),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_night_without_an_alarm_runs_the_fallback() {
+        // Friday night: the next alarm is Monday, so the night runs 10 hours.
+        let mut s = scheduler(at(11, 21, 0));
+        s.save_profile(jason("right"), LIMITS).unwrap();
+        let seen = run(&mut s, at(11, 21, 0), at(12, 9, 0));
+        assert_eq!(seen.first().unwrap().0, at(11, 21, 30));
+        assert_eq!(seen.last().unwrap(), &(at(12, 8, 0), off(Side::Right)));
+    }
+
+    #[test]
+    fn a_manual_change_holds_until_the_next_phase() {
+        let mut s = scheduler(at(7, 22, 10));
+        s.save_profile(jason("left"), LIMITS).unwrap();
+        assert_eq!(s.tick(at(7, 22, 10), LIMITS).0.len(), 1);
+        // The app sets -50 by hand; nothing more until Night at 23:00.
+        s.manual(Zone::Left);
+        assert!(run(&mut s, at(7, 22, 11), at(7, 22, 59)).is_empty());
+        assert_eq!(s.tick(at(7, 23, 0), LIMITS).0[0].level, Some(-20));
+    }
+
+    #[test]
+    fn starting_mid_night_applies_the_phase() {
+        let mut s = scheduler(at(8, 1, 0));
+        s.save_profile(jason("both"), LIMITS).unwrap();
+        let (effects, _) = s.tick(at(8, 1, 0), LIMITS);
+        let seconds = u32::try_from((at(8, 7, 30) - at(8, 1, 0)) / 1000).unwrap();
+        assert_eq!(effects, [on(Side::Left, -20, seconds), on(Side::Right, -20, seconds)]);
+    }
+
+    #[test]
+    fn nothing_runs_outside_a_night_or_without_a_time_zone() {
+        let mut s = scheduler(at(8, 12, 0));
+        s.save_profile(jason("left"), LIMITS).unwrap();
+        assert!(run(&mut s, at(8, 12, 0), at(8, 21, 29)).is_empty());
+
+        let mut s = Scheduler::new(Stored::default(), at(8, 1, 0));
+        s.save_profile(jason("left"), LIMITS).unwrap();
+        assert!(s.tick(at(8, 1, 0), LIMITS).0.is_empty());
+    }
+
+    #[test]
+    fn away_switches_the_side_off() {
+        let mut s = scheduler(at(8, 1, 0));
+        s.save_profile(jason("left"), LIMITS).unwrap();
+        assert_eq!(s.tick(at(8, 1, 0), LIMITS).0.len(), 1);
+        let mut away = jason("left");
+        away.is_away = true;
+        s.save_profile(away, LIMITS).unwrap();
+        assert_eq!(s.tick(at(8, 1, 1), LIMITS).0, [off(Side::Left)]);
+        assert!(s.tick(at(8, 6, 50), LIMITS).0.is_empty(), "no warm-up while away");
+    }
+
+    #[test]
+    fn taking_both_sides_pauses_the_partner_and_gives_it_back() {
+        let mut s = scheduler(at(8, 1, 0));
+        let mut partner = jason("right");
+        partner.id = "B2".into();
+        partner.name = "Sam".into();
+        s.save_profile(partner, LIMITS).unwrap();
+        s.save_profile(jason("both"), LIMITS).unwrap();
+        assert!(s.stored.profiles[0].is_paused);
+        assert!(!s.stored.profiles[1].is_paused);
+        s.save_profile(jason("left"), LIMITS).unwrap();
+        assert!(!s.stored.profiles[0].is_paused);
+        s.delete_profile("a1").unwrap();
+        assert_eq!(s.stored.profiles.len(), 1);
+    }
+
+    #[test]
+    fn cool_fast_runs_cold_then_hands_back() {
+        let mut s = scheduler(at(8, 1, 0));
+        s.save_profile(jason("left"), LIMITS).unwrap();
+        s.tick(at(8, 1, 0), LIMITS);
+        let effects = s.cool_fast(Zone::Left, 10, at(8, 1, 0), (-80, 100));
+        assert_eq!(effects[0].level, Some(-80));
+        assert_eq!(s.view().cool_fast_until_ms[0], Some(at(8, 1, 10)));
+        let seen = run(&mut s, at(8, 1, 1), at(8, 1, 12));
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].0, at(8, 1, 10));
+        assert_eq!(seen[0].1.level, Some(-20));
+        assert_eq!(s.view().cool_fast_until_ms[0], None);
+
+        // Outside a night it ends by switching off.
+        let mut s = scheduler(at(8, 12, 0));
+        s.cool_fast(Zone::Right, 5, at(8, 12, 0), LIMITS);
+        assert_eq!(run(&mut s, at(8, 12, 1), at(8, 12, 6)), [(at(8, 12, 5), off(Side::Right))]);
+    }
+
+    #[test]
+    fn a_nap_turns_off_at_its_end() {
+        let mut s = scheduler(at(8, 14, 0));
+        s.save_profile(jason("left"), LIMITS).unwrap();
+        let effects = s.start_nap("A1", 20, at(8, 14, 0)).unwrap();
+        assert_eq!(effects, [Effect { side: Side::Left, level: None, seconds: 1200 }]);
+        assert_eq!(run(&mut s, at(8, 14, 1), at(8, 14, 25)), [(at(8, 14, 20), off(Side::Left))]);
+        assert_eq!(s.stored.profiles[0].nap_ends_at, None);
+    }
+
+    #[test]
+    fn a_one_time_alarm_switches_itself_off() {
+        let mut s = scheduler(at(8, 6, 0));
+        let mut p = jason("left");
+        p.alarms[0].weekdays.clear();
+        s.save_profile(p, LIMITS).unwrap();
+        let (_, changed) = s.tick(at(8, 7, 0), LIMITS);
+        assert!(changed);
+        assert!(!s.stored.profiles[0].alarms[0].is_enabled);
+    }
+
+    #[test]
+    fn resends_what_frank_missed() {
+        let mut s = scheduler(at(8, 1, 0));
+        s.save_profile(jason("left"), LIMITS).unwrap();
+        let (effects, _) = s.tick(at(8, 1, 0), LIMITS);
+        s.failed(&effects);
+        assert_eq!(s.tick(at(8, 1, 1), LIMITS).0, effects);
+        assert!(s.tick(at(8, 1, 2), LIMITS).0.is_empty());
+    }
+
+    #[test]
+    fn checks_profiles() {
+        let mut p = jason("left");
+        p.name = "  ".into();
+        assert!(scheduler(0).save_profile(p, LIMITS).is_err());
+        let mut p = jason("left");
+        p.night.night_level = -100;
+        p.night.bedtime.minutes = -60;
+        p.alarms[0].weekdays = vec![0, 2, 2, 9];
+        let mut s = scheduler(0);
+        s.save_profile(p, (-50, 50)).unwrap();
+        let p = &s.stored.profiles[0];
+        assert_eq!(p.night.night_level, -50);
+        assert_eq!(p.night.bedtime.minutes, 1380);
+        assert_eq!(p.alarms[0].weekdays, [2]);
+        assert!(scheduler(0).set_time_zone("Mars/Olympus").is_err());
+    }
+
+    #[test]
+    fn survives_daylight_saving() {
+        // US clocks go back at 02:00 on 2026-11-01. Bedtime stays 22:00 local.
+        let tz = time_zone(TZ).unwrap();
+        let p = jason("left");
+        let saturday = TimeOfDay { minutes: 1320 }.on(civil::date(2026, 10, 31), &tz).unwrap();
+        let sunday = TimeOfDay { minutes: 1320 }.on(civil::date(2026, 11, 1), &tz).unwrap();
+        assert_eq!(sunday - saturday, 25 * 60 * MINUTE_MS);
+        // Sunday night ends 30 minutes after Monday's 07:00 alarm, local time.
+        let (bedtime, end) = p.night_at(sunday + MINUTE_MS, &tz).unwrap();
+        assert_eq!(bedtime, sunday);
+        assert_eq!(end - bedtime, (9 * 60 + 30) * MINUTE_MS);
+    }
+
+    #[test]
+    fn saves_and_loads() {
+        let dir = files::test_dir("schedule");
+        let mut s = Scheduler::load(&dir, 0).unwrap();
+        s.set_time_zone(TZ).unwrap();
+        s.save_profile(jason("left"), LIMITS).unwrap();
+        let back = Scheduler::load(&dir, 0).unwrap();
+        assert_eq!(back.view().time_zone.as_deref(), Some(TZ));
+        assert_eq!(back.view().profiles, s.view().profiles);
+    }
+}

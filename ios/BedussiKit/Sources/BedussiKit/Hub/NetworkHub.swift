@@ -19,9 +19,14 @@ public enum HubConnection: Equatable, Sendable {
 /// certificate, sends the token, and follows `GET /v1/events`, reconnecting
 /// on its own.
 ///
-/// The hub serves temperature, water and limits so far. Everything else in
-/// the snapshot (profiles, alarms, Base, speaker) comes from `base` and stays
-/// as it is; commands for it throw `HubError.rejected`.
+/// The hub serves temperature, water, limits and profiles, and runs each
+/// profile's night itself. Alarms only warm the bed and end the night on the
+/// hub so far: they do not vibrate or ring. The Base and speaker come from
+/// `base` and stay as they are; commands for them, and for ringing alarms,
+/// throw `HubError.rejected`.
+///
+/// The hub's schedules run in the bed's time zone. When the hub has none,
+/// this sets it to the phone's.
 public actor NetworkHub: HubClient {
     public nonisolated let credentials: HubCredentials
     private let session: URLSession
@@ -32,6 +37,7 @@ public actor NetworkHub: HubClient {
     private var snapshotSubscribers: [UUID: AsyncStream<HubSnapshot>.Continuation] = [:]
     private var connectionSubscribers: [UUID: AsyncStream<HubConnection>.Continuation] = [:]
     private var reader: Task<Void, Never>?
+    private var sentTimeZone = false
 
     static let eventsIdleTimeout: TimeInterval = 45
     static let maxRetryDelay: Duration = .seconds(15)
@@ -70,7 +76,16 @@ public actor NetworkHub: HubClient {
         }
         var request = request("v1/commands", method: "POST")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(wire)
+        request.httpBody = try HubJSON.encoder.encode(wire)
+        let (data, status) = try await Self.perform(request, session: session, trust: trust)
+        try Self.check(status: status, data: data)
+    }
+
+    /// Sets the time zone the hub's schedules run in, as an IANA name.
+    public func setTimeZone(_ identifier: String) async throws {
+        var request = request("v1/commands", method: "POST")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try HubJSON.encoder.encode(WireCommand(type: "setTimeZone", timeZone: identifier))
         let (data, status) = try await Self.perform(request, session: session, trust: trust)
         try Self.check(status: status, data: data)
     }
@@ -79,6 +94,9 @@ public actor NetworkHub: HubClient {
     public func nights(for side: Side) async throws -> [NightSummary] {
         []
     }
+
+    /// The latest snapshot, live or not.
+    public var currentSnapshot: HubSnapshot { snapshot }
 
     // MARK: Connection
 
@@ -189,7 +207,7 @@ public actor NetworkHub: HubClient {
             var parser = ServerSentEventParser()
             for try await byte in bytes {
                 guard let event = parser.feed(byte), event.name == "state",
-                      let state = try? JSONDecoder().decode(WireState.self, from: Data(event.data.utf8))
+                      let state = try? HubJSON.decoder.decode(WireState.self, from: Data(event.data.utf8))
                 else { continue }
                 receive(state)
                 hadState = true
@@ -207,6 +225,11 @@ public actor NetworkHub: HubClient {
     }
 
     func receive(_ state: WireState) {
+        if state.timeZone == nil, !sentTimeZone {
+            sentTimeZone = true
+            let identifier = TimeZone.current.identifier
+            Task { try? await self.setTimeZone(identifier) }
+        }
         var next = snapshot
         state.apply(to: &next)
         setConnection(.live(isControlling: state.isControlling))

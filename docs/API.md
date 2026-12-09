@@ -71,20 +71,54 @@ Other methods on these paths give 405; other paths 404. Errors are
 `POST /v1/commands` with one JSON command. `zone` is `left`, `right` or
 `both`. Levels are -100..100 (the app's −10..+10 × 10).
 
+Direct control (control mode only; 409 in shadow mode):
+
 | Command | frank | Notes |
 |---|---|---|
-| `{"type":"setLevel","zone":"left","level":-20}` | `11` / `12` level | Clamped to the hub's `limits`. Does not switch the side on. |
-| `{"type":"setPower","zone":"both","isOn":true}` | `9` / `10` seconds | On = 12 hours (frank needs a duration; schedules will manage it). Off = 0. |
+| `{"type":"setLevel","zone":"left","level":-20}` | `11` / `12` level | Clamped to the hub's `limits`. Does not switch the side on. Ends Cool fast there. |
+| `{"type":"setPower","zone":"both","isOn":true}` | `9` / `10` seconds | On = 12 hours (frank needs a duration). Off = 0. Ends Cool fast there. |
 | `{"type":"prime"}` | `13` | Starts priming. Not yet tried on hardware. |
+| `{"type":"coolFast","zone":"left","minutes":10}` | level, duration | Coldest allowed level for 1–240 minutes, then the night's level, or off outside a night. |
+| `{"type":"startNap","profileId":"<id>","minutes":20}` | duration | Switches the profile's sides on at their level; off at the end unless a night runs. 404 unknown profile. |
+
+Schedule (stored in either mode; run only in control mode):
+
+| Command | Notes |
+|---|---|
+| `{"type":"setTimeZone","timeZone":"America/Los_Angeles"}` | IANA name; 400 if unknown. Nothing is scheduled until it is set. `NetworkHub` sets the phone's zone when the hub has none. |
+| `{"type":"saveProfile","profile":{...}}` | BedussiKit's `Profile` JSON, dates as Unix ms. Adds or replaces by `id` (any case). Levels and minutes are clamped; name 1–64 characters; at most 8 profiles and 16 alarms each. Fields the hub does not use (`base`, `audio`, vibration) are stored and returned as sent. The hub sets `isPaused`: a profile that takes a side pauses the other profile there. |
+| `{"type":"deleteProfile","id":"<id>"}` | 404 unknown id. |
+| `{"type":"cancelNap","profileId":"<id>"}` | Ends the nap timer; the side keeps running until the night or a command changes it. |
 
 | Reply | When |
 |---|---|
-| 200 `{"ok":true}` | frank acknowledged every frame. The next state event shows the change. |
-| 409 | shadow mode |
-| 400 | malformed command |
-| 501 | a `type` the hub does not handle yet (alarms, schedules, Base, speaker, mode, profiles) |
+| 200 `{"ok":true}` | Stored, or frank acknowledged every frame. The next state event shows the change. |
+| 409 | a direct-control command in shadow mode |
+| 400 | malformed command, bad profile or time zone |
+| 404 | unknown profile |
+| 501 | a `type` the hub does not handle yet (ringing alarms, Base, speaker) |
 | 502 | frank not connected, or it refused a frame |
 | 504 | no answer from frank within 10 s |
+
+## Schedules
+
+In control mode the hub runs each unpaused profile's night once a second,
+the way BedussiKit's `SimulatedHub` does (`crates/bedussi-hub/src/schedule.rs`):
+
+- A night runs from `leadMinutes` before bedtime until `offAfterAlarmMinutes`
+  after the next alarm, if one rings within 16 hours of bedtime, else for
+  `fallbackMinutes`. Bedtime, Night (`nightAfterMinutes` after bedtime) and
+  Dawn (`dawnAfterMinutes` after Night) each set their level when they start.
+  A manual change holds until the next phase.
+- Each scheduled "on" tells frank to run until the night (or nap, or Cool
+  fast) ends, so the bed still switches off on time if the hub stops.
+- An alarm with `thermalWakeMinutes` sets `thermalWakeLevel` that long before
+  it rings. A one-time alarm switches itself off once due. **Alarms do not
+  vibrate or play sound on the hub yet**: use another alarm while the hub
+  runs the bed.
+- Away switches the profile's sides off and skips its warm-ups.
+- After a restart the hub applies the current phase again and does not replay
+  alarms from the gap. If frank misses a command, the hub retries every 10 s.
 
 ## State object
 
@@ -107,6 +141,9 @@ Other methods on these paths give 405; other paths 404. Errors are
   "water": {"hasWater": true, "isPriming": false, "needsPriming": false, "level": 0.81},
   "room": {"ambientC": 24.97, "humidityPct": 46.28},
   "frank": {"up": true, "connected": true},
+  "timeZone": "America/Los_Angeles",
+  "profiles": [ { "id": "...", "name": "Alex", "zone": "left", "isPaused": false, "...": "BedussiKit Profile" } ],
+  "coolFastUntilMs": [null, null],
   "meta": {
     "natsConnected": true,
     "lastMessageMs": 1796786728488,
@@ -130,6 +167,8 @@ Every value can be `null` until the hub has seen its source (within ~10 s).
 | `water` | frank `priming`/`waterLevel`, plus `frzWater` | `frzWater` |
 | `frank.up` | NATS heartbeat | NATS heartbeat |
 | `frank.connected` | frank is on the hub's `dac.sock` | `null` |
+| `timeZone`, `profiles` | the hub's schedule (`schedule.json`) | same, not run |
+| `coolFastUntilMs` | left, right: Cool fast ends (Unix ms) | `[null, null]` |
 
 Shadow-mode levels use a provisional calibration measured on 2026-12-08:
 0 → 27.0 °C, +50 → 36.2, −50 → 21.0, −20 → 24.6 (0.184 °C per level warm,
@@ -143,10 +182,13 @@ Shadow-mode levels use a provisional calibration measured on 2026-12-08:
 | `left/right.isOn`, `targetLevel`, `currentLevel` | same names (null → false / keep last) |
 | `limits` | `limits` |
 | `isPriming`, `hasWater` | `water.isPriming`, `water.hasWater` |
-| everything else (mode, profiles, schedules, alarms, Base, speaker) | not on the hub yet; the app keeps its own values |
+| `profiles` | `profiles`, when the hub has any |
+| `left/right.coolFastUntil` | `coolFastUntilMs` |
+| everything else (active alarms, Base, speaker) | not on the hub yet; the app keeps its own values |
 
-`HubClient.send`: `setLevel`, `setPower` and `prime` map to the commands
-above; the rest get 501 for now.
+`HubClient.send`: `setLevel`, `setPower`, `coolFast`, `prime`,
+`saveProfile`, `deleteProfile`, `startNap` and `cancelNap` map to the
+commands above; the rest throw `HubError.rejected` without a request.
 
 ## Running it
 

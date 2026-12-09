@@ -17,9 +17,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use frank_proto::{Command, FrankConnection, Level, Side};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::api::Shared;
+use crate::schedule::{Effect, Profile};
 
 pub const DAC_SOCKET: &str = "/persistent/deviceinfo/dac.sock";
 
@@ -29,7 +30,7 @@ pub const MANUAL_ON_SECONDS: u32 = 12 * 60 * 60;
 
 const POLL: Duration = Duration::from_secs(1);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Zone {
     Left,
@@ -38,7 +39,8 @@ pub enum Zone {
 }
 
 impl Zone {
-    fn sides(self) -> &'static [Side] {
+    #[must_use]
+    pub fn sides(self) -> &'static [Side] {
         match self {
             Zone::Left => &[Side::Left],
             Zone::Right => &[Side::Right],
@@ -56,18 +58,47 @@ pub enum Cmd {
     #[serde(rename_all = "camelCase")]
     SetPower { zone: Zone, is_on: bool },
     Prime,
+    /// Runs the zone at the coldest level for a while, then hands back to the night.
+    #[serde(rename_all = "camelCase")]
+    CoolFast { zone: Zone, minutes: i32 },
+    /// Adds a profile, or replaces the one with the same id.
+    SaveProfile { profile: Box<Profile> },
+    DeleteProfile { id: String },
+    #[serde(rename_all = "camelCase")]
+    StartNap { profile_id: String, minutes: i32 },
+    #[serde(rename_all = "camelCase")]
+    CancelNap { profile_id: String },
+    /// The bed's IANA time zone, for schedules.
+    #[serde(rename_all = "camelCase")]
+    SetTimeZone { time_zone: String },
     /// Any other `type`: known to the app, not built on the hub yet.
     #[serde(other)]
     Unsupported,
 }
 
+/// frank commands to run in order, and where to send the outcome.
 pub struct Request {
-    pub cmd: Cmd,
+    pub cmds: Vec<Command>,
     pub reply: Sender<Result<(), String>>,
 }
 
-/// The frank commands for one API command, after the hub's hard limits.
-fn frank_commands(cmd: &Cmd, min_level: i32, max_level: i32) -> Result<Vec<Command>, String> {
+/// frank commands for what the schedule wants: the level first, then how
+/// long the side runs (0 is off).
+#[must_use]
+pub fn effect_commands(effects: &[Effect], min_level: i32, max_level: i32) -> Vec<Command> {
+    let mut out = Vec::new();
+    for e in effects {
+        if let Some(level) = e.level {
+            out.push(Command::TempLevel { side: e.side, level: Level::clamped(level.clamp(min_level, max_level)) });
+        }
+        out.push(Command::TempDuration { side: e.side, seconds: e.seconds });
+    }
+    out
+}
+
+/// The frank commands for a direct API command, after the hub's hard limits.
+/// Schedule commands have none.
+pub fn frank_commands(cmd: &Cmd, min_level: i32, max_level: i32) -> Result<Vec<Command>, String> {
     Ok(match *cmd {
         Cmd::SetLevel { zone, level } => {
             let level = Level::clamped(level.clamp(min_level, max_level));
@@ -85,6 +116,7 @@ fn frank_commands(cmd: &Cmd, min_level: i32, max_level: i32) -> Result<Vec<Comma
         }
         Cmd::Prime => vec![Command::Prime],
         Cmd::Unsupported => return Err("not supported by the hub yet".into()),
+        _ => Vec::new(),
     })
 }
 
@@ -171,11 +203,7 @@ fn session(stream: UnixStream, shared: &Shared, rx: &Receiver<Request>) -> io::E
         // poll at once so the app sees the change.
         match rx.recv_timeout(POLL) {
             Ok(req) => {
-                let (min, max) = shared.limits();
-                let result = match frank_commands(&req.cmd, min, max) {
-                    Ok(cmds) => run_commands(&mut conn, &cmds),
-                    Err(e) => Err(e),
-                };
+                let result = run_commands(&mut conn, &req.cmds);
                 let io_failed = matches!(&result, Err(e) if e.starts_with("frank:"));
                 let _ = req.reply.send(result);
                 if io_failed {

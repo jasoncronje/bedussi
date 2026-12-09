@@ -15,6 +15,7 @@ mod devices;
 mod files;
 mod level;
 mod nats;
+mod schedule;
 mod state;
 mod tls;
 
@@ -93,6 +94,46 @@ pub(crate) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+fn now_ms_i64() -> i64 {
+    i64::try_from(now_ms()).unwrap_or(i64::MAX)
+}
+
+/// Control mode: moves the schedule along once a second and sends what it
+/// wants to frank. A failed send is retried every 10 seconds; frank keeps
+/// the side as it was meanwhile.
+fn spawn_scheduler(
+    shared: Arc<api::Shared>,
+    schedule: Arc<Mutex<schedule::Scheduler>>,
+    tx: std::sync::mpsc::Sender<control::Request>,
+) {
+    let control = Mutex::new(tx);
+    thread::spawn(move || {
+        loop {
+            thread::sleep(Duration::from_secs(1));
+            let limits = shared.limits();
+            let effects = {
+                let mut s = schedule.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let (effects, _) = s.tick(now_ms_i64(), limits);
+                api::publish(&shared, &s);
+                effects
+            };
+            if effects.is_empty() {
+                continue;
+            }
+            eprintln!("bedussi-hub: schedule: {effects:?}");
+            let cmds = control::effect_commands(&effects, limits.0, limits.1);
+            if let Err((_, e)) = api::run_frank(&control, cmds) {
+                eprintln!("bedussi-hub: schedule could not reach frank: {e}; retrying");
+                schedule
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .failed(&effects);
+                thread::sleep(Duration::from_secs(9));
+            }
+        }
+    });
 }
 
 fn hostname() -> String {
@@ -189,8 +230,15 @@ fn serve(args: &Args, identity: &tls::Identity, name: String) {
         }
     });
 
-    let control = (mode == Mode::Control)
-        .then(|| Mutex::new(control::spawn(args.socket.clone(), shared.clone())));
+    let schedule = schedule::Scheduler::load(&args.dir, now_ms_i64())
+        .unwrap_or_else(|e| die(&format!("schedule in {}: {e}", args.dir.display())));
+    api::publish(&shared, &schedule);
+    let schedule = Arc::new(Mutex::new(schedule));
+    let control = (mode == Mode::Control).then(|| {
+        let tx = control::spawn(args.socket.clone(), shared.clone());
+        spawn_scheduler(shared.clone(), schedule.clone(), tx.clone());
+        Mutex::new(tx)
+    });
     let devices = devices::Devices::load(&args.dir)
         .unwrap_or_else(|e| die(&format!("devices in {}: {e}", args.dir.display())));
     let cfg = identity
@@ -203,6 +251,7 @@ fn serve(args: &Args, identity: &tls::Identity, name: String) {
         shared,
         devices: Mutex::new(devices),
         control,
+        schedule,
         dir: args.dir.clone(),
         port,
         fingerprint: identity.fingerprint(),
@@ -216,4 +265,56 @@ fn serve(args: &Args, identity: &tls::Identity, name: String) {
     );
     let err = api::serve(&listener, &cfg, &app);
     die(&err.to_string());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use frank_proto::Side;
+    use frank_proto::fake::{FakeFrank, FakeState};
+
+    /// The scheduler drives a fake frank through the control thread: a night
+    /// that starts now sets the bedtime level and a duration to the night's end.
+    #[test]
+    fn schedule_reaches_frank() {
+        let dir = files::test_dir("e2e");
+        let socket = PathBuf::from(format!("/tmp/bedussi-hub-e2e-{}.sock", std::process::id()));
+        let shared = api::Shared::new(state::HubState::new("pod".into(), Mode::Control));
+        let tx = control::spawn(socket.clone(), shared.clone());
+
+        let now = now_ms_i64();
+        let minute_of_day = (now / 60_000).rem_euclid(1440);
+        let mut schedule = schedule::Scheduler::load(&dir, now).unwrap();
+        schedule.set_time_zone("UTC").unwrap();
+        let profile = format!(
+            r#"{{"id":"P","name":"Test","zone":"left","isPaused":false,"isAway":false,
+            "night":{{"bedtime":{{"minutes":{minute_of_day}}},"bedtimeLevel":-30,"nightLevel":-20,"dawnLevel":0,
+              "leadMinutes":30,"nightAfterMinutes":60,"dawnAfterMinutes":240,"offAfterAlarmMinutes":30,"fallbackMinutes":600}},
+            "alarms":[]}}"#
+        );
+        schedule.save_profile(serde_json::from_str(&profile).unwrap(), (-100, 100)).unwrap();
+        spawn_scheduler(shared.clone(), Arc::new(Mutex::new(schedule)), tx);
+
+        let fake = FakeFrank::with_state(FakeState { ack_reply: b"0".to_vec(), ..FakeState::default() });
+        for _ in 0..50 {
+            if socket.exists() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        fake.connect(&socket).unwrap();
+        let mut left = None;
+        for _ in 0..100 {
+            let s = fake.state().side(Side::Left).clone();
+            if s.target_level == -30 && s.seconds_remaining > 0 {
+                left = Some(s);
+                break;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        let _ = std::fs::remove_file(&socket);
+        let left = left.expect("frank never got the bedtime level");
+        // About 10 hours: from bedtime to the fallback end.
+        assert!((35_900..=36_000).contains(&left.seconds_remaining), "{}", left.seconds_remaining);
+    }
 }
