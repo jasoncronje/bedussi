@@ -132,7 +132,7 @@ For each scripted action, screenshot the app at the moment you press Enter. Wher
 
 ## M. Later phases
 
-Capture these as they're built: installing Bedussi on the hub, the first boot of Bedussi running the bed, every iOS app screen, the admin web page, Home Assistant entities, and a bed photo for each feature demo.
+Capture these as they're built: installing Bedussi on the hub, the first boot of Bedussi running the bed, every iOS app screen, Home Assistant entities, and a bed photo for each feature demo.
 
 ## Privacy before sharing
 

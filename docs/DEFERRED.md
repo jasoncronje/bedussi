@@ -92,8 +92,14 @@ Things we decided to leave out of v1. Each entry says what it is, why it waits, 
 - **Why deferred:** uncalibrated numbers would mix into Health next to the Watch's data, and bad samples are tedious to remove.
 - **Unblocked by:** the v2 calibration work passing its pass marks.
 
+## Admin web page
+
+- **What:** a password-protected page on the hub for status, a pairing QR, updates, logs, data export and restart.
+- **Why deferred:** the iOS app covers all of it, and the Mac installer covers recovery when no phone is paired. A page adds a password, a login and a second UI to maintain, for the rare case of no phone at hand. Decided 2026-12-09.
+- **Unblocked by:** needing to manage the hub from a computer, or someone in the home without an iPhone.
+
 ## Full bed control in the browser
 
 - **What:** temperature, schedules, alarms, Base and speaker control from a web page.
-- **Why deferred:** v1's web page is admin only (status, pairing QR, updates, logs, data export, restart). The iOS app is the control surface.
+- **Why deferred:** v1 has no web page at all; the iOS app is the control surface. Builds on the admin web page above.
 - **Unblocked by:** someone needing to run the bed without an iPhone.

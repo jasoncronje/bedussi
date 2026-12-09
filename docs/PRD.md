@@ -131,7 +131,7 @@ One Rust program that:
 - Runs schedules and alarms.
 - Computes the basic metrics.
 - Stores data in SQLite.
-- Serves the local API for the iOS app, MQTT, and the admin web page.
+- Serves the local API for the iOS app, and MQTT.
 
 On the hub, Eight Sleep's cloud process and update services are switched off.
 
@@ -149,11 +149,10 @@ To verify in checkpoint 1: what `frank` does on its own while our program is dow
 Security gets more investment than in free-sleep. Details are worked out in design; the requirements are:
 
 - The app finds the hub automatically on the local network (Bonjour).
-- Pairing is by QR code. The Mac installer shows the first one. An already-paired phone, or the admin page, can show one for another phone.
+- Pairing is by QR code. The Mac installer shows the first one. An already-paired phone can show one for another phone.
 - After pairing, the phone keeps a secret key.
 - All traffic to the hub is encrypted.
 - Every request from an unpaired device is refused.
-- The admin web page is protected by a password set at install.
 - The app works only on the home network. No relay, no open port.
 
 ### 5.12 Install
@@ -167,8 +166,8 @@ Security gets more investment than in free-sleep. Details are worked out in desi
 ### 5.13 Updates and releases
 
 - A real release pipeline: signed, version-numbered releases, hosted so clients can check for new ones.
-- The iOS app and the admin page check for a new version and prompt the user. Nothing installs unless the user approves it.
-- The phone (or the browser on the admin page) downloads the release and passes it to the hub, so the hub itself never needs internet.
+- The iOS app checks for a new version and prompts the user. Nothing installs unless the user approves it.
+- The phone downloads the release and passes it to the hub, so the hub itself never needs internet.
 - The hub checks the signature before installing.
 - The hub keeps the previous version and switches back by itself if the new one fails to start.
 
@@ -185,16 +184,18 @@ Security gets more investment than in free-sleep. Details are worked out in desi
 - The hub publishes to an existing MQTT broker with Home Assistant auto-discovery.
 - Temperature, Base, speaker, alarms and presence appear as devices.
 
-### 5.16 Admin web page
+### 5.16 Admin tasks in the app
 
-Admin only, no bed control:
+No admin web page in v1 (moved to v2 on 2026-12-09, see [DEFERRED.md](DEFERRED.md)). The iOS app's settings cover admin work:
 
-- Status.
-- Show a pairing QR.
+- Hub status.
+- Show a pairing QR for another phone.
 - Check for and install updates.
 - Logs.
 - Data export.
-- Restart.
+- Restart the hub.
+
+With no paired phone, the Mac installer shows a new pairing QR.
 
 ## 6. Success criteria
 
@@ -223,7 +224,7 @@ Five checkpoints, in this order, then the 14-night run.
 2. **Hub program.** Temperature, schedules, alarms, Base, speaker, basic metrics, crash recovery.
 3. **Installer and releases.** Offline installer, signed releases, update check, rollback.
 4. **iOS app.**
-5. **MQTT and the admin page.**
+5. **MQTT.**
 
 ### Effort
 
@@ -237,7 +238,7 @@ Agent work, measured from this machine's past sessions (P50 is the typical case,
 | 2. Hub program | 300-600 | 75 min | 2.9 h |
 | 3. Installer and releases | 120-250 | 34 min | 64 min |
 | 4. iOS app | 250-500 | 62 min | 2.4 h |
-| 5. MQTT and admin page | 80-160 | 25 min | 46 min |
+| 5. MQTT (admin page since moved to v2) | 80-160 | 25 min | 46 min |
 | Total | 830-1,690 | 3.5 h | 8 h |
 
 The figures for checkpoints 2 and 4 and for the total are extrapolated, because there are almost no past sessions that large. The tool-call counts are estimates made before any code exists, and checkpoint 1 can change them.
