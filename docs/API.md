@@ -78,9 +78,15 @@ On iOS this means a `URLSessionDelegate` that handles `NSURLAuthenticationMethod
 | `GET /v1/imports/eight-sleep` | yes | `{"profiles":{"<id>":{"nights","first","last"}}}`, ids lower case, days as `YYYY-MM-DD` |
 | `GET /v1/imports/eight-sleep/<profile id>` | yes | `{"nights":[...]}`, most recent first. `?limit=` (default 30, at most 400), `?before=YYYY-MM-DD` to page back |
 | `DELETE /v1/imports/eight-sleep/<profile id>` | yes | `{"removed":n}` |
+| `GET /v1/update` | yes | The [update status](#updates) |
+| `PUT /v1/update/package` | yes | The release binary as the raw body, at most 48 MB. `{"size","sha256","receivedMs"}`; 400 not an aarch64 binary or cut short, 409 update in progress, 413 too large |
+| `POST /v1/update/install` | yes | The release's `manifest.json` as the body. 202 `{"switching":true,"kind","from","to","deadlineMs"}`; see [Updates](#updates) for errors |
+| `POST /v1/update/rollback` | yes | 202, same reply; 409 no previous version or update in progress |
+| `POST /v1/update/channel` | yes | `{"channel":"stable"}` or `"nightly"`. The update status |
 
 Other methods on these paths give 405; other paths 404. Errors are
-`{"error":"<text>"}`. Request bodies are at most 512 KB.
+`{"error":"<text>"}`. Request bodies are at most 512 KB, except the update
+package.
 
 ### Eight Sleep import
 
@@ -105,6 +111,59 @@ The hub never contacts Eight Sleep. A night:
 `day`, `presenceStartMs` and `presenceEndMs` are required; the rest
 may be left out. Unknown fields are refused. Series are `[unix ms, value]`,
 at most 4000 points each.
+
+## Updates
+
+PRD 5.13. The app finds a release, downloads it and hands it to the hub; the hub checks the signature, switches, and goes back to the previous version by itself if the new one does not come up. The hub never goes online. Release format, channels and the hub side: [RELEASES.md](RELEASES.md).
+
+### Update status
+
+`GET /v1/update`:
+
+```json
+{
+  "version": "0.2.0",
+  "channel": "stable",
+  "target": "aarch64-unknown-linux-musl",
+  "previous": "0.1.0",
+  "package": {"size": 4784360, "sha256": "<hex>", "receivedMs": 1765300000000},
+  "pending": {"kind": "install", "from": "0.1.0", "to": "0.2.0", "startedMs": 0, "deadlineMs": 0},
+  "last": {"result": "installed", "kind": "install", "from": "0.1.0", "to": "0.2.0", "atMs": 0},
+  "keyIds": ["6baf337a0aa36179"]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `version` | What runs now (also in `/v1/health`) |
+| `channel` | `stable` (default) or `nightly`. Shared by every phone |
+| `previous` | The version a rollback would go to; null if none is kept |
+| `package` | An uploaded binary not installed yet; null if none |
+| `pending` | A switch in progress (null otherwise). It ends by `deadlineMs` (90 s after the start) |
+| `last` | How the last switch ended: `result` `installed` or `rolledBack` (with `reason`), `kind` `install` or `rollback`; null before the first |
+| `keyIds` | Signing keys this hub trusts |
+
+### Finding a release
+
+Releases are on GitHub, public, no token needed. The API allows 60 unauthenticated requests an hour per address; check at most a few times a day.
+
+- **stable:** `GET https://api.github.com/repos/jasoncronje/bedussi/releases/latest`, or straight to the manifest: `https://github.com/jasoncronje/bedussi/releases/latest/download/manifest.json`.
+- **nightly:** `GET https://api.github.com/repos/jasoncronje/bedussi/releases?per_page=30` and take the newest by version among releases tagged `v<stable>` or `v<x.y.z>-nightly.<...>`, skipping drafts. A nightly hub also takes a stable that is newer.
+
+Each release has two assets: `manifest.json` and the binary named by its `file`; download both from their `browser_download_url`. Compare versions in semver order (RELEASES.md), never as strings.
+
+### Installing
+
+1. Download `manifest.json`. Offer the update only if its `version` is newer than the hub's and `minAppVersion` is at most the app's `CFBundleShortVersionString`. The app may check the signature itself (the signed lines are in RELEASES.md); the hub always does.
+2. Show `notes`. Nothing installs without the user's OK.
+3. Download the binary and check its `size` and `sha256` against the manifest.
+4. `PUT /v1/update/package` with the bytes as the body (`Content-Type: application/octet-stream`, `Content-Length` required). Check the reply's `sha256`.
+5. `POST /v1/update/install` with the manifest exactly as downloaded. 202 means the switch has started. Errors: 400 bad manifest; 403 bad signature or unknown key; 409 no package uploaded or it does not match the manifest, another update in progress, or the release is on the other channel (set the channel first).
+6. About 2 s later the hub restarts and drops connections. Reconnect (same address, certificate and token) and poll `GET /v1/update` every few seconds until `pending` is null, for up to 2 minutes. Then `last.to` is the new version and `last.result` says `installed` or `rolledBack` (show `reason`).
+
+`POST /v1/update/rollback` goes back to `previous` the same way, with the same 202 and the same polling.
+
+While the hub restarts, the bed keeps its last setting.
 
 ## Commands
 
@@ -327,7 +386,7 @@ Shadow-mode levels use a provisional calibration measured on 2026-12-08: 0 → 2
 
 | Task | How |
 |---|---|
-| Install or update | `tools/hub/install.sh`. Builds a static aarch64 binary (needs `rustup component add llvm-tools`), installs `bedussi-hub.service`, keeps mode, TLS identity and devices. |
+| Install or update | `tools/hub/install.sh <version>` installs a signed release ([RELEASES.md](RELEASES.md)); `tools/hub/install.sh --dev` builds this checkout (needs `rustup component add llvm-tools`). Both install the boot units and keep mode, TLS identity and devices. |
 | Pair | `tools/hub/pair.sh` |
 | Take over / give back | `tools/hub/takeover.sh`, `tools/hub/restore.sh` |
 | Remove | `tools/hub/remove.sh` (restores `dac` first; `PURGE=1` also deletes the identity and devices) |

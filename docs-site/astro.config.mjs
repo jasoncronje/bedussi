@@ -31,6 +31,7 @@ export default defineConfig({
           label: 'How it works',
           items: [
             { label: 'Hub API', slug: 'api' },
+            { label: 'Releases and updates', slug: 'releases' },
             { label: 'Protocols', slug: 'protocols' },
             { label: 'Presence', slug: 'presence' },
             { label: 'Sleep sessions', slug: 'sessions' },

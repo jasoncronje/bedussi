@@ -1,0 +1,221 @@
+# Builds, signs and publishes bedussi-hub releases on GitHub Releases
+# (docs/RELEASES.md, PRD 5.12-5.13).
+#
+# - Stable: push a tag vX.Y.Z matching crates/bedussi-hub's version. Notes come
+#   from docs/releases/X.Y.Z.md if it exists, else GitHub's generated notes.
+# - Nightly: every night, if main changed what goes into the hub since the
+#   last nightly. Version: the next minor after the newest stable, as a
+#   pre-release (0.3.0-nightly.20261210), published as a GitHub prerelease.
+#   Only the newest few are kept. Scheduled runs need the repository variable
+#   HUB_NIGHTLY=on; a manual run builds one anyway.
+# - Manual run with "dry run": builds, signs and checks a nightly and keeps it
+#   as a workflow artifact, publishing nothing.
+#
+# Signing key: the HUB_SIGNING_KEY secret (hex PKCS#8 ed25519). Its public half
+# is built into the hub (crates/bedussi-release TRUSTED_KEYS).
+name: Hub release
+
+on:
+  push:
+    tags: ['v*']
+  schedule:
+    - cron: '17 10 * * *' # 02:17 Pacific standard time
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build, sign and check, but publish nothing
+        type: boolean
+        default: true
+      force:
+        description: Build a nightly even if nothing changed
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: hub-release
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: never
+  KEEP_NIGHTLIES: 5
+  # What goes into the hub binary: a change elsewhere makes no nightly.
+  HUB_PATHS: crates Cargo.toml Cargo.lock tools/hub/_build.sh tools/hub/zigcc
+
+jobs:
+  release:
+    if: github.event_name != 'schedule' || vars.HUB_NIGHTLY == 'on'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # tags and history, to compare with the last nightly
+
+      - name: Plan
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ inputs.force }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          crate="$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/bedussi-hub/Cargo.toml | head -1)"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            version="${GITHUB_REF_NAME#v}"
+            if [ "$version" != "$crate" ]; then
+              echo "::error::tag $GITHUB_REF_NAME, but crates/bedussi-hub is $crate"
+              exit 1
+            fi
+            { echo channel=stable; echo version="$version"; echo build=true; echo publish=true; } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$GITHUB_REF" != refs/heads/main ] && [ "$DRY_RUN" != true ]; then
+            echo "::error::nightlies are built from main"
+            exit 1
+          fi
+          last="$(gh release list --limit 100 --json tagName,isPrerelease,createdAt \
+            --jq '[.[] | select(.isPrerelease and (.tagName | test("-nightly\\.")))] | sort_by(.createdAt) | last | .tagName // ""')"
+          build=true
+          # shellcheck disable=SC2086 # HUB_PATHS is a list
+          if [ -n "$last" ] && [ "$FORCE" != true ] && git diff --quiet "$last" HEAD -- $HUB_PATHS; then
+            echo "Nothing for the hub changed since $last."
+            build=false
+          fi
+          publish=true; [ "$DRY_RUN" = true ] && publish=false
+          { echo channel=nightly; echo last="$last"; echo build="$build"; echo publish="$publish"; } >> "$GITHUB_OUTPUT"
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.plan.outputs.build == 'true'
+        with:
+          targets: aarch64-unknown-linux-musl
+          components: llvm-tools
+
+      - uses: mlugg/setup-zig@v2
+        if: steps.plan.outputs.build == 'true'
+        with:
+          version: 0.17.1
+
+      - uses: Swatinem/rust-cache@v2
+        if: steps.plan.outputs.build == 'true'
+
+      - name: Test
+        if: steps.plan.outputs.build == 'true'
+        run: cargo test -p bedussi-hub -p bedussi-release
+
+      - name: Version
+        id: version
+        if: steps.plan.outputs.build == 'true'
+        run: |
+          set -euo pipefail
+          cargo build -q -p bedussi-release --release
+          if [ "${{ steps.plan.outputs.channel }}" = stable ]; then
+            version="${{ steps.plan.outputs.version }}"
+            target/release/bedussi-release stable-version "$version"
+          else
+            # shellcheck disable=SC2046
+            version="$(target/release/bedussi-release nightly-version "$(date -u +%Y%m%d)" $(git tag -l 'v*'))"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Building bedussi-hub $version"
+
+      - name: Build
+        if: steps.plan.outputs.build == 'true'
+        env:
+          BEDUSSI_VERSION: ${{ steps.version.outputs.version }}
+          CARGO_JOBS: 4
+        run: |
+          set -euo pipefail
+          source tools/hub/_build.sh
+          build_hub
+          mkdir -p out
+          cp "$BIN" "out/bedussi-hub-$BEDUSSI_VERSION-aarch64-unknown-linux-musl"
+
+      - name: Notes
+        if: steps.plan.outputs.build == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          LAST: ${{ steps.plan.outputs.last }}
+        run: |
+          set -euo pipefail
+          if [ "${{ steps.plan.outputs.channel }}" = stable ]; then
+            if [ -f "docs/releases/$VERSION.md" ]; then
+              cp "docs/releases/$VERSION.md" notes.md
+            else
+              echo "Bedussi hub $VERSION. Changes: https://github.com/$GITHUB_REPOSITORY/releases/tag/v$VERSION" > notes.md
+            fi
+          else
+            {
+              echo "Nightly build of main at ${GITHUB_SHA::7}, for testing. A hub takes it only on the nightly channel."
+              echo
+              if [ -n "$LAST" ]; then
+                echo "Changes to the hub since $LAST:"
+                echo
+                # shellcheck disable=SC2086 # HUB_PATHS is a list
+                git log --no-merges --format='- %s' "$LAST..HEAD" -- $HUB_PATHS | head -50
+              else
+                echo "The first nightly."
+              fi
+            } > notes.md
+          fi
+          cat notes.md
+
+      - name: Sign
+        if: steps.plan.outputs.build == 'true'
+        env:
+          SIGNING_KEY: ${{ secrets.HUB_SIGNING_KEY }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SIGNING_KEY" ]; then
+            echo "::error::the HUB_SIGNING_KEY secret is not set (docs/RELEASES.md)"
+            exit 1
+          fi
+          key="$RUNNER_TEMP/signing.key"
+          ( umask 077; printf '%s\n' "$SIGNING_KEY" > "$key" )
+          min_app="$(sed -n 's/^min-app-version = "\(.*\)"$/\1/p' crates/bedussi-hub/Cargo.toml)"
+          pkg="out/bedussi-hub-$VERSION-aarch64-unknown-linux-musl"
+          target/release/bedussi-release sign --key "$key" --version "$VERSION" --commit "$GITHUB_SHA" \
+            --published "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --min-app "$min_app" --notes notes.md "$pkg" > out/manifest.json
+          rm -f "$key"
+          # Checked against the keys built into the hub: a wrong secret fails here.
+          target/release/bedussi-release verify out/manifest.json "$pkg"
+          cat out/manifest.json
+
+      - name: Keep (dry run)
+        if: steps.plan.outputs.build == 'true' && steps.plan.outputs.publish != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: bedussi-hub-${{ steps.version.outputs.version }}
+          path: out/
+          retention-days: 7
+
+      - name: Publish
+        if: steps.plan.outputs.build == 'true' && steps.plan.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [ "${{ steps.plan.outputs.channel }}" = stable ]; then
+            gh release create "v$VERSION" out/* --verify-tag --latest \
+              --title "Bedussi hub $VERSION" --notes-file notes.md
+          else
+            gh release create "v$VERSION" out/* --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "Bedussi hub $VERSION" --notes-file notes.md
+          fi
+
+      - name: Prune old nightlies
+        if: steps.plan.outputs.channel == 'nightly' && steps.plan.outputs.publish == 'true' && steps.plan.outputs.build == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release list --limit 100 --json tagName,isPrerelease,createdAt \
+            --jq "[.[] | select(.isPrerelease and (.tagName | test(\"-nightly\\\\.\")))] | sort_by(.createdAt) | reverse | .[$KEEP_NIGHTLIES:] | .[].tagName" |
+            while read -r tag; do
+              echo "Removing $tag"
+              gh release delete "$tag" --yes --cleanup-tag
+            done
