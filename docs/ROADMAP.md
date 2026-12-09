@@ -22,7 +22,8 @@ Where Bedussi is going. No dates: it's built in spare time. For exactly what has
 ## Later
 
 - Calibrated metrics, sleep stages and time asleep.
-- Temperature that adjusts itself overnight, and acting on presence (for example, start cooling when you get in).
+- Autopilot: the night's temperature phases follow when you actually fall asleep, not the clock. It needs an optional helper on your own server at home; nothing leaves your network.
+- Acting on presence (for example, start cooling when you get in).
 - Raise the head automatically when you snore.
 - Apple Health export.
 - Shortcuts and Siri, widgets and Live Activities.

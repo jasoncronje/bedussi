@@ -54,7 +54,8 @@ Accuracy is limited by clean heartbeat detection from the piezo and by calibrati
 - **Why:** accuracy first. Python sleep tools can be used as they are, and logic can be retuned on old nights without a hub update.
 - **Why at home, not a hosted API:** raw heartbeat data stays in the house, and it works without internet.
 - Speed is not a concern: water takes minutes to change temperature, so seconds of inference never matter.
-- This changes the PRD's "everything stays on the hub" for this feature. Data still does not leave the home network.
+- The hub still runs the bed alone. The container is optional and only adds Autopilot and the data logger; data does not leave the home network ([PRD](PRD.md) 5.8).
+- **Pairing:** the container pairs with the hub the way a phone does: a one-time code, its own key, removable at any time ([pair.md](pair.md)).
 
 ### The hub sends raw sensor data
 
@@ -163,6 +164,26 @@ The sleep service and the data logger ("Deep metrics mode" in [DEFERRED.md](DEFE
 - Both run on the same shadow nights. Whichever passes the 14-night pass mark goes live; if both pass, the more accurate one.
 
 Why heartbeat timing is the hard part: the signal is in the piezo (Eight Sleep and free-sleep both read it), and average heart rate is easy. Stage models need each beat placed to within a few hundredths of a second. The piezo feels the body's recoil, a smeared wobble with several bumps per beat; movement drowns it and a partner's heartbeat leaks across. That processing is not written or checked against the Polar H10 yet.
+
+### Edge cases
+
+- **Short nights:** the alarm wins. The warm-up before an alarm runs by the clock as it does today and overrides whatever phase is running. Asleep at 3 am with a 7 am alarm means Dawn is short or skipped that night.
+- **Broken nights:** one night, never a new one. Asleep at 10, up from midnight to 2, back to sleep: the night continues. Time out of bed counts as a wake, so it pauses the Dawn timer within the 60-minute cap. The night ends as it does today (alarm or fallback).
+- **Naps and Away:** Autopilot does not apply. Naps run as they do today.
+
+### Reference data from the Apple Watch
+
+Scoring the shadow nights, and the on/off comparison later, need the Watch's view of each night:
+
+| Data | Needed for | Required |
+|---|---|---|
+| Sleep stage segments (start, end, and awake / core / deep / REM / in bed) | Sleep onset, wakes, time asleep, awakenings | Yes |
+| Heart rate samples | A rough check on heartbeat detection (the Polar H10 is the precise one) | Useful |
+| Breathing rate, HRV, wrist temperature | Later tuning | Optional |
+
+All with timestamps and time zone.
+
+For now a Health export app on the phone writes these to a database on the home server, and the container reads them from there. This is temporary: if Autopilot ships to others, the iOS app would read Apple Health itself.
 
 ## Open questions
 

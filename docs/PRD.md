@@ -117,7 +117,8 @@ v1 does not benchmark these against reference devices. That is v2. v1 must keep 
 
 ### 5.8 Data
 
-- Everything stays on the hub, in SQLite. No cloud.
+- In v1 everything stays on the hub, in SQLite. No cloud.
+- After v1, two optional features (the data logger and Autopilot) use a helper container on the user's own server at home. The hub still runs the bed without it, and data never leaves the home network. See [AUTOPILOT.md](AUTOPILOT.md) and "Deep metrics mode" in [DEFERRED.md](DEFERRED.md).
 - Nightly summaries are kept forever.
 - Raw sensor data is kept on a rolling 30-day window.
 - A manual full export (the SQLite file) is available for backup.
