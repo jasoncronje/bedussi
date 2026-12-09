@@ -228,7 +228,7 @@ fn spawn_presence(
         let now = now_ms_i64();
         let buckets = recorder.drain(now);
         let view = schedule.lock().unwrap_or_else(std::sync::PoisonError::into_inner).view();
-        let mode = occupancy::BedMode::from_zones(view.profiles.iter().map(|p| p.zone));
+        let mode = occupancy::BedMode::from_profiles(&view.profiles);
         let mut o = presence.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         o.on_buckets(buckets, mode);
         o.tick(now);

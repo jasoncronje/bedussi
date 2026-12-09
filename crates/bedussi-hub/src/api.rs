@@ -616,6 +616,7 @@ fn command(app: &App, body: &[u8]) -> Reply {
                 ok(&json!({"ok": true}))
             }
             Err(e) if e == "no such profile" || e == "no such preset" => err(404, &e),
+            Err(e) if e.contains(crate::schedule::CONFLICT) => err(409, &e),
             Err(e) => err(400, &e),
         };
     }
@@ -1027,6 +1028,11 @@ mod tests {
         assert_eq!(state["profiles"][0]["name"], "Alex");
         assert_eq!(state["profiles"][0]["base"]["x"], 1);
         assert_eq!(state["coolFastUntilMs"], serde_json::json!([null, null]));
+        assert_eq!(state["profileConflicts"], serde_json::json!([]));
+        // A second active profile on the left is refused with 409, naming Alex.
+        let (status, body) = post(&profile.replace("\"P1\"", "\"P2\"").replace("\"zone\":\"left\"", "\"zone\":\"both\""));
+        assert_eq!(status, 409);
+        assert!(body["error"].as_str().unwrap().starts_with("Alex is already on the left side"), "{body}");
         assert_eq!(post(r#"{"type":"deleteProfile","id":"nope"}"#).0, 404);
         assert_eq!(post(r#"{"type":"startNap","profileId":"P1","minutes":20}"#).0, 409);
         assert_eq!(post(r#"{"type":"deleteProfile","id":"p1"}"#).0, 200);

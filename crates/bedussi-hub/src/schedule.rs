@@ -275,6 +275,57 @@ fn weekday(ms: i64, tz: &TimeZone) -> Option<i8> {
     )
 }
 
+/// Marks a refusal because of another profile; the API answers 409.
+pub const CONFLICT: &str = "is already on";
+
+/// Where two profiles would both run: at most one active (not paused)
+/// profile may have a side, and Away does not free it. `None` when they don't
+/// conflict.
+fn shared_zone(a: &Profile, b: &Profile) -> Option<Zone> {
+    if a.is_paused || b.is_paused {
+        return None;
+    }
+    let shared: Vec<Side> = a.zone.sides().iter().copied().filter(|s| b.zone.sides().contains(s)).collect();
+    match shared.as_slice() {
+        [] => None,
+        [Side::Left] => Some(Zone::Left),
+        [Side::Right] => Some(Zone::Right),
+        _ => Some(Zone::Both),
+    }
+}
+
+fn conflict_message(profile: &Profile, other: &Profile) -> String {
+    let place = match shared_zone(profile, other) {
+        Some(Zone::Left) => "the left side",
+        Some(Zone::Right) => "the right side",
+        _ => "both sides",
+    };
+    let name = other.name.trim();
+    format!("{name} {CONFLICT} {place}. Pause {name} first, or pick another side for {}.", profile.name.trim())
+}
+
+/// Two active profiles on the same side, as stored. The hub runs them as it
+/// finds them and never pauses one by itself; the app shows them.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Conflict {
+    pub profile_ids: [String; 2],
+    pub zone: Zone,
+}
+
+#[must_use]
+pub fn conflicts(profiles: &[Profile]) -> Vec<Conflict> {
+    let mut out = Vec::new();
+    for (i, a) in profiles.iter().enumerate() {
+        for b in &profiles[i + 1..] {
+            if let Some(zone) = shared_zone(a, b) {
+                out.push(Conflict { profile_ids: [a.id.clone(), b.id.clone()], zone });
+            }
+        }
+    }
+    out
+}
+
 fn side_index(side: Side) -> usize {
     usize::from(side == Side::Right)
 }
@@ -383,6 +434,8 @@ pub struct View {
     pub daily_prime: prime::View,
     /// The Base's presets, shared by the bed.
     pub presets: Vec<BasePreset>,
+    /// Active profiles sharing a side (`conflicts`). Empty normally.
+    pub profile_conflicts: Vec<Conflict>,
 }
 
 pub struct Scheduler {
@@ -463,6 +516,7 @@ impl Scheduler {
             taps: self.stored.taps,
             daily_prime: self.prime_view(),
             presets: self.stored.presets.clone(),
+            profile_conflicts: conflicts(&self.stored.profiles),
         }
     }
 
@@ -515,28 +569,39 @@ impl Scheduler {
         self.save()
     }
 
+    /// Adds or replaces a profile. `isPaused` is the app's. Refuses a new
+    /// profile, a resume or a side change that would make it active on a side
+    /// another active profile has. A conflict already stored (an older hub
+    /// could store one) doesn't block other edits.
     pub fn save_profile(&mut self, profile: Profile, limits: (i32, i32)) -> Result<(), String> {
         let mut profile = profile.checked(limits.0, limits.1)?;
-        let id = profile.id.clone();
-        if let Some(i) = self.index(&id) {
+        let index = self.index(&profile.id);
+        // Same side and same paused state: whatever conflict it has, it had.
+        let unchanged = index
+            .map(|i| &self.stored.profiles[i])
+            .is_some_and(|old| old.zone == profile.zone && old.is_paused == profile.is_paused);
+        if !unchanged && let Some(other) = self.others_in_conflict(&profile).next() {
+            return Err(conflict_message(&profile, other));
+        }
+        if let Some(i) = index {
             let old = &self.stored.profiles[i];
             profile.id.clone_from(&old.id);
             profile.nap_ends_at = old.nap_ends_at;
-            profile.is_paused = old.is_paused && old.zone == profile.zone;
             for a in &old.alarms {
                 if !profile.alarms.contains(a) {
                     self.warmups.remove(&a.id);
                 }
+            }
+            if profile.is_paused {
+                self.applied.remove(&profile.id);
             }
             self.stored.profiles[i] = profile;
         } else {
             if self.stored.profiles.len() >= MAX_PROFILES {
                 return Err(format!("the bed can have at most {MAX_PROFILES} profiles"));
             }
-            profile.is_paused = false;
             self.stored.profiles.push(profile);
         }
-        self.settle_sides(Some(&id));
         self.save()
     }
 
@@ -544,30 +609,15 @@ impl Scheduler {
         let i = self.index(id).ok_or("no such profile")?;
         let p = self.stored.profiles.remove(i);
         self.applied.remove(&p.id);
-        self.settle_sides(None);
         self.save()
     }
 
-    /// Keeps one unpaused profile per side. `winner` takes its side; profiles
-    /// it displaces pause, and paused profiles whose side is free come back.
-    fn settle_sides(&mut self, winner: Option<&str>) {
-        let profiles = &self.stored.profiles;
-        let mut order: Vec<usize> = (0..profiles.len()).collect();
-        order.sort_by_key(|&i| {
-            let p = &profiles[i];
-            (Some(p.id.as_str()) != winner, p.is_paused, i)
-        });
-        let mut taken: Vec<Side> = Vec::new();
-        for i in order {
-            let sides = self.stored.profiles[i].zone.sides();
-            let free = sides.iter().all(|s| !taken.contains(s));
-            self.stored.profiles[i].is_paused = !free;
-            if free {
-                taken.extend_from_slice(sides);
-            } else {
-                self.applied.remove(&self.stored.profiles[i].id);
-            }
-        }
+    /// The other stored profiles that `profile` conflicts with.
+    fn others_in_conflict<'a>(&'a self, profile: &'a Profile) -> impl Iterator<Item = &'a Profile> + 'a {
+        self.stored
+            .profiles
+            .iter()
+            .filter(move |o| !o.id.eq_ignore_ascii_case(&profile.id) && shared_zone(profile, o).is_some())
     }
 
     /// The app changed a side by hand: Cool fast ends there.
@@ -1032,7 +1082,7 @@ impl Scheduler {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     pub(super) const LIMITS: (i32, i32) = (-100, 100);
@@ -1055,7 +1105,7 @@ mod tests {
     /// A profile as BedussiKit encodes it: bedtime 22:00, levels 0 / -20 / 0,
     /// lead 30, Night after 60, Dawn after 240, off 30 after the alarm,
     /// fallback 600, one weekday alarm at 07:00 with a 20-minute warm-up to 30.
-    pub(super) fn alex(zone: &str) -> Profile {
+    pub(crate) fn alex(zone: &str) -> Profile {
         profile(&format!(
             r#"{{"id":"A1","name":" Alex ","zone":"{zone}","isPaused":false,"isAway":false,
             "night":{{"bedtime":{{"minutes":1320}},"bedtimeLevel":0,"nightLevel":-20,"dawnLevel":0,
@@ -1178,20 +1228,84 @@ mod tests {
         assert!(s.tick(at(8, 6, 50), LIMITS).0.is_empty(), "no warm-up while away");
     }
 
+    fn sam(zone: &str) -> Profile {
+        let mut p = alex(zone);
+        p.id = "B2".into();
+        p.name = "Sam".into();
+        p
+    }
+
+    fn paused(mut p: Profile) -> Profile {
+        p.is_paused = true;
+        p
+    }
+
     #[test]
-    fn taking_both_sides_pauses_the_partner_and_gives_it_back() {
+    fn one_active_profile_per_side() {
         let mut s = scheduler(at(8, 1, 0));
-        let mut partner = alex("right");
-        partner.id = "B2".into();
-        partner.name = "Sam".into();
-        s.save_profile(partner, LIMITS).unwrap();
-        s.save_profile(alex("both"), LIMITS).unwrap();
-        assert!(s.stored.profiles[0].is_paused);
-        assert!(!s.stored.profiles[1].is_paused);
         s.save_profile(alex("left"), LIMITS).unwrap();
-        assert!(!s.stored.profiles[0].is_paused);
+        // Two on the left: refused, naming the other profile.
+        let e = s.save_profile(sam("left"), LIMITS).unwrap_err();
+        assert!(e.contains(CONFLICT) && e.starts_with("Alex") && e.contains("the left side"), "{e}");
+        // A both profile conflicts with any other, either way round.
+        let e = s.save_profile(sam("both"), LIMITS).unwrap_err();
+        assert!(e.contains("the left side"), "{e}");
+        s.save_profile(sam("right"), LIMITS).unwrap();
+        let e = s.save_profile(alex("both"), LIMITS).unwrap_err();
+        assert!(e.starts_with("Sam") && e.contains("the right side"), "{e}");
+        assert_eq!(s.stored.profiles[0].zone, Zone::Left, "a refused save changes nothing");
+        // Away does not free the side.
+        let mut away = sam("right");
+        away.is_away = true;
+        s.save_profile(away, LIMITS).unwrap();
+        assert!(s.save_profile(alex("both"), LIMITS).is_err());
+        // Paused profiles don't count, and saving one paused is fine.
+        s.save_profile(paused(sam("right")), LIMITS).unwrap();
+        s.save_profile(alex("both"), LIMITS).unwrap();
+        s.save_profile(paused(sam("left")), LIMITS).unwrap();
+        // Resuming into a taken side is refused; nobody is paused for you.
+        assert!(s.save_profile(sam("left"), LIMITS).is_err());
+        assert!(s.stored.profiles[1].is_paused && !s.stored.profiles[0].is_paused);
+        // Deleting a profile resumes nobody.
         s.delete_profile("a1").unwrap();
-        assert_eq!(s.stored.profiles.len(), 1);
+        assert!(s.stored.profiles[0].is_paused);
+        assert!(s.view().profile_conflicts.is_empty());
+    }
+
+    #[test]
+    fn keeps_conflicts_it_finds_and_reports_them() {
+        let mut third = paused(alex("left"));
+        third.id = "C3".into();
+        let stored = Stored { profiles: vec![alex("left"), sam("both"), third], ..Stored::default() };
+        let mut s = Scheduler::new(stored, at(8, 1, 0));
+        assert_eq!(s.view().profile_conflicts, [Conflict { profile_ids: ["A1".into(), "B2".into()], zone: Zone::Left }]);
+        // Editing a profile already in a conflict is allowed; a new one is not.
+        let mut renamed = alex("left");
+        renamed.name = "Alexis".into();
+        s.save_profile(renamed, LIMITS).unwrap();
+        assert!(s.save_profile(alex("right"), LIMITS).is_err(), "a side change is checked");
+        // Resuming the paused third one would add a conflict.
+        let mut third = alex("left");
+        third.id = "C3".into();
+        assert!(s.save_profile(third, LIMITS).is_err());
+        // Pausing one clears it.
+        s.save_profile(paused(sam("both")), LIMITS).unwrap();
+        assert!(s.view().profile_conflicts.is_empty());
+        assert_eq!(s.view().profiles.len(), 3, "nothing removed or paused by the hub");
+    }
+
+    #[test]
+    fn conflict_rule() {
+        let pair = |a: Profile, b: Profile| shared_zone(&a, &b);
+        assert_eq!(pair(alex("both"), sam("right")), Some(Zone::Right));
+        assert_eq!(pair(alex("right"), sam("both")), Some(Zone::Right));
+        assert_eq!(pair(alex("both"), sam("both")), Some(Zone::Both));
+        assert_eq!(pair(alex("left"), sam("left")), Some(Zone::Left));
+        assert_eq!(pair(alex("left"), sam("right")), None);
+        assert_eq!(pair(alex("both"), paused(sam("right"))), None);
+        let mut away = sam("right");
+        away.is_away = true;
+        assert_eq!(pair(alex("right"), away), Some(Zone::Right));
     }
 
     #[test]
@@ -1669,9 +1783,11 @@ mod tests {
             s.tick(at(7, 22, 0), LIMITS);
             assert_eq!(moved(&mut s), None, "{preset:?} away {away}");
         }
-        // Paused: the partner took both sides.
+        // Paused, while the partner has both sides.
         let mut s = scheduler(at(7, 21, 0));
-        s.save_profile(with_base("left", "A1", 1320, Some(SLEEP), false), LIMITS).unwrap();
+        let mut p = with_base("left", "A1", 1320, Some(SLEEP), false);
+        p.is_paused = true;
+        s.save_profile(p, LIMITS).unwrap();
         s.save_profile(with_base("both", "B2", 1380, None, false), LIMITS).unwrap();
         s.tick(at(7, 22, 0), LIMITS);
         assert_eq!(moved(&mut s), None);

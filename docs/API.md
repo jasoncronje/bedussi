@@ -199,7 +199,7 @@ Stored in either mode; run only in control mode.
 | Command | Notes |
 |---|---|
 | `{"type":"setTimeZone","timeZone":"Europe/London"}` | IANA name; 400 if unknown. Nothing is scheduled until it is set. `NetworkHub` sets the phone's zone when the hub has none. |
-| `{"type":"saveProfile","profile":{...}}` | BedussiKit's `Profile` JSON, dates as Unix ms. Adds or replaces by `id` (any case). Levels and minutes are clamped; name 1–64 characters; at most 8 profiles and 16 alarms each. Fields the hub does not use (`audio`) are stored and returned as sent. Alarm `soundID` (optional) is the sound it plays ([Schedules](#schedules), Sound). `base` is BedussiKit's `BaseAutomation`: `{"movesAtBedtime": true, "bedtimePresetID": "<preset id>", "flatAfterAlarm": true}`; each field may be left out (false, none), and other fields in it are kept. A profile without `base` never moves the Base. Alarm `vibrationIntensity` is clamped to 1–100 and an unknown `vibrationPattern` becomes `rise`. The hub sets `isPaused`: a profile that takes a side pauses the other profile there. |
+| `{"type":"saveProfile","profile":{...}}` | BedussiKit's `Profile` JSON, dates as Unix ms. Adds or replaces by `id` (any case). Levels and minutes are clamped; name 1–64 characters; at most 8 profiles and 16 alarms each. Fields the hub does not use (`audio`) are stored and returned as sent. Alarm `soundID` (optional) is the sound it plays ([Schedules](#schedules), Sound). `base` is BedussiKit's `BaseAutomation`: `{"movesAtBedtime": true, "bedtimePresetID": "<preset id>", "flatAfterAlarm": true}`; each field may be left out (false, none), and other fields in it are kept. A profile without `base` never moves the Base. Alarm `vibrationIntensity` is clamped to 1–100 and an unknown `vibrationPattern` becomes `rise`. `isPaused` is the app's: sending `false` resumes a profile, `true` pauses it. **At most one active profile per side** ([Profile conflicts](#profile-conflicts)): 409 when the profile would be active on a side another active profile has, with an error naming that profile. |
 | `{"type":"deleteProfile","id":"<id>"}` | 404 unknown id. |
 | `{"type":"savePreset","preset":{"id":"<id>","name":"TV","head":30,"feet":10,"symbol":"tv"}}` | BedussiKit's `BasePreset`. Adds or replaces by `id` (any case). The bed's presets are shared by every profile. Head and feet are clamped to the Base's limits (45, 20); name 1–64 characters; at most 16 presets; `symbol` is optional; other fields are kept. **Either mode.** |
 | `{"type":"deletePreset","id":"<id>"}` | 404 unknown id. A profile whose bedtime preset is gone no longer moves the Base at bedtime. **Either mode.** |
@@ -215,9 +215,19 @@ Stored in either mode; run only in control mode.
 | 409 | A direct-control command in shadow mode |
 | 400 | Malformed command, bad profile or time zone |
 | 404 | Unknown profile |
+| 409 | `saveProfile` would put two active profiles on a side ([Profile conflicts](#profile-conflicts)) |
 | 501 | A `type` the hub does not handle yet |
 | 502 | frank not connected, or it refused a frame |
 | 504 | No answer from frank within 10 s |
+
+## Profile conflicts
+
+A side has at most one **active** profile. Active means not paused; Away is temporary and does not free the side.
+
+- A `both` profile conflicts with any other active profile. Two active `left` (or two active `right`) profiles conflict. `left` and `right` don't.
+- `saveProfile` refuses (409) a new profile, a resume (`isPaused` false after true) or a zone change that would conflict. The error names the other profile, for example `Sam is already on the right side. Pause Sam first, or pick another side for Alex.` Nothing is stored. The app pauses the other profile first, then saves.
+- The hub never pauses or resumes a profile by itself, and deleting a profile resumes nobody.
+- A hub may already hold a conflict (stored by an older version). It keeps it and runs both profiles as before; saving either one with the same zone and paused state still works. `profileConflicts` in the state lists each pair: `[{"profileIds": ["<id>", "<id>"], "zone": "left"}]`, where `zone` is the side they share (`both` for two `both` profiles). It is empty normally.
 
 ## Schedules
 
@@ -321,6 +331,7 @@ Open items are in [Daily prime notes](notes/daily-prime.md).
                               {"id": "chimes", "name": "Chimes", "symbol": "bell"}]},
   "timeZone": "Europe/London",
   "profiles": [ { "id": "...", "name": "Alex", "zone": "left", "isPaused": false, "...": "BedussiKit Profile" } ],
+  "profileConflicts": [],
   "coolFastUntilMs": [null, null],
   "dailyPrime": {
     "enabled": true,
@@ -369,6 +380,7 @@ Every value can be `null` until the hub has seen its source (within ~10 s).
 | `frank.up` | NATS heartbeat | NATS heartbeat |
 | `frank.connected` | frank is on the hub's `dac.sock` | `null` |
 | `timeZone`, `profiles` | The hub's schedule (`schedule.json`) | Same, not run |
+| `profileConflicts` | Active profiles sharing a side ([Profile conflicts](#profile-conflicts)) | Same |
 | `coolFastUntilMs` | Left, right: Cool fast ends (Unix ms) | `[null, null]` |
 | `dailyPrime` | The setting, and `last`: `null` or the last day's result, `outcome` `ran`, `skipped` or `failed`, with `reason` unless it ran | Same, never runs |
 | `alarmRingingUntilMs` | Left, right: an alarm rings (vibrates, sounds, or both) until (Unix ms) | `[null, null]` |
@@ -386,7 +398,7 @@ Calibrated in-bed detection ([PRESENCE.md](PRESENCE.md)), updated every 10 s. Me
 | Field | Meaning |
 |---|---|
 | `uncalibrated` | `true` until Validation passes; show "uncalibrated" |
-| `bedMode` | `twoSleepers`, `leftOnly`, `rightOnly` or `oneSleeper`. From the profiles: any `both` profile is one sleeper, otherwise the sides with a profile; no profiles is two sleepers |
+| `bedMode` | `twoSleepers`, `leftOnly`, `rightOnly` or `oneSleeper`. From the active profiles that are not Away: any `both` profile is one sleeper, otherwise the sides with such a profile; none is two sleepers |
 | `left`, `right`.`state` | `in`, `out` or `unknown`. Unknown is a data gap, not out of bed |
 | `why` | `both` (in), `neither`, `capOnly` (load without pulse), `piezoOnly` (pulse without load), `noBaseline`, `noCap`, `noPiezo` (too few readings in the window) |
 | `atMs` | Start of the 10 s window the reading is for. `null` before the first |

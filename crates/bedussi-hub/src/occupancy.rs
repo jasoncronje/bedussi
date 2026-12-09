@@ -39,8 +39,9 @@ const SAVE_EVERY_MS: i64 = 60_000;
 const AUTO_EVERY_MS: i64 = DAY_MS;
 
 /// Which side's presence feeds which session tracker (SESSIONS.md rule 2).
-/// Derived from the profiles: a `both` profile is one sleeper across the
-/// bed, otherwise the sides that have a profile. No profiles: two sleepers.
+/// Derived from the profiles that count (`from_profiles`): a `both` profile
+/// is one sleeper across the bed, otherwise the sides that have a profile.
+/// None: two sleepers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum BedMode {
@@ -52,6 +53,12 @@ pub enum BedMode {
 }
 
 impl BedMode {
+    /// Only profiles that sleep here tonight count: a paused profile is off
+    /// and an Away profile is away. With none left, both sides are tracked.
+    pub fn from_profiles<'a>(profiles: impl IntoIterator<Item = &'a crate::schedule::Profile>) -> BedMode {
+        BedMode::from_zones(profiles.into_iter().filter(|p| !p.is_paused && !p.is_away).map(|p| p.zone))
+    }
+
     pub fn from_zones(zones: impl IntoIterator<Item = Zone>) -> BedMode {
         let (mut left, mut right) = (false, false);
         for z in zones {
@@ -598,6 +605,24 @@ mod tests {
         assert_eq!(BedMode::from_zones([Zone::Right, Zone::Right]), BedMode::RightOnly);
         assert_eq!(BedMode::from_zones([Zone::Left, Zone::Right]), BedMode::TwoSleepers);
         assert_eq!(BedMode::from_zones([Zone::Left, Zone::Both]), BedMode::OneSleeper);
+    }
+
+    #[test]
+    fn away_and_paused_profiles_are_not_tracked() {
+        use crate::schedule::tests::alex;
+        let with = |zone: &str, paused: bool, away: bool| {
+            let mut p = alex(zone);
+            p.is_paused = paused;
+            p.is_away = away;
+            p
+        };
+        let mode = |ps: &[crate::schedule::Profile]| BedMode::from_profiles(ps);
+        assert_eq!(mode(&[with("left", false, false), with("right", false, true)]), BedMode::LeftOnly);
+        assert_eq!(mode(&[with("both", false, true), with("right", false, false)]), BedMode::RightOnly);
+        assert_eq!(mode(&[with("both", true, false), with("left", false, false)]), BedMode::LeftOnly);
+        // Nobody counts: track both sides, as with no profiles.
+        assert_eq!(mode(&[with("left", false, true), with("right", true, false)]), BedMode::TwoSleepers);
+        assert_eq!(mode(&[]), BedMode::TwoSleepers);
     }
 
     #[test]
