@@ -9,6 +9,15 @@ Updated 2026-12-08.
 - The app in its own look (captures in `design/screens/`): a colour ground that follows the temperature (blue cooling, amber warming, grey off, violet on Sleep), glass panels per feature, large semibold numerals, system bars and controls. Follows light and dark mode. Content is capped at 560pt wide so the unfolded Duo display stays readable.
 - Installs on a phone with `scripts/phone-install.sh JDCDUO`.
 
+## Real hub
+
+- The app pairs from a `bedussi://pair` link (scan the QR from `tools/hub/pair.sh` with the Camera app, or paste the link), keeps the credentials in the Keychain and follows the hub with `NetworkHub`. Settings can show a QR for another phone and leave the hub.
+- In shadow mode, or offline, temperature, Nap, Cool fast and Prime are disabled; the status line says why. Elevation and Audio are hidden because the hub does not serve them.
+- Checked on the simulator against the Pod on 2026-12-09: paired, live state arrived, a profile saved, the pairing QR drawn.
+- **In control mode, saving a profile runs its night at once.** The test profile "Me" switched the left side on for about 90 seconds; it is now set to Away.
+- The simulator build must be signed ad hoc (`CODE_SIGN_IDENTITY=-`) or the Keychain refuses to save.
+- The hub has two devices named "Bedussi Duo" from the simulator: one in use, one whose token was lost when the Keychain save failed.
+
 ## Checked
 
 - Every screen was looked at on the `Bedussi Duo` simulator (outer display, dark and light; Bed also unfolded). Build, install and relaunch there before anything goes to the phone.
@@ -16,8 +25,7 @@ Updated 2026-12-08.
 
 ## Not done
 
-- Wiring `NetworkHub` into the app: no screen uses it yet; the app still runs the demo bed. Needs a QR scanner for pairing, `NSLocalNetworkUsageDescription` in Info.plist, Keychain storage for `HubCredentials`, and pushing the app's profiles to a hub that has none. Commands work only after `tools/hub/takeover.sh` (back with `restore.sh`); in shadow mode the hub answers 409.
-- Pairing, the update prompt, export, the app icon.
+- An in-app QR scanner (pairing uses the Camera app and the `bedussi://pair` link), a device list, the update prompt, export, the app icon.
 - "Copy settings from" in the profile editor, saving a new Base preset, vibration pattern and strength in the alarm editor.
 - BedussiKit's level-to-degrees formula differs from what the hub measured on the Pod (0 → 27.0 °C, +50 → 36.2, −50 → 21.0).
 
@@ -29,4 +37,4 @@ Updated 2026-12-08.
 
 ## Next step
 
-Alex reviews the new look on the Duo. Then the network client.
+Alex pairs his phone. Then alarms that ring on the phone, sleep history from the hub, and a device list.
