@@ -1,0 +1,25 @@
+{
+  "expo": {
+    "name": "Bedussi",
+    "slug": "bedussi",
+    "scheme": "bedussi",
+    "version": "0.1.0",
+    "platforms": ["android", "web"],
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "backgroundColor": "#000000",
+    "android": {
+      "package": "io.bedussi.app",
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "output": "single",
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": ["expo-router", "expo-font", "expo-status-bar"],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}
