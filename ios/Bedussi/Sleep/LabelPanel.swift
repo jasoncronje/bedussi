@@ -3,9 +3,11 @@ import SwiftUI
 
 /// "In bed" and "Out" keys for each side, so the hub learns what presence
 /// should have seen. A label changes nothing on the bed. The last tap can be
-/// undone for a short while; older ones are removed in `LabelsView`.
+/// undone for a short while; older ones are removed in `LabelsView`, which shows this panel at its top.
 struct LabelPanel: View {
     let snapshot: HubSnapshot
+    /// False on the labels screen itself, where a link to it would go nowhere.
+    var linksToLabels = true
 
     /// The label just made, while it can still be undone.
     @State private var undoable: PresenceLabel?
@@ -17,7 +19,13 @@ struct LabelPanel: View {
 
     var body: some View {
         Panel {
-            SectionHeader(title: "Who's in bed", route: .labels)
+            if linksToLabels {
+                SectionHeader(title: "Who's in bed", route: .labels)
+            } else {
+                Caps("Who's in bed")
+                    .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                    .accessibilityAddTraits(.isHeader)
+            }
             Hairline()
             HStack(alignment: .top, spacing: 0) {
                 column(.left)

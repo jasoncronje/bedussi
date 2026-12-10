@@ -18,13 +18,15 @@ struct LabelsView: View {
     }
 
     var body: some View {
-        Screen(title: "Labels", mood: .night) {
+        Screen(title: "In-bed labels", mood: .night) {
+            LabelPanel(snapshot: snapshot, linksToLabels: false)
+                .padding(.top, 8)
             if store.labels.isEmpty {
-                Text("No labels yet. Tap In bed or Out on the Sleep screen when you get in or out.")
+                Text("No labels yet.")
                     .font(.subheadline)
                     .foregroundStyle(Theme.dim)
                     .multilineTextAlignment(.center)
-                    .padding(.top, 120)
+                    .padding(.top, 40)
                     .padding(.horizontal, 24)
             } else {
                 VStack(alignment: .leading, spacing: 8) {

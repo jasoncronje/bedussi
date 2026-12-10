@@ -66,6 +66,13 @@ struct SettingsView: View {
                     RowValue(snapshot.hubVersion.isEmpty ? nil : snapshot.hubVersion)
                 }
             }
+            if store.hasLabels {
+                NavigationLink(value: Route.labels) {
+                    Row(title: "In-bed labels", subtitle: "For testing how well the hub sees you") {
+                        RowValue()
+                    }
+                }
+            }
             if !session.isDemo {
                 Button {
                     isPairing = true
