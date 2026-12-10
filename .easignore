@@ -1,0 +1,13 @@
+# EAS Build uploads the whole repo from here; this file replaces .gitignore
+# for that upload. The Expo app needs only expo/ and hub-client/.
+/*
+!/expo
+!/hub-client
+!/.easignore
+
+**/node_modules/
+/expo/.expo/
+/expo/dist/
+/expo/android/
+/expo/ios/
+/hub-client/dist/
