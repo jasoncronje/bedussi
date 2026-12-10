@@ -30,6 +30,16 @@ Browsers can't pin a self-signed certificate, which is why the web app goes thro
 - **Pinning on Android** uses `react-native-ssl-public-key-pinning`, initialised at runtime with the paired hub's hash. This needs an Expo development build, not Expo Go.
 - **Builds** run on EAS (Expo's cloud builds), so Android builds don't load the Mac. Android installs by APK; no Play Store listing, like no App Store listing.
 
+## Matching the iOS look
+
+The iOS app's controls are its own (`ios/Bedussi/Design/`), not stock SwiftUI, so they port about 1:1. Three Apple-only pieces need stand-ins:
+
+- **Liquid Glass:** an AGSL refraction library on Android 13+ (`react-native-liquid-glassmorphism` or `@uginy/react-native-liquid-glass`; vet both first), blur below Android 13 and on the web.
+- **SF Symbols** (licensed for Apple platforms only): Ionicons, the closest open set to the iOS look.
+- **SF Pro** (Apple platforms only): Inter or Geist; compare both against the iOS screens.
+
+The Metal sky (`SkyRenderer.swift`) is ported as a Skia shader, which runs on Android and web.
+
 ## What changes in the logger
 
 - It gains a login. The container holds a token that controls the bed, so the current no-login dashboard can't serve controls. One password, a session cookie, LAN only.
