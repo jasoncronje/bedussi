@@ -66,6 +66,13 @@ struct SettingsView: View {
                     RowValue(snapshot.hubVersion.isEmpty ? nil : snapshot.hubVersion)
                 }
             }
+            if let taps = snapshot.taps {
+                NavigationLink(value: Route.taps) {
+                    Row(title: "Tap gestures", subtitle: tapSummary(taps)) {
+                        RowValue()
+                    }
+                }
+            }
             if store.hasLabels {
                 NavigationLink(value: Route.labels) {
                     Row(title: "In-bed labels", subtitle: "For testing how well the hub sees you") {
@@ -151,6 +158,12 @@ struct SettingsView: View {
         if session.isDemo { return "Demo bed" }
         if store.isOffline { return "Offline" }
         return store.isReadOnly ? "Read-only · Eight Sleep runs the bed" : "In control"
+    }
+
+    /// "Double tap stops the alarm", or how many gestures do something.
+    private func tapSummary(_ taps: TapSettings) -> String {
+        let set = Side.allCases.flatMap { side in BedGesture.allCases.compactMap { taps[side][$0] } }.count
+        return set == 0 ? "Off" : set == 1 ? "1 gesture set" : "\(set) gestures set"
     }
 
     private func subtitle(_ profile: Profile) -> String {

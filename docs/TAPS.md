@@ -13,19 +13,7 @@ The hub side is built (`crates/bedussi-hub/src/taps.rs`, API in [Tap gestures](A
 4. With both sides vibrating, tap one: does the partner's vibration come back (the hub re-sends it), and does `16` stop both sides?
 5. Set a triple tap to `warmer` and check the level moves by 10 and holds until the next phase.
 
-## 2. iOS settings screen (for the iOS session)
+## 2. iOS settings screen
 
-Not built; the iOS session owns the app.
-
-- **Where:** a "Taps" row in bed or side settings, one section per side (Left, Right), three rows each: Double tap, Triple tap, Quad tap.
-- **Choices:** each row picks one of Nothing, Warmer, Cooler, Stop alarm, Snooze alarm. Warmer and Cooler show a stepper for steps (1–10, shown as −10..+10 scale units). Snooze shows minutes (1–30, default 9).
-- **Read:** `taps` in `/v1/state` (and SSE).
-- **Write:** `action` omitted for Nothing. Defaults: double = Stop alarm.
-
-  ```json
-  {"type":"setTapAction","zone":"left","gesture":"double","action":{...}}
-  ```
-
-- **Footnote in the UI:** "Works only while Bedussi controls the bed."
-- **Optional:** show a Stop button while `alarmRingingUntilMs` for a side is in the future (`stopAlarm` command).
-- **Models:** `BedussiKit` needs a `TapAction`/`TapSettings` model and the `HubClient` command; `SimulatedHub` can ignore taps.
+Built: Settings → The bed → Tap gestures (`ios/Bedussi/Settings/TapsView.swift`, captures `ios/design/screens/taps-*.png`). One panel per side, named by who sleeps there; each gesture picks Nothing, Warmer, Cooler, Stop alarm or Snooze alarm, with "By" (1–5 points, in the phone's unit) or "For" (minutes). Each change is sent at once with `setTapAction`. The row is hidden on a hub that doesn't serve `taps`.
+- **Optional, not built:** show a Stop button while `alarmRingingUntilMs` for a side is in the future (`stopAlarm` command).

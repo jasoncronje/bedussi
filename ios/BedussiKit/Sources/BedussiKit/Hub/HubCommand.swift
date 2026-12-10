@@ -42,4 +42,7 @@ public enum HubCommand: Equatable, Sendable {
     case stopSound
     /// Experimental: Endel's soundscapes on the speaker.
     case setEndel(Bool)
+
+    /// What `gesture` does on `side`. Nil clears it.
+    case setTapAction(Side, BedGesture, TapAction?)
 }

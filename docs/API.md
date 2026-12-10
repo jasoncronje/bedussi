@@ -459,13 +459,13 @@ Files in the state directory: `presence.json` (baselines, last automatic try, tr
 | `profiles` | `profiles`, when the hub has any |
 | `left/right.coolFastUntil` | `coolFastUntilMs` |
 | `activeAlarms` | `alarms`, each matched to the profile that has that alarm id; one the app cannot match is left out |
-| Tap settings | `taps` (no screen in the app yet; see [TAPS.md](TAPS.md)) |
+| Tap settings | `taps` (Settings → Tap gestures) |
 | Base | `base` |
 | `presets` | `presets`; the app sends `savePreset`/`deletePreset` and shows "Automatic" when the state has them (see [notes/base-presets.md](notes/base-presets.md)) |
 | Speaker, soundscapes | `speaker` (`connected` is the Base's audio sink; null before the first check) |
 | Everything else | Not on the hub yet; the app keeps its own values |
 
-`HubClient.send`: `setLevel`, `setPower`, `coolFast`, `prime`, `saveProfile`, `deleteProfile`, `startNap`, `cancelNap`, `stopAlarm`, `snoozeAlarm` (9 minutes) and `previewAlarm` map to the commands above; the rest throw `HubError.rejected` without a request. `setTapAction` has no `HubClient` call yet.
+`HubClient.send`: `setLevel`, `setPower`, `coolFast`, `prime`, `saveProfile`, `deleteProfile`, `startNap`, `cancelNap`, `stopAlarm`, `snoozeAlarm` (9 minutes) and `previewAlarm` map to the commands above; the rest throw `HubError.rejected` without a request. `setTapAction` maps to `.setTapAction(side, gesture, action)`.
 
 ## Running it
 

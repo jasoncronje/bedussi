@@ -23,6 +23,8 @@ public struct HubSnapshot: Codable, Equatable, Sendable {
     /// alarm, as each profile's `base` asks. Nil means it does (the demo
     /// bed); a hub that does not store presets yet says false.
     public var runsBaseSchedule: Bool?
+    /// What tap gestures do on each side. Nil from a hub that doesn't serve them.
+    public var taps: TapSettings?
 
     public init(
         hubName: String,

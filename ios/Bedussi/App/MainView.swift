@@ -35,6 +35,7 @@ struct MainView: View {
         case .audio: AudioView(snapshot: snapshot, profile: profile)
         case .settings: SettingsView(snapshot: snapshot)
         case .labels: LabelsView(snapshot: snapshot)
+        case .taps: TapsView(snapshot: snapshot)
         case .hub: HubView(snapshot: snapshot)
         case .hubLogs: HubLogsView()
         case .hubDevices: HubDevicesView()

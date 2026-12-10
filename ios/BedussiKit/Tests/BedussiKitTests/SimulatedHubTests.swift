@@ -14,6 +14,16 @@ import Testing
         return (hub, profile)
     }
 
+    @Test func tapActionsAreStoredPerSide() async throws {
+        let (hub, _) = try await makeHub()
+        #expect(await hub.snapshot.taps == TapSettings())
+        try await hub.apply(.setTapAction(.right, .triple, .warmer(steps: 12)), now: date(7, 12))
+        try await hub.apply(.setTapAction(.right, .double, nil), now: date(7, 12))
+        let taps = try #require(await hub.snapshot.taps)
+        #expect(taps.right == SideTaps(double: nil, triple: .warmer(steps: 10)))
+        #expect(taps.left == SideTaps())
+    }
+
     @Test func customTonesAreAddedRenamedAndRemoved() async throws {
         let (hub, _) = try await makeHub()
         let tone = try await hub.addTone(Data([1, 2, 3]), name: "Birds")

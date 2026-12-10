@@ -77,6 +77,8 @@ struct WireState: Decodable, Equatable {
     var presets: [Lossy<BasePreset>]?
     /// Alarms ringing or snoozed. Nil from a hub that does not list them.
     var alarms: [Lossy<Alarm>]?
+    /// Tap actions per side. Nil from a hub older than tap gestures.
+    var taps: TapSettings?
 
     /// An alarm ringing or snoozed on the hub.
     struct Alarm: Decodable, Equatable {
@@ -108,6 +110,7 @@ struct WireState: Decodable, Equatable {
         if let base { base.apply(to: &snapshot) }
         if let speaker { speaker.apply(to: &snapshot) }
         if let alarms { snapshot.activeAlarms = Self.activeAlarms(alarms.compactMap(\.value), in: snapshot.profiles) }
+        if let taps { snapshot.taps = taps }
         snapshot.isPriming = water?.isPriming ?? false
         if let hasWater = water?.hasWater { snapshot.hasWater = hasWater }
     }
@@ -190,6 +193,8 @@ struct WireCommand: Encodable, Equatable {
     var soundVolume: Int?
     var seconds: Int?
     var enabled: Bool?
+    var gesture: String?
+    var action: TapAction?
 
     /// Nil for commands the hub does not run yet.
     init?(_ command: HubCommand) {
@@ -224,6 +229,10 @@ struct WireCommand: Encodable, Equatable {
         case .setEndel(let enabled):
             self.init(type: "setEndel")
             self.enabled = enabled
+        case .setTapAction(let side, let gesture, let action):
+            self.init(type: "setTapAction", zone: side.rawValue)
+            self.gesture = gesture.rawValue
+            self.action = action?.checked
         case .savePreset(let preset):
             self.init(type: "savePreset", preset: preset)
         case .deletePreset(let id):

@@ -219,6 +219,36 @@ import Testing
         #expect(endel.soundName("endel-sleep") == "Endel Sleep")
     }
 
+    @Test func tapActionsGoOutAndComeBack() throws {
+        func json(_ command: HubCommand) throws -> [String: AnyHashable]? {
+            guard let wire = WireCommand(command) else { return nil }
+            return try JSONSerialization.jsonObject(with: JSONEncoder().encode(wire)) as? [String: AnyHashable]
+        }
+        #expect(try json(.setTapAction(.left, .triple, .warmer(steps: 2))) == [
+            "type": "setTapAction", "zone": "left", "gesture": "triple", "action": ["type": "warmer", "steps": 2] as [String: AnyHashable],
+        ])
+        #expect(try json(.setTapAction(.right, .quad, .snoozeAlarm(minutes: 45))) == [
+            "type": "setTapAction", "zone": "right", "gesture": "quad", "action": ["type": "snoozeAlarm", "minutes": 30] as [String: AnyHashable],
+        ])
+        // No action clears it.
+        #expect(try json(.setTapAction(.left, .double, nil)) == ["type": "setTapAction", "zone": "left", "gesture": "double"])
+
+        func applied(_ json: String) throws -> HubSnapshot {
+            var snapshot = HubSnapshot.demo
+            snapshot.taps = nil
+            try HubJSON.decoder.decode(WireState.self, from: Data(json.utf8)).apply(to: &snapshot)
+            return snapshot
+        }
+        // An older hub serves none, which hides the setting.
+        #expect(try applied("{}").taps == nil)
+        let taps = try #require(try applied(#"""
+            {"taps":{"left":{"double":{"type":"stopAlarm"},"triple":{"type":"cooler","steps":3},"quad":{"type":"lights"}},
+                     "right":{"double":null,"triple":null,"quad":{"type":"snoozeAlarm","minutes":5}}}}
+            """#).taps)
+        #expect(taps.left == SideTaps(double: .stopAlarm, triple: .cooler(steps: 3), quad: nil))
+        #expect(taps.right == SideTaps(double: nil, triple: nil, quad: .snoozeAlarm(minutes: 5)))
+    }
+
     @Test func profilesComeBackFromTheHub() throws {
         var profile = try #require(HubSnapshot.demo.profiles.first)
         profile.napEndsAt = Date(timeIntervalSince1970: 1_796_786_728.488)

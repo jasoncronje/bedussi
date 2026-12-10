@@ -276,6 +276,11 @@ public actor SimulatedHub: HubClient {
             stored.snapshot.speaker.playingID = nil
             stored.snapshot.speaker.stopsAt = nil
 
+        case .setTapAction(let side, let gesture, let action):
+            var taps = stored.snapshot.taps ?? TapSettings()
+            taps[side][gesture] = action?.checked
+            stored.snapshot.taps = taps
+
         case .setEndel(let enabled):
             let endel = [
                 Soundscape(id: "endel-sleep", name: "Endel Sleep", symbol: "moon.stars"),

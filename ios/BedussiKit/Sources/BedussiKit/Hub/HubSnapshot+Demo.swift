@@ -7,7 +7,7 @@ extension HubSnapshot {
         let sleep = presets[1]
         let weekdays: Set<Weekday> = [.monday, .tuesday, .wednesday, .thursday, .friday]
 
-        return HubSnapshot(
+        var demo = HubSnapshot(
             hubName: "Demo bed",
             hubVersion: "simulated",
             presets: presets,
@@ -47,5 +47,7 @@ extension HubSnapshot {
                 ),
             ]
         )
+        demo.taps = TapSettings()
+        return demo
     }
 }
