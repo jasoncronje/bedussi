@@ -58,6 +58,8 @@ async def test_new_entities(hass: HomeAssistant, hub: FakeHub, loaded: MockConfi
     alarm = attrs(hass, "switch.bedussi_profile_alex_alarm_0700")
     assert alarm["friendly_name"] == "Bedussi profiles Alex alarm 07:00"
     assert alarm["days"] == ["mon", "tue"]
+    assert (alarm["ringing"], alarm["snoozing"], alarm["snoozed_until"]) == (False, False, None)
+    assert attrs(hass, "switch.bedussi_profile_alex_paused")["zone"] == "left"
     assert state(hass, "update.bedussi_hub_software") == "off"
     assert attrs(hass, "update.bedussi_hub_software")["installed_version"] == "0.2.0"
 
@@ -268,3 +270,17 @@ def test_versions() -> None:
     assert not is_newer("0.1.0", "0.1.0")
     assert not is_newer("0.1.0", "0.1.0-dev.g8860200"), "a dev build only takes a higher x.y.z"
     assert is_newer("0.2.0", "0.1.0-dev.g8860200")
+
+
+async def test_alarm_session(hass: HomeAssistant, hub: FakeHub, loaded: MockConfigEntry) -> None:
+    """An alarm switch says whether its alarm rings now or is snoozed."""
+    entity = "switch.bedussi_profile_alex_alarm_0700"
+    hub.state["alarms"] = [{"id": "w1", "sides": ["left"], "ringingUntilMs": 4_000_000_000_000}]
+    await hub.push()
+    await wait_for(hass, lambda: attrs(hass, entity)["ringing"] is True)
+    assert attrs(hass, entity)["snoozing"] is False
+    hub.state["alarms"] = [{"id": "W1", "sides": ["left"], "snoozedUntilMs": 4_000_000_000_000}]
+    await hub.push()
+    await wait_for(hass, lambda: attrs(hass, entity)["snoozing"] is True)
+    assert attrs(hass, entity)["ringing"] is False
+    assert attrs(hass, entity)["snoozed_until"] == "2096-10-02T07:06:40+00:00"

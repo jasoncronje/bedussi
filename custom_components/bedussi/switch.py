@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import copy
+import time
+from datetime import UTC, datetime
 from typing import Any
 
 from homeassistant.components.switch import SwitchEntity
@@ -224,7 +226,22 @@ class AlarmSwitch(BedussiEntity, SwitchEntity):
             "vibrates": alarm.get("vibrates"),
             "sound": alarm.get("soundID"),
             "thermal_wake_minutes": alarm.get("thermalWakeMinutes"),
+            **self._session(),
         }
+
+    def _session(self) -> dict[str, Any]:
+        """Whether this alarm rings now or is snoozed, from the hub's `alarms`."""
+        now = time.time() * 1000
+        ringing, until = False, None
+        for a in self.state_data.get("alarms") or []:
+            if not isinstance(a, dict) or str(a.get("id", "")).lower() != self.alarm_id.lower():
+                continue
+            r, s = a.get("ringingUntilMs"), a.get("snoozedUntilMs")
+            if isinstance(r, (int, float)) and now < r:
+                ringing = True
+            if isinstance(s, (int, float)) and now < s:
+                until = datetime.fromtimestamp(s / 1000, tz=UTC).isoformat()
+        return {"ringing": ringing, "snoozing": until is not None, "snoozed_until": until}
 
     async def _set(self, on: bool) -> None:
         profile = _profile(self.state_data, self.profile_id)
@@ -277,6 +294,13 @@ class ProfileSwitch(BedussiEntity, SwitchEntity):
     def is_on(self) -> bool | None:
         profile = self._profile()
         return None if profile is None else bool(profile.get(self.field))
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """The profile's zone (`left`, `right` or `both`), so a client can tell
+        which profile runs a side: the one there that is not paused."""
+        profile = self._profile()
+        return None if profile is None else {"zone": profile.get("zone")}
 
     async def _set(self, on: bool) -> None:
         profile = self._profile()

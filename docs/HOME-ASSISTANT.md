@@ -124,9 +124,9 @@ Connected (diagnostic).
 
 | Entity | Type | |
 |---|---|---|
-| `<name> paused`, `<name> away` | switch | Per profile |
+| `<name> paused`, `<name> away` | switch | Per profile; a `zone` attribute (`left`, `right` or `both`). The profile that runs a side is the one there that is not paused |
 | `<name> bedtime level`, `night level`, `dawn level` | number, −100 to 100 | Per profile: the level each stage of the night sets, the same scale as Temperature level. Limited to the hub's limits |
-| `<name> alarm 07:00` | switch | Per alarm, on or off; `time`, `days`, `vibrates`, `sound` attributes |
+| `<name> alarm 07:00` | switch | Per alarm, on or off; `time`, `days`, `vibrates`, `sound` attributes, and `ringing` (rings now), `snoozing` and `snoozed_until` (when it rings again) |
 | `<name> alarm 07:00 time` | time | Per alarm: changes that alarm's time in place (the same alarm, on/off and days kept) |
 
 Two profiles with the same name get their zone added. Every change saves the
