@@ -24,7 +24,7 @@ use crate::clock::ClockView;
 use crate::control::{MANUAL_ON_SECONDS, Zone};
 use crate::files;
 use crate::speaker::AlarmSound;
-use crate::taps::{Gesture, Tap, TapAction, TapSettings};
+use crate::taps::{Gesture, SideTaps, Tap, TapAction, TapSettings};
 
 pub mod night_start;
 pub mod presets;
@@ -176,6 +176,12 @@ pub struct Profile {
     /// What the profile asks of the Base. Absent: nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<BaseAutomation>,
+    /// What tap gestures do on this profile's sides while it is the
+    /// unpaused profile there. Absent on a save keeps what the profile had
+    /// (an app from before per-profile taps); a new profile gets the
+    /// defaults. A stored profile from before gets its side's taps on load.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub taps: Option<SideTaps>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -560,6 +566,13 @@ impl Scheduler {
         };
         let mut s = Scheduler::new(stored, now_ms);
         s.path = Some(path);
+        // Profiles from before per-profile taps take their side's.
+        let taps = s.stored.taps;
+        for p in &mut s.stored.profiles {
+            if p.taps.is_none() {
+                p.taps = Some(taps.side_taps(p.zone.sides()[0]));
+            }
+        }
         Ok(s)
     }
 
@@ -700,6 +713,11 @@ impl Scheduler {
     pub fn save_profile(&mut self, profile: Profile, limits: (i32, i32)) -> Result<(), String> {
         let mut profile = profile.checked(limits.0, limits.1)?;
         let index = self.index(&profile.id);
+        profile.taps = Some(match (profile.taps, index) {
+            (Some(t), _) => t.checked(),
+            (None, Some(i)) => self.stored.profiles[i].taps.unwrap_or_default(),
+            (None, None) => SideTaps::default(),
+        });
         // Same side and same paused state: whatever conflict it has, it had.
         let unchanged = index
             .map(|i| &self.stored.profiles[i])
@@ -1076,8 +1094,13 @@ impl Scheduler {
 
     /// Runs a tap gesture's action. `target_level` is the side's set point
     /// as frank last reported it. Returns what frank should do, if anything.
+    /// The side's unpaused profile decides what a gesture does; a side
+    /// nobody has uses the bed's tap settings.
     pub fn tap(&mut self, tap: Tap, target_level: Option<i32>, now: i64, limits: (i32, i32)) -> Option<TapEffect> {
-        let action = self.stored.taps.get(tap)?;
+        let action = match self.owner(tap.side) {
+            Some(p) => p.taps.unwrap_or_default().get(tap.gesture),
+            None => self.stored.taps.get(tap),
+        }?;
         match action {
             TapAction::StopAlarm | TapAction::SnoozeAlarm { .. } => {
                 let alarm = self.ringing_on(tap.side, now)?.ring.alarm.clone();
@@ -1482,6 +1505,12 @@ pub(crate) mod tests {
         p
     }
 
+    /// The profile, with a triple tap that snoozes for 9 minutes.
+    fn snoozing(mut p: Profile) -> Profile {
+        p.taps = Some(SideTaps { triple: Some(TapAction::SnoozeAlarm { minutes: 9 }), ..SideTaps::default() });
+        p
+    }
+
     fn paused(mut p: Profile) -> Profile {
         p.is_paused = true;
         p
@@ -1697,8 +1726,7 @@ pub(crate) mod tests {
     #[test]
     fn snooze_rings_again_later() {
         let mut s = scheduler(at(8, 6, 58));
-        s.save_profile(alex("left"), LIMITS).unwrap();
-        s.set_tap_action(Zone::Left, Gesture::Triple, Some(TapAction::SnoozeAlarm { minutes: 9 })).unwrap();
+        s.save_profile(snoozing(alex("left")), LIMITS).unwrap();
         s.tick(at(8, 7, 0), LIMITS);
         s.take_buzzes();
         assert_eq!(s.tap(tap(Side::Left, Gesture::Triple), Some(0), at(8, 7, 1), LIMITS), Some(TapEffect::StopAlarm));
@@ -1800,8 +1828,7 @@ pub(crate) mod tests {
     #[test]
     fn a_snoozed_alarm_is_quiet_until_it_rings_again() {
         let mut s = scheduler(at(8, 6, 58));
-        s.save_profile(sounding("left", "chimes"), LIMITS).unwrap();
-        s.set_tap_action(Zone::Left, Gesture::Triple, Some(TapAction::SnoozeAlarm { minutes: 9 })).unwrap();
+        s.save_profile(snoozing(sounding("left", "chimes")), LIMITS).unwrap();
         s.tick(at(8, 7, 0), LIMITS);
         assert_eq!(s.tap(tap(Side::Left, Gesture::Triple), Some(0), at(8, 7, 1), LIMITS), Some(TapEffect::StopAlarm));
         assert_eq!(s.alarm_sound(at(8, 7, 1)), None);
@@ -1870,9 +1897,13 @@ pub(crate) mod tests {
     #[test]
     fn temperature_taps_stay_within_limits_and_hold_until_the_next_phase() {
         let mut s = scheduler(at(7, 22, 10));
-        s.save_profile(alex("left"), LIMITS).unwrap();
-        s.set_tap_action(Zone::Both, Gesture::Triple, Some(TapAction::Warmer { steps: 2 })).unwrap();
-        s.set_tap_action(Zone::Left, Gesture::Quad, Some(TapAction::Cooler { steps: 1 })).unwrap();
+        let mut p = alex("left");
+        p.taps = Some(SideTaps {
+            triple: Some(TapAction::Warmer { steps: 2 }),
+            quad: Some(TapAction::Cooler { steps: 1 }),
+            ..SideTaps::default()
+        });
+        s.save_profile(p, LIMITS).unwrap();
         let limits = (-50, 30);
         assert_eq!(s.tick(at(7, 22, 10), limits).0.len(), 1);
         let warmer = tap(Side::Left, Gesture::Triple);
@@ -1895,6 +1926,64 @@ pub(crate) mod tests {
         s.cool_fast(Zone::Right, 10, at(8, 1, 0), LIMITS);
         assert!(s.tap(tap(Side::Right, Gesture::Double), Some(-100), at(8, 1, 1), LIMITS).is_some());
         assert_eq!(s.view().cool_fast_until_ms, [None, None]);
+    }
+
+    #[test]
+    fn the_sides_unpaused_profile_decides_what_a_tap_does() {
+        let mut s = scheduler(at(7, 12, 0));
+        let warmer = Some(TapAction::Warmer { steps: 1 });
+        let mut a = alex("left");
+        a.taps = Some(SideTaps { triple: warmer, ..SideTaps::default() });
+        s.save_profile(a, LIMITS).unwrap();
+        // Sam shares the left side, paused, with taps of their own.
+        let mut b = paused(sam("left"));
+        b.taps = Some(SideTaps { double: None, triple: Some(TapAction::Cooler { steps: 3 }), quad: None });
+        s.save_profile(b, LIMITS).unwrap();
+        s.set_tap_action(Zone::Right, Gesture::Triple, Some(TapAction::Cooler { steps: 1 })).unwrap();
+        let triple = |side| tap(side, Gesture::Triple);
+        assert_eq!(s.tap(triple(Side::Left), Some(0), at(7, 12, 1), LIMITS), Some(TapEffect::SetLevel { side: Side::Left, level: 10 }));
+        // Nobody has the right side: the bed's settings.
+        assert_eq!(s.tap(triple(Side::Right), Some(0), at(7, 12, 1), LIMITS), Some(TapEffect::SetLevel { side: Side::Right, level: -10 }));
+        // Switching to Sam switches the taps.
+        let mut a = s.view().profiles[0].clone();
+        a.is_paused = true;
+        s.save_profile(a, LIMITS).unwrap();
+        let mut b = s.view().profiles[1].clone();
+        b.is_paused = false;
+        s.save_profile(b, LIMITS).unwrap();
+        assert_eq!(s.tap(triple(Side::Left), Some(0), at(7, 12, 2), LIMITS), Some(TapEffect::SetLevel { side: Side::Left, level: -30 }));
+    }
+
+    #[test]
+    fn profile_taps_default_keep_and_carry_over() {
+        let mut s = scheduler(at(7, 12, 0));
+        s.save_profile(alex("left"), LIMITS).unwrap();
+        assert_eq!(s.view().profiles[0].taps, Some(SideTaps::default()), "a new profile gets the defaults");
+        let mut p = s.view().profiles[0].clone();
+        p.taps = Some(SideTaps { quad: Some(TapAction::SnoozeAlarm { minutes: 99 }), ..SideTaps::default() });
+        s.save_profile(p, LIMITS).unwrap();
+        assert_eq!(s.view().profiles[0].taps.unwrap().quad, Some(TapAction::SnoozeAlarm { minutes: 30 }), "clamped");
+        // An app from before per-profile taps saves without them: kept.
+        let mut p = s.view().profiles[0].clone();
+        p.taps = None;
+        s.save_profile(p, LIMITS).unwrap();
+        assert_eq!(s.view().profiles[0].taps.unwrap().quad, Some(TapAction::SnoozeAlarm { minutes: 30 }));
+
+        // A schedule.json from before: profiles take their side's taps.
+        let dir = files::test_dir("profile-taps");
+        let mut old = serde_json::to_value(Stored::default()).unwrap();
+        let mut left = serde_json::to_value(alex("left")).unwrap();
+        left.as_object_mut().unwrap().remove("taps");
+        let mut right = serde_json::to_value(sam("right")).unwrap();
+        right.as_object_mut().unwrap().remove("taps");
+        old["profiles"] = serde_json::json!([left, right]);
+        old["taps"] = serde_json::json!({"left": {"double": null, "triple": {"type": "warmer", "steps": 2}, "quad": null},
+                             "right": {"double": {"type": "stopAlarm"}, "triple": null, "quad": null}});
+        std::fs::write(dir.join("schedule.json"), old.to_string()).unwrap();
+        let v = Scheduler::load(&dir, 0).unwrap().view();
+        assert_eq!(v.profiles[0].taps.unwrap().triple, Some(TapAction::Warmer { steps: 2 }));
+        assert_eq!(v.profiles[0].taps.unwrap().double, None);
+        assert_eq!(v.profiles[1].taps, Some(SideTaps::default()));
     }
 
     #[test]
@@ -2146,8 +2235,7 @@ pub(crate) mod tests {
         assert_eq!(moved(&mut s), Some((0.0, 0.0)));
         // A tap stop ends it too; a snooze does not, until the app stops it.
         let mut s = scheduler(at(8, 6, 58));
-        s.save_profile(with_base("left", "A1", 1320, None, true), LIMITS).unwrap();
-        s.set_tap_action(Zone::Left, Gesture::Triple, Some(TapAction::SnoozeAlarm { minutes: 9 })).unwrap();
+        s.save_profile(snoozing(with_base("left", "A1", 1320, None, true)), LIMITS).unwrap();
         s.tick(at(8, 7, 0), LIMITS);
         s.tap(tap(Side::Left, Gesture::Triple), Some(0), at(8, 7, 1), LIMITS);
         run(&mut s, at(8, 7, 2), at(8, 7, 9));
@@ -2157,8 +2245,7 @@ pub(crate) mod tests {
         assert_eq!(moved(&mut s), Some((0.0, 0.0)));
         // A snooze pending when the app stops the alarm.
         let mut s = scheduler(at(8, 6, 58));
-        s.save_profile(with_base("left", "A1", 1320, None, true), LIMITS).unwrap();
-        s.set_tap_action(Zone::Left, Gesture::Triple, Some(TapAction::SnoozeAlarm { minutes: 9 })).unwrap();
+        s.save_profile(snoozing(with_base("left", "A1", 1320, None, true)), LIMITS).unwrap();
         s.tick(at(8, 7, 0), LIMITS);
         s.tap(tap(Side::Left, Gesture::Triple), Some(0), at(8, 7, 1), LIMITS);
         assert_eq!(moved(&mut s), None);

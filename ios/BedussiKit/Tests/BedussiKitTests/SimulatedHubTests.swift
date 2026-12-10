@@ -24,6 +24,18 @@ import Testing
         #expect(taps.left == SideTaps())
     }
 
+    @Test func profileTapsSaveWithTheProfile() async throws {
+        var (hub, profile) = try await makeHub()
+        #expect(profile.taps == SideTaps())
+        profile.taps = SideTaps(double: nil, triple: .cooler(steps: 20))
+        try await hub.apply(.saveProfile(profile), now: date(7, 12))
+        #expect(await hub.snapshot.profile(profile.id)?.taps == SideTaps(double: nil, triple: .cooler(steps: 10)))
+        // A save without taps (an older app) keeps them.
+        profile.taps = nil
+        try await hub.apply(.saveProfile(profile), now: date(7, 12))
+        #expect(await hub.snapshot.profile(profile.id)?.taps?.triple == .cooler(steps: 10))
+    }
+
     @Test func customTonesAreAddedRenamedAndRemoved() async throws {
         let (hub, _) = try await makeHub()
         let tone = try await hub.addTone(Data([1, 2, 3]), name: "Birds")

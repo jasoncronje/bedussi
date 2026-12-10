@@ -98,6 +98,11 @@ public struct SideTaps: Codable, Equatable, Sendable {
         try c.encode(quad, forKey: .quad)
     }
 
+    /// Every action within the hub's ranges.
+    public var checked: SideTaps {
+        SideTaps(double: double?.checked, triple: triple?.checked, quad: quad?.checked)
+    }
+
     public subscript(gesture: BedGesture) -> TapAction? {
         get {
             switch gesture {

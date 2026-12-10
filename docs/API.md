@@ -214,14 +214,14 @@ Stored in either mode; run only in control mode.
 | Command | Notes |
 |---|---|
 | `{"type":"setTimeZone","timeZone":"Europe/London"}` | IANA name; 400 if unknown. Nothing is scheduled until it is set. `NetworkHub` sets the phone's zone when the hub has none. |
-| `{"type":"saveProfile","profile":{...}}` | BedussiKit's `Profile` JSON, dates as Unix ms. Adds or replaces by `id` (any case). Levels and minutes are clamped; name 1–64 characters; at most 8 profiles and 16 alarms each. Fields the hub does not use (`audio`) are stored and returned as sent. Alarm `soundID` (optional) is the sound it plays and `soundVolume` (optional, 0–100, clamped when it rings) its volume ([Schedules](#schedules), Sound). `base` is BedussiKit's `BaseAutomation`: `{"movesAtBedtime": true, "bedtimePresetID": "<preset id>", "flatAfterAlarm": true}`; each field may be left out (false, none), and other fields in it are kept. A profile without `base` never moves the Base. Alarm `vibrationIntensity` is clamped to 1–100 and an unknown `vibrationPattern` becomes `rise`. `isPaused` is the app's: sending `false` resumes a profile, `true` pauses it. **At most one active profile per side** ([Profile conflicts](#profile-conflicts)): 409 when the profile would be active on a side another active profile has, with an error naming that profile. |
+| `{"type":"saveProfile","profile":{...}}` | BedussiKit's `Profile` JSON, dates as Unix ms. Adds or replaces by `id` (any case). Levels and minutes are clamped; name 1–64 characters; at most 8 profiles and 16 alarms each. Fields the hub does not use (`audio`) are stored and returned as sent. Alarm `soundID` (optional) is the sound it plays and `soundVolume` (optional, 0–100, clamped when it rings) its volume ([Schedules](#schedules), Sound). `base` is BedussiKit's `BaseAutomation`: `{"movesAtBedtime": true, "bedtimePresetID": "<preset id>", "flatAfterAlarm": true}`; each field may be left out (false, none), and other fields in it are kept. A profile without `base` never moves the Base. `taps` is the profile's tap gestures, each action clamped ([Tap gestures](#tap-gestures)); left out, the profile keeps its own, or a new one gets the defaults. Alarm `vibrationIntensity` is clamped to 1–100 and an unknown `vibrationPattern` becomes `rise`. `isPaused` is the app's: sending `false` resumes a profile, `true` pauses it. **At most one active profile per side** ([Profile conflicts](#profile-conflicts)): 409 when the profile would be active on a side another active profile has, with an error naming that profile. |
 | `{"type":"deleteProfile","id":"<id>"}` | 404 unknown id. |
 | `{"type":"savePreset","preset":{"id":"<id>","name":"TV","head":30,"feet":10,"symbol":"tv"}}` | BedussiKit's `BasePreset`. Adds or replaces by `id` (any case). The bed's presets are shared by every profile. Head and feet are clamped to the Base's limits (45, 20); name 1–64 characters; at most 16 presets; `symbol` is optional; other fields are kept. **Either mode.** |
 | `{"type":"deletePreset","id":"<id>"}` | 404 unknown id. A profile whose bedtime preset is gone no longer moves the Base at bedtime. **Either mode.** |
 | `{"type":"cancelNap","profileId":"<id>"}` | Ends the nap timer; the side keeps running until the night or a command changes it. |
 | `{"type":"setDailyPrime","enabled":true,"time":{"minutes":840}}` | Daily prime, hub-wide. `time` is minutes after local midnight (BedussiKit's `TimeOfDay`). Off by default, 14:00. See [Daily prime](#daily-prime). |
 | `{"type":"setNightStart","mode":"on"}` | Night start, hub-wide: `shadow` (default) only logs when a night would start early; `on` starts it. See [Night start](#night-start). |
-| `{"type":"setTapAction","zone":"left","gesture":"triple","action":{"type":"warmer","steps":1}}` | What a tap gesture does on a side (`both` sets both). `gesture`: `double`, `triple`, `quad`. No `action` (or `null`) clears it. See [Tap gestures](#tap-gestures). |
+| `{"type":"setTapAction","zone":"left","gesture":"triple","action":{"type":"warmer","steps":1}}` | What a tap gesture does on a side no unpaused profile has (`both` sets both). A profile's own `taps` win. `gesture`: `double`, `triple`, `quad`. No `action` (or `null`) clears it. See [Tap gestures](#tap-gestures). |
 
 ### Replies
 
@@ -286,7 +286,9 @@ Control mode only. frank's status has three counters, `doubleTap`, `tripleTap` a
 
 Each poll (1 s) the hub compares them with the last reading: a counter that went up is one gesture on that side, however much it rose. A counter seen for the first time, lower than before (frank restarted), missing, or read after frank reconnects is a new baseline, not a tap. The action runs within about a second.
 
-Actions, per side and gesture (`taps` in the state):
+**Whose taps.** Each profile has its own, in the profile's `taps` (`{"double": action|null, "triple": ..., "quad": ...}`), saved with `saveProfile`. A tap on a side runs the action of that side's unpaused profile, so switching profiles switches the taps. A side no unpaused profile has uses the bed's settings (`taps` in the state, set with `setTapAction`). A new profile gets the defaults below. A `saveProfile` without `taps` keeps the profile's (an app from before per-profile taps). Profiles stored before per-profile taps take their side's bed settings when the hub starts.
+
+Actions:
 
 | Action | Does |
 |---|---|
@@ -424,7 +426,7 @@ Every value can be `null` until the hub has seen its source (within ~10 s).
 | `nextAlarmsMs` | Left, right: when the next alarm of the profile running there rings (Unix ms); a pending snooze counts. `null` without a time zone, a running profile or an alarm. Worked out when the schedule is published (each second in control mode) | Same, worked out only when the schedule changes |
 | `alarms` | Alarms ringing or snoozed, one entry per alarm: `id` (the profile's alarm id), `sides` (`left`, `right` or both), `startedAtMs` and `ringingUntilMs` while it rings, `snoozedUntilMs` (when it rings again) while snoozed. Previews are left out. Empty normally | `[]` |
 | `presets` | The Base's presets (`schedule.json`). A hub starts with BedussiKit's built-ins (Flat, Sleep, Relax, Read, same fixed ids), so a profile saved against them finds them | Same |
-| `taps` | Tap actions per side ([Tap gestures](#tap-gestures)) | Same, not run |
+| `taps` | Tap actions per side for sides no unpaused profile has ([Tap gestures](#tap-gestures)) | Same, not run |
 | `clock` | Whether schedules run, and why ([Clock](#clock)); `lastJumpMs` is the last jump's size (negative: back) | `null` |
 | `presence` | In-bed detection and open sessions ([Presence](#presence)) | Same |
 
@@ -459,7 +461,7 @@ Files in the state directory: `presence.json` (baselines, last automatic try, tr
 | `profiles` | `profiles`, when the hub has any |
 | `left/right.coolFastUntil` | `coolFastUntilMs` |
 | `activeAlarms` | `alarms`, each matched to the profile that has that alarm id; one the app cannot match is left out |
-| Tap settings | `taps` (each profile's editor, for its side) |
+| Tap settings | Each profile's `taps` (the profile editor) |
 | Base | `base` |
 | `presets` | `presets`; the app sends `savePreset`/`deletePreset` and shows "Automatic" when the state has them (see [notes/base-presets.md](notes/base-presets.md)) |
 | Speaker, soundscapes | `speaker` (`connected` is the Base's audio sink; null before the first check) |

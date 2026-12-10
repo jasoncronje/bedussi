@@ -247,6 +247,15 @@ import Testing
             """#).taps)
         #expect(taps.left == SideTaps(double: .stopAlarm, triple: .cooler(steps: 3), quad: nil))
         #expect(taps.right == SideTaps(double: nil, triple: nil, quad: .snoozeAlarm(minutes: 5)))
+
+        // A profile carries its own; one from an older hub has none.
+        var profile = Profile(name: "Alex", zone: .left)
+        profile.taps = SideTaps(quad: .warmer(steps: 2))
+        let sent = try JSONSerialization.jsonObject(with: HubJSON.encoder.encode(profile)) as? [String: Any]
+        #expect((sent?["taps"] as? [String: Any])?["quad"] as? [String: AnyHashable] == ["type": "warmer", "steps": 2])
+        profile.taps = nil
+        let old = try HubJSON.decoder.decode(Profile.self, from: HubJSON.encoder.encode(profile))
+        #expect(old.taps == nil)
     }
 
     @Test func profilesComeBackFromTheHub() throws {

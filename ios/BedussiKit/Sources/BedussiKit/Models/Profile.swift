@@ -17,6 +17,10 @@ public struct Profile: Codable, Equatable, Sendable, Identifiable {
     public var audio: AudioAutomation
     /// A nap in progress ends here, with an alarm.
     public var napEndsAt: Date?
+    /// What tap gestures do on this profile's side while it has the side.
+    /// Nil from a hub older than per-profile taps; saving it then keeps
+    /// what the hub has.
+    public var taps: SideTaps?
 
     public init(
         id: UUID = UUID(),
@@ -28,7 +32,8 @@ public struct Profile: Codable, Equatable, Sendable, Identifiable {
         alarms: [Alarm] = [],
         base: BaseAutomation = BaseAutomation(),
         audio: AudioAutomation = AudioAutomation(),
-        napEndsAt: Date? = nil
+        napEndsAt: Date? = nil,
+        taps: SideTaps? = SideTaps()
     ) {
         self.id = id
         self.name = name
@@ -40,6 +45,7 @@ public struct Profile: Codable, Equatable, Sendable, Identifiable {
         self.base = base
         self.audio = audio
         self.napEndsAt = napEndsAt
+        self.taps = taps
     }
 
     /// The bed acts for this profile only while it has its side and is not away.

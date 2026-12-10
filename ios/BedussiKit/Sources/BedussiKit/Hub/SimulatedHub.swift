@@ -150,6 +150,7 @@ public actor SimulatedHub: HubClient {
             stored.primingEndsAt = now.addingTimeInterval(Self.primingDuration)
 
         case .saveProfile(var profile):
+            profile.taps = profile.taps.map(\.checked)
             profile.name = profile.name.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !profile.name.isEmpty else {
                 throw HubError.rejected("A profile needs a name.")
@@ -176,6 +177,7 @@ public actor SimulatedHub: HubClient {
             if let index = existing {
                 let old = stored.snapshot.profiles[index]
                 profile.napEndsAt = old.napEndsAt
+                profile.taps = profile.taps ?? old.taps
                 if profile.isPaused {
                     stored.scheduledLevels[profile.id.uuidString] = nil
                 }

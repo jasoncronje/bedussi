@@ -211,6 +211,11 @@ pub fn plan(settings: &Settings, schedules: &Schedules, new_id: &mut dyn FnMut()
     }
     let (taps, notes) = taps(settings);
     p.taps = taps;
+    // Each side's profile gets that side's taps; the bed keeps them too,
+    // for when nobody's profile has the side.
+    for pr in &mut p.profiles {
+        pr.taps = Some(taps.unwrap_or_default().side_taps(pr.zone.sides()[0]));
+    }
     p.notes.extend(notes);
     match settings.temperature_format.as_deref() {
         Some("celsius") => p.notes.push(
@@ -950,6 +955,7 @@ mod tests {
         assert_eq!(again.profiles.len(), 2);
         assert!(again.daily_prime.setting.enabled);
         assert_eq!(again.taps, p.taps.unwrap());
+        assert_eq!(again.profiles[0].taps, Some(p.taps.unwrap().left));
         let mut sched = Scheduler::load(&dir, 0).unwrap();
         assert!(apply(&p, &mut sched, 0).is_err());
         let _ = std::fs::remove_dir_all(&dir);

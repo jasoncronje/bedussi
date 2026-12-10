@@ -11,9 +11,6 @@ struct ProfileEditor: View {
     @State private var pausing: [Profile] = []
     @State private var isSaving = false
     @State private var saveError: String?
-    /// Tap gestures changed here, sent when the profile saves. The rest
-    /// show as the hub has them for the profile's side.
-    @State private var tapEdits: [BedGesture: TapAction?] = [:]
     @AppStorage(SettingsKey.temperatureUnit) private var unit = TemperatureUnit.scale
     private let isNew: Bool
     @AppStorage(SettingsKey.profileID) private var profileID = ""
@@ -123,20 +120,23 @@ struct ProfileEditor: View {
         }
     }
 
-    /// What tapping the bed does on this profile's side. Taps belong to
-    /// the side on the hub, so a paused profile there shares them; a
-    /// profile on both sides sets both.
+    /// What tapping the bed does on this profile's side while it has the
+    /// side. Saved with the profile. Hidden on a hub without taps.
     @ViewBuilder
     private var taps: some View {
-        if let hubTaps = snapshot.taps {
+        if snapshot.taps != nil {
             SectionLabel("Tap gestures")
             Panel {
                 ForEach(BedGesture.allCases) { gesture in
                     TapRow(
                         gesture: gesture,
                         action: Binding(
-                            get: { tapEdits[gesture] ?? hubTaps[profile.zone.profileSide][gesture] },
-                            set: { tapEdits[gesture] = .some($0) }
+                            get: { (profile.taps ?? SideTaps())[gesture] },
+                            set: { action in
+                                var taps = profile.taps ?? SideTaps()
+                                taps[gesture] = action
+                                profile.taps = taps
+                            }
                         ),
                         unit: unit,
                         showsLine: gesture != .double
@@ -211,16 +211,6 @@ struct ProfileEditor: View {
                 return
             }
             if isNew { profileID = profile.id.uuidString }
-            do {
-                for (gesture, action) in tapEdits {
-                    for side in profile.zone.sides {
-                        try await store.sendNow(.setTapAction(side, gesture, action))
-                    }
-                }
-            } catch {
-                saveError = "Saved, but the tap gestures didn't: \(error.localizedDescription)"
-                return
-            }
             dismiss()
         }
     }

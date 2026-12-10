@@ -143,6 +143,25 @@ impl Default for SideTaps {
 }
 
 impl SideTaps {
+    #[must_use]
+    pub fn get(self, gesture: Gesture) -> Option<TapAction> {
+        match gesture {
+            Gesture::Double => self.double,
+            Gesture::Triple => self.triple,
+            Gesture::Quad => self.quad,
+        }
+    }
+
+    /// The same, with every action within the hub's ranges.
+    #[must_use]
+    pub fn checked(self) -> SideTaps {
+        SideTaps {
+            double: self.double.map(TapAction::checked),
+            triple: self.triple.map(TapAction::checked),
+            quad: self.quad.map(TapAction::checked),
+        }
+    }
+
     fn slot(&mut self, gesture: Gesture) -> &mut Option<TapAction> {
         match gesture {
             Gesture::Double => &mut self.double,
@@ -152,7 +171,9 @@ impl SideTaps {
     }
 }
 
-/// Tap actions per side, stored with the schedule (`schedule.json`).
+/// Tap actions per side, stored with the schedule (`schedule.json`). Used
+/// on a side no unpaused profile has; a profile's own taps win
+/// (`Profile::taps`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TapSettings {
@@ -173,6 +194,11 @@ impl TapSettings {
     #[must_use]
     pub fn get(mut self, tap: Tap) -> Option<TapAction> {
         *self.side(tap.side).slot(tap.gesture)
+    }
+
+    #[must_use]
+    pub fn side_taps(mut self, side: Side) -> SideTaps {
+        *self.side(side)
     }
 
     pub fn set(&mut self, side: Side, gesture: Gesture, action: Option<TapAction>) {
