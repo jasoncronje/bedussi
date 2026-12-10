@@ -27,7 +27,7 @@ Browsers can't pin a self-signed certificate, which is why the web app goes thro
   - Android: `https://<hub>:8790` with the pin and the token in SecureStore.
   - Web: same-origin `/v1` on the container, with a session cookie; the container adds the hub token.
 - **Logging pages** (recorder status, nights, gaps) are web-only, behind a build flag. The Android build leaves them out.
-- **Pinning on Android** uses `react-native-ssl-public-key-pinning`, initialised at runtime with the paired hub's hash. This needs an Expo development build, not Expo Go.
+- **Pinning on Android** uses a local Expo module (`expo/modules/hub-tls`) that pins the SHA-256 of the hub's leaf certificate, like iOS, for the paired host only. This needs an Expo development build, not Expo Go.
 - **Builds** run on EAS (Expo's cloud builds), so Android builds don't load the Mac. Android installs by APK; no Play Store listing, like no App Store listing.
 
 ## Matching the iOS look
