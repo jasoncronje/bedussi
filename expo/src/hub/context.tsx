@@ -90,7 +90,9 @@ function LiveHubProvider({ children }: { children: ReactNode }) {
   // Bumped to restart the watcher (app back in the foreground while offline).
   const [attempt, setAttempt] = useState(0);
   const connectionRef = useRef(connection);
-  connectionRef.current = connection;
+  useEffect(() => {
+    connectionRef.current = connection;
+  }, [connection]);
 
   const client = useMemo<HubClient | null>(() => {
     if (isWeb) return webClient();
@@ -99,6 +101,8 @@ function LiveHubProvider({ children }: { children: ReactNode }) {
   }, [paired]);
 
   useEffect(() => {
+    // Resetting on a new hub or attempt is the point of this effect.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setState(null);
     if (!client) {
       // Native only: "connecting" while secure storage is read, then "unpaired".
