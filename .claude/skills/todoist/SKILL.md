@@ -31,7 +31,7 @@ Bedussi work is tracked in the Todoist project **Bedussi** (id `6j8Fm2gj3QCQH93m
 
 **Rules:**
 
-- Labels: one area (`@hub @ios @base @speaker @metrics @presence @protocol @release @HA @admin-page @hardware`) and one type (`@feature @bug @chore @testing @question`) on every task.
+- Labels: one area (`@hub @ios @android @web @mcp @base @speaker @metrics @presence @protocol @release @HA @admin-page @hardware`) and one type (`@feature @bug @chore @testing @question`) on every task.
 - Priority: p1 critical path to v1, p2 next up, p3 v1 nice-to-have, p4 unsorted or v2+.
 - Don't create duplicates: search before adding.
 - Don't complete tasks labelled `@v1-gate` without the owner's OK; those are the PRD §6 success criteria.
