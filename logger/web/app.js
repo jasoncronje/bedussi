@@ -1,5 +1,6 @@
-// Bedussi logger dashboard: read-only. Three views by URL hash:
-// #/status, #/nights, #/night/<YYYY-MM-DD>. Data from /api/*; charts with uPlot.
+// Bedussi logger dashboard. Four views by URL hash: #/status, #/nights,
+// #/night/<YYYY-MM-DD> (read-only) and #/hub (diagnostics, and installing hub
+// updates behind the admin token). Data from /api/*; charts with uPlot.
 "use strict";
 
 const main = document.getElementById("main");
@@ -58,9 +59,14 @@ function route() {
   lastNight = null;
   const h = location.hash || "#/status";
   const m = h.match(/^#\/night\/(\d{4}-\d{2}-\d{2})$/);
-  const tab = m ? "nights" : h.startsWith("#/nights") ? "nights" : "status";
+  const tab = m ? "nights" : h.startsWith("#/nights") ? "nights" : h.startsWith("#/hub") ? "hub" : "status";
   document.querySelectorAll(".top nav a").forEach(a => a.classList.toggle("on", a.dataset.tab === tab));
   if (m) return showNight(m[1]);
+  if (tab === "hub") {
+    showHub(true);
+    timer = setInterval(() => showHub(false), 30000);
+    return;
+  }
   if (tab === "nights") return showNights();
   showStatus();
   timer = setInterval(showStatus, 10000);
@@ -318,5 +324,170 @@ function drawCharts(n) {
         charts.forEach(c => c.setSize({width: Math.max(280, b.clientWidth), height: innerWidth < 640 ? 180 : 220}));
       }, 150);
     });
+  }
+}
+
+// --- Hub: diagnostics and updates -----------------------------------------------
+const ADMIN_KEY = "bedussi.adminToken";
+function adminToken() { try { return localStorage.getItem(ADMIN_KEY) || ""; } catch { return ""; } }
+function setAdminToken(t) { try { t ? localStorage.setItem(ADMIN_KEY, t) : localStorage.removeItem(ADMIN_KEY); } catch {} }
+let hubLogsOpen = false, hubProblemsOnly = false, updTimer = null, confirming = null, lastUpd = null;
+
+async function postJSON(url, body) {
+  const r = await fetch(url, {method: "POST", cache: "no-store",
+    headers: {"Content-Type": "application/json", "X-Admin-Token": adminToken()},
+    body: JSON.stringify(body || {})});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(j.error || `${url}: ${r.status}`), {status: r.status});
+  return j;
+}
+
+const mark = ok => ok === true ? `<span class="good" aria-label="OK">●</span>`
+  : ok === false ? `<span class="bad" aria-label="Problem">●</span>` : `<span class="muted" aria-label="Info">○</span>`;
+function fmtOffset(ms) {
+  if (ms == null) return "–";
+  const s = ms / 1000;
+  return Math.abs(s) < 2 ? "In step" : `${s > 0 ? "Ahead" : "Behind"} by ${fmtAge(Math.abs(s))}`;
+}
+
+async function showHub(first) {
+  if (first) main.innerHTML = `<p class="loading">Loading…</p>`;
+  let d;
+  try { d = await getJSON("/api/hub"); } catch (e) { return fail(e); }
+  if (!location.hash.startsWith("#/hub")) return;
+  const errs = d.errors || {};
+  const checks = d.checks || [];
+  const bad = checks.filter(c => c.ok === false);
+  const reachable = !errs.state && !errs.hub;
+  const logs = d.logs || {}, st = d.storage || {}, dev = d.devices || {};
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const head = !reachable ? ["bad", "Hub not reachable"] : bad.length ? ["bad", `${plural(bad.length, "problem")}`] : ["good", "All checks pass"];
+  const stats = st.stats || {};
+  const lines = (logs.lines || []).filter(l => !hubProblemsOnly || /\b(error|warn|warning|fail|failed|panic|refused|timeout)\b/i.test(l));
+  main.innerHTML = `
+    <div class="state"><span class="dot ${head[0]}" aria-hidden="true"></span><h1>${head[1]}</h1></div>
+    ${errs.state || errs.hub ? `<p class="lede bad">${esc(errs.state || errs.hub)}</p>` : ""}
+    <div class="figs">
+      ${fig("Version", esc((d.update || {}).version || "–"), esc((d.update || {}).channel || ""))}
+      ${fig("Mode", logs.mode ? esc(logs.mode[0].toUpperCase() + logs.mode.slice(1)) : "–")}
+      ${fig("Running since", logs.startedMs ? fmtAge((logs.nowMs - logs.startedMs) / 1000) : "–", logs.startedMs ? fmtTime(logs.startedMs, tz, true) : "")}
+      ${fig("Hub clock", fmtOffset(d.clockOffsetMs), "Against the logger", d.clockOffsetMs != null && Math.abs(d.clockOffsetMs) > 5000 ? "bad" : "")}
+      ${fig("Database", fmtBytes(stats.fileBytes), st.retentionDays ? `Keeps ${st.retentionDays} days` : "")}
+      ${fig("Paired devices", (dev.devices || []).length || "–")}
+    </div>
+    <section>
+      <h2>Bed</h2>
+      ${checks.length ? `<dl class="rows checks">${checks.map(c =>
+        `<div><dt>${mark(c.ok)} ${esc(c.name)}</dt><dd>${esc(c.value)}${c.detail ? `<span class="s">${esc(c.detail)}</span>` : ""}</dd></div>`).join("")}</dl>`
+        : `<p class="empty">No state from the hub.</p>`}
+    </section>
+    <section id="updates"><h2>Software update</h2><div id="upd"><p class="loading">Loading…</p></div></section>
+    <section>
+      <h2>Paired devices</h2>
+      ${errs.devices ? `<p class="bad">${esc(errs.devices)}</p>` : (dev.devices || []).length ? `<dl class="rows">${dev.devices.map(x =>
+        row(`${esc(x.name)}${x.id === dev.you ? ` <span class="muted">(this logger)</span>` : ""}`, `Seen ${x.lastSeenMs ? fmtTime(x.lastSeenMs, tz, true) : "never"}`)).join("")}</dl>`
+        : `<p class="empty">None.</p>`}
+    </section>
+    <section>
+      <h2>Logs</h2>
+      ${errs.logs ? `<p class="bad">${esc(errs.logs)}</p>` : `
+      <details id="logs" ${hubLogsOpen ? "open" : ""}><summary>${plural((logs.lines || []).length, "line")}${logs.problems ? `, <span class="bad">${plural(logs.problems, "problem")}</span>` : ""}</summary>
+        <p class="note"><label><input type="checkbox" id="probs" ${hubProblemsOnly ? "checked" : ""}> Problems only</label>
+        ${logs.journalError ? ` · <span class="bad">${esc(logs.journalError)}</span>` : ""}</p>
+        <pre class="log">${lines.length ? lines.map(esc).join("\n") : "Nothing to show."}</pre>
+      </details>`}
+      <p class="note">Bed controller, sensors and water come from the hub's live state. Refreshes every 30 s.</p>
+    </section>`;
+  const det = document.getElementById("logs");
+  if (det) det.addEventListener("toggle", () => { hubLogsOpen = det.open; });
+  const pb = document.getElementById("probs");
+  if (pb) pb.addEventListener("change", () => { hubProblemsOnly = pb.checked; showHub(false); });
+  if (lastUpd) renderUpdate(lastUpd);
+  loadUpdate();
+}
+
+async function loadUpdate() {
+  try { renderUpdate(await getJSON("/api/hub/update")); }
+  catch (e) { const el = document.getElementById("upd"); if (el) el.innerHTML = `<p class="bad">${esc(e.message)}</p>`; }
+}
+
+function renderUpdate(u, note) {
+  lastUpd = u;
+  const el = document.getElementById("upd");
+  if (!el) return;
+  const s = u.status || {}, o = u.offer || {}, job = u.job || {}, rel = o.release;
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const last = s.last;
+  const lastText = !last ? "None yet" : last.result === "installed"
+    ? `Installed ${esc(last.to)}${last.atMs ? `, ${fmtTime(last.atMs, tz, true)}` : ""}`
+    : `<span class="bad">Went back to ${esc(last.to)}</span>${last.reason ? ` · ${esc(last.reason)}` : ""}`;
+  let offer;
+  if (o.error) offer = `<span class="bad">${esc(o.error)}</span>`;
+  else if (!o.checkedMs) offer = `<span class="muted">Not checked yet</span>`;
+  else if (!rel) offer = "No releases published";
+  else if (rel.newer) offer = `<strong>${esc(rel.version)}</strong> available`;
+  else offer = `Up to date <span class="muted">(newest ${esc(rel.version)})</span>`;
+  const busy = job.running;
+  const admin = u.adminEnabled;
+  const tokenSet = !!adminToken();
+  let actions = "";
+  if (busy) {
+    actions = `<p class="progress"><span class="spin" aria-hidden="true"></span>${esc(job.step || "Working")}… The bed keeps its setting while the hub restarts.</p>`;
+  } else if (!admin) {
+    actions = `<p class="note">Installing from this page is off. Set <code>BEDUSSI_ADMIN_TOKEN</code> on the logger to turn it on, or update from the iPhone app.</p>`;
+  } else if (!tokenSet) {
+    actions = `<form id="tok" class="tok"><label for="tokin">Admin token</label>
+      <input id="tokin" type="password" autocomplete="current-password" required>
+      <button type="submit">Unlock</button></form>`;
+  } else {
+    const btns = [];
+    if (rel && rel.newer) btns.push(confirming === "install"
+      ? `<button data-act="install" class="primary">Confirm: install ${esc(rel.version)}</button><button data-act="cancel">Cancel</button>`
+      : `<button data-act="ask-install" class="primary">Install ${esc(rel.version)}</button>`);
+    if (s.previous) btns.push(confirming === "rollback"
+      ? `<button data-act="rollback" class="danger">Confirm: go back to ${esc(s.previous)}</button><button data-act="cancel">Cancel</button>`
+      : `<button data-act="ask-rollback">Go back to ${esc(s.previous)}</button>`);
+    actions = `<div class="actions">${btns.join("")}<button data-act="forget" class="quiet">Lock</button></div>`;
+  }
+  const jobOut = !busy && job.kind && (job.error || job.result) ? (job.error
+    ? `<p class="lede bad">${job.kind === "install" ? "Install" : "Going back"} failed: ${esc(job.error)}</p>`
+    : job.result.result === "installed" ? `<p class="lede good">Now on ${esc(job.result.to)}.</p>`
+    : `<p class="lede bad">Went back to ${esc(job.result.to)}${job.result.reason ? `: ${esc(job.result.reason)}` : ""}.</p>`) : "";
+  el.innerHTML = `
+    ${u.statusError ? `<p class="lede bad">${esc(u.statusError)}</p>` : ""}
+    ${jobOut}
+    <dl class="rows">
+      ${row("Running", esc(s.version || "–"))}
+      ${row("Channel", esc(s.channel || "–"))}
+      ${row("Newest release", `${offer}${o.checkedMs ? `<span class="s">Checked ${fmtTime(o.checkedMs, tz, true)}</span>` : ""}`)}
+      ${rel && rel.newer && rel.notes ? row("Notes", `<span class="notes">${esc(rel.notes)}</span>`, true) : ""}
+      ${rel && rel.newer && rel.pageUrl ? row("Release page", `<a href="${esc(rel.pageUrl)}" target="_blank" rel="noopener">GitHub</a>`, true) : ""}
+      ${rel && rel.newer && rel.minAppVersion ? row("Needs iPhone app", `${esc(rel.minAppVersion)} or newer`, true) : ""}
+      ${row("Last update", lastText)}
+      ${row("Previous version", esc(s.previous || "None kept"))}
+    </dl>
+    ${note ? `<p class="lede bad">${esc(note)}</p>` : ""}
+    <div class="actions">${busy ? "" : `<button data-act="check">Check for updates</button>`}</div>
+    ${actions}`;
+  el.querySelectorAll("button[data-act]").forEach(b => b.addEventListener("click", () => updateAction(b.dataset.act)));
+  const f = document.getElementById("tok");
+  if (f) f.addEventListener("submit", e => { e.preventDefault(); setAdminToken(document.getElementById("tokin").value.trim()); renderUpdate(u); });
+  clearTimeout(updTimer);
+  if (busy) updTimer = setTimeout(() => { if (location.hash.startsWith("#/hub")) loadUpdate(); }, 2000);
+}
+
+async function updateAction(act) {
+  const u = lastUpd || {};
+  if (act === "ask-install" || act === "ask-rollback") { confirming = act.slice(4); return renderUpdate(u); }
+  if (act === "cancel") { confirming = null; return renderUpdate(u); }
+  if (act === "forget") { setAdminToken(""); confirming = null; return renderUpdate(u); }
+  confirming = null;
+  try {
+    if (act === "check") renderUpdate(await postJSON("/api/hub/update/check"));
+    if (act === "install") renderUpdate(await postJSON("/api/hub/update/install", {version: u.offer.release.version}));
+    if (act === "rollback") renderUpdate(await postJSON("/api/hub/update/rollback"));
+  } catch (e) {
+    if (e.status === 401) setAdminToken("");
+    renderUpdate(u, e.message);
   }
 }

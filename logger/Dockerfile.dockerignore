@@ -2,6 +2,7 @@
 *
 !logger/bedussi_logger.py
 !logger/dashboard.py
+!logger/hubadmin.py
 !logger/web
 !tools/eightsleep/pull.py
 !REVISION

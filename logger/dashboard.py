@@ -1,4 +1,4 @@
-"""Read-only web dashboard for the data logger.
+"""Web dashboard for the data logger (read-only but for hubadmin.py).
 
 Served by the logger's own HTTP server (port 8080, next to /health):
 
@@ -9,6 +9,8 @@ Served by the logger's own HTTP server (port 8080, next to /health):
   /api/night/<day>        a night's summary: in-bed times, coverage, charts
   /files/raw/<name>       download a raw hour file
   /files/state/<name>     download a state hour file
+  /api/hub, /api/hub/...  hub diagnostics and updates (hubadmin.py; the only
+                          part that writes to the hub, behind an admin token)
 
 Nights are keyed by the evening's local date (TZ): the night of 2026-12-09 owns
 the files from 12:00 on the 9th to 12:00 on the 10th, and its charts run from
@@ -22,6 +24,7 @@ yet, one read-only GET /v1/metrics.
 Standard library only.
 """
 import gzip, hashlib, json, os, re, threading, time
+import hubadmin
 from datetime import date, datetime, timedelta, timezone
 
 SUMMARY_VERSION = 3
@@ -847,6 +850,8 @@ def handle(handler, path):
         if path == "/api/status":
             health = cfg["status"]() if cfg["status"] else None
             return _json(handler, status(data, health))
+        if path.startswith("/api/hub"):
+            return hubadmin.handle_get(handler, path, _json)
         if path == "/api/nights":
             return _json(handler, {"timeZone": os.environ.get("TZ", "UTC"), "nights": nights_list(data)})
         if path.startswith("/api/night/"):

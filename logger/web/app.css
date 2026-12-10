@@ -170,3 +170,35 @@ details summary:hover { color: var(--ink); }
 }
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto; } }
 .sub-h { font-size: 15px; font-weight: 500; color: var(--ink-2); margin: 24px 0 8px; }
+
+/* Hub page */
+.checks dt { display: flex; gap: 10px; align-items: baseline; color: var(--ink); }
+.checks dt span { font-size: 11px; }
+.rows dd .s, .rows dd .s { display: block; font-size: 14px; color: var(--ink-3); }
+.rows .notes { white-space: pre-line; text-align: left; display: block; color: var(--ink-2); font-size: 15px; }
+pre.log {
+  margin: 12px 0 0; padding: 12px 14px; max-height: 480px; overflow: auto; background: var(--wash);
+  border: 1px solid var(--rule); border-radius: 6px; font: 12px/1.5 ui-monospace, "SF Mono", Menlo, monospace;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+code { font: 0.9em ui-monospace, "SF Mono", Menlo, monospace; }
+.actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
+.actions:empty { display: none; }
+button, .tok input {
+  font: inherit; font-size: 15px; color: var(--ink); background: transparent; border: 1px solid var(--rule-strong);
+  border-radius: 8px; padding: 8px 14px; min-height: 40px;
+}
+button { cursor: pointer; font-weight: 500; }
+button:hover { background: var(--hover); }
+button.primary { background: var(--ink); color: var(--canvas); border-color: var(--ink); }
+button.primary:hover { opacity: 0.85; }
+button.danger { color: var(--bad); border-color: var(--bad); }
+button.quiet { border-color: transparent; color: var(--ink-2); }
+.tok { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 20px; }
+.tok label { color: var(--ink-2); font-size: 15px; }
+.tok input { min-width: 0; flex: 1 1 200px; max-width: 320px; }
+.progress { display: flex; gap: 10px; align-items: center; margin-top: 20px; color: var(--ink-2); }
+.spin { width: 14px; height: 14px; border: 2px solid var(--rule-strong); border-top-color: var(--ink); border-radius: 50%; animation: spin 0.8s linear infinite; flex: none; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+@media (max-width: 640px) { .top nav { gap: 16px; } }

@@ -6,7 +6,8 @@ anyone starting it. It replaces the Mac night recorder (`tools/capture/night.sh`
 now legacy).
 
 - Pairs with the hub once, like a phone (`/v1/pair`), and pins the hub's
-  certificate. The token stays in the state dir. Only read-only GETs after that.
+  certificate. The token stays in the state dir. Only read-only GETs after
+  that, except hub updates started from the Hub page (below).
 - Streams `GET /v1/raw` (every `rawmem.>` message) into hourly raw files
   (format below).
 - Streams `GET /v1/events` into `<data>/state/state-YYYYmmddTHHZ.jsonl.gz`,
@@ -28,9 +29,10 @@ now legacy).
 
 ## Dashboard
 
-Every other path on port 8080 is a read-only web page (`dashboard.py`,
+Every other path on port 8080 is a web page (`dashboard.py`, `hubadmin.py`,
 `web/`): no login, so publish it only on the home network (a LAN-only
-reverse-proxy name, or a published port the firewall keeps inside).
+reverse-proxy name, or a published port the firewall keeps inside). Only the
+Hub tab's install and rollback write to the hub, and only with the admin token.
 
 - **Status:** recording or not, seconds since the last record, the events
   stream, raw MB in the last hour and today, free disk, the last gaps from
@@ -44,6 +46,26 @@ reverse-proxy name, or a published port the firewall keeps inside).
   heart rate, breathing and HRV with Eight Sleep's `heartRate`,
   `nemeanRespiratoryRate` and `rmssd` on top. Alarms, heating on/off,
   schedule edits and hub mode changes are marked.
+
+- **Hub:** diagnostics and software updates.
+  - Checks from the hub's live state: bed controller (`frank`) and its
+    heartbeat, sensor messages, water (empty, needs priming), each side's
+    sensors and temperatures, the hub's clock, Base, speaker, room and the
+    last daily prime. Also version, mode, running since, the hub's clock
+    against the logger's, database size, paired devices and the last 200 log
+    lines (Problems only filter). Refreshes every 30 s.
+  - The update status (`GET /v1/update`), and the newest release for the
+    hub's channel from GitHub Releases (**Check for updates**, at most once a
+    minute, else cached 30 minutes; GitHub allows 60 calls an hour).
+  - **Install** and **Go back** follow the app's flow (docs/API.md, Updates):
+    the logger downloads the binary, checks its size and SHA-256 against the
+    manifest, uploads it, hands over the manifest (the hub checks the
+    signature) and follows the restart until the hub says `installed` or
+    `rolledBack`. Each asks for a second click. They need
+    `BEDUSSI_ADMIN_TOKEN` in the container, typed once into the page (kept
+    in that browser); without it the section is view-only. The bed keeps its
+    setting while the hub restarts; the raw and events streams reconnect and
+    resume.
 
 A night is keyed by its evening's local date (TZ) and owns the files from
 12:00 that day to 12:00 the next. Its summary (30 s bins, about 100 kB
@@ -59,6 +81,9 @@ Downloads serve only raw and state hour files under the data dir.
 |---|---|
 | `/` | the page (`#/status`, `#/nights`, `#/night/<day>`) |
 | `/api/status`, `/api/nights`, `/api/night/<day>` | the page's JSON |
+| `/api/hub`, `/api/hub/update` | diagnostics; update status, offer and progress |
+| `POST /api/hub/update/check` | look for a release (no token) |
+| `POST /api/hub/update/install`, `.../rollback` | `X-Admin-Token` header; install takes `{"version"}` |
 | `/files/raw/<name>`, `/files/state/<name>` | one hour file, as stored |
 
 Charts use uPlot 1.6.31 (MIT), vendored in `web/vendor/uplot/` with its
@@ -134,7 +159,7 @@ logger/deploy.sh            # or: logger/deploy.sh <commit>
 ```
 
 Ships the committed `logger/Dockerfile*`, `logger/bedussi_logger.py`,
-`logger/dashboard.py`, `logger/web/` and `tools/eightsleep/pull.py` (with a `REVISION` file) into the host's build
+`logger/dashboard.py`, `logger/hubadmin.py`, `logger/web/` and `tools/eightsleep/pull.py` (with a `REVISION` file) into the host's build
 folder, builds the image there, runs `docker compose up -d bedussi-logger` and waits for `/health`. Host, folder and compose file:
 `BEDUSSI_DEPLOY_HOST`, `BEDUSSI_DEPLOY_DIR`, `BEDUSSI_COMPOSE_FILE` (the
 project's main compose file); `BEDUSSI_DEPLOY_WRAP` prefixes the restart,
