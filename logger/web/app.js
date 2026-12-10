@@ -93,15 +93,15 @@ async function showStatus() {
   const evOk = h.eventsConnected && h.eventsLineAgeSeconds != null && h.eventsLineAgeSeconds <= h.staleAfterSeconds;
   const ha = h.hubArchive || {}, es = h.eightSleep || {};
   const gaps = (s.recentGaps || []).slice().reverse();
-  const problems = h.problems && h.problems.length ? ` <span class="bad">${esc(h.problems.join(", "))}</span>.` : "";
+  const problems = h.problems && h.problems.length ? `<p class="lede bad">${esc(h.problems.join(", "))}</p>` : "";
   main.innerHTML = `
     <div class="state"><span class="dot ${rec ? "good" : "bad"}" aria-hidden="true"></span><h1>${rec ? "Recording" : "Not recording"}</h1></div>
-    <p class="lede">Last record ${fmtAge(h.lastRecordAgeSeconds)} ago.${problems}</p>
+    ${problems}
     <div class="figs">
-      ${fig("Last record", fmtAge(h.lastRecordAgeSeconds), h.rawConnected ? "Raw feed connected" : "Raw feed disconnected", h.rawConnected ? "" : "bad")}
+      ${fig("Last record", fmtAge(h.lastRecordAgeSeconds), h.rawConnected ? "" : "Raw feed disconnected", h.rawConnected ? "" : "bad")}
       ${fig("Events stream", evOk ? "OK" : "Stale", `Last line ${fmtAge(h.eventsLineAgeSeconds)} ago`, evOk ? "" : "bad")}
-      ${fig("Last hour", `${s.rawMBLastHour} MB`, "Raw, on disk")}
-      ${fig("Today", s.rawMBPerHourToday == null ? "–" : `${s.rawMBPerHourToday} MB/h`, `${s.rawMBToday} MB since midnight`)}
+      ${fig("Last hour", `${s.rawMBLastHour} MB`)}
+      ${fig("Today", s.rawMBPerHourToday == null ? "–" : `${s.rawMBPerHourToday} MB/h`, `${s.rawMBToday} MB total`)}
       ${fig("Free disk", fmtBytes(h.freeBytes), `Alert under ${fmtBytes(h.minFreeBytes)}`, h.freeBytes < h.minFreeBytes ? "bad" : "")}
       ${fig("Uptime", fmtAge(h.uptimeSeconds), s.revision ? `Revision ${esc(s.revision)}` : "")}
     </div>
@@ -118,9 +118,9 @@ async function showStatus() {
     </section>
     <section>
       <h2>Recent gaps</h2>
-      ${events(gaps.map(g => [fmtTime(g.ms, tz, true), esc(g.text)])) || `<p class="empty">None logged.</p>`}
+      ${events(gaps.map(g => [fmtTime(g.ms, tz, true), esc(g.text)])) || `<p class="empty">None.</p>`}
       ${h.lastError ? `<p class="note">Last stream error: ${esc(h.lastError)}</p>` : ""}
-      <p class="note">${h.gapsSinceStart ?? "–"} gaps since start · ${s.rawFiles} raw files, ${fmtBytes(s.rawBytesTotal)} · times in ${esc(tz)} · refreshes every 10 s</p>
+      <p class="note">${h.gapsSinceStart ?? "–"} gaps since start · ${s.rawFiles} raw files, ${fmtBytes(s.rawBytesTotal)}</p>
     </section>`;
 }
 
@@ -146,19 +146,18 @@ async function showNights() {
   try { d = await getJSON("/api/nights"); } catch (e) { return fail(e); }
   const rows = d.nights.map(n => `
     <tr data-href="#/night/${n.night}">
-      <td class="night"><a href="#/night/${n.night}">${fmtNight(n.night)}</a>${n.pending ? `<span class="s">Summary being built</span>` : ""}</td>
-      <td>${n.pending ? "" : inBedText(n)}${n.inBed && n.inBed.source === "state" ? `<span class="s">From presence states</span>` : ""}</td>
+      <td class="night"><a href="#/night/${n.night}">${fmtNight(n.night)}</a>${n.pending ? `<span class="s">Building…</span>` : ""}</td>
+      <td>${n.pending ? "" : inBedText(n)}</td>
       <td class="n">${n.pending ? "" : `${pct(n.coverage.ratio)}<span class="s">${plural(n.gapCount, "gap")}</span>`}</td>
       <td class="n hide-sm">${fmtBytes(n.rawBytes)}<span class="s">State ${fmtBytes(n.stateBytes)}</span></td>
       <td class="hide-sm">${filesList(n.files || [])}</td>
     </tr>`).join("");
   main.innerHTML = `
     <h1>Nights</h1>
-    <p class="lede">A night runs from the evening's date, 18:00 to 12:00 (${esc(d.timeZone)}). Coverage counts minutes with raw records.</p>
     <section>
     ${d.nights.length ? `<div class="table-wrap"><table class="nights">
       <thead><tr><th>Night</th><th>In bed</th><th class="n">Raw coverage</th><th class="n hide-sm">Size</th><th class="hide-sm">Files</th></tr></thead>
-      <tbody>${rows}</tbody></table></div>` : `<p class="empty">No nights recorded yet.</p>`}
+      <tbody>${rows}</tbody></table></div>` : `<p class="empty">None yet.</p>`}
     </section>`;
   main.querySelectorAll("tr[data-href]").forEach(tr => tr.addEventListener("click", e => {
     if (!e.target.closest("a, details")) location.hash = tr.dataset.href;
@@ -168,19 +167,12 @@ async function showNights() {
 
 // --- Night detail -----------------------------------------------------------------
 async function showNight(day) {
-  main.innerHTML = `<p class="loading">Loading ${fmtNight(day)}. The first time can take a few seconds.</p>`;
+  main.innerHTML = `<p class="loading">Loading…</p>`;
   let n;
   try { n = await getJSON(`/api/night/${day}`); } catch (e) { return fail(e); }
   if (location.hash !== `#/night/${day}`) return;
   const tz = n.timeZone;
   const sides = n.inBed.sides || {};
-  const src = n.sources;
-  const notes = [];
-  if (!src.state) notes.push("No state files: presence, temperatures and levels are empty.");
-  if (!src.metrics) notes.push("No hub vitals for this night.");
-  else if (src.metrics === "hub") notes.push("Hub vitals are live from the hub (not archived yet).");
-  if (!src.eightSleep) notes.push("No Eight Sleep figures for this night (yet).");
-  if (n.inBed.source === "state") notes.push("In-bed times come from the presence states (no archived hub session).");
   const es = n.eightSleep || [];
   const cap = k => k[0].toUpperCase() + k.slice(1);
   const bedFigs = Object.keys(sides).map(k => fig(k === "bed" ? "In bed" : `${cap(k)}, in bed`, fmtDur(sides[k].inBedMs),
@@ -190,15 +182,12 @@ async function showNight(day) {
     <a class="back" href="#/nights">← Nights</a>
     <h1>${fmtNight(n.night)}</h1>
     <div class="figs">
-      ${bedFigs || fig("In bed", "–", "No presence data")}
+      ${bedFigs || fig("In bed", "–")}
       ${fig("Raw coverage", pct(n.coverage.ratio), `${plural(gaps.length, "gap")} · ${n.records.toLocaleString()} records`)}
       ${fig("Size", fmtBytes(n.rawBytes), `State ${fmtBytes(n.stateBytes)}`)}
       ${es.map(e => fig(`Eight Sleep${e.side ? ", " + e.side : ""}`, e.score ?? "–", e.sleepSeconds ? `Score · slept ${fmtDur(e.sleepSeconds * 1000)}` : "Score")).join("")}
     </div>
-    ${notes.length ? `<p class="note">${notes.map(esc).join(" ")}</p>` : ""}
     <section>
-      <h2>Through the night</h2>
-      <p class="note">Left side in full ink, right side lighter, Eight Sleep dashed with points. Dashed verticals are marks; shading is time in bed. Drag across a chart to zoom, double-click to reset.</p>
       <div id="charts" class="charts"></div>
     </section>
     <section>
@@ -207,13 +196,13 @@ async function showNight(day) {
     </section>
     <section>
       <h2>Gaps</h2>
-      ${events(gaps.map(g => [`${fmtTime(g[0], tz)}–${fmtTime(g[1], tz)}`, `${fmtDur(g[1] - g[0])} without raw records`])) || `<p class="empty">No minute without raw records.</p>`}
+      ${events(gaps.map(g => [`${fmtTime(g[0], tz)}–${fmtTime(g[1], tz)}`, fmtDur(g[1] - g[0])])) || `<p class="empty">None.</p>`}
       ${n.gapsLog.length ? `<h3 class="sub-h">gaps.log</h3>${events(n.gapsLog.map(g => [fmtTime(g.ms, tz), esc(g.text)]), true)}` : ""}
     </section>
     <section>
       <h2>Files</h2>
       ${filesList(n.files)}
-      <p class="note">Summary <a href="/api/night/${n.night}" download="${n.night}.json">${n.night}.json</a>, built ${fmtTime(n.builtMs, tz, true)}.</p>
+      <p class="note"><a href="/api/night/${n.night}" download="${n.night}.json">Summary JSON</a></p>
     </section>`;
   lastNight = n;
   drawCharts(n);
@@ -300,7 +289,7 @@ function drawCharts(n) {
     el.innerHTML = `<h3>${esc(def.title)}</h3>`;
     box.appendChild(el);
     if (!present.length) {
-      el.insertAdjacentHTML("beforeend", `<p class="empty">No data for this night.</p>`);
+      el.insertAdjacentHTML("beforeend", `<p class="empty">No data.</p>`);
       continue;
     }
     const opts = {
