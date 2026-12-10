@@ -192,7 +192,7 @@ Control mode only; 409 in shadow mode, except the commands marked **Either mode*
 | Command | frank | Notes |
 |---|---|---|
 | `{"type":"setLevel","zone":"left","level":-20}` | `11` / `12` level | Clamped to the hub's `limits`. Does not switch the side on. Ends Cool fast there. |
-| `{"type":"setPower","zone":"both","isOn":true}` | `9` / `10` seconds | On = 12 hours (frank needs a duration). Off = 0. Ends Cool fast there. |
+| `{"type":"setPower","zone":"both","isOn":true}` | `11` / `12` level, `9` / `10` seconds | On = 12 hours (frank needs a duration). A side that was off starts at its profile's bedtime level (0 with no profile), not frank's +10. Off = 0. Ends Cool fast there. |
 | `{"type":"prime"}` | `13` | Starts priming. Not yet tried on hardware. |
 | `{"type":"stopAlarm"}` | `16 empty` | Stops a ringing alarm on both sides (vibration and sound), and cancels snoozes. |
 | `{"type":"stopAlarm","alarmId":"<id>"}` | `16 empty` | Stops one alarm wherever it rings (vibration and sound) and cancels its snooze. frank's stop has no side, so another alarm vibrating meanwhile rings again at once for the rest of its time. Sends frank nothing when that alarm is not ringing; 200 either way. Ids match in any case. |
@@ -205,7 +205,7 @@ Control mode only; 409 in shadow mode, except the commands marked **Either mode*
 | `{"type":"setEndel","enabled":true}` | — | **Either mode. Experimental.** Lists Endel's Sleep (`endel-sleep`) and Rainy Outside (`endel-rain`) soundscapes in `speaker.soundscapes` and lets `playSound` play it, streamed from Endel's web player ([ENDEL.md](ENDEL.md)). Saved; off by default. Off stops it if it plays. `speaker.endel` shows the setting. A `playSound` of it returns 502 when Endel can't be reached. Never an alarm's sound (it rings `chimes`). |
 | `{"type":"setLedBrightness","level":30}` | `8` settings | Hub light, 0–100. Resends frank's last reported settings map with `lb` changed; 502 until frank has reported one. `frank.ledBrightness` in the state shows the value. The hub saves the level (`led-brightness`) and sets it again when frank reports a different one after it connects, since frank comes back at 100 after a reboot. |
 | `{"type":"coolFast","zone":"left","minutes":10}` | level, duration | Coldest allowed level for 1–240 minutes, then the night's level, or off outside a night. |
-| `{"type":"startNap","profileId":"<id>","minutes":20}` | duration | Switches the profile's sides on at their level; off at the end unless a night runs. 404 unknown profile. |
+| `{"type":"startNap","profileId":"<id>","minutes":20}` | level, duration | Switches the profile's sides on; a side that was off starts at the bedtime level. Off at the end unless a night runs. 404 unknown profile. |
 
 ### Schedule
 

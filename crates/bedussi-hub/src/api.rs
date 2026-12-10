@@ -970,7 +970,26 @@ pub fn command(app: &App, body: &[u8]) -> Reply {
                 Err(e) => err(400, &e),
             };
         }
-        match (one_alarm, effects) {
+        // Sides that power-on or a nap switch on start at the bedtime level;
+        // frank would otherwise pick +10. Sides already on keep theirs.
+        let starting: Vec<(frank_proto::Side, Option<&str>)> = match (&cmd, &effects) {
+            (Cmd::SetPower { zone, is_on: true }, _) => zone.sides().iter().map(|&s| (s, None)).collect(),
+            (Cmd::StartNap { profile_id, .. }, Ok(e)) => e.iter().map(|e| (e.side, Some(profile_id.as_str()))).collect(),
+            _ => Vec::new(),
+        };
+        let live = app.shared.state().live;
+        let start_levels: Vec<frank_proto::Command> = starting
+            .into_iter()
+            .filter(|(side, _)| match side {
+                frank_proto::Side::Left => live.left.is_on != Some(true),
+                frank_proto::Side::Right => live.right.is_on != Some(true),
+            })
+            .map(|(side, id)| frank_proto::Command::TempLevel {
+                side,
+                level: frank_proto::Level::clamped(schedule.start_level(side, id, limits)),
+            })
+            .collect();
+        let cmds = match (one_alarm, effects) {
             (Some(effect), _) => effect.map(control::tap_commands).unwrap_or_default(),
             (None, Ok(e)) if !e.is_empty() => control::effect_commands(&e, limits.0, limits.1),
             (None, Ok(_)) => match control::frank_commands(&cmd, limits.0, limits.1) {
@@ -978,7 +997,8 @@ pub fn command(app: &App, body: &[u8]) -> Reply {
                 Err(e) => return err(400, &e),
             },
             (None, Err(e)) => return err(404, &e),
-        }
+        };
+        start_levels.into_iter().chain(cmds).collect()
     };
     match run_frank(control, cmds) {
         Ok(()) => {

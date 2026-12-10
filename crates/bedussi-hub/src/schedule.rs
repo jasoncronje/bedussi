@@ -642,6 +642,19 @@ impl Scheduler {
             .find(|p| !p.is_paused && p.zone.sides().contains(&side))
     }
 
+    /// The level a side starts at when it is switched on by hand or for a
+    /// nap: the bedtime level of `profile_id`, else of the side's owner, else
+    /// 0. Without it frank starts at its own default, +10.
+    #[must_use]
+    pub fn start_level(&self, side: Side, profile_id: Option<&str>, limits: (i32, i32)) -> i32 {
+        profile_id
+            .and_then(|id| self.index(id))
+            .map(|i| &self.stored.profiles[i])
+            .or_else(|| self.owner(side))
+            .map_or(0, |p| p.night.bedtime_level)
+            .clamp(limits.0, limits.1)
+    }
+
     /// How long frank should keep a side on for `profile` from `now`: to the
     /// end of its night, nap or Cool fast, whichever is last. If the hub
     /// stops, the bed still switches off on time.
@@ -1554,6 +1567,18 @@ pub(crate) mod tests {
         assert_eq!(effects, [Effect { side: Side::Left, level: None, seconds: 1200 }]);
         assert_eq!(run(&mut s, at(8, 14, 1), at(8, 14, 25)), [(at(8, 14, 20), off(Side::Left))]);
         assert_eq!(s.stored.profiles[0].nap_ends_at, None);
+    }
+
+    #[test]
+    fn switching_on_starts_at_the_bedtime_level() {
+        let mut s = scheduler(at(8, 14, 0));
+        let mut p = alex("left");
+        p.night.bedtime_level = -30;
+        s.save_profile(p, LIMITS).unwrap();
+        assert_eq!(s.start_level(Side::Left, None, LIMITS), -30);
+        assert_eq!(s.start_level(Side::Left, Some("A1"), LIMITS), -30);
+        assert_eq!(s.start_level(Side::Right, None, LIMITS), 0);
+        assert_eq!(s.start_level(Side::Left, None, (-20, 100)), -20);
     }
 
     #[test]
