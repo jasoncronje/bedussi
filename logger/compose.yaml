@@ -1,0 +1,22 @@
+# Bedussi data logger. Pairs with the hub once (BEDUSSI_PAIR_URL), then
+# records the raw feed and the state stream into hourly gzip files, forever.
+# Settings come from .env next to this file (git-ignored, see .env.example).
+services:
+  bedussi-logger:
+    build: .
+    image: bedussi-logger:local
+    container_name: bedussi-logger
+    restart: unless-stopped
+    # Saves its cursor on SIGTERM before exiting.
+    stop_grace_period: 30s
+    environment:
+      - TZ=${TZ:-UTC}
+      - BEDUSSI_PAIR_URL=${BEDUSSI_PAIR_URL:-}
+      - BEDUSSI_HUB=${BEDUSSI_HUB:-}
+    volumes:
+      - ${BEDUSSI_LOGGER_STATE:-./state}:/state
+      - ${BEDUSSI_LOGGER_DATA:-./data}:/data
+    deploy:
+      resources:
+        limits:
+          memory: 128M
