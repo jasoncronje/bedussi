@@ -54,12 +54,17 @@ export default function MetricScreen() {
 function Night({ metric, reply }: { metric: Metric; reply: SessionReply }) {
   const average = metricStat(metric, reply.session)?.avg ?? null;
   const who = reply.session.who;
-  const points: ChartPoint[] = [];
+  // One value per window: a whole-bed night has a point per side in each
+  // window, so take their mean rather than zigzag between the two.
+  const windows = new Map<number, { sum: number; n: number }>();
   for (const p of reply.points) {
     if (who !== 'bed' && p.side !== who) continue;
     const v = pointValue(metric, p);
-    if (v !== null) points.push({ t: p.startMs, v });
+    if (v === null) continue;
+    const w = windows.get(p.startMs) ?? { sum: 0, n: 0 };
+    windows.set(p.startMs, { sum: w.sum + v, n: w.n + 1 });
   }
+  const points: ChartPoint[] = [...windows].map(([t, w]) => ({ t, v: w.sum / w.n }));
   points.sort((a, b) => a.t - b.t);
   return (
     <>

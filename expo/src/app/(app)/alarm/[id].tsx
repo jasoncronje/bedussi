@@ -8,7 +8,7 @@ import type { Alarm, HubState, SoundInfo, VibrationPattern, Zone } from '@beduss
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { AppState, Pressable, StyleSheet, View } from 'react-native';
+import { AppState, BackHandler, Pressable, StyleSheet, View } from 'react-native';
 
 import { CommitSlider, Dropdown, GlassKey, ToggleRow } from '@/components/Controls';
 import { Dialog } from '@/components/Dialog';
@@ -71,6 +71,16 @@ export default function AlarmEditor() {
   );
   const [page, setPage] = useState<Page>('alarm');
   const [isConfirmingDelete, setConfirmingDelete] = useState(false);
+  // Android's back button on Sound, Vibration or Thermal returns to the
+  // alarm page, as the back key does, rather than closing the sheet.
+  useEffect(() => {
+    if (page === 'alarm') return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      setPage('alarm');
+      return true;
+    });
+    return () => sub.remove();
+  }, [page]);
   if (!state || !profile) return null;
 
   const isNew = !profile.alarms.some((a) => a.id === alarm.id);

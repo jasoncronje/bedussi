@@ -118,14 +118,19 @@ export function TemperatureSection({
           accessibilityLabel={isOn ? `Temperature ${formatLevel(unit, shown)}` : 'Temperature off'}
           accessibilityHint={isOn ? 'Turns the bed off' : 'Turns the bed on'}
         >
-          <T
-            style={[numeral(isOn ? 112 : 72, 'semibold'), { letterSpacing: -3, color: isOn ? colors.ink : colors.dim }]}
-            numberOfLines={1}
-            adjustsFontSizeToFit
-            minimumFontScale={0.5}
-          >
-            {isOn ? formatLevel(unit, shown) : 'Off'}
-          </T>
+          {/* Tracking -3 overlaps the two f's of "Off"; a translucent colour
+              (or a text view's own alpha) paints the overlap twice. Draw
+              opaque and fade the composited layer instead. */}
+          <View style={{ opacity: isOn ? 1 : alpha(colors.dim) }} needsOffscreenAlphaCompositing={!isOn}>
+            <T
+              style={[numeral(isOn ? 112 : 72, 'semibold'), { letterSpacing: -3, color: isOn ? colors.ink : opaque(colors.dim) }]}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.5}
+            >
+              {isOn ? formatLevel(unit, shown) : 'Off'}
+            </T>
+          </View>
         </Pressable>
         <GlassKey symbol="plus" label="Warmer" size={68} onPress={() => step(1)} disabled={!canControl} />
       </View>
@@ -175,3 +180,12 @@ const styles = StyleSheet.create({
   phase: { flex: 1, alignItems: 'center', gap: 8 },
   phaseBar: { height: 3, alignSelf: 'stretch' },
 });
+
+/** `rgba(r, g, b, a)` without its alpha, and the alpha alone. */
+function opaque(color: string): string {
+  return color.replace(/^rgba\(([^,]+),([^,]+),([^,]+),[^)]+\)$/, 'rgb($1,$2,$3)');
+}
+function alpha(color: string): number {
+  const m = /^rgba\([^,]+,[^,]+,[^,]+,\s*([\d.]+)\)$/.exec(color);
+  return m ? Number(m[1]) : 1;
+}

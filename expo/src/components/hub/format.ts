@@ -32,9 +32,9 @@ export function byteCount(bytes: number): string {
 /** `.dateTime.day().month()`: "10 Dec". */
 export const dayMonth = (date: Date) => date.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 
-/** `.dateTime.day().month().hour().minute()`. */
+/** `.dateTime.day().month().hour().minute()`: "Dec 6 at 8:37 AM", as iOS joins them. */
 export const dayMonthTime = (date: Date) =>
-  date.toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+  `${dayMonth(date)} at ${date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`;
 
 /** `.dateTime.hour().minute().second()`. */
 export const timeWithSeconds = (date: Date) => date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', second: '2-digit' });

@@ -1,23 +1,30 @@
 # iOS to Android port: state
 
-Done (d59409f): every screen in ios/Bedussi is ported except the Eight Sleep
-import sheet and adding custom alarm tones. Typecheck and lint are clean on
-src/app, src/components, src/design and src/dev. Checked on web against the
-mock hub (`EXPO_PUBLIC_MOCK_HUB=1 npx expo start --dev-client`, without CI=1,
-which turns off file watching).
+Done: every screen in ios/Bedussi is ported except the Eight Sleep import
+sheet and adding custom alarm tones. Checked on the Android emulator (dev
+build 763664a5, paired with a real hub) in light and dark: Bed, Sleep and a
+metric, Settings, Hub with Logs and Paired phones, Temperature, Alarms with
+the editor and its Sound, Vibration and Thermal pages, Elevation, Audio, the
+profile menu and editor, and the pairing code sheet. Typecheck and lint are
+clean on src/app, src/components, src/design and src/dev.
+
+Run Metro without CI=1 (CI=1 turns off file watching). Turn off the dev
+client's floating Tools button in its dev menu: it sits on the gear key.
 
 Left:
-- Check on the Android emulator with the new EAS dev build (7831c22d). The
-  old dev build has no expo-secure-store, Skia or haptics, and src/hub
-  crashes on it. Compare light and dark with ios/design/screens/*.png.
-- On Android, hardware back on an alarm sub-page (Sound, Vibration, Thermal)
-  closes the whole sheet. It should go back to the alarm.
+- Export data on the Hub screen is web only: Android needs expo-sharing and
+  expo-file-system, so a new dev build.
+- The gear key's shadow on the Bed screen is clipped to a square on Android.
+  It only shows on the plain white ground of an off side; cause not found.
 - Declare toqr in package.json (used by the pairing code sheet).
-- The mock lacks exportDatabase and the update install calls. The update
-  check calls GitHub even with the mock.
+- The hub sends bed temperature in the sensor's units (hundredths of a
+  degree); the app scales values over 100 to °C. The hub should send °C.
+- The mock lacks exportDatabase and the update install calls.
 
 Differences from iOS, on purpose:
-- Glass is painted, not refracted (see the commit message for why).
+- Glass is painted, not refracted (see d59409f for why).
 - Menus (temperature unit, timings, "Moves to") open in place as Dropdowns.
 - Phone layout: profile name and gear at the top, a floating Bed/Sleep
   capsule at the bottom, instead of the iPad-style column on the right.
+  Content scrolls under the capsule, as under the iOS 26 tab bar, and the
+  end of every tab clears it.
