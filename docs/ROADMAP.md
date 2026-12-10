@@ -27,7 +27,7 @@ Where Bedussi is going. No dates: it's built in spare time. For exactly what has
 - Raise the head automatically when you snore.
 - Apple Health export.
 - Shortcuts and Siri, widgets and Live Activities.
-- Android app.
+- Android app and web app, one shared Expo app ([plan](proposals/android-and-web.md)).
 - Apple Watch app.
 - Control away from home.
 - Other Pod models.
