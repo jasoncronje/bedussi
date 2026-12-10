@@ -3,7 +3,8 @@
 FROM python:3.12-alpine
 RUN apk add --no-cache tzdata
 # REVISION (the deployed commit) exists only in deploy.sh's build folder.
-COPY logger/bedussi_logger.py REVISION* /app/
+COPY logger/bedussi_logger.py logger/dashboard.py REVISION* /app/
+COPY logger/web /app/web
 COPY tools/eightsleep/pull.py /app/eightsleep_pull.py
 USER 1000:1000
 ENV PYTHONUNBUFFERED=1 BEDUSSI_STATE=/state BEDUSSI_DATA=/data

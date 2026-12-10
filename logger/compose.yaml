@@ -3,6 +3,8 @@
 # the hub's metrics and sessions, and (with credentials) pulls Eight Sleep.
 # Settings come from .env next to this file (git-ignored, see .env.example).
 # Build context is the repo root: the image also takes tools/eightsleep/pull.py.
+# Port 8080 serves /health and a read-only dashboard with no login: to reach
+# it, publish it on the home network only (README, Dashboard).
 services:
   bedussi-logger:
     build:

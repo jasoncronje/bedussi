@@ -26,6 +26,44 @@ now legacy).
   `lastError`, and the archive and Eight Sleep status). The Docker
   healthcheck and Gatus use it.
 
+## Dashboard
+
+Every other path on port 8080 is a read-only web page (`dashboard.py`,
+`web/`): no login, so publish it only on the home network (a LAN-only
+reverse-proxy name, or a published port the firewall keeps inside).
+
+- **Status:** recording or not, seconds since the last record, the events
+  stream, raw MB in the last hour and today, free disk, the last gaps from
+  `gaps.log`, uptime and revision, the hub archive and Eight Sleep results.
+- **Nights:** one row per night: in-bed time and exits (archived hub
+  sessions, else the presence states), raw coverage and gaps, sizes, and
+  links to download that night's raw and state files.
+- **A night:** charts from 18:00 to 12:00 on one time axis: presence
+  (capacitance, with the in-bed stretches shaded), bed surface and room
+  temperature, target and current level, water temperature, and the hub's
+  heart rate, breathing and HRV with Eight Sleep's `heartRate`,
+  `nemeanRespiratoryRate` and `rmssd` on top. Alarms, heating on/off,
+  schedule edits and hub mode changes are marked.
+
+A night is keyed by its evening's local date (TZ) and owns the files from
+12:00 that day to 12:00 the next. Its summary (30 s bins, about 100 kB
+gzipped) is cached in `<data>/summary/<YYYY-MM-DD>.json` and rebuilt when
+an input file changes; each finished hour file's digest is cached in
+`<data>/summary/hours/`, so tonight's page re-reads only the current hour.
+A thread keeps every night's summary current. For a night whose metrics
+day isn't archived yet, the hub's vitals come from one read-only
+`GET /v1/metrics` and that summary is rebuilt after 10 minutes.
+Downloads serve only raw and state hour files under the data dir.
+
+| Path | |
+|---|---|
+| `/` | the page (`#/status`, `#/nights`, `#/night/<day>`) |
+| `/api/status`, `/api/nights`, `/api/night/<day>` | the page's JSON |
+| `/files/raw/<name>`, `/files/state/<name>` | one hour file, as stored |
+
+Charts use uPlot 1.6.31 (MIT), vendored in `web/vendor/uplot/` with its
+licence; nothing loads from the internet.
+
 Autopilot verdicts are not here yet: `RAW_CONSUMERS` in `bedussi_logger.py`
 is the seam for them.
 
@@ -95,8 +133,8 @@ address changes, set `BEDUSSI_HUB`.
 logger/deploy.sh            # or: logger/deploy.sh <commit>
 ```
 
-Ships the committed `logger/Dockerfile*`, `logger/bedussi_logger.py` and
-`tools/eightsleep/pull.py` (with a `REVISION` file) into the host's build
+Ships the committed `logger/Dockerfile*`, `logger/bedussi_logger.py`,
+`logger/dashboard.py`, `logger/web/` and `tools/eightsleep/pull.py` (with a `REVISION` file) into the host's build
 folder, builds the image there, runs `docker compose up -d bedussi-logger` and waits for `/health`. Host, folder and compose file:
 `BEDUSSI_DEPLOY_HOST`, `BEDUSSI_DEPLOY_DIR`, `BEDUSSI_COMPOSE_FILE` (the
 project's main compose file); `BEDUSSI_DEPLOY_WRAP` prefixes the restart,

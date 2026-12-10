@@ -40,6 +40,9 @@ while a raw record and an events line (state or keepalive) arrived in the last
 120 s (BEDUSSI_STALE_SECONDS) and /data has at least 5 GB free
 (BEDUSSI_MIN_FREE_GB), else 503; the JSON body says why. For Gatus.
 
+Dashboard: every other path on the same port is a read-only web page
+(dashboard.py): status, nights, and each night's charts, from the files above.
+
 Uses only the Python standard library.
 """
 import gzip, hashlib, http.client, http.server, json, os, signal, ssl, sys, threading, time
@@ -48,6 +51,9 @@ from datetime import time as dtime
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 from zoneinfo import ZoneInfo
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import dashboard  # noqa: E402 - next to this file, here and in the image
 
 STATE = os.environ.get("BEDUSSI_STATE", "/state")
 DATA = os.environ.get("BEDUSSI_DATA", "/data")
@@ -512,9 +518,12 @@ def health_report(now=None, free=None):
 
 
 class HealthHandler(http.server.BaseHTTPRequestHandler):
+    """/health for monitoring; every other path is the read-only dashboard."""
+
     def do_GET(self):
-        if self.path.split("?")[0] not in ("/health", "/"):
-            self.send_error(404)
+        path = self.path.split("?")[0]
+        if path != "/health":
+            dashboard.handle(self, path)
             return
         ok, body = health_report()
         data = json.dumps(body).encode()
@@ -528,9 +537,14 @@ class HealthHandler(http.server.BaseHTTPRequestHandler):
         pass
 
 
-def serve_health():
+def serve_health(hub=None):
+    """/health and the dashboard on HEALTH_PORT; the dashboard's summary builder."""
+    dashboard.configure(DATA, status=lambda: health_report()[1],
+                        hub_get=(lambda p: get_json(hub, p)) if hub else None)
     srv = http.server.ThreadingHTTPServer(("", HEALTH_PORT), HealthHandler)
+    srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, daemon=True).start()
+    threading.Thread(target=dashboard.run_builder, args=(stop, log), daemon=True).start()
 
 
 def main():
@@ -543,7 +557,7 @@ def main():
     signal.signal(signal.SIGTERM, on_term)
     signal.signal(signal.SIGINT, on_term)
 
-    serve_health()
+    serve_health(hub)
     log(f"logging hub {os.environ.get('BEDUSSI_HUB') or hub['host']}:{hub['port']} to {DATA}")
     ev = threading.Thread(target=run_events, args=(hub,), daemon=True)
     ev.start()
