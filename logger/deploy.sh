@@ -11,14 +11,20 @@
 # Settings (environment; defaults fit the reference homelab):
 #   BEDUSSI_DEPLOY_HOST   ssh host                      (homelab)
 #   BEDUSSI_DEPLOY_DIR    build folder on the host      (/opt/docker/apps/bedussi-logger)
-#   BEDUSSI_COMPOSE_FILE  compose file on the host      (/opt/docker/compose/compose.bedussi.yaml)
+#   BEDUSSI_COMPOSE_FILE  compose file on the host: the project's main entry
+#                         point, so labels and networks stay intact
+#                                                       (/opt/docker/compose/compose.yaml)
+#   BEDUSSI_DEPLOY_WRAP   command prefix on the host for the restart, e.g. one
+#                         that pauses monitoring alerts ("<runner> run bedussi-logger --");
+#                         run from the compose file's folder (default none)
 # The compose service builds with context BEDUSSI_DEPLOY_DIR and
 # dockerfile logger/Dockerfile (see logger/README.md).
 set -euo pipefail
 ref="${1:-HEAD}"
 host="${BEDUSSI_DEPLOY_HOST:-homelab}"
 dir="${BEDUSSI_DEPLOY_DIR:-/opt/docker/apps/bedussi-logger}"
-compose="${BEDUSSI_COMPOSE_FILE:-/opt/docker/compose/compose.bedussi.yaml}"
+compose="${BEDUSSI_COMPOSE_FILE:-/opt/docker/compose/compose.yaml}"
+wrap="${BEDUSSI_DEPLOY_WRAP:-}"
 files=(logger/Dockerfile logger/Dockerfile.dockerignore logger/bedussi_logger.py tools/eightsleep/pull.py)
 
 cd "$(git rev-parse --show-toplevel)"
@@ -34,7 +40,8 @@ git archive --format=tar "$ref" "${files[@]}" | ssh "$host" "set -euo pipefail
   mkdir -p '$dir'
   rsync -a --delete \"\$tmp/\" '$dir/'
   cd \"\$(dirname '$compose')\"
-  docker compose -f '$compose' up -d --build bedussi-logger"
+  docker compose -f '$compose' build bedussi-logger
+  $wrap docker compose -f '$compose' up -d bedussi-logger"
 
 echo "deploy: waiting for /health"
 for _ in $(seq 1 24); do

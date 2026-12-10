@@ -97,9 +97,10 @@ logger/deploy.sh            # or: logger/deploy.sh <commit>
 
 Ships the committed `logger/Dockerfile*`, `logger/bedussi_logger.py` and
 `tools/eightsleep/pull.py` (with a `REVISION` file) into the host's build
-folder, runs `docker compose up -d --build bedussi-logger` there (the image is
-built on the host) and waits for `/health`. Host, folder and compose file:
-`BEDUSSI_DEPLOY_HOST`, `BEDUSSI_DEPLOY_DIR`, `BEDUSSI_COMPOSE_FILE`. The
+folder, builds the image there, runs `docker compose up -d bedussi-logger` and waits for `/health`. Host, folder and compose file:
+`BEDUSSI_DEPLOY_HOST`, `BEDUSSI_DEPLOY_DIR`, `BEDUSSI_COMPOSE_FILE` (the
+project's main compose file); `BEDUSSI_DEPLOY_WRAP` prefixes the restart,
+e.g. with a command that pauses monitoring alerts. The
 host's compose service builds with `context: <that folder>` and
 `dockerfile: logger/Dockerfile`.
 
