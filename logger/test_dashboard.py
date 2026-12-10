@@ -233,6 +233,13 @@ class Summary(unittest.TestCase):
             dg = db.digest_state(db.hour_files(d)[0])
             self.assertEqual(dg["changes"], [[ms + 3000, "on.left", False], [ms + 3000, "on.right", False]])
 
+    def test_marks_on_both_sides_and_repeats_merge(self):
+        m = db.merge_markers([[0, "Alarm left"], [5_000, "Alarm right"], [10_000, "Alarm left"],
+                              [20_000, "Schedule changed"], [60_000, "Schedule changed"],
+                              [70_000, "Heating left off"], [900_000, "Heating right off"]])
+        self.assertEqual(m, [[0, "Alarm, both sides"], [20_000, "Schedule changed"],
+                             [70_000, "Heating left off"], [900_000, "Heating right off"]])
+
     def test_gaps_log_only_this_night(self):
         self.assertEqual([g["text"] for g in self.s["gapsLog"]], ["raw: hub kept from seq 1"])
 

@@ -24,7 +24,7 @@ Standard library only.
 import gzip, hashlib, json, os, re, threading, time
 from datetime import date, datetime, timedelta, timezone
 
-SUMMARY_VERSION = 2
+SUMMARY_VERSION = 3
 BIN_S = 30                 # chart resolution
 CHART_FROM_H = 18          # charts run 18:00 -> 12:00 local
 SPLIT_H = 12               # a night owns the files from noon to noon
@@ -444,6 +444,32 @@ def stretches_from_changes(first, first_ms, changes, lo, hi, side):
     return clipped
 
 
+def merge_markers(markers, within_ms=120_000):
+    """One mark for the same thing on both sides ("Alarm left" and "Alarm
+    right" a moment apart: "Alarm, both sides"), and none repeated within
+    `within_ms`."""
+    out = []
+    for ms, text in sorted(markers):
+        both = None
+        for side, other in (("left", "right"), ("right", "left")):
+            if f" {side}" in text:
+                both = text.replace(f" {side}", f" {other}")
+        merged = False
+        for m in reversed(out):
+            if ms - m[0] > within_ms:
+                break
+            if m[1] == text or m[1].replace(",", "") == text.replace(" left", "").replace(" right", "") + " both sides":
+                merged = True
+                break
+            if both and m[1] == both:
+                m[1] = text.replace(" left", "").replace(" right", "") + ", both sides"
+                merged = True
+                break
+        if not merged:
+            out.append([ms, text])
+    return out
+
+
 def build_summary(data, day, now=None, hub_get=None):
     """Works out a night's summary from the files (see the module doc)."""
     now = time.time() if now is None else now
@@ -588,6 +614,8 @@ def build_summary(data, day, now=None, hub_get=None):
             markers.append([ms, "Schedule changed"])
         elif k == "mode":
             markers.append([ms, f"Hub mode {v}"])
+
+    markers = merge_markers(markers)
 
     raw_files = [f for f in files if f["kind"] == "raw"]
     state_files = [f for f in files if f["kind"] == "state"]
