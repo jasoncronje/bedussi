@@ -106,16 +106,17 @@ fn curl_base() -> Vec<String> {
 /// segments ahead cover.
 pub const RETRY_S: u32 = 150;
 
-/// curl arguments that download one segment to `out`, retrying for up to
-/// `retry_s` seconds.
+/// Wait between tries at one segment.
+const RETRY_DELAY: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// curl arguments for one try at downloading a segment to `out`. Retries
+/// are a fresh curl each: curl's own `--retry` keeps the address it first
+/// resolved, so it misses the network coming back.
 #[must_use]
-pub fn segment_args(url: &str, out: &Path, retry_s: u32) -> Vec<String> {
+pub fn segment_args(url: &str, out: &Path) -> Vec<String> {
     let mut a: Vec<String> = ["-sS", "--fail", "--connect-timeout", "10", "--max-time", "60"]
         .map(String::from)
         .to_vec();
-    if retry_s > 0 {
-        a.extend(["--retry".into(), "30".into(), "--retry-delay".into(), "3".into(), "--retry-max-time".into(), retry_s.to_string(), "--retry-all-errors".into()]);
-    }
     a.extend(["-o".to_owned(), out.to_string_lossy().into_owned(), url.to_owned()]);
     a
 }
@@ -143,13 +144,20 @@ impl Feed {
                     break;
                 }
                 let file = dir.join(format!("{i:05}.aac"));
-                let ok = Command::new("curl")
-                    .args(segment_args(url, &file, retry_s))
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status()
-                    .is_ok_and(|s| s.success());
+                let started = std::time::Instant::now();
+                let ok = loop {
+                    let ok = Command::new("curl")
+                        .args(segment_args(url, &file))
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .status()
+                        .is_ok_and(|s| s.success());
+                    if ok || halt.load(Ordering::Relaxed) || started.elapsed().as_secs() >= u64::from(retry_s) {
+                        break ok;
+                    }
+                    thread::sleep(RETRY_DELAY);
+                };
                 if !ok {
                     let _ = std::fs::remove_file(&file);
                     if !halt.load(Ordering::Relaxed) {
@@ -217,8 +225,8 @@ mod tests {
         let s = segments(LIST).unwrap();
         assert_eq!(s.len(), 2);
         assert!(s[1].ends_with("_0001.aac"));
-        let a = segment_args(&s[0], Path::new("/spool/00000.aac"), RETRY_S).join(" ");
-        assert!(a.contains("--retry-max-time 150"), "{a}");
+        let a = segment_args(&s[0], Path::new("/spool/00000.aac")).join(" ");
+        assert!(!a.contains("--retry"), "{a}");
         assert!(a.ends_with("-o /spool/00000.aac https://endelcdn.net/v3/soundscapes/sleep/abc/sleep_22_60s_0000.aac"), "{a}");
     }
 
