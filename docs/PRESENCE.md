@@ -90,7 +90,7 @@ Both sides empty. Five 25-minute steps, the sides in opposite directions (left â
 
 ### How to label
 
-1. In the app, open **Sleep**. "Who's in bed" has an **In bed** and an **Out** key for each side.
+1. In the app, open **Settings â†’ In-bed labels**. "Who's in bed" has an **In bed** and an **Out** key for each side.
 2. Tap **In bed** for your side once you are lying down for the night, and **Out** when you get up for good. Also tap Out and In for getting up in the night (bathroom), if you can. The partner taps their side, or you tap it for them.
 3. A wrong tap: **Undo** under the keys (20 s), or open the panel's chevron (Labels) and remove it.
 4. The night recorder must run that night (raw data is what gets replayed).
