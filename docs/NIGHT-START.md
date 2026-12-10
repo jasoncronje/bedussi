@@ -1,0 +1,54 @@
+# Night start
+
+How the hub starts a profile's night when the sleeper goes to bed before the scheduled bedtime.
+
+> [!NOTE]
+> Agreed on 2026-12-09. Not built yet.
+
+## The problem
+
+Today a night runs by the clock only (`NightPlan` in `crates/bedussi-hub/src/schedule.rs`). If the sleeper turns the bed on and gets in an hour early, they lie at whatever level they set by hand until the scheduled warm-up starts. The Base doesn't move and the Night and Dawn phases stay tied to the scheduled bedtime.
+
+## Rule: the night follows the sleeper
+
+The night starts early when the sleeper is in bed for the night, within **3 hours before the scheduled bedtime**. Either of these counts:
+
+1. **The bed was turned on by hand** (`setPower` on, or a level change that turns it on) on the profile's side within the window, and that side is in bed. The night starts as soon as both are true. This is the usual case: the owner turns the bed on early, then gets in.
+2. **In bed for 10 minutes** within the window, with no manual turn-on.
+
+Presence is the hub's live presence for the profile's side ([PRESENCE.md](PRESENCE.md)), debounced as in [SESSIONS.md](SESSIONS.md). For a `both` profile, either side in bed counts.
+
+## What an early start does
+
+- **Bedtime starts now.** Its level replaces a level set by hand, the same as any phase start. The warm-up lead is skipped, since the sleeper is already in bed.
+- **The Base moves now** to the bedtime preset, if the profile has one.
+- **Night and Dawn count from the real start**, using the profile's `nightAfterMinutes` and `dawnAfterMinutes`.
+- **Alarms don't move.** Thermal wake and alarms keep their set times and override the phase, as today.
+- **The night ends as today**: `offAfterAlarmMinutes` after the alarm, or `fallbackMinutes`.
+- Each "on" sent to frank runs until the night's end, so the bed still switches off on time if the hub stops.
+
+## Backing out
+
+- Out of bed for **more than 30 minutes** before the scheduled bedtime: the early start is cancelled and the night waits for the next trigger or the clock. A level set by hand meanwhile holds, as today.
+- Shorter trips out change nothing.
+- At or after the scheduled bedtime, the night never goes back.
+
+## When presence isn't known
+
+No live presence for the side (sensor gap, no baseline yet): the night follows the clock, as today. A manual turn-on alone doesn't start it, because the owner often turns the bed on early to warm it before getting in.
+
+## Not covered here
+
+- Late nights and starting Night at sleep onset: [AUTOPILOT.md](AUTOPILOT.md). This rule is the hub-only part underneath it and needs no sleep service.
+- Naps, Away and paused profiles: unchanged.
+
+## Shadow first
+
+Live presence has been tested on recordings only. Before it acts on the bed, it runs in shadow mode: the hub logs "would have started the night at …" and changes nothing.
+
+- **Pass mark:** 7 nights where the logged start is within 15 minutes of actually getting into bed for the night, and no false start (an evening on the bed that wasn't bedtime).
+- Then it's on by default for every profile.
+
+## In the app
+
+The night shows how it started, for example "Night started 21:40, in bed" or "Night started 22:30, by schedule".
