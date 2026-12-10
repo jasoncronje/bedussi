@@ -4,9 +4,9 @@
 const { withGradleProperties } = require('expo/config-plugins');
 
 const PROPS = {
-  'org.gradle.workers.max': '2',
-  'org.gradle.jvmargs': '-Xmx4g -XX:MaxMetaspaceSize=1g -XX:+HeapDumpOnOutOfMemoryError',
-  'kotlin.daemon.jvmargs': '-Xmx2g',
+  'org.gradle.workers.max': '1',
+  'org.gradle.jvmargs': '-Xmx3g -XX:MaxMetaspaceSize=1g',
+  'kotlin.daemon.jvmargs': '-Xmx1536m',
   'org.gradle.parallel': 'false',
 };
 
