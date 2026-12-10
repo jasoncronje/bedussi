@@ -84,17 +84,10 @@ class BedussiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         try:
             await self.client.command(command)
         except CommandRefused as err:
-            if err.status == 409 and self.mode == "shadow":
-                raise HomeAssistantError(
-                    f"The hub is in shadow mode (Eight Sleep runs the bed): {err}"
-                ) from err
+            # The hub's reason says enough, e.g. shadow mode or a profile conflict.
             raise HomeAssistantError(f"The hub refused it: {err}") from err
         except InvalidAuth as err:
             self.config_entry.async_start_reauth(self.hass)
             raise HomeAssistantError("The hub no longer accepts this device") from err
         except BedussiError as err:
             raise HomeAssistantError(f"Bedussi hub unreachable: {err}") from err
-
-    @property
-    def mode(self) -> str | None:
-        return ((self.data or {}).get("hub") or {}).get("mode")

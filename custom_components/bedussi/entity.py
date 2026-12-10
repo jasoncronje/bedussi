@@ -57,19 +57,19 @@ def node_of(coordinator: BedussiCoordinator) -> str:
 
 # Home Assistant 2026.8 links a child device by the parent's registry id
 # (`via_device_id`); older versions only take its identifier (`via_device`).
-_VIA_DEVICE_ID = "via_device_id" in DeviceInfo.__annotations__
+_VIA_DEVICE_ID = "via_device_id" in getattr(DeviceInfo, "__annotations__", {})
 
 
-def hub_device_info(coordinator: BedussiCoordinator) -> DeviceInfo:
+def _hub_fields(coordinator: BedussiCoordinator) -> dict[str, Any]:
     hub = dig(coordinator.data, "hub") or {}
-    return DeviceInfo(
-        identifiers={(DOMAIN, node_of(coordinator))},
-        name=DEVICES["hub"],
-        manufacturer="Bedussi",
-        model="Pod hub",
-        sw_version=hub.get("version"),
-        hw_version=hub.get("name"),
-    )
+    return {
+        "identifiers": {(DOMAIN, node_of(coordinator))},
+        "name": DEVICES["hub"],
+        "manufacturer": "Bedussi",
+        "model": "Pod hub",
+        "sw_version": hub.get("version"),
+        "hw_version": hub.get("name"),
+    }
 
 
 @callback
@@ -77,26 +77,28 @@ def register_hub_device(coordinator: BedussiCoordinator) -> None:
     """Register the hub first, so the other devices can point at it."""
     device = dr.async_get(coordinator.hass).async_get_or_create(
         config_entry_id=coordinator.config_entry.entry_id,
-        **hub_device_info(coordinator),
+        **_hub_fields(coordinator),
     )
     coordinator.hub_device_id = device.id
 
 
 def device_info(coordinator: BedussiCoordinator, device: str) -> DeviceInfo:
-    node = node_of(coordinator)
+    # Built from keyword arguments only: DeviceInfo is a TypedDict before
+    # Home Assistant 2026.12 and a dataclass after.
     if device == "hub":
-        return hub_device_info(coordinator)
-    info = DeviceInfo(
-        identifiers={(DOMAIN, f"{node}_{device}")},
-        name=DEVICES[device],
-        manufacturer="Bedussi",
-        model="Pod hub",
-    )
+        return DeviceInfo(**_hub_fields(coordinator))
+    node = node_of(coordinator)
+    fields: dict[str, Any] = {
+        "identifiers": {(DOMAIN, f"{node}_{device}")},
+        "name": DEVICES[device],
+        "manufacturer": "Bedussi",
+        "model": "Pod hub",
+    }
     if _VIA_DEVICE_ID and coordinator.hub_device_id:
-        info["via_device_id"] = coordinator.hub_device_id  # type: ignore[typeddict-unknown-key]
+        fields["via_device_id"] = coordinator.hub_device_id
     else:
-        info["via_device"] = (DOMAIN, node)
-    return info
+        fields["via_device"] = (DOMAIN, node)
+    return DeviceInfo(**fields)
 
 
 class BedussiEntity(CoordinatorEntity[BedussiCoordinator]):

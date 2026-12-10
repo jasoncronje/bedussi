@@ -116,7 +116,7 @@ async def test_shadow_mode_refuses(
     hub.state["hub"]["mode"] = "shadow"
     await hub.push()
     await wait_for(hass, lambda: state(hass, "sensor.bedussi_mode") == "shadow")
-    with pytest.raises(HomeAssistantError, match="shadow mode"):
+    with pytest.raises(HomeAssistantError, match="refused it: the hub is in shadow mode"):
         await hass.services.async_call(
             "switch", "turn_off", {"entity_id": "switch.bedussi_left_power"}, blocking=True
         )

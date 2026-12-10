@@ -64,7 +64,9 @@ async def fetch_fingerprint(host: str, port: int) -> str:
 
     Only used before pairing, to show the user the check value.
     """
-    ctx = ssl.create_default_context()
+    # A bare context: create_default_context() loads the system CAs, which
+    # blocks the event loop and is useless here.
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
     try:
