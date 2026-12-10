@@ -50,7 +50,7 @@ Accuracy is limited by clean heartbeat detection from the piezo and by calibrati
 
 ### Inference runs off the hub, in Python
 
-- A small Python service on a machine in the owner's home network, in a container. It sits next to the planned data logger service.
+- A small Python service on a machine in the owner's home network, in a container. It sits next to the data logger ([logger/](../logger/README.md)), which runs today.
 - **Why:** accuracy first. Python sleep tools can be used as they are, and logic can be retuned on old nights without a hub update.
 - **Why at home, not a hosted API:** raw heartbeat data stays in the house, and it works without internet.
 - Speed is not a concern: water takes minutes to change temperature, so seconds of inference never matter.
@@ -60,6 +60,7 @@ Accuracy is limited by clean heartbeat detection from the piezo and by calibrati
 ### The hub sends raw sensor data
 
 - Raw piezo and capacitance, about 230 MB a night.
+- The route exists: `GET /v1/raw` ([API.md](API.md)) streams every `rawmem.>` message over the paired HTTPS API, with a 10-minute in-memory ring so a client resumes after a dropped link. NATS stays local to the hub.
 - **Why:** the logger needs raw data anyway, and all signal processing then lives in one place that is easy to change.
 - Once the logic is settled, it can be ported back onto the hub.
 
@@ -128,7 +129,7 @@ Before sleep detection may move a phase on the real bed it runs in shadow mode: 
 
 ### One container with the data logger
 
-The sleep service and the data logger ("Deep metrics mode" in [DEFERRED.md](DEFERRED.md)) are one container.
+The sleep service and the data logger ("deep metrics mode", [logger/](../logger/README.md)) are one container. The logger is built and records every night; the sleep service is not built yet and plugs in at `RAW_CONSUMERS` in `logger/bedussi_logger.py`.
 
 - **Why:** both need the same raw stream, and the detector reads what the logger stores.
 - Autopilot stays optional inside it: the logger is useful on its own.

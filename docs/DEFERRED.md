@@ -5,7 +5,7 @@ Things we decided to leave out of v1. Each entry says what it is, why it waits, 
 ## Sensor-driven autopilot
 
 - **What:** the bed adjusts itself overnight from its own sensors, like Eight Sleep's Autopilot. The first version changes only when the night's phases start: Night begins when the sleeper falls asleep, and Dawn a set time after that.
-- **Why deferred:** it depends on sleep/wake detection that has not been validated yet, and on a helper service on the user's server (see Deep metrics mode below).
+- **Why deferred:** it depends on sleep/wake detection that has not been validated yet, and on the helper container on the user's server, of which only the data logger is built so far ([logger/README.md](../logger/README.md)).
 - **Unblocked by:** sleep/wake detection passing validation against the Apple Watch, plus presence passing its validation.
 - **v1 instead:** manual per-side temperature and weekly schedules with timed temperature phases.
 - **Design notes:** [AUTOPILOT.md](AUTOPILOT.md).
@@ -40,13 +40,6 @@ Things we decided to leave out of v1. Each entry says what it is, why it waits, 
 - **Why deferred:** needs reliable snore detection on top of Base control, which v1 has to deliver first.
 - **Unblocked by:** v1 Base control working, plus a snore signal we trust.
 - **v1 instead:** manual Base control and saved presets.
-
-## Deep metrics mode (v2)
-
-- **What:** an optional helper in a Docker container on the user's server that pulls the hub's full raw sensor stream (about 650 MB a day), stores all of it and aggregates it.
-- **Why deferred:** full raw data doesn't fit on the hub (838 MB free on the card), and v1's presence and sessions need only per-second summaries. See [notes/storage.md](notes/storage.md).
-- **Unblocked by:** v1 shipping with basic onboard storage.
-- **v1 instead:** basic mode: per-second summaries and nightly results in SQLite on the hub, kept for a limited window.
 
 ## Shortcuts and Siri actions (v2)
 

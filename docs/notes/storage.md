@@ -76,8 +76,8 @@ About 650 MB a day, ~19 GB for 30 days, against 838 MB free on p8. The PRD's
   measured 2026-12-09 by replaying an hour of the sweep capture on the hub
   with every window computed on both sides).
 - **Deep, optional:** a helper in a Docker container on the user's server
-  pulls the full raw stream from the hub and stores and aggregates all of it.
-  Not built yet.
+  pulls the full raw stream from the hub (`GET /v1/raw`) and stores all of it
+  as hourly gzip files. Built: [logger/](../../logger/README.md).
 
 ## Building with SQLite
 
