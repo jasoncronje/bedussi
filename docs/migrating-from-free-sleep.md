@@ -72,10 +72,11 @@ You see the result before anything is saved.
 | Different days | The most-used schedule; the rest are listed |
 | Alarms | Same times and days, warming to the alarm temperature over 20 min |
 | Time zone, daily prime | The same |
+| Tap gestures | The same gestures per side. A temperature tap moves in Bedussi's steps (2.75 °F each), so 1 °F becomes one step. Alarm taps stop or snooze the alarm, which free-sleep never did |
 
 Temperatures convert exactly. A hub that already has Bedussi profiles keeps them.
 
-**Not imported:** tap gestures, °C/°F, daily reboot, and free-sleep's movement table.
+**Not imported:** °C/°F, since the app sets the unit on each phone (the preview tells you which to choose). Daily reboot: Bedussi doesn't reboot the hub. free-sleep's movement table.
 
 ### Health history
 

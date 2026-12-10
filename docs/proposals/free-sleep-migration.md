@@ -95,7 +95,7 @@ free-sleep keeps settings and schedules in two LowDB JSON files and biometrics i
 | Side names, away mode | `settingsSchema.ts:29-31` | `Profile.name`, `isAway` | Yes, trivial. |
 | Time zone | `settingsSchema.ts:52` | `setTimeZone` (`docs/API.md:216`) | Yes. Nothing is scheduled without it. |
 | Daily prime (enabled, time) | `settingsSchema.ts:55-58` | `setDailyPrime` (`docs/API.md:222`) | Yes. |
-| Tap gestures (double/triple/quad → temperature step, or snooze/dismiss) | `settingsSchema.ts:9-27,43-47` | Tap settings (`crates/bedussi-hub/src/taps.rs`, [TAPS.md](../TAPS.md)) | Probably. Check the actions line up. |
+| Tap gestures (double/triple/quad → temperature step, or snooze/dismiss) | `settingsSchema.ts:9-27,43-47` | Tap settings (`crates/bedussi-hub/src/taps.rs`, [TAPS.md](../TAPS.md)) | Yes, imported. °F amounts round to Bedussi's 2.75 °F steps (at least one); alarm taps map to stop/snooze, which free-sleep's `frankenMonitor.ts` skips. |
 | Schedule overrides, °C/°F, daily reboot | `settingsSchema.ts:32-42,59-60` | — | No. Short-lived or not applicable. |
 | Vitals (5-minute heart rate, HRV, breathing), sleep records (in/out, exits), movement | `server/prisma/schema.prisma:13-48` | Hub sessions and 10 s vitals (`docs/API.md:84-85`), or the "imported nights" store used for Eight Sleep history (`docs/IMPORT.md`, `POST /v1/imports/eight-sleep`, `docs/API.md:91`) | **Later, maybe.** Different algorithms, both uncalibrated, and only heart rate validated (free-sleep `README.md:65`). The imported-nights store could take them with a "free-sleep" label. Low value for v1. |
 

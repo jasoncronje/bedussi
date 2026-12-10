@@ -5,8 +5,9 @@
 //! `/persistent/free-sleep-data/lowdb/`: `settingsDB.json` and
 //! `schedulesDB.json` (free-sleep `server/src/db/settingsSchema.ts`,
 //! `schedulesSchema.ts`, read at commit `e517213`). This turns them into one
-//! profile per side, the time zone and the daily prime, and says what didn't
-//! fit (`Plan::notes`).
+//! profile per side, the time zone, the daily prime and the tap gestures,
+//! and says what didn't fit (`Plan::notes`): the °C/°F choice (a per-phone
+//! setting in the app) and the daily reboot (Bedussi has none).
 //!
 //! Temperatures convert exactly: free-sleep and Bedussi both use frank's
 //! level, °F = 82.5 + level / 100 × 27.5 (free-sleep
@@ -24,7 +25,10 @@ use std::path::PathBuf;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::control::Zone;
 use crate::schedule::{DailyPrime, Profile, Scheduler, TimeOfDay};
+use crate::taps::{Gesture, Tap, TapAction, TapSettings};
+use frank_proto::Side;
 
 /// Bedussi's own level range. The hub's limits clamp further.
 const LIMITS: (i32, i32) = (-100, 100);
@@ -43,6 +47,14 @@ pub struct Settings {
     pub right: Option<SideSettings>,
     #[serde(default)]
     pub prime_pod_daily: Option<Prime>,
+    /// `celsius` or `fahrenheit`: how free-sleep's web app showed
+    /// temperatures.
+    #[serde(default)]
+    pub temperature_format: Option<String>,
+    /// Reboot the hub an hour before the daily prime (free-sleep
+    /// `jobs/primeScheduler.ts`). Only runs while the daily prime is on.
+    #[serde(default)]
+    pub reboot_daily: bool,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -52,6 +64,10 @@ pub struct SideSettings {
     pub name: Option<String>,
     #[serde(default)]
     pub away_mode: bool,
+    /// `doubleTap`, `tripleTap`, `quadTap` → free-sleep's `TapConfig`. Kept
+    /// as JSON so one odd entry doesn't stop the whole import.
+    #[serde(default)]
+    pub taps: Option<BTreeMap<String, Value>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -114,6 +130,9 @@ pub struct Plan {
     pub time_zone: Option<String>,
     pub daily_prime: Option<DailyPrime>,
     pub profiles: Vec<Profile>,
+    /// Tap actions per side. None when free-sleep had none, so the hub keeps
+    /// its defaults.
+    pub taps: Option<TapSettings>,
     /// What didn't carry over, in plain words.
     pub notes: Vec<String>,
 }
@@ -190,8 +209,117 @@ pub fn plan(settings: &Settings, schedules: &Schedules, new_id: &mut dyn FnMut()
         p.notes.extend(notes);
         p.profiles.push(profile);
     }
-    p.notes.push("Tap gestures were not imported. Set them in the app.".into());
+    let (taps, notes) = taps(settings);
+    p.taps = taps;
+    p.notes.extend(notes);
+    match settings.temperature_format.as_deref() {
+        Some("celsius") => p.notes.push(
+            "free-sleep showed °C. Bedussi's unit is set on each phone: choose Celsius in the app's Settings.".into(),
+        ),
+        Some("fahrenheit") => p.notes.push(
+            "free-sleep showed °F. Bedussi's unit is set on each phone: choose Fahrenheit in the app's Settings.".into(),
+        ),
+        _ => {}
+    }
+    if settings.reboot_daily && settings.prime_pod_daily.as_ref().is_some_and(|d| d.enabled) {
+        let at = settings.prime_pod_daily.as_ref().and_then(|d| minutes(&d.time)).map(|m| hhmm(m - 60));
+        p.notes.push(format!(
+            "free-sleep rebooted the hub every day{}. Bedussi doesn't reboot it.",
+            at.map(|t| format!(" at {t}")).unwrap_or_default()
+        ));
+    }
     p
+}
+
+/// °F per Bedussi tap step: `taps::LEVELS_PER_STEP` (ten levels) × 27.5 / 100.
+const STEP_F: f64 = 2.75;
+
+/// free-sleep's tap settings as Bedussi's. A side with no `taps` keeps
+/// Bedussi's defaults.
+fn taps(settings: &Settings) -> (Option<TapSettings>, Vec<String>) {
+    let mut notes = Vec::new();
+    let mut out = TapSettings::default();
+    let mut any = false;
+    for (side, zone, s) in [(Side::Left, "Left", settings.left.as_ref()), (Side::Right, "Right", settings.right.as_ref())] {
+        let Some(map) = s.and_then(|s| s.taps.as_ref()).filter(|m| !m.is_empty()) else { continue };
+        any = true;
+        let name = s.and_then(|s| s.name.as_deref()).map(str::trim).filter(|n| !n.is_empty()).unwrap_or(zone);
+        for (key, gesture, label) in
+            [("doubleTap", Gesture::Double, "Double"), ("tripleTap", Gesture::Triple, "Triple"), ("quadTap", Gesture::Quad, "Quad")]
+        {
+            let action = match map.get(key) {
+                None => None,
+                Some(v) => tap_action(v).unwrap_or_else(|why| {
+                    notes.push(format!("{name}: {label} tap: {why}; left with no action."));
+                    None
+                }),
+            };
+            if let Some(v) = map.get(key) {
+                tap_notes(name, label, v, action, &mut notes);
+            }
+            out.set(side, gesture, action);
+        }
+    }
+    (any.then_some(out), notes)
+}
+
+/// One free-sleep `TapConfig`. `Ok(None)` is a change of 0 °F.
+fn tap_action(v: &Value) -> Result<Option<TapAction>, String> {
+    let s = |k: &str| v.get(k).and_then(Value::as_str);
+    match s("type") {
+        Some("temperature") => {
+            let amount = v.get("amount").and_then(Value::as_f64).ok_or("no amount")?;
+            if amount <= 0.0 {
+                return Ok(None);
+            }
+            #[allow(clippy::cast_possible_truncation)]
+            let steps = ((amount / STEP_F).round() as i32).clamp(1, 10);
+            match s("change") {
+                Some("increment") => Ok(Some(TapAction::Warmer { steps })),
+                Some("decrement") => Ok(Some(TapAction::Cooler { steps })),
+                other => Err(format!("unknown change {other:?}")),
+            }
+        }
+        Some("alarm") => match s("behavior") {
+            Some("dismiss") => Ok(Some(TapAction::StopAlarm)),
+            Some("snooze") => {
+                let secs = v.get("snoozeDuration").and_then(Value::as_f64).unwrap_or(60.0);
+                #[allow(clippy::cast_possible_truncation)]
+                let minutes = ((secs / 60.0).round() as i32).clamp(1, 30);
+                Ok(Some(TapAction::SnoozeAlarm { minutes }))
+            }
+            other => Err(format!("unknown alarm behavior {other:?}")),
+        },
+        other => Err(format!("unknown type {other:?}")),
+    }
+}
+
+/// What changes for a tap that did carry over.
+fn tap_notes(name: &str, label: &str, v: &Value, action: Option<TapAction>, notes: &mut Vec<String>) {
+    match action {
+        Some(TapAction::Warmer { steps } | TapAction::Cooler { steps }) => {
+            let amount = v.get("amount").and_then(Value::as_f64).unwrap_or_default();
+            let now = f64::from(steps) * STEP_F;
+            if (now - amount).abs() > 0.05 {
+                notes.push(format!(
+                    "{name}: {label} tap changed {amount} °F in free-sleep; Bedussi steps by {STEP_F} °F, so it now changes {now} °F ({steps} step{}).",
+                    if steps == 1 { "" } else { "s" }
+                ));
+            }
+        }
+        Some(TapAction::StopAlarm | TapAction::SnoozeAlarm { .. }) => {
+            notes.push(format!(
+                "{name}: {label} tap {} the alarm. free-sleep (at e517213) never acted on alarm taps; Bedussi does.",
+                if matches!(action, Some(TapAction::StopAlarm)) { "stops" } else { "snoozes" }
+            ));
+            if v.get("inactiveAlarmBehavior").and_then(Value::as_str) == Some("power") {
+                notes.push(format!(
+                    "{name}: {label} tap with no alarm ringing does nothing in Bedussi (free-sleep's \"power\" setting isn't carried over)."
+                ));
+            }
+        }
+        None => {}
+    }
 }
 
 fn side_profile(
@@ -396,6 +524,16 @@ fn signed(level: i32) -> String {
     format!("{level:+} ({} °F)", fahrenheit(level))
 }
 
+fn tap_words(a: Option<TapAction>) -> String {
+    match a {
+        None => "nothing".into(),
+        Some(TapAction::Warmer { steps }) => format!("warmer {steps}"),
+        Some(TapAction::Cooler { steps }) => format!("cooler {steps}"),
+        Some(TapAction::StopAlarm) => "stops the alarm".into(),
+        Some(TapAction::SnoozeAlarm { minutes }) => format!("snoozes {minutes} min"),
+    }
+}
+
 /// The plan in plain words, for the migrate script to show before it writes.
 #[must_use]
 pub fn describe(p: &Plan) -> String {
@@ -449,6 +587,18 @@ pub fn describe(p: &Plan) -> String {
             ));
         }
     }
+    match &p.taps {
+        None => line("Taps: Bedussi's defaults (free-sleep had none)".into()),
+        Some(t) => {
+            for (side, label) in [(Side::Left, "left"), (Side::Right, "right")] {
+                let each: Vec<String> = [(Gesture::Double, "double"), (Gesture::Triple, "triple"), (Gesture::Quad, "quad")]
+                    .iter()
+                    .map(|&(g, n)| format!("{n} {}", tap_words(t.get(Tap { side, gesture: g }))))
+                    .collect();
+                line(format!("Taps, {label} side: {}", list(&each)));
+            }
+        }
+    }
     if !p.notes.is_empty() {
         line("Not carried over exactly:".into());
         for n in &p.notes {
@@ -472,6 +622,13 @@ pub fn apply(p: &Plan, sched: &mut Scheduler, now_ms: i64) -> Result<(), String>
     }
     if let Some(d) = p.daily_prime {
         sched.set_daily_prime(d, now_ms)?;
+    }
+    if let Some(t) = p.taps {
+        for (zone, side) in [(Zone::Left, Side::Left), (Zone::Right, Side::Right)] {
+            for gesture in Gesture::ALL {
+                sched.set_tap_action(zone, gesture, t.get(Tap { side, gesture }))?;
+            }
+        }
     }
     Ok(())
 }
@@ -577,8 +734,8 @@ mod tests {
     fn files() -> (Settings, Schedules) {
         let settings = serde_json::from_value(json!({
             "id": "x", "timeZone": "America/New_York", "temperatureFormat": "fahrenheit", "rebootDaily": true,
-            "left": {"name": "Alex", "awayMode": false, "scheduleOverrides": {}, "taps": {}},
-            "right": {"name": "Sam", "awayMode": true, "scheduleOverrides": {}, "taps": {}},
+            "left": {"name": "Alex", "awayMode": false, "scheduleOverrides": {}, "taps": default_taps()},
+            "right": {"name": "Sam", "awayMode": true, "scheduleOverrides": {}, "taps": default_taps()},
             "primePodDaily": {"enabled": true, "time": "14:00"},
         }))
         .unwrap();
@@ -601,6 +758,15 @@ mod tests {
         }
         let schedules = serde_json::from_value(json!({"left": left, "right": right})).unwrap();
         (settings, schedules)
+    }
+
+    /// free-sleep's default taps (`settings.ts` at e517213).
+    fn default_taps() -> Value {
+        json!({
+            "doubleTap": {"type": "temperature", "change": "decrement", "amount": 1},
+            "tripleTap": {"type": "temperature", "change": "increment", "amount": 1},
+            "quadTap": {"type": "alarm", "behavior": "dismiss", "snoozeDuration": 60, "inactiveAlarmBehavior": "power"},
+        })
     }
 
     fn counter() -> impl FnMut() -> String {
@@ -700,6 +866,77 @@ mod tests {
     }
 
     #[test]
+    fn carries_over_free_sleeps_default_taps() {
+        let (s, w) = files();
+        let p = plan(&s, &w, &mut counter());
+        let t = p.taps.expect("taps");
+        let get = |side, gesture| t.get(Tap { side, gesture });
+        for side in [Side::Left, Side::Right] {
+            assert_eq!(get(side, Gesture::Double), Some(TapAction::Cooler { steps: 1 }));
+            assert_eq!(get(side, Gesture::Triple), Some(TapAction::Warmer { steps: 1 }));
+            assert_eq!(get(side, Gesture::Quad), Some(TapAction::StopAlarm));
+        }
+        assert!(p.notes.iter().any(|n| n == "Alex: Double tap changed 1 °F in free-sleep; Bedussi steps by 2.75 °F, so it now changes 2.75 °F (1 step)."));
+        assert!(p.notes.iter().any(|n| n.starts_with("Sam: Quad tap stops the alarm. free-sleep (at e517213) never acted")));
+        assert!(p.notes.iter().any(|n| n.contains("Quad tap with no alarm ringing does nothing")));
+        let text = describe(&p);
+        assert!(text.contains("Taps, left side: double cooler 1, triple warmer 1, quad stops the alarm"), "{text}");
+    }
+
+    #[test]
+    fn maps_each_kind_of_tap() {
+        let t = |v: Value| tap_action(&v);
+        assert_eq!(t(json!({"type": "temperature", "change": "increment", "amount": 5.5})), Ok(Some(TapAction::Warmer { steps: 2 })));
+        assert_eq!(t(json!({"type": "temperature", "change": "decrement", "amount": 10})), Ok(Some(TapAction::Cooler { steps: 4 })));
+        assert_eq!(t(json!({"type": "temperature", "change": "increment", "amount": 0})), Ok(None));
+        assert_eq!(
+            t(json!({"type": "alarm", "behavior": "snooze", "snoozeDuration": 540, "inactiveAlarmBehavior": "none"})),
+            Ok(Some(TapAction::SnoozeAlarm { minutes: 9 }))
+        );
+        assert!(t(json!({"type": "lights"})).is_err());
+        assert!(t(json!({"type": "temperature", "change": "sideways", "amount": 1})).is_err());
+    }
+
+    #[test]
+    fn an_odd_tap_leaves_that_gesture_empty_and_says_so() {
+        let s: Settings = serde_json::from_value(json!({
+            "left": {"name": "Alex", "taps": {"doubleTap": {"type": "lights"},
+                "tripleTap": {"type": "alarm", "behavior": "snooze", "snoozeDuration": 300, "inactiveAlarmBehavior": "none"}}},
+        }))
+        .unwrap();
+        let p = plan(&s, &Schedules::default(), &mut counter());
+        let t = p.taps.unwrap();
+        assert_eq!(t.get(Tap { side: Side::Left, gesture: Gesture::Double }), None);
+        assert_eq!(t.get(Tap { side: Side::Left, gesture: Gesture::Triple }), Some(TapAction::SnoozeAlarm { minutes: 5 }));
+        // A gesture free-sleep didn't list, and the side it had no taps for, are empty or default.
+        assert_eq!(t.get(Tap { side: Side::Left, gesture: Gesture::Quad }), None);
+        assert_eq!(t.right, crate::taps::SideTaps::default());
+        assert!(p.notes.iter().any(|n| n.contains("Alex: Double tap: unknown type Some(\"lights\")")));
+        assert!(!p.notes.iter().any(|n| n.contains("does nothing in Bedussi")));
+    }
+
+    #[test]
+    fn no_taps_keeps_the_hub_defaults() {
+        let p = plan(&Settings::default(), &Schedules::default(), &mut counter());
+        assert!(p.taps.is_none());
+        assert!(describe(&p).contains("Taps: Bedussi's defaults (free-sleep had none)"));
+    }
+
+    #[test]
+    fn says_what_happens_to_the_unit_and_the_daily_reboot() {
+        let (mut s, w) = files();
+        let p = plan(&s, &w, &mut counter());
+        assert!(p.notes.iter().any(|n| n.starts_with("free-sleep showed °F.") && n.contains("choose Fahrenheit")));
+        assert!(p.notes.iter().any(|n| n == "free-sleep rebooted the hub every day at 13:00. Bedussi doesn't reboot it."));
+        s.temperature_format = Some("celsius".into());
+        s.prime_pod_daily.as_mut().unwrap().enabled = false;
+        let p = plan(&s, &w, &mut counter());
+        assert!(p.notes.iter().any(|n| n.contains("choose Celsius")));
+        // free-sleep only reboots while the daily prime is on.
+        assert!(!p.notes.iter().any(|n| n.contains("rebooted")));
+    }
+
+    #[test]
     fn saves_into_an_empty_hub_only() {
         let dir = std::env::temp_dir().join(format!("bedussi-fs-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -712,6 +949,7 @@ mod tests {
         assert_eq!(again.time_zone.as_deref(), Some("America/New_York"));
         assert_eq!(again.profiles.len(), 2);
         assert!(again.daily_prime.setting.enabled);
+        assert_eq!(again.taps, p.taps.unwrap());
         let mut sched = Scheduler::load(&dir, 0).unwrap();
         assert!(apply(&p, &mut sched, 0).is_err());
         let _ = std::fs::remove_dir_all(&dir);
