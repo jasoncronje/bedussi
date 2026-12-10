@@ -151,6 +151,8 @@ pub struct App {
     pub journal: crate::admin::Journal,
     /// Restarts the hub service (`admin::spawn_restart`; a no-op in tests).
     pub restart: crate::admin::Restart,
+    /// Every `rawmem.>` message of the last few minutes (`GET /v1/raw`).
+    pub raw: Arc<crate::raw::Feed>,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -241,6 +243,8 @@ pub fn read_head<R: BufRead>(r: &mut R) -> io::Result<(Request, u64)> {
 pub enum Reply {
     Json(u16, String),
     Events,
+    /// The raw-data feed, resuming after `after` from `epoch` (raw.rs).
+    Raw(Option<u64>, Option<String>),
     /// A file to stream and then delete, with the name to save it as.
     TempFile(PathBuf, String),
     /// Plain text (`text/plain; charset=utf-8`), 200.
@@ -323,6 +327,10 @@ pub fn route(app: &App, req: &Request, now_ms: u64) -> Reply {
     match (m, req.path.as_str()) {
         ("GET", "/v1/state") => Reply::Json(200, app.shared.snapshot().0),
         ("GET", "/v1/events") => Reply::Events,
+        ("GET", RAW) => match crate::raw::parse_query(&req.query) {
+            Ok((after, epoch)) => Reply::Raw(after, epoch),
+            Err(e) => err(400, &e),
+        },
         ("GET", "/v1/storage") => match app.store.stats() {
             Ok(s) => ok(&json!({"retentionDays": crate::store::RETENTION_DAYS, "stats": s})),
             Err(e) => err(500, &e.to_string()),
@@ -384,7 +392,7 @@ pub fn route(app: &App, req: &Request, now_ms: u64) -> Reply {
         (_, p) if p == SOUNDS || p.starts_with(SOUNDS_ONE) => sounds_route(app, m, p, &req.body),
         ("GET", LOGS) => logs(app, &req.query, now_ms),
         ("POST", RESTART) => restart(app, now_ms),
-        (_, "/v1/state" | "/v1/events" | "/v1/commands" | "/v1/pairing-codes" | "/v1/devices" | "/v1/storage" | "/v1/export" | PRESENCE_CALIBRATE | MQTT | LOGS | RESTART) => {
+        (_, "/v1/state" | "/v1/events" | "/v1/commands" | "/v1/pairing-codes" | "/v1/devices" | "/v1/storage" | "/v1/export" | PRESENCE_CALIBRATE | MQTT | LOGS | RESTART | RAW) => {
             err(405, "method not allowed")
         }
         _ => err(404, "not found"),
@@ -392,6 +400,7 @@ pub fn route(app: &App, req: &Request, now_ms: u64) -> Reply {
 }
 
 const PRESENCE_CALIBRATE: &str = "/v1/presence/calibrate";
+const RAW: &str = "/v1/raw";
 const SESSIONS: &str = "/v1/sessions";
 const SESSIONS_ONE: &str = "/v1/sessions/";
 const METRICS: &str = "/v1/metrics";
@@ -1059,6 +1068,9 @@ fn handle(tcp: TcpStream, cfg: Arc<ServerConfig>, app: &App) -> io::Result<()> {
         Some(reply) => match reply {
             Reply::Json(code, body) => write_json(&mut tls, code, &body),
             Reply::Events => events(&mut tls, &app.shared),
+            Reply::Raw(after, epoch) => {
+                crate::raw::stream(&mut tls, &app.raw, after, epoch.as_deref(), Duration::from_secs(15))
+            }
             Reply::Text(body) => write_text(&mut tls, &body),
             Reply::TempFile(path, name) => {
                 let r = write_file(&mut tls, &path, &name);
@@ -1155,6 +1167,7 @@ pub(crate) mod tests {
             spawn_guard: crate::update::tests::no_guard,
             journal: crate::admin::tests::fake_journal,
             restart: crate::admin::tests::no_restart,
+            raw: crate::raw::Feed::new("test".into()),
         }
     }
 
@@ -1170,6 +1183,7 @@ pub(crate) mod tests {
         match route(app, &r, 1000) {
             Reply::Json(c, b) => (c, serde_json::from_str(&b).unwrap()),
             Reply::Events => (0, serde_json::Value::Null),
+            Reply::Raw(after, epoch) => (1, json!({"after": after, "epoch": epoch})),
             Reply::Text(t) => (200, serde_json::Value::String(t)),
             Reply::TempFile(p, _) => {
                 let ok = p.exists();
@@ -1334,6 +1348,11 @@ pub(crate) mod tests {
         let t = paired(&a);
         assert_eq!(call(&a, "GET", "/v1/state", Some(&t), "").0, 200);
         assert_eq!(call(&a, "GET", "/v1/events", Some(&t), "").0, 0);
+        assert_eq!(call(&a, "GET", "/v1/raw", None, "").0, 401);
+        assert_eq!(call(&a, "POST", "/v1/raw", Some(&t), "").0, 405);
+        assert_eq!(call(&a, "GET", "/v1/raw?after=x", Some(&t), "").0, 400);
+        let (c, v) = call(&a, "GET", "/v1/raw?after=41&epoch=abc", Some(&t), "");
+        assert_eq!((c, v["after"].as_u64(), v["epoch"].as_str()), (1, Some(41), Some("abc")));
         assert_eq!(call(&a, "GET", "/v1/export", Some(&t), "").0, 200);
         assert_eq!(call(&a, "GET", "/v1/export", None, "").0, 401);
         let (c, v) = call(&a, "GET", "/v1/storage", Some(&t), "");

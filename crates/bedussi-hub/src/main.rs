@@ -26,6 +26,7 @@ mod level;
 mod metrics;
 mod mqtt;
 mod nats;
+mod raw;
 mod occupancy;
 mod schedule;
 mod sessions;
@@ -412,6 +413,9 @@ fn serve(args: &Args, identity: &tls::Identity, name: String) {
         }
     });
 
+    let raw_feed = raw::Feed::new(format!("{:x}", now_ms()));
+    raw::spawn(args.nats.clone(), raw_feed.clone());
+
     let schedule = schedule::Scheduler::load(&args.dir, now_ms_i64())
         .unwrap_or_else(|e| die(&format!("schedule in {}: {e}", args.dir.display())));
     api::publish(&shared, &schedule);
@@ -465,6 +469,7 @@ fn serve(args: &Args, identity: &tls::Identity, name: String) {
         mqtt: Arc::new(mqtt::Mqtt::load(&args.dir, &identity.fingerprint())),
         journal: admin::journal,
         restart: admin::spawn_restart,
+        raw: raw_feed,
     });
     admin::mark_started(now_ms());
     mqtt::spawn(app.clone());
