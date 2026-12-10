@@ -7,12 +7,19 @@
 //! outside their app may be against their terms, Rainy Outside most of all:
 //! it is for Endel subscribers.
 //!
-//! The Pod's ffmpeg has no TLS, so the hub fetches the playlist with the
-//! Pod's curl, and a second curl streams the segments one after another
-//! (ADTS frames concatenate cleanly) into ffmpeg's stdin.
+//! The Pod's ffmpeg has no TLS, so the hub fetches the playlist and the
+//! segments with the Pod's curl. A [`Feed`] downloads up to [`AHEAD`]
+//! segments to disk ahead of playback and writes them in order (ADTS frames
+//! concatenate cleanly) into ffmpeg's stdin, so a Wi-Fi drop of a few
+//! minutes is not heard.
 
-use std::path::Path;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::thread;
 
 use jiff::tz::TimeZone;
 
@@ -22,6 +29,8 @@ const PLAYLIST: &str = "https://app.endel.io/api/pacific";
 const CDN: &str = "https://endelcdn.net/";
 /// Without a timer the playlist runs this long (Endel's own default).
 pub const FULL_DAY_MINUTES: u32 = 24 * 60;
+/// Segments (60 s, about 1 MB each) downloaded ahead of the one playing.
+pub const AHEAD: usize = 3;
 
 /// An Endel soundscape, by its sound bank (`mode`).
 pub struct Mode {
@@ -65,7 +74,7 @@ pub fn playlist_url(bank: &str, hour: u8, minutes: u32) -> String {
 }
 
 /// The segment URLs in an m3u8 playlist. Refuses any that is not on
-/// Endel's CDN or would not be safe inside a quoted curl config line.
+/// Endel's CDN or is not plain printable ASCII.
 pub fn segments(m3u8: &str) -> Result<Vec<String>, String> {
     if !m3u8.trim_start().starts_with("#EXTM3U") {
         return Err("Endel did not send a playlist".into());
@@ -85,18 +94,6 @@ pub fn segments(m3u8: &str) -> Result<Vec<String>, String> {
     Ok(urls)
 }
 
-/// A curl config that fetches `urls` in order to stdout.
-#[must_use]
-pub fn curl_config(urls: &[String]) -> String {
-    let mut out = String::with_capacity(urls.len() * 110);
-    for u in urls {
-        out.push_str("url = \"");
-        out.push_str(u);
-        out.push_str("\"\n");
-    }
-    out
-}
-
 /// Common curl flags: quiet but report errors, fail on HTTP errors, retry
 /// a flaky segment rather than skip it.
 fn curl_base() -> Vec<String> {
@@ -105,14 +102,93 @@ fn curl_base() -> Vec<String> {
         .to_vec()
 }
 
-/// curl arguments that stream the segments listed in `config`.
+/// How long one segment is retried before it is skipped: about what the
+/// segments ahead cover.
+pub const RETRY_S: u32 = 150;
+
+/// curl arguments that download one segment to `out`, retrying for up to
+/// `retry_s` seconds.
 #[must_use]
-pub fn stream_args(config: &Path) -> Vec<String> {
-    let mut a = curl_base();
-    a.extend(["--speed-limit".into(), "1000".into(), "--speed-time".into(), "30".into()]);
-    a.push("-K".into());
-    a.push(config.to_string_lossy().into_owned());
+pub fn segment_args(url: &str, out: &Path, retry_s: u32) -> Vec<String> {
+    let mut a: Vec<String> = ["-sS", "--fail", "--connect-timeout", "10", "--max-time", "60"]
+        .map(String::from)
+        .to_vec();
+    if retry_s > 0 {
+        a.extend(["--retry".into(), "30".into(), "--retry-delay".into(), "3".into(), "--retry-max-time".into(), retry_s.to_string(), "--retry-all-errors".into()]);
+    }
+    a.extend(["-o".to_owned(), out.to_string_lossy().into_owned(), url.to_owned()]);
     a
+}
+
+/// Downloads segments ahead into a spool folder and writes them in order
+/// into a sink (ffmpeg's stdin). Stops when told, when the sink closes, or
+/// at the end of the playlist; the folder is removed when it is done.
+pub struct Feed {
+    stop: Arc<AtomicBool>,
+}
+
+impl Feed {
+    /// Starts the two threads. `spool` is created, and removed at the end.
+    /// A segment is retried for `retry_s` seconds ([`RETRY_S`]).
+    pub fn start<W: Write + Send + 'static>(urls: Vec<String>, spool: PathBuf, retry_s: u32, mut sink: W) -> std::io::Result<Feed> {
+        std::fs::create_dir_all(&spool)?;
+        let stop = Arc::new(AtomicBool::new(false));
+        // Bounded: the downloader waits once AHEAD segments are ready.
+        let (tx, rx) = mpsc::sync_channel::<PathBuf>(AHEAD - 1);
+        let halt = stop.clone();
+        let dir = spool.clone();
+        thread::spawn(move || {
+            for (i, url) in urls.iter().enumerate() {
+                if halt.load(Ordering::Relaxed) {
+                    break;
+                }
+                let file = dir.join(format!("{i:05}.aac"));
+                let ok = Command::new("curl")
+                    .args(segment_args(url, &file, retry_s))
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                    .is_ok_and(|s| s.success());
+                if !ok {
+                    let _ = std::fs::remove_file(&file);
+                    if !halt.load(Ordering::Relaxed) {
+                        eprintln!("bedussi-hub: Endel segment {i} could not be downloaded; skipped");
+                    }
+                    continue;
+                }
+                if tx.send(file.clone()).is_err() {
+                    let _ = std::fs::remove_file(&file);
+                    break;
+                }
+            }
+        });
+        let halt = stop.clone();
+        thread::spawn(move || {
+            for file in rx {
+                let data = std::fs::read(&file);
+                let _ = std::fs::remove_file(&file);
+                if halt.load(Ordering::Relaxed) {
+                    break;
+                }
+                match data {
+                    Ok(d) if sink.write_all(&d).is_ok() => {}
+                    // The sink closed: playback stopped or ended.
+                    Ok(_) => break,
+                    Err(_) => {}
+                }
+            }
+            halt.store(true, Ordering::Relaxed);
+            drop(sink);
+            let _ = std::fs::remove_dir_all(&spool);
+        });
+        Ok(Feed { stop })
+    }
+
+    /// Stops downloading and writing. A download under way finishes first.
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
 }
 
 /// Fetches the playlist for `bank` and returns its segment URLs.
@@ -141,9 +217,9 @@ mod tests {
         let s = segments(LIST).unwrap();
         assert_eq!(s.len(), 2);
         assert!(s[1].ends_with("_0001.aac"));
-        let c = curl_config(&s);
-        assert!(c.starts_with("url = \"https://endelcdn.net/v3/"), "{c}");
-        assert_eq!(c.lines().count(), 2);
+        let a = segment_args(&s[0], Path::new("/spool/00000.aac"), RETRY_S).join(" ");
+        assert!(a.contains("--retry-max-time 150"), "{a}");
+        assert!(a.ends_with("-o /spool/00000.aac https://endelcdn.net/v3/soundscapes/sleep/abc/sleep_22_60s_0000.aac"), "{a}");
     }
 
     #[test]
@@ -164,6 +240,43 @@ mod tests {
             playlist_url("sleep", 22, 31),
             "https://app.endel.io/api/pacific?mode=sleep&hour=22&hlsjs=1&duration=31"
         );
+    }
+
+    /// Downloads ahead with curl (file:// URLs) and writes the segments in
+    /// order, skipping one that fails, then removes the spool.
+    #[test]
+    fn feeds_segments_in_order() {
+        let dir = crate::files::test_dir("endel-feed");
+        let mut urls = Vec::new();
+        for i in 0..5 {
+            let f = dir.join(format!("src{i}"));
+            std::fs::write(&f, format!("seg{i};")).unwrap();
+            urls.push(format!("file://{}", f.display()));
+        }
+        urls.insert(2, format!("file://{}/missing", dir.display()));
+        let spool = dir.join("spool");
+        let (tx, rx) = mpsc::channel::<Vec<u8>>();
+        struct Sink(mpsc::Sender<Vec<u8>>);
+        impl Write for Sink {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                self.0.send(b.to_vec()).map_err(std::io::Error::other)?;
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let _feed = Feed::start(urls, spool.clone(), 0, Sink(tx)).unwrap();
+        let got: Vec<u8> = rx.iter().flatten().collect();
+        assert_eq!(String::from_utf8(got).unwrap(), "seg0;seg1;seg2;seg3;seg4;");
+        // The writer removes the spool after dropping the sink.
+        for _ in 0..50 {
+            if !spool.exists() {
+                break;
+            }
+            thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(!spool.exists());
     }
 
     #[test]

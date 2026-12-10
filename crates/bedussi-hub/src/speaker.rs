@@ -30,6 +30,8 @@ const DEFAULT_VOLUME: i32 = 30;
 pub const MAX_MINUTES: i32 = 12 * 60;
 const FADE_IN_S: u32 = 3;
 const FADE_OUT_S: u32 = 10;
+/// Where Endel's segments wait, a folder per play, next to speaker.json.
+const SPOOL: &str = "endel-spool";
 
 /// A built-in sound. `source` is an ffmpeg lavfi source and `filter` an
 /// audio filter chain; each is about −20 dB mean, so one volume suits all.
@@ -416,8 +418,8 @@ struct Playing {
     alarm: bool,
     /// Plays at its own volume (an alarm's), not the speaker's.
     own_volume: bool,
-    /// curl streaming Endel's audio into ffmpeg.
-    feeder: Option<Child>,
+    /// Endel's segments, downloaded ahead and written into ffmpeg.
+    feeder: Option<crate::endel::Feed>,
     ffmpeg: Child,
     pacat: Child,
 }
@@ -438,9 +440,8 @@ impl Playing {
         let _ = self.ffmpeg.kill();
         let _ = self.pacat.wait();
         let _ = self.ffmpeg.wait();
-        if let Some(mut f) = self.feeder {
-            let _ = f.kill();
-            let _ = f.wait();
+        if let Some(f) = self.feeder {
+            f.stop();
         }
     }
 
@@ -498,6 +499,8 @@ impl Speaker {
                 volume: DEFAULT_VOLUME,
                 ..Saved::default()
             });
+        // Endel segments left from before a restart.
+        let _ = std::fs::remove_dir_all(dir.join(SPOOL));
         let sounds = dir.join("sounds");
         if let Err(e) = write_tones(&sounds) {
             eprintln!("bedussi-hub: alarm tones not written to {}: {e}", sounds.display());
@@ -599,22 +602,20 @@ impl Speaker {
         // Chosen over a ringing alarm: the alarm's sound is done, and what
         // it interrupted stays off.
         g.before_alarm = None;
-        Self::spawn(&mut g, &sound, &sink, ffmpeg_args(&sound, seconds), seconds, false, None, feed.as_deref(), now_ms)?;
+        let feed = feed.map(|urls| (urls, self.path.with_file_name(SPOOL).join(now_ms.to_string())));
+        Self::spawn(&mut g, &sound, &sink, ffmpeg_args(&sound, seconds), seconds, false, None, feed, now_ms)?;
         self.save(&g);
         Ok(())
     }
 
-    /// Fetches Endel's playlist for this hour and writes the curl config
-    /// that streams it. Network work, done before taking the lock.
-    fn endel_feed(&self, bank: &str, seconds: Option<u32>, now_ms: u64) -> Result<PathBuf, String> {
+    /// Fetches Endel's playlist for this hour: its segment URLs. Network
+    /// work, done before taking the lock.
+    fn endel_feed(&self, bank: &str, seconds: Option<u32>, now_ms: u64) -> Result<Vec<String>, String> {
         let tz = lock(&self.inner).tz.clone().unwrap_or(jiff::tz::TimeZone::UTC);
         let hour = crate::endel::local_hour(now_ms, &tz);
         let urls = crate::endel::fetch(bank, hour, crate::endel::minutes_for(seconds))?;
         eprintln!("bedussi-hub: Endel {bank} at hour {hour}: {} segments", urls.len());
-        let config = self.path.with_file_name("endel.curl");
-        files::write_atomic(&config, crate::endel::curl_config(&urls).as_bytes())
-            .map_err(|e| format!("Endel: {}: {e}", config.display()))?;
-        Ok(config)
+        Ok(urls)
     }
 
     /// Turns the experimental Endel soundscapes on or off. Off stops one
@@ -640,8 +641,9 @@ impl Speaker {
         lock(&self.inner).tz = name.and_then(|n| jiff::tz::db().get(n).ok());
     }
 
-    /// Replaces what plays with `args` piped into pacat. With `feed`, a curl
-    /// config, curl's output is ffmpeg's input.
+    /// Replaces what plays with `args` piped into pacat. With `feed`
+    /// (segment URLs and a spool folder), the segments are downloaded ahead
+    /// and written into ffmpeg's stdin.
     fn spawn(
         g: &mut Inner,
         sound: &Track,
@@ -650,45 +652,22 @@ impl Speaker {
         seconds: Option<u32>,
         alarm: bool,
         own_volume: Option<i32>,
-        feed: Option<&Path>,
+        feed: Option<(Vec<String>, PathBuf)>,
         now_ms: u64,
     ) -> Result<(), String> {
         if let Some(p) = g.playing.take() {
             p.kill();
         }
-        let mut feeder = match feed {
-            Some(config) => Some(
-                Command::new("curl")
-                    .args(crate::endel::stream_args(config))
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::null())
-                    .spawn()
-                    .map_err(|e| format!("Endel: curl: {e}"))?,
-            ),
-            None => None,
-        };
-        let stdin = match feeder.as_mut().and_then(|f| f.stdout.take()) {
-            Some(out) => Stdio::from(out),
-            None => Stdio::null(),
-        };
-        let kill_feeder = |f: Option<Child>| {
-            if let Some(mut f) = f {
-                let _ = f.kill();
-                let _ = f.wait();
-            }
-        };
-        let ffmpeg = Command::new("ffmpeg").args(args).stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
-        let mut ffmpeg = match ffmpeg {
-            Ok(f) => f,
-            Err(e) => {
-                kill_feeder(feeder);
-                return Err(format!("ffmpeg: {e}"));
-            }
-        };
+        let stdin = if feed.is_some() { Stdio::piped() } else { Stdio::null() };
+        let mut ffmpeg = Command::new("ffmpeg")
+            .args(args)
+            .stdin(stdin)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("ffmpeg: {e}"))?;
         let Some(pcm) = ffmpeg.stdout.take() else {
             let _ = ffmpeg.kill();
-            kill_feeder(feeder);
             return Err("ffmpeg: no output".into());
         };
         let pacat = pulse("pacat")
@@ -702,9 +681,22 @@ impl Speaker {
             Err(e) => {
                 let _ = ffmpeg.kill();
                 let _ = ffmpeg.wait();
-                kill_feeder(feeder);
                 return Err(format!("pacat: {e}"));
             }
+        };
+        let feeder = match (feed, ffmpeg.stdin.take()) {
+            (Some((urls, spool)), Some(input)) => match crate::endel::Feed::start(urls, spool, crate::endel::RETRY_S, input) {
+                Ok(f) => Some(f),
+                Err(e) => {
+                    let mut pacat = pacat;
+                    let _ = pacat.kill();
+                    let _ = ffmpeg.kill();
+                    let _ = pacat.wait();
+                    let _ = ffmpeg.wait();
+                    return Err(format!("Endel: spool: {e}"));
+                }
+            },
+            _ => None,
         };
         g.playing = Some(Playing {
             id: sound.id.clone(),
