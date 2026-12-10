@@ -359,6 +359,7 @@ Open items are in [Daily prime notes](notes/daily-prime.md).
     "last": {"atMs": 1796853600000, "date": "2026-12-09", "outcome": "skipped", "reason": "the left side is on"}
   },
   "alarmRingingUntilMs": [null, null],
+  "nextAlarmsMs": [1796886000000, null],
   "alarms": [{"id": "<alarm id>", "sides": ["left"], "startedAtMs": 1796853600000,
               "ringingUntilMs": 1796853780000, "snoozedUntilMs": null}],
   "presets": [{"id": "BED00000-0000-4000-8000-000000000001", "name": "Flat", "head": 0.0, "feet": 0.0, "symbol": "bed.double.fill"},
@@ -406,6 +407,7 @@ Every value can be `null` until the hub has seen its source (within ~10 s).
 | `coolFastUntilMs` | Left, right: Cool fast ends (Unix ms) | `[null, null]` |
 | `dailyPrime` | The setting, and `last`: `null` or the last day's result, `outcome` `ran`, `skipped` or `failed`, with `reason` unless it ran | Same, never runs |
 | `alarmRingingUntilMs` | Left, right: an alarm rings (vibrates, sounds, or both) until (Unix ms) | `[null, null]` |
+| `nextAlarmsMs` | Left, right: when the next alarm of the profile running there rings (Unix ms); a pending snooze counts. `null` without a time zone, a running profile or an alarm. Worked out when the schedule is published (each second in control mode) | Same, worked out only when the schedule changes |
 | `alarms` | Alarms ringing or snoozed, one entry per alarm: `id` (the profile's alarm id), `sides` (`left`, `right` or both), `startedAtMs` and `ringingUntilMs` while it rings, `snoozedUntilMs` (when it rings again) while snoozed. Previews are left out. Empty normally | `[]` |
 | `presets` | The Base's presets (`schedule.json`). A hub starts with BedussiKit's built-ins (Flat, Sleep, Relax, Read, same fixed ids), so a profile saved against them finds them | Same |
 | `taps` | Tap actions per side ([Tap gestures](#tap-gestures)) | Same, not run |

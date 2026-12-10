@@ -786,7 +786,10 @@ fn imports_route(app: &App, m: &str, path: &str, query: &str, body: &[u8]) -> Re
 
 /// Shows the scheduler's state in the API state.
 pub fn publish(shared: &Shared, schedule: &Scheduler) {
-    let view = schedule.view();
+    let mut view = schedule.view();
+    #[allow(clippy::cast_possible_wrap)]
+    let now = crate::now_ms() as i64;
+    view.next_alarms_ms = schedule.next_alarms(now);
     shared.update(|s| s.set_schedule(view, crate::now_ms()));
 }
 
@@ -1310,6 +1313,7 @@ pub(crate) mod tests {
         let (_, s) = call(&a, "GET", "/v1/state", Some(&t), "");
         assert_eq!(s["presence"]["left"]["why"], "noCap");
         assert_eq!(s["presence"]["uncalibrated"], true);
+        assert_eq!(s["nextAlarmsMs"], json!([null, null]), "no time zone, no alarm");
     }
 
     #[test]

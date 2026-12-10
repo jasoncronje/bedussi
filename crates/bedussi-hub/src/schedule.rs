@@ -488,6 +488,9 @@ pub struct View {
     /// Per side, left then right: an alarm rings (vibrates, sounds, or both)
     /// until here (Unix ms).
     pub alarm_ringing_until_ms: [Option<i64>; 2],
+    /// Per side, left then right: when the next alarm rings there (Unix ms,
+    /// `Scheduler::next_alarms`). Filled by `api::publish`.
+    pub next_alarms_ms: [Option<i64>; 2],
     /// Alarms ringing or snoozed, by alarm. Previews are left out.
     pub alarms: Vec<ActiveAlarm>,
     /// What each tap gesture does, per side.
@@ -578,6 +581,7 @@ impl Scheduler {
                 .ringing
                 .clone()
                 .map(|r| r.filter(|r| r.ring.alarm != PREVIEW).map(|r| r.until)),
+            next_alarms_ms: [None, None],
             alarms: self.active_alarms(),
             taps: self.stored.taps,
             daily_prime: self.prime_view(),
