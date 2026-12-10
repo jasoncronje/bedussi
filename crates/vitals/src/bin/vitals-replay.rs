@@ -5,8 +5,10 @@
 //! gzcat captures/*/night/*.txt.gz | vitals-replay -
 //! vitals-replay [options] FILE...
 //!
-//! FILE         a night-recorder capture ("HH:MM:SS subject hex" lines; use -
-//!              for stdin, so gzip files go through gzcat) or a .RAW file
+//! FILE         a raw capture, lines "HH:MM:SS subject hex" (night recorder)
+//!              or "<unix ms> subject hex" (data logger; both read the same,
+//!              the time comes from each record), or a .RAW file; use - for
+//!              stdin, so gzip files go through gzcat
 //! --all        compute every window, not only windows with a pulse
 //! --csv        one row per side per window instead of the summary
 //! --set key=value  override a vitals Config field, e.g. --set minHrQuality=0.3

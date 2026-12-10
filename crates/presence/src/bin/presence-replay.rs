@@ -4,8 +4,10 @@
 //! gzcat captures/*/night/*.txt.gz | presence-replay -
 //! presence-replay [options] FILE...
 //!
-//! FILE         a night-recorder capture ("HH:MM:SS subject hex" lines; use -
-//!              for stdin, so gzip files go through gzcat) or a .RAW file
+//! FILE         a raw capture, lines "HH:MM:SS subject hex" (night recorder)
+//!              or "<unix ms> subject hex" (data logger; both read the same,
+//!              the time comes from each record), or a .RAW file; use - for
+//!              stdin, so gzip files go through gzcat
 //! --empty A B  calibrate from Unix seconds A to B (a known empty bed) instead
 //!              of searching for the quietest window
 //! --labels F   compare against labels: lines "<unix secs> <left|right> <in|out>"

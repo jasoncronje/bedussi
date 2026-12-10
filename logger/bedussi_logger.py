@@ -2,19 +2,26 @@
 """Bedussi data logger ("deep metrics mode", docs/AUTOPILOT.md).
 
 Runs next to the hub on an always-on machine. Pairs with the hub once, like
-a phone, then streams two things into hourly gzip files, forever:
+a phone, then keeps, forever:
 
-- the raw feed, `GET /v1/raw`: every rawmem.> NATS message, stored as
-  `<data>/raw/night-YYYYmmdd-HH.txt.gz` in the night recorder's line format
-  ("HH:MM:SS subject hex", UTC time), so cbordec.py, presence-replay and
-  vitals-replay read it unchanged;
-- the state stream, `GET /v1/events`: `<data>/state/state-YYYYmmdd-HH.jsonl.gz`,
-  one `{"ms": <unix ms>, "state": {...}}` line per event.
+- the raw feed, `GET /v1/raw`: every rawmem.> NATS message, in hourly files
+  `<data>/raw/night-YYYYmmddTHHZ.txt.gz` (UTC hours), one
+  "<unix ms> <subject> <hex>" line per message, the hub's own timestamp.
+  Files from before 2026-12-10 are `night-YYYYmmdd-HH.txt.gz` (local hours)
+  with "HH:MM:SS subject hex" lines (UTC seconds); every reader takes both;
+- the state stream, `GET /v1/events`: `<data>/state/state-YYYYmmddTHHZ.jsonl.gz`,
+  one `{"ms": <unix ms>, "state": {...}}` line per event;
+- the hub's derived data, which the hub prunes after 30 days: each local day's
+  10 s metrics (`GET /v1/metrics`) in `<data>/hub/metrics-YYYY-MM-DD.json.gz`
+  and every closed session (`GET /v1/sessions`) once in `<data>/hub/sessions.jsonl`;
+- Eight Sleep's nightly figures, if EIGHT_SLEEP_USERNAME/PASSWORD are set:
+  once a day after 10:30 Pacific, the last 3 days into
+  `<data>/eightsleep/<user id>/<YYYY-MM-DD>.json` (tools/eightsleep/pull.py).
 
-File hours are local time (TZ). It resumes the raw feed after the last record
-it stored (`<state>/cursor.json`); the hub keeps the last 10 minutes, so a
-short drop or a restart loses nothing. Gaps it could not fill are logged to
-`<data>/gaps.log`.
+It resumes the raw feed after the last record it stored (`<state>/cursor.json`);
+the hub keeps the last 10 minutes, so a short drop or a restart loses nothing.
+Gaps it could not fill are logged to `<data>/gaps.log`. Archives catch up on
+missed days at start.
 
 Environment:
   BEDUSSI_STATE     state dir (token, pinned cert, cursor), default /state
@@ -23,25 +30,43 @@ Environment:
                     needed only for the first start; or put it in <state>/pair-url
   BEDUSSI_HUB       hub address, overrides the paired one (if the hub moves)
   BEDUSSI_NAME      device name shown on the hub, default "Bedussi logger"
+  TZ                the bed's time zone: metrics days are local days
+  EIGHT_SLEEP_USERNAME, EIGHT_SLEEP_PASSWORD   turn the Eight Sleep pull on
+  EIGHT_SLEEP_TZ    zone for Eight Sleep days and the pull time, default
+                    America/Los_Angeles
 
 Health: GET http://<container>:8080/health (BEDUSSI_HEALTH_PORT) answers 200
-while a raw record arrived in the last 120 s (BEDUSSI_STALE_SECONDS), else
-503, with a JSON body saying why. For Gatus or any HTTP monitor.
+while a raw record and an events line (state or keepalive) arrived in the last
+120 s (BEDUSSI_STALE_SECONDS) and /data has at least 5 GB free
+(BEDUSSI_MIN_FREE_GB), else 503; the JSON body says why. For Gatus.
 
 Uses only the Python standard library.
 """
 import gzip, hashlib, http.client, http.server, json, os, signal, ssl, sys, threading, time
+from datetime import date, datetime, timedelta
+from datetime import time as dtime
+from pathlib import Path
 from urllib.parse import parse_qs, urlparse
+from zoneinfo import ZoneInfo
 
 STATE = os.environ.get("BEDUSSI_STATE", "/state")
 DATA = os.environ.get("BEDUSSI_DATA", "/data")
 READ_TIMEOUT = 60  # the hub sends a keepalive every 15 s
 HEALTH_PORT = int(os.environ.get("BEDUSSI_HEALTH_PORT", "8080"))
 STALE_S = int(os.environ.get("BEDUSSI_STALE_SECONDS", "120"))
+MIN_FREE_BYTES = int(float(os.environ.get("BEDUSSI_MIN_FREE_GB", "5")) * 1e9)
+ARCHIVE_DAYS = 28        # the hub prunes 10 s buckets after 30 days
+ARCHIVE_EVERY_S = 600    # how often the daily jobs look for work
+ES_TZ = os.environ.get("EIGHT_SLEEP_TZ", "America/Los_Angeles")
+ES_AFTER = dtime(10, 30)  # Eight Sleep finalises a night by late morning
+ES_DAYS = 3               # re-pulled each day, so processing nights get final figures
 stop = threading.Event()
 # What /health reports; written by the stream threads.
 health = {"rawConnected": False, "eventsConnected": False, "lastRawAt": None,
-          "lastEventAt": None, "lastError": None, "gaps": 0, "startedAt": time.time()}
+          "lastEventAt": None, "lastEventsLineAt": None, "lastError": None, "gaps": 0,
+          "startedAt": time.time(),
+          "hubArchive": {"lastDay": None, "sessions": None, "lastError": None},
+          "eightSleep": {"enabled": False, "lastPull": None, "lastError": None}}
 
 
 def log(msg):
@@ -118,9 +143,12 @@ def pair():
     return hub
 
 
+def hub_host(hub):
+    return os.environ.get("BEDUSSI_HUB") or hub["host"]
+
+
 def open_stream(hub, path):
-    host = os.environ.get("BEDUSSI_HUB") or hub["host"]
-    c = Pinned(host, hub["port"], hub["fingerprint"], READ_TIMEOUT)
+    c = Pinned(hub_host(hub), hub["port"], hub["fingerprint"], READ_TIMEOUT)
     c.request("GET", path, headers={"Authorization": f"Bearer {hub['token']}"})
     r = c.getresponse()
     if r.status != 200:
@@ -130,10 +158,29 @@ def open_stream(hub, path):
     return c, r
 
 
+def get_json(hub, path):
+    """One read-only GET to the hub, its JSON body."""
+    c, r = open_stream(hub, path)
+    try:
+        return json.loads(r.read())
+    finally:
+        c.close()
+
+
 # --- Hourly gzip files ------------------------------------------------------
 
+def hour_name(prefix, ms, suffix):
+    """<prefix>-YYYYmmddTHHZ<suffix>: the UTC hour that holds unix ms."""
+    return f"{prefix}-{time.strftime('%Y%m%dT%HZ', time.gmtime(ms / 1000))}{suffix}"
+
+
+def raw_line(ms, subject, hexp):
+    """A raw file line: "<unix ms> <subject> <hex>", ms as the hub stamped it."""
+    return f"{ms} {subject} {hexp}\n".encode()
+
+
 class Hourly:
-    """Appends lines to <dir>/<prefix>-YYYYmmdd-HH<suffix>, a new file each hour."""
+    """Appends lines to <dir>/<prefix>-YYYYmmddTHHZ<suffix>, a new file each UTC hour."""
 
     def __init__(self, folder, prefix, suffix):
         self.folder, self.prefix, self.suffix = folder, prefix, suffix
@@ -141,11 +188,11 @@ class Hourly:
         self.out, self.hour, self.bytes = None, None, 0
 
     def write(self, ms, line):
-        h = time.strftime("%Y%m%d-%H", time.localtime(ms / 1000))
+        h = hour_name(self.prefix, ms, self.suffix)
         if h != self.hour:
             if self.out:
                 self.out.close()
-            self.out = gzip.open(os.path.join(self.folder, f"{self.prefix}-{h}{self.suffix}"), "ab")
+            self.out = gzip.open(os.path.join(self.folder, h), "ab")
             self.hour = h
         self.out.write(line)
         self.bytes += len(line)
@@ -219,7 +266,7 @@ def run_raw(hub):
                     continue
                 seq, ms, subject, hexp = line.split(" ", 3)
                 seq, ms = int(seq), int(ms)
-                files.write(ms, f"{time.strftime('%H:%M:%S', time.gmtime(ms / 1000))} {subject} {hexp}\n".encode())
+                files.write(ms, raw_line(ms, subject, hexp))
                 for f in RAW_CONSUMERS:
                     f(seq, ms, subject, hexp)
                 cur["seq"], cur["ms"] = seq, ms
@@ -266,6 +313,7 @@ def run_events(hub):
                 if stop.is_set():
                     break
                 line = raw.decode("utf-8", "replace").rstrip("\r\n")
+                health["lastEventsLineAt"] = time.time()  # keepalives too: the stream is alive
                 if line.startswith("data:"):
                     data.append(line[5:].lstrip())
                 elif line == "" and data:
@@ -281,6 +329,7 @@ def run_events(hub):
             if stop.is_set():
                 break
             log(f"events: {type(e).__name__}: {e}; retrying in {delay} s")
+            health["lastError"] = f"events: {type(e).__name__}: {e}"[:300]
         health["eventsConnected"] = False
         files.flush()
         stop.wait(delay)
@@ -288,16 +337,177 @@ def run_events(hub):
     files.close()
 
 
+# --- Daily archives: the hub's derived data, Eight Sleep --------------------
+
+def write_gz_json(path, obj):
+    tmp = path + ".tmp"
+    with gzip.open(tmp, "wt") as f:
+        json.dump(obj, f, separators=(",", ":"))
+    os.replace(tmp, path)
+
+
+def local_day_bounds(day):
+    """[start, end) of a local calendar day (TZ) in unix ms; 23 or 25 h on DST days."""
+    start = datetime.combine(day, dtime.min).astimezone()
+    end = datetime.combine(day + timedelta(days=1), dtime.min).astimezone()
+    return int(start.timestamp() * 1000), int(end.timestamp() * 1000)
+
+
+def days_to_archive(folder, now_s):
+    """Local days, oldest first, that ended at least an hour ago, are still on the
+    hub (the last ARCHIVE_DAYS) and have no metrics file yet."""
+    today = datetime.fromtimestamp(now_s).date()
+    out = []
+    for back in range(ARCHIVE_DAYS, 0, -1):
+        day = today - timedelta(days=back)
+        _, end = local_day_bounds(day)
+        if now_s * 1000 < end + 3_600_000:
+            continue  # the hub may still be filling its last buckets
+        if not os.path.exists(os.path.join(folder, f"metrics-{day.isoformat()}.json.gz")):
+            out.append(day)
+    return out
+
+
+def archive_metrics(get, folder, now_s):
+    """Saves each missing day's /v1/metrics. Returns the days written."""
+    os.makedirs(folder, exist_ok=True)
+    done = []
+    for day in days_to_archive(folder, now_s):
+        start, end = local_day_bounds(day)
+        body = get(f"/v1/metrics?fromMs={start}&toMs={end}")
+        write_gz_json(os.path.join(folder, f"metrics-{day.isoformat()}.json.gz"),
+                      {"day": day.isoformat(), "timeZone": os.environ.get("TZ", "UTC"),
+                       "fromMs": start, "toMs": end, "archivedMs": int(now_s * 1000), "metrics": body})
+        done.append(day)
+    return done
+
+
+def archive_sessions(get, folder):
+    """Appends closed sessions not yet in sessions.jsonl (by id), oldest first.
+    Returns how many it added."""
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, "sessions.jsonl")
+    seen = set()
+    if os.path.exists(path):
+        with open(path) as f:
+            for line in f:
+                try:
+                    seen.add(json.loads(line)["id"])
+                except (ValueError, KeyError, TypeError):
+                    pass  # a torn last line from a hard kill; the session comes again
+    sessions = get("/v1/sessions?limit=1000").get("sessions", [])
+    new = sorted((x for x in sessions if x.get("id") is not None and x["id"] not in seen),
+                 key=lambda x: (x.get("inMs") or 0, x["id"]))
+    if new:
+        with open(path, "a") as f:
+            for x in new:
+                f.write(json.dumps(x, separators=(",", ":")) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+    return len(new)
+
+
+def eightsleep_module():
+    """tools/eightsleep/pull.py: /app/eightsleep_pull.py in the image, the repo copy otherwise."""
+    try:
+        import eightsleep_pull
+        return eightsleep_pull
+    except ImportError:
+        here = os.path.dirname(os.path.abspath(__file__))
+        sys.path.insert(0, os.path.join(here, "..", "tools", "eightsleep"))
+        import pull
+        return pull
+
+
+def eightsleep_range(last_pull, now_s, tz=ES_TZ):
+    """(from, to) days to pull now, or None. Once a day after ES_AFTER in tz:
+    the last ES_DAYS days, reaching back to cover days missed since last_pull."""
+    now = datetime.fromtimestamp(now_s, ZoneInfo(tz))
+    today = now.date()
+    if now.time() < ES_AFTER or last_pull == today.isoformat():
+        return None
+    start = today - timedelta(days=ES_DAYS - 1)
+    if last_pull:
+        start = min(start, date.fromisoformat(last_pull))  # its night may have been processing
+    return max(start, today - timedelta(days=30)), today
+
+
+def run_daily(hub):
+    """Every ARCHIVE_EVERY_S: archive what the hub will prune, pull Eight Sleep."""
+    folder = os.path.join(DATA, "hub")
+    es_state = os.path.join(STATE, "eightsleep.json")
+    es = None
+    try:
+        es = eightsleep_module()
+    except ImportError as e:
+        log(f"eightsleep: pull.py not found ({e}); pull off")
+    es_on = bool(es and es.credentials())
+    health["eightSleep"]["enabled"] = es_on
+    if es and not es_on:
+        log("eightsleep: no credentials; pull off")
+    es_retry_at = 0
+    while not stop.is_set():
+        a = health["hubArchive"]
+        try:
+            days = archive_metrics(lambda p: get_json(hub, p), folder, time.time())
+            if days:
+                a["lastDay"] = days[-1].isoformat()
+                log(f"hub archive: metrics for {', '.join(d.isoformat() for d in days)}")
+            n = archive_sessions(lambda p: get_json(hub, p), folder)
+            a["sessions"] = time.time()
+            if n:
+                log(f"hub archive: {n} new sessions")
+            a["lastError"] = None
+        except Exception as e:  # noqa: BLE001 - the hub may be down; next round tries again
+            a["lastError"] = f"{type(e).__name__}: {e}"[:300]
+            log(f"hub archive: {a['lastError']}")
+        if es_on and time.time() >= es_retry_at:
+            st = read_json(es_state) or {}
+            span = eightsleep_range(st.get("lastPull"), time.time())
+            if span:
+                try:
+                    saved, _ = es.pull(span[0], span[1], ES_TZ, Path(DATA, "eightsleep"))
+                    st["lastPull"] = span[1].isoformat()
+                    write_json(es_state, st)
+                    health["eightSleep"].update(lastPull=st["lastPull"], lastError=None)
+                    log(f"eightsleep: {saved} days from {span[0]} to {span[1]}")
+                except Exception as e:  # noqa: BLE001 - PullError, or anything else: retry in an hour
+                    health["eightSleep"]["lastError"] = f"{type(e).__name__}: {e}"[:300]
+                    log(f"eightsleep: {health['eightSleep']['lastError']}; retrying in 1 h")
+                    es_retry_at = time.time() + 3600
+        stop.wait(ARCHIVE_EVERY_S)
+
+
 # --- /health for monitoring (Gatus) ------------------------------------------
 
-def health_report():
-    now = time.time()
-    age = None if health["lastRawAt"] is None else round(now - health["lastRawAt"], 1)
-    ok = age is not None and age <= STALE_S
-    return ok, {"ok": ok, "lastRecordAgeSeconds": age, "staleAfterSeconds": STALE_S,
+def free_bytes(path=None):
+    st = os.statvfs(path or DATA)
+    return st.f_bavail * st.f_frsize
+
+
+def health_report(now=None, free=None):
+    now = time.time() if now is None else now
+    free = free_bytes() if free is None else free
+
+    def age(key):
+        return None if health[key] is None else round(now - health[key], 1)
+
+    raw_age, ev_age = age("lastRawAt"), age("lastEventsLineAt")
+    problems = []
+    if raw_age is None or raw_age > STALE_S:
+        problems.append("raw feed stale")
+    if ev_age is None or ev_age > STALE_S:
+        problems.append("events stream stale")
+    if free < MIN_FREE_BYTES:
+        problems.append("disk low")
+    ok = not problems
+    return ok, {"ok": ok, "problems": problems,
+                "lastRecordAgeSeconds": raw_age, "eventsLineAgeSeconds": ev_age,
+                "lastEventAgeSeconds": age("lastEventAt"), "staleAfterSeconds": STALE_S,
                 "rawConnected": health["rawConnected"], "eventsConnected": health["eventsConnected"],
-                "lastEventAgeSeconds": None if health["lastEventAt"] is None else round(now - health["lastEventAt"], 1),
+                "freeBytes": free, "minFreeBytes": MIN_FREE_BYTES,
                 "gapsSinceStart": health["gaps"], "lastError": health["lastError"],
+                "hubArchive": health["hubArchive"], "eightSleep": health["eightSleep"],
                 "uptimeSeconds": round(now - health["startedAt"])}
 
 
@@ -339,6 +549,7 @@ def main():
     ev.start()
     raw = threading.Thread(target=run_raw, args=(hub,), daemon=True)
     raw.start()
+    threading.Thread(target=run_daily, args=(hub,), daemon=True).start()
     while raw.is_alive():
         raw.join(1)
     ev.join(3)
