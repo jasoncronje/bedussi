@@ -1,0 +1,99 @@
+/**
+ * The frame every screen sits in (Screen.swift): the sky, side margins and
+ * a scroll. A title makes it a pushed screen, with a round glass back key
+ * and the title in the middle of the bar, as iOS 26 draws a navigation bar.
+ */
+
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { router } from 'expo-router';
+import type { ComponentProps, ReactElement, ReactNode } from 'react';
+import { ScrollView, StyleSheet, View, type RefreshControlProps } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { moods, sizes, spacing, useTheme, type Mood } from '@/design';
+
+import { Glass } from './Glass';
+import { KeyPress } from './Press';
+import { Ground } from './Sky';
+import { T } from './Text';
+
+/** Room the floating tab bar takes at the bottom of a tab's screen. */
+export const tabBarSpace = 88;
+
+export function Screen({
+  title,
+  mood = moods.neutral,
+  clear = false,
+  maxWidth = sizes.screenMaxWidth,
+  header,
+  trailing,
+  inTabs = false,
+  refreshControl,
+  children,
+}: {
+  title?: string;
+  mood?: Mood;
+  /** Leaves the ground to the caller, for a screen that draws its own. */
+  clear?: boolean;
+  maxWidth?: number;
+  /** A tab's own top bar (the profile toolbar) in place of the title bar. */
+  header?: ReactNode;
+  /** Something on the right of the title bar. */
+  trailing?: ReactNode;
+  inTabs?: boolean;
+  refreshControl?: ReactElement<RefreshControlProps>;
+  children: ReactNode;
+}) {
+  const insets = useSafeAreaInsets();
+  return (
+    <View style={styles.fill}>
+      {!clear && <Ground mood={mood} />}
+      <View style={{ paddingTop: insets.top }}>{header ?? (title !== undefined ? <TitleBar title={title} trailing={trailing} /> : null)}</View>
+      <ScrollView
+        style={styles.fill}
+        contentContainerStyle={[
+          styles.content,
+          { paddingBottom: spacing.screenBottom + (inTabs ? tabBarSpace : 0) + insets.bottom },
+        ]}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        refreshControl={refreshControl}
+      >
+        <View style={[styles.column, { maxWidth }]}>{children}</View>
+      </ScrollView>
+    </View>
+  );
+}
+
+/** A round glass key with a symbol, for the bars. */
+export function BarKey({ symbol, label, onPress }: { symbol: ComponentProps<typeof Ionicons>['name']; label: string; onPress: () => void }) {
+  const { colors } = useTheme();
+  return (
+    <KeyPress onPress={onPress} radius={22} accessibilityRole="button" accessibilityLabel={label} hitSlop={6}>
+      <Glass radius={22} style={styles.barKey}>
+        <Ionicons name={symbol} size={22} color={colors.ink} />
+      </Glass>
+    </KeyPress>
+  );
+}
+
+export function TitleBar({ title, trailing }: { title: string; trailing?: ReactNode }) {
+  return (
+    <View style={styles.bar}>
+      <BarKey symbol="chevron-back" label="Back" onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))} />
+      <T variant="headline" style={styles.title} numberOfLines={1} accessibilityRole="header">
+        {title}
+      </T>
+      <View style={styles.barKey}>{trailing}</View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  fill: { flex: 1 },
+  content: { paddingHorizontal: spacing.screenGutter, paddingTop: spacing.screenTop, alignItems: 'center' },
+  column: { width: '100%' },
+  bar: { height: 60, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, gap: 12 },
+  barKey: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  title: { flex: 1, textAlign: 'center' },
+});

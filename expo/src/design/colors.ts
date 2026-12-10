@@ -29,6 +29,8 @@ export interface Palette {
   night: string;
   /** AccentColor from the asset catalog. */
   accent: string;
+  /** Color.red (UIKit systemRed): destructive words, like Leave this hub. */
+  red: string;
 }
 
 /** Theme.cool / warm / night are the same in both modes. */
@@ -48,6 +50,7 @@ export const palettes: Record<ColorScheme, Palette> = {
     key: 'rgba(0, 0, 0, 0.1)',
     ...fixed,
     accent: '#5D5CE6', // rgb(0.365, 0.361, 0.902)
+    red: '#FF3B30',
   },
   dark: {
     background: '#000000',
@@ -58,6 +61,7 @@ export const palettes: Record<ColorScheme, Palette> = {
     key: 'rgba(255, 255, 255, 0.1)',
     ...fixed,
     accent: '#8B8DFF', // rgb(0.545, 0.553, 1.0)
+    red: '#FF453A',
   },
 };
 

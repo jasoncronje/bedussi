@@ -1,0 +1,245 @@
+/**
+ * A profile is a name and where it sleeps; "new" makes a new one
+ * (ProfileEditor.swift). Shown as a sheet.
+ */
+
+import type { Profile, SideTaps, Zone } from '@bedussi/hub-client';
+import { router, useLocalSearchParams } from 'expo-router';
+import { useState } from 'react';
+import { StyleSheet, TextInput, View } from 'react-native';
+
+import { Segments, ToggleRow } from '@/components/Controls';
+import { Dialog } from '@/components/Dialog';
+import { Panel } from '@/components/Glass';
+import { Hairline, Row, SectionLabel } from '@/components/Row';
+import { SideClaimCard } from '@/components/bed/SideClaimCard';
+import { blockers as blockersOf, sharedZone } from '@/components/model';
+import { useSettings } from '@/components/settings';
+import { TapRow, gestures } from '@/components/settings/TapRow';
+import { SheetScreen } from '@/components/Sheet';
+import { T } from '@/components/Text';
+import { useBed } from '@/components/useBed';
+import { newID } from '@/components/uuid';
+import { text, useTheme } from '@/design';
+import { namesList, zoneNames, zonePhrase } from '@/design/format';
+
+const zones: Zone[] = ['left', 'right', 'both'];
+const noTaps: SideTaps = { double: null, triple: null, quad: null };
+
+function blankProfile(): Profile {
+  return {
+    id: newID(),
+    name: '',
+    zone: 'left',
+    isPaused: false,
+    isAway: false,
+    night: {
+      bedtime: { minutes: 22 * 60 },
+      bedtimeLevel: 0,
+      nightLevel: -20,
+      dawnLevel: 0,
+      leadMinutes: 30,
+      nightAfterMinutes: 60,
+      dawnAfterMinutes: 240,
+      offAfterAlarmMinutes: 30,
+      fallbackMinutes: 600,
+    },
+    alarms: [],
+    base: { movesAtBedtime: false, flatAfterAlarm: false },
+    audio: { playsAtBedtime: false, soundID: null, minutes: 30 },
+    taps: { ...noTaps },
+  };
+}
+
+export default function ProfileEditor() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const { state, claim, send, isReadOnly } = useBed();
+  const settings = useSettings();
+  const { colors } = useTheme();
+  const isNew = id === 'new';
+  const original = state?.profiles.find((p) => p.id === id) ?? null;
+  const [profile, setProfile] = useState<Profile>(() => original ?? blankProfile());
+  const [pausing, setPausing] = useState<Profile[]>([]);
+  const [isSaving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [isConfirmingDelete, setConfirmingDelete] = useState(false);
+
+  if (!state) return null;
+  const dismiss = () => (router.canGoBack() ? router.back() : router.replace('/'));
+  const edit = (change: Partial<Profile>) => setProfile((p) => ({ ...p, ...change }));
+
+  /** Active profiles this one would share a side with, while it is on. */
+  const blockers = profile.isPaused ? [] : blockersOf(state, profile).filter((p) => p.id !== profile.id);
+  const ids = (list: Profile[]) => list.map((p) => p.id).sort().join();
+  const isUnchanged = original?.zone === profile.zone && original?.isPaused === profile.isPaused;
+  const isUnsettled = !isUnchanged && blockers.length > 0 && ids(blockers) !== ids(pausing);
+  const hasChosenToPause = blockers.length > 0 && ids(blockers) === ids(pausing);
+  const trimmed = profile.name.trim();
+  const displayName = trimmed === '' ? 'this profile' : trimmed;
+
+  const save = async () => {
+    const others = blockers.filter((b) => pausing.some((p) => p.id === b.id));
+    setSaving(true);
+    setSaveError(null);
+    const error = await claim(profile, others);
+    setSaving(false);
+    if (error) {
+      setSaveError(error);
+      return;
+    }
+    if (isNew) settings.setProfileID(profile.id);
+    dismiss();
+  };
+
+  const claimCard = () => {
+    if (blockers.length === 0) {
+      return saveError ? (
+        <T variant="subheadline" weight="medium" tone="warm" style={styles.note}>
+          {saveError}
+        </T>
+      ) : null;
+    }
+    const names = namesList(blockers.map((p) => p.name));
+    const place = zonePhrase(blockers.length === 1 ? sharedZone(profile, blockers[0]!) : 'both');
+    return (
+      <View style={{ paddingTop: 12 }}>
+        {!hasChosenToPause ? (
+          <SideClaimCard
+            title={`${names} ${blockers.length === 1 ? 'has' : 'have'} ${place}`}
+            message={`One profile runs on each side. Pause ${names} to make room; their settings stay as they are.`}
+            error={saveError}
+            primary={`Pause ${names}`}
+            secondary={`Pause ${displayName} instead`}
+            onPrimary={() => {
+              setPausing(blockers);
+              setSaveError(null);
+            }}
+            onSecondary={() => {
+              edit({ isPaused: true });
+              setSaveError(null);
+            }}
+          />
+        ) : (
+          <SideClaimCard
+            title={`${names} ${blockers.length === 1 ? 'pauses' : 'pause'} when you save`}
+            message={`${displayName} takes ${place}. Turn ${names} back on in Settings when you need to.`}
+            error={saveError}
+            primary={isSaving ? 'Saving' : 'Save'}
+            secondary="Undo"
+            isWorking={isSaving}
+            onPrimary={save}
+            onSecondary={() => {
+              setPausing([]);
+              setSaveError(null);
+            }}
+          />
+        )}
+      </View>
+    );
+  };
+
+  return (
+    <SheetScreen
+      title={isNew ? 'New profile' : 'Profile'}
+      onCancel={dismiss}
+      confirm={{ title: 'Done', onPress: save, disabled: trimmed === '' || isUnsettled || isSaving }}
+    >
+      <Panel>
+        <Row
+          title="Name"
+          showsLine={false}
+          trailing={
+            <TextInput
+              value={profile.name}
+              onChangeText={(name) => edit({ name })}
+              placeholder="Name"
+              placeholderTextColor={colors.faint}
+              returnKeyType="done"
+              style={[text('body'), styles.input, { color: colors.ink }]}
+              accessibilityLabel="Name"
+            />
+          }
+        />
+      </Panel>
+
+      <SectionLabel>Sleeps on</SectionLabel>
+      <Panel>
+        <View style={{ paddingVertical: 4 }}>
+          <Segments options={zones.map((z) => ({ value: z, name: zoneNames[z] }))} selection={profile.zone} onSelect={(zone) => edit({ zone })} />
+        </View>
+      </Panel>
+      {claimCard()}
+
+      {state.taps ? (
+        <>
+          <SectionLabel>Tap gestures</SectionLabel>
+          <Panel>
+            {gestures.map((gesture) => (
+              <TapRow
+                key={gesture}
+                gesture={gesture}
+                action={(profile.taps ?? noTaps)[gesture]}
+                onChange={(action) => edit({ taps: { ...(profile.taps ?? noTaps), [gesture]: action } })}
+                unit={settings.unit}
+                showsLine={gesture !== 'double'}
+              />
+            ))}
+          </Panel>
+          {isReadOnly ? (
+            <T variant="footnote" tone="dim" style={styles.note}>
+              Eight Sleep handles taps while it runs the bed.
+            </T>
+          ) : null}
+        </>
+      ) : null}
+
+      <Panel style={{ marginTop: 24 }}>
+        <ToggleRow
+          title="Paused"
+          subtitle={`The bed does nothing for ${displayName}`}
+          showsLine={false}
+          value={profile.isPaused}
+          onChange={(isPaused) => edit({ isPaused })}
+        />
+        <ToggleRow
+          title="Alarms ring on this phone"
+          value={settings.ringProfileID === profile.id}
+          onChange={(on) => settings.setRingProfileID(on ? profile.id : '')}
+        />
+        {!isNew && state.profiles.length > 1 ? (
+          <View>
+            <Hairline />
+            <T color={colors.red} style={styles.destructive} onPress={() => setConfirmingDelete(true)} accessibilityRole="button">
+              Delete profile
+            </T>
+          </View>
+        ) : null}
+      </Panel>
+
+      <Dialog
+        visible={isConfirmingDelete}
+        title={`Delete ${profile.name}?`}
+        message="Its alarms and temperatures go with it."
+        onDismiss={() => setConfirmingDelete(false)}
+        actions={[
+          {
+            title: 'Delete',
+            destructive: true,
+            onPress: () => {
+              send({ type: 'deleteProfile', id: profile.id });
+              if (settings.profileID === profile.id) settings.setProfileID('');
+              dismiss();
+            },
+          },
+          { title: 'Cancel', cancel: true, onPress: () => {} },
+        ]}
+      />
+    </SheetScreen>
+  );
+}
+
+const styles = StyleSheet.create({
+  input: { flex: 1, textAlign: 'right', paddingVertical: 8, marginLeft: 16 },
+  note: { paddingTop: 12, paddingHorizontal: 20 },
+  destructive: { minHeight: 56, textAlignVertical: 'center', lineHeight: 56 },
+});

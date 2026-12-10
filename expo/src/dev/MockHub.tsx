@@ -1,0 +1,236 @@
+/**
+ * Development only: a pretend hub behind useHub(), so every screen can be
+ * seen filled in before pairing works. On with EXPO_PUBLIC_MOCK_HUB=1, off by
+ * default. Commands change the pretend state the way the hub would; nothing
+ * leaves the phone.
+ *
+ * EXPO_PUBLIC_MOCK_HUB values: `1` paired with the demo bed; `unpaired`
+ * starts at onboarding; `paused` shows Partner paused on a taken side;
+ * `snoozed` has Me's alarm snoozed.
+ */
+
+import type { HubClient, HubCommand, HubState, Profile } from '@bedussi/hub-client';
+import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
+
+import { HubProvider, type HubConnection, type HubContextValue } from '@/hub/context';
+
+import { ALARM_ID, demoSessions, demoState, partner } from './fixtures';
+
+export const mockHub = process.env.EXPO_PUBLIC_MOCK_HUB ?? '';
+export const isMockHub = mockHub !== '' && mockHub !== '0';
+
+/** Lets onboarding offer the demo bed while the mock is on. */
+const DemoContext = createContext<(() => void) | null>(null);
+export const useDemoBed = () => useContext(DemoContext);
+
+function initialState(): HubState {
+  const now = Date.now();
+  if (mockHub === 'paused') {
+    return {
+      ...demoState,
+      profiles: demoState.profiles.map((p) => (p.id === partner.id ? { ...p, zone: 'left', isPaused: true } : p)),
+    };
+  }
+  if (mockHub === 'snoozed') {
+    return {
+      ...demoState,
+      left: { ...demoState.left, isOn: false },
+      alarms: [{ id: ALARM_ID, sides: ['left'], startedAtMs: now - 60000, ringingUntilMs: null, snoozedUntilMs: now + 9 * 60000 }],
+    };
+  }
+  return demoState;
+}
+
+const sides = (zone: 'left' | 'right' | 'both') => (zone === 'both' ? (['left', 'right'] as const) : ([zone] as const));
+
+function apply(state: HubState, cmd: HubCommand): HubState {
+  const next: HubState = { ...state };
+  const editProfile = (id: string, edit: (p: Profile) => Profile) => {
+    next.profiles = state.profiles.map((p) => (p.id === id ? edit(p) : p));
+  };
+  switch (cmd.type) {
+    case 'setLevel':
+      for (const s of sides(cmd.zone)) next[s] = { ...state[s], targetLevel: cmd.level, currentLevel: cmd.level };
+      break;
+    case 'setPower':
+      for (const s of sides(cmd.zone)) next[s] = { ...state[s], isOn: cmd.isOn };
+      break;
+    case 'saveProfile': {
+      const exists = state.profiles.some((p) => p.id === cmd.profile.id);
+      next.profiles = exists ? state.profiles.map((p) => (p.id === cmd.profile.id ? cmd.profile : p)) : [...state.profiles, cmd.profile];
+      break;
+    }
+    case 'deleteProfile':
+      next.profiles = state.profiles.filter((p) => p.id !== cmd.id);
+      break;
+    case 'moveBase':
+      next.base = { ...state.base, head: cmd.head, feet: cmd.feet, targetHead: cmd.head, targetFeet: cmd.feet };
+      break;
+    case 'setVolume':
+      next.speaker = { ...state.speaker, volume: cmd.volume };
+      break;
+    case 'playSound':
+      next.speaker = { ...state.speaker, playingId: cmd.id, stopsAtMs: cmd.minutes ? Date.now() + cmd.minutes * 60000 : null };
+      break;
+    case 'stopSound':
+      next.speaker = { ...state.speaker, playingId: null, stopsAtMs: null };
+      break;
+    case 'setEndel':
+      next.speaker = { ...state.speaker, endel: cmd.enabled };
+      break;
+    case 'coolFast':
+      next.coolFastUntilMs = state.coolFastUntilMs.map((v, i) =>
+        sides(cmd.zone).includes(i === 0 ? 'left' : 'right') ? Date.now() + cmd.minutes * 60000 : v,
+      ) as HubState['coolFastUntilMs'];
+      break;
+    case 'startNap':
+      editProfile(cmd.profileId, (p) => ({ ...p, napEndsAt: Date.now() + cmd.minutes * 60000 }));
+      break;
+    case 'cancelNap':
+      editProfile(cmd.profileId, (p) => {
+        const { napEndsAt: _, ...rest } = p;
+        return rest;
+      });
+      break;
+    case 'stopAlarm':
+      next.alarms = state.alarms.filter((a) => cmd.alarmId && a.id !== cmd.alarmId);
+      break;
+    case 'snoozeAlarm':
+      next.alarms = state.alarms.map((a) => (a.id === cmd.alarmId ? { ...a, ringingUntilMs: null, snoozedUntilMs: Date.now() + (cmd.minutes ?? 9) * 60000 } : a));
+      break;
+    case 'savePreset': {
+      const exists = state.presets.some((p) => p.id === cmd.preset.id);
+      next.presets = exists ? state.presets.map((p) => (p.id === cmd.preset.id ? cmd.preset : p)) : [...state.presets, cmd.preset];
+      break;
+    }
+    case 'deletePreset':
+      next.presets = state.presets.filter((p) => p.id !== cmd.id);
+      break;
+    case 'setDailyPrime':
+      next.dailyPrime = { ...state.dailyPrime, enabled: cmd.enabled, time: cmd.time };
+      break;
+    case 'setNightStart':
+      next.nightStart = { ...state.nightStart, mode: cmd.mode };
+      break;
+    case 'setLedBrightness':
+      next.frank = { ...state.frank, ledBrightness: cmd.level };
+      break;
+    case 'prime':
+      next.water = { ...state.water, isPriming: true };
+      break;
+    default:
+      break;
+  }
+  return next;
+}
+
+const pause = (ms = 250) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Answers the HubClient routes the screens call, with demo data. */
+function mockClient(): HubClient {
+  const now = Date.now();
+  const labels: { id: number; side: 'left' | 'right'; state: 'in' | 'out'; atMs: number; device: string }[] = [];
+  const client = {
+    sessions: async (query: { side?: 'left' | 'right' | 'bed' } = {}) => {
+      await pause();
+      return demoSessions(query.side ?? 'left');
+    },
+    session: async (id: number) => {
+      await pause();
+      const session = demoSessions('left').find((s) => s.id === id) ?? demoSessions('left')[0]!;
+      const points = [];
+      for (let t = session.inMs; t < session.outMs; t += 10 * 60000) {
+        const x = (t - session.inMs) / (session.outMs - session.inMs);
+        points.push({
+          side: 'left' as const,
+          startMs: t,
+          hr: 58 + 6 * Math.sin(x * 9) + 3 * Math.sin(x * 31),
+          hrQuality: 1,
+          br: 12 + Math.sin(x * 7),
+          brQuality: 1,
+          hrv: 60 + 15 * Math.sin(x * 5),
+          hrvQuality: 1,
+          bedTemp: 30 + 2 * Math.sin(x * 3),
+        });
+      }
+      return { session, windowSecs: 600, points };
+    },
+    devices: async () => {
+      await pause();
+      return {
+        you: 'device-1',
+        devices: [
+          { id: 'device-1', name: 'Android phone', createdMs: now - 9 * 86400000, lastSeenMs: now },
+          { id: 'device-2', name: 'iPhone', createdMs: now - 30 * 86400000, lastSeenMs: now - 3600000 },
+        ],
+      };
+    },
+    removeDevice: async () => ({ ok: true }),
+    logs: async () => {
+      await pause();
+      return {
+        lines: Array.from({ length: 40 }, (_, i) => `Dec 10 0${Math.floor(i / 10)}:${String(i).padStart(2, '0')}:12 bedussi-hub[812]: INFO state: left level ${-20 + i} (demo log line ${i + 1})`),
+        journalError: null,
+        version: '0.4.0',
+        mode: 'control',
+        startedMs: now - 3 * 86400000,
+        nowMs: now,
+        frank: { up: true, connected: true, heartbeatMs: now },
+      };
+    },
+    updateStatus: async () => {
+      await pause();
+      return { version: '0.4.0', channel: 'stable', target: 'aarch64-unknown-linux-musl', previous: '0.3.2', package: null, pending: null, last: null, keyIds: ['demo'] };
+    },
+    setUpdateChannel: async () => client.updateStatus(),
+    storage: async () => ({ retentionDays: 30, stats: { buckets: 2600, oldestMs: now - 30 * 86400000, newestMs: now, fileBytes: 48_000_000 } }),
+    createPairingCode: async () => ({ code: '0123456789abcdef0123456789abcdef', shortCode: '482913', expiresMs: now + 10 * 60000, url: 'bedussi://pair?demo=1' }),
+    restart: async () => ({ restarting: true, inSeconds: 3 }),
+    eightSleepImports: async () => ({ profiles: {} }),
+    presenceLabels: async () => [...labels].reverse(),
+    addPresenceLabel: async (label: { side: 'left' | 'right'; state: 'in' | 'out'; atMs?: number }) => {
+      const made = { id: labels.length + 1, side: label.side, state: label.state, atMs: label.atMs ?? Date.now(), device: 'This phone' };
+      labels.push(made);
+      return made;
+    },
+    deletePresenceLabel: async (id: number) => {
+      const index = labels.findIndex((l) => l.id === id);
+      if (index < 0) throw new Error('No such label');
+      return labels.splice(index, 1)[0];
+    },
+  };
+  return client as unknown as HubClient;
+}
+
+export function MockHubProvider({ children }: { children: ReactNode }) {
+  const [state, setState] = useState<HubState | null>(mockHub === 'unpaired' ? null : initialState);
+  const connection: HubConnection = state ? 'live' : 'unpaired';
+  const client = useMemo(() => mockClient(), []);
+
+  const send = useCallback(async (cmd: HubCommand) => {
+    await pause(120);
+    setState((s) => (s ? apply(s, cmd) : s));
+  }, []);
+
+  const value = useMemo<HubContextValue>(
+    () => ({
+      state,
+      connection,
+      hubName: state?.hub.name ?? null,
+      send,
+      client: state ? client : null,
+      async unpair() {
+        setState(null);
+      },
+    }),
+    [state, connection, send, client],
+  );
+
+  const startDemo = useCallback(() => setState(initialState()), []);
+
+  return (
+    <DemoContext.Provider value={startDemo}>
+      <HubProvider value={value}>{children}</HubProvider>
+    </DemoContext.Provider>
+  );
+}

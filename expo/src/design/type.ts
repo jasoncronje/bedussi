@@ -48,7 +48,13 @@ export function text(style: TextStyleName, weight?: Weight): TextStyle {
  * that matters. Sizes used on iOS: 112, 88, 72, 64, 56, 44, 28.
  */
 export function numeral(size: number, weight: Weight = 'medium'): TextStyle {
-  return { fontFamily: fontFamilies[weight], fontSize: size, fontVariant: ['tabular-nums'] };
+  return {
+    fontFamily: fontFamilies[weight],
+    fontSize: size,
+    // Set a line height so a numeral inside `T` never inherits body's 22pt.
+    lineHeight: Math.round(size * 1.2),
+    fontVariant: ['tabular-nums'],
+  };
 }
 
 /** Caps: the small uppercase label above a value or a group of rows. */

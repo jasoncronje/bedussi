@@ -42,6 +42,35 @@ export const sfSymbolToIonicon = {
   'server.rack': 'server-outline',
   'qrcode.viewfinder': 'qr-code-outline',
   gearshape: 'settings-outline',
+  'chevron.left': 'chevron-back',
+  'chevron.up': 'chevron-up',
+  'moon.fill': 'moon',
+  'sofa.fill': 'cafe',
+  'book.fill': 'book',
+  'bookmark.fill': 'bookmark',
+  'water.waves': 'water',
+  bell: 'notifications-outline',
+  'bell.fill': 'notifications',
+  sunrise: 'partly-sunny',
+  'sun.max.fill': 'sunny',
+  'music.note': 'musical-note',
+  'cloud.rain': 'rainy',
+  'cloud.rain.fill': 'rainy',
+  leaf: 'leaf',
+  'wind': 'leaf-outline',
+  heart: 'heart-outline',
+  lungs: 'fitness-outline',
+  'alarm': 'alarm-outline',
+  'clock': 'time-outline',
+  'hand.tap': 'hand-left-outline',
+  'doc.text': 'document-text-outline',
+  'arrow.down.circle': 'cloud-download-outline',
+  'square.and.arrow.down': 'download-outline',
+  'person': 'person-outline',
+  'snowflake': 'snow',
+  'flame': 'flame',
+  'repeat': 'repeat',
+  'antenna.radiowaves.left.and.right': 'radio-outline',
 } as const satisfies Record<string, IoniconName>;
 
 export type SFSymbol = keyof typeof sfSymbolToIonicon;
@@ -49,4 +78,10 @@ export type SFSymbol = keyof typeof sfSymbolToIonicon;
 /** The Ionicon for an SF Symbol name used on iOS. */
 export function icon(symbol: SFSymbol): IoniconName {
   return sfSymbolToIonicon[symbol];
+}
+
+/** The Ionicon for any SF Symbol name the hub sends, with a plain dot for unknown ones. */
+export function iconForSymbol(symbol: string | null | undefined): IoniconName {
+  if (symbol && symbol in sfSymbolToIonicon) return sfSymbolToIonicon[symbol as SFSymbol];
+  return 'ellipse-outline';
 }
