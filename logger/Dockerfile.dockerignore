@@ -1,0 +1,5 @@
+# The build context is the repo root; send only what the image needs.
+*
+!logger/bedussi_logger.py
+!tools/eightsleep/pull.py
+!REVISION

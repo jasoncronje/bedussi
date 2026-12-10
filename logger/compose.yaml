@@ -1,9 +1,13 @@
 # Bedussi data logger. Pairs with the hub once (BEDUSSI_PAIR_URL), then
-# records the raw feed and the state stream into hourly gzip files, forever.
+# records the raw feed and the state stream into hourly gzip files, archives
+# the hub's metrics and sessions, and (with credentials) pulls Eight Sleep.
 # Settings come from .env next to this file (git-ignored, see .env.example).
+# Build context is the repo root: the image also takes tools/eightsleep/pull.py.
 services:
   bedussi-logger:
-    build: .
+    build:
+      context: ..
+      dockerfile: logger/Dockerfile
     image: bedussi-logger:local
     container_name: bedussi-logger
     restart: unless-stopped
@@ -13,6 +17,10 @@ services:
       - TZ=${TZ:-UTC}
       - BEDUSSI_PAIR_URL=${BEDUSSI_PAIR_URL:-}
       - BEDUSSI_HUB=${BEDUSSI_HUB:-}
+    # EIGHT_SLEEP_USERNAME / EIGHT_SLEEP_PASSWORD turn the Eight Sleep pull on.
+    env_file:
+      - path: ${BEDUSSI_LOGGER_STATE:-./state}/eightsleep.env
+        required: false
     volumes:
       - ${BEDUSSI_LOGGER_STATE:-./state}:/state
       - ${BEDUSSI_LOGGER_DATA:-./data}:/data
