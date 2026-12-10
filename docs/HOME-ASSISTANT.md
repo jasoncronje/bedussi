@@ -74,13 +74,20 @@ Five devices under one hub:
 
 | Entity | Type | |
 |---|---|---|
+| (the side's name) | climate: Heat/cool, Off | A thermostat: on/off and a target. Degrees use the app's nominal mapping, °F = 82.5 + level × 0.275 (55 to 110 °F, about 13 to 43 °C); they are not measured. The level is in the `target_level` attribute |
 | Temperature level | number, −100 to 100 | The side's set point, as in the app (−10 to +10 there). Limited to the hub's limits |
 | Power | switch | Heating or cooling on or off |
 | Current level | sensor | Where the bed is now |
-| Water temperature, Bed temperature | sensor, °C | |
-| Presence | sensor: In bed, Out of bed | From the bed's sensors, uncalibrated. Unknown while the hub can't tell |
+| Bed temperature | sensor, °C | |
+| Water temperature | sensor, °C | Diagnostic |
+| Presence | sensor: In bed, Out of bed | Diagnostic. From the bed's sensors, uncalibrated. Unknown while the hub can't tell |
 | Occupied | binary sensor (occupancy) | The same, as on/off |
-| Presence calibration stale | binary sensor (problem) | On when the empty-bed baseline is over 7 days old. Presence still works; the bed needs to be empty for a while, or press "Bed is empty, calibrate now" in the app |
+| In bed since | timestamp | When the session open now started; unknown out of bed |
+| Heart rate, Breathing rate, HRV | sensor (bpm, breaths/min, ms) | Live, from the hub's newest 10 s window in the last minute; unknown out of bed. Polled every 30 s. Uncalibrated; the `quality` attribute is 0 to 1 |
+| Last night heart rate, breathing rate, HRV | sensor | The last closed session's averages; `low` and `high` (10th and 90th percentiles) and `coverage` as attributes. A one-sleeper session counts for both sides |
+| Last night time in bed, times up, in bed, out of bed | sensor | The same session: hours in bed, how often you got up (and `minutes_out`), when it started and ended |
+| Presence calibration stale | binary sensor (problem) | On when the empty-bed baseline is over 7 days old. Presence still works; the bed needs to be empty for a while, or press Recalibrate presence |
+| Recalibrate presence | button (config) | "This side is empty now": a new baseline. Only press it with nobody on that side |
 | Next alarm | timestamp | The next alarm of the profile on this side (a snooze counts). Needs a hub with `nextAlarmsMs` (after 2026-12-09) |
 | Alarm ringing | binary sensor | |
 
@@ -93,23 +100,41 @@ Five devices under one hub:
 | Water tank | binary sensor (problem) | On when the tank needs water |
 | Needs priming | binary sensor (problem) | |
 | Priming | binary sensor | |
-| Stop alarm, Snooze alarm | button | Snooze is 9 minutes, for every alarm ringing now |
-| Mode | sensor | `control` when Bedussi runs the bed, `shadow` when Eight Sleep's software does |
+| Prime | button | Primes now. Control mode only |
+| Daily prime, Daily prime time | switch, time | Prime once a day at that time (bed's time zone) |
+| Last prime | timestamp | The last daily prime; `outcome` (ran, skipped, failed) and `reason` attributes |
+| Stop alarm, Snooze alarm | button | Snooze is for every alarm ringing now |
+| Snooze length | number (config), 1–30 min | How long Snooze alarm snoozes; kept in Home Assistant. 9 by default |
+| Hub light | number (config), % | The hub's light. The hub keeps it across reboots |
+| Hub software | update | The hub's version, and the newest release on its channel (checked on GitHub every 6 hours). Install downloads it, checks its size and SHA-256, and hands it to the hub, which checks the signature and goes back by itself if it doesn't come up. A development build is only offered a higher x.y.z |
+| Pod connected, Clock problem | binary sensor (diagnostic) | The Pod's controller is talking to the hub; the hub's clock is not trusted, so nothing scheduled runs (`reason` attribute) |
+| Mode | sensor (diagnostic) | `control` when Bedussi runs the bed, `shadow` when Eight Sleep's software does |
 
 **Bedussi Base**: Head and Feet (numbers, in the Eight Sleep app's units),
-Moving, and a button per preset.
+Preset (a select: picks one; shows the one the Base is at, else unknown), a
+button per preset, Moving, and Connected (diagnostic).
 
-**Bedussi speaker**: Volume, and Sound (Off or a soundscape).
+**Bedussi speaker**: a media player (soundscapes as sources, volume, stop;
+`play_media` takes a soundscape id or name and an optional sleep timer,
+`extra: {minutes: 30}`), Volume and Sound (the older number and select), and
+Connected (diagnostic).
 
-**Bedussi profiles**: per profile, a *paused* switch and an *away* switch.
+**Bedussi profiles**: per profile, a *paused* and an *away* switch, and a
+switch per alarm (`<name> alarm 07:00`, with `days`, `vibrates`, `sound`
+attributes). Two profiles with the same name get their zone added.
 
-Profiles and presets come and go with the app: a new profile gets its
-switches at once, a deleted one loses them.
+Profiles, presets and alarms come and go with the app: a new one gets its
+entities at once, a deleted one loses them.
 
-Entity ids start with `bedussi_`, for example `number.bedussi_left_level`,
-`switch.bedussi_left_power`, `binary_sensor.bedussi_left_occupancy`,
-`switch.bedussi_profile_<id>_away`. They are the same ids the MQTT bridge
-used, so automations keep working after a move (see below).
+Entity ids start with `bedussi_`, for example `climate.bedussi_left`,
+`number.bedussi_left_level`, `switch.bedussi_left_power`,
+`binary_sensor.bedussi_left_occupancy`, `switch.bedussi_profile_alex_away`,
+`switch.bedussi_profile_alex_alarm_0700`, `button.bedussi_base_preset_sleep`.
+Profile, preset and alarm ids follow the name they had when they were added
+and keep it after a rename. The side, hub and Base ids are the ones the MQTT
+bridge used, so automations keep working after a move (see below). Earlier
+versions of the integration named profiles and presets by their UUIDs; those
+ids move to the named ones once, unless you renamed them.
 
 ## Rules
 
@@ -186,7 +211,7 @@ automation:
     actions:
       - action: switch.turn_on
         target:
-          entity_id: switch.bedussi_profile_<id>_away
+          entity_id: switch.bedussi_profile_alex_away
 ```
 
 Check Settings → Entities for the exact ids.
@@ -196,8 +221,11 @@ Check Settings → Entities for the exact ids.
 1. Turn the bridge off: `{"enabled": false}` to `PUT /v1/mqtt` (below).
 2. In Home Assistant, delete the five MQTT Bedussi devices (Settings →
    Devices, each device → ⋮ → Delete), so their entity ids are free.
-3. Install and pair the integration as above. Its entities take the same
-   ids, so automations and dashboards carry on.
+3. Install and pair the integration as above. Its side, hub, Base and speaker
+   entities take the same ids, so automations and dashboards carry on.
+   Profile and preset entities are named by name now
+   (`switch.bedussi_profile_alex_away`, not the profile's UUID); update
+   automations that used those.
 
 If both run at once, the integration's entities get a `_2` suffix.
 
