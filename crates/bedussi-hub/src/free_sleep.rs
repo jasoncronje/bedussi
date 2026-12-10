@@ -1,0 +1,720 @@
+//! Importing a free-sleep hub's settings, for `tools/hub/migrate.sh`
+//! (docs/migrating-from-free-sleep.md).
+//!
+//! free-sleep keeps them in two LowDB files under
+//! `/persistent/free-sleep-data/lowdb/`: `settingsDB.json` and
+//! `schedulesDB.json` (free-sleep `server/src/db/settingsSchema.ts`,
+//! `schedulesSchema.ts`, read at commit `e517213`). This turns them into one
+//! profile per side, the time zone and the daily prime, and says what didn't
+//! fit (`Plan::notes`).
+//!
+//! Temperatures convert exactly: free-sleep and Bedussi both use frank's
+//! level, °F = 82.5 + level / 100 × 27.5 (free-sleep
+//! `routes/deviceStatus/updateDeviceStatus.ts`, BedussiKit `Temperature`).
+//! Schedules don't: free-sleep has any number of set points per weekday,
+//! Bedussi one three-phase night per profile.
+//!
+//! `bedussi-hub import-free-sleep SETTINGS SCHEDULES` prints the plan;
+//! `--write` saves it to `DIR/schedule.json`. Only with the hub stopped,
+//! since a running hub keeps its own copy and would write over it.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::schedule::{DailyPrime, Profile, Scheduler, TimeOfDay};
+
+/// Bedussi's own level range. The hub's limits clamp further.
+const LIMITS: (i32, i32) = (-100, 100);
+const DAYS: [&str; 7] = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+
+// MARK: free-sleep's files
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Settings {
+    #[serde(default)]
+    pub time_zone: Option<String>,
+    #[serde(default)]
+    pub left: Option<SideSettings>,
+    #[serde(default)]
+    pub right: Option<SideSettings>,
+    #[serde(default)]
+    pub prime_pod_daily: Option<Prime>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SideSettings {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub away_mode: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Prime {
+    pub enabled: bool,
+    pub time: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct Schedules {
+    #[serde(default)]
+    pub left: BTreeMap<String, Day>,
+    #[serde(default)]
+    pub right: BTreeMap<String, Day>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct Day {
+    #[serde(default)]
+    pub temperatures: BTreeMap<String, f64>,
+    #[serde(default)]
+    pub alarm: Option<Alarm>,
+    #[serde(default)]
+    pub power: Option<Power>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Alarm {
+    pub time: String,
+    pub enabled: bool,
+    #[serde(default = "fifty")]
+    pub vibration_intensity: i32,
+    #[serde(default)]
+    pub vibration_pattern: String,
+    #[serde(default)]
+    pub duration: Option<i32>,
+    #[serde(default)]
+    pub alarm_temperature: Option<f64>,
+}
+
+fn fifty() -> i32 {
+    50
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Power {
+    pub on: String,
+    pub off: String,
+    pub on_temperature: f64,
+    pub enabled: bool,
+}
+
+// MARK: The plan
+
+/// What an import would do.
+#[derive(Debug, Default)]
+pub struct Plan {
+    pub time_zone: Option<String>,
+    pub daily_prime: Option<DailyPrime>,
+    pub profiles: Vec<Profile>,
+    /// What didn't carry over, in plain words.
+    pub notes: Vec<String>,
+}
+
+/// frank's level for a free-sleep temperature in °F.
+#[must_use]
+pub fn level(fahrenheit: f64) -> i32 {
+    #[allow(clippy::cast_possible_truncation)]
+    let l = ((fahrenheit - 82.5) / 27.5 * 100.0).round() as i32;
+    l.clamp(LIMITS.0, LIMITS.1)
+}
+
+fn fahrenheit(level: i32) -> i32 {
+    #[allow(clippy::cast_possible_truncation)]
+    let f = (82.5 + f64::from(level) / 100.0 * 27.5).round() as i32;
+    f
+}
+
+/// `HH:mm` to minutes after midnight.
+fn minutes(hhmm: &str) -> Option<i32> {
+    let (h, m) = hhmm.trim().split_once(':')?;
+    let (h, m): (i32, i32) = (h.parse().ok()?, m.parse().ok()?);
+    ((0..24).contains(&h) && (0..60).contains(&m)).then_some(h * 60 + m)
+}
+
+fn hhmm(minutes: i32) -> String {
+    let m = minutes.rem_euclid(1440);
+    format!("{:02}:{:02}", m / 60, m % 60)
+}
+
+/// Minutes from `from` to `to`, going forward past midnight.
+fn after(from: i32, to: i32) -> i32 {
+    (to - from).rem_euclid(1440)
+}
+
+fn day_name(i: usize) -> String {
+    let d = DAYS[i];
+    d[..1].to_uppercase() + &d[1..]
+}
+
+fn list(names: &[String]) -> String {
+    names.join(", ")
+}
+
+/// A day's night, as far as it matters for a profile: the power schedule
+/// and its set points (°F × 10, to compare). None when the bed stays off.
+fn night_key(day: &Day) -> Option<(Power, Vec<(String, i64)>)> {
+    let power = day.power.clone().filter(|p| p.enabled)?;
+    #[allow(clippy::cast_possible_truncation)]
+    let points = day.temperatures.iter().map(|(t, f)| (t.clone(), (*f * 10.0).round() as i64)).collect();
+    Some((power, points))
+}
+
+/// Builds the plan. `new_id` makes each new profile and alarm id.
+pub fn plan(settings: &Settings, schedules: &Schedules, new_id: &mut dyn FnMut() -> String) -> Plan {
+    let mut p = Plan {
+        time_zone: settings.time_zone.clone().filter(|z| !z.trim().is_empty()),
+        ..Plan::default()
+    };
+    if p.time_zone.is_none() {
+        p.notes.push("free-sleep had no time zone. Nothing runs on a schedule until the app sets one.".into());
+    }
+    if let Some(prime) = &settings.prime_pod_daily {
+        match minutes(&prime.time) {
+            Some(m) => p.daily_prime = Some(DailyPrime { enabled: prime.enabled, time: TimeOfDay { minutes: m } }),
+            None => p.notes.push(format!("Daily prime: unreadable time {:?}, left off.", prime.time)),
+        }
+    }
+    for (zone, side, week) in [
+        ("left", settings.left.as_ref(), &schedules.left),
+        ("right", settings.right.as_ref(), &schedules.right),
+    ] {
+        let (profile, notes) = side_profile(zone, side, week, new_id);
+        p.notes.extend(notes);
+        p.profiles.push(profile);
+    }
+    p.notes.push("Tap gestures were not imported. Set them in the app.".into());
+    p
+}
+
+fn side_profile(
+    zone: &str,
+    side: Option<&SideSettings>,
+    week: &BTreeMap<String, Day>,
+    new_id: &mut dyn FnMut() -> String,
+) -> (Profile, Vec<String>) {
+    let default_name = if zone == "left" { "Left" } else { "Right" };
+    let name = side
+        .and_then(|s| s.name.as_deref())
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .unwrap_or(default_name)
+        .to_owned();
+    let mut notes = Vec::new();
+    let days: Vec<Option<&Day>> = DAYS.iter().map(|d| week.get(*d)).collect();
+    let nights: Vec<_> = days.iter().map(|d| d.and_then(night_key)).collect();
+
+    // The night used most often, the earliest in the week on a tie.
+    let mut best: Option<(usize, usize)> = None; // (day, count)
+    for (i, n) in nights.iter().enumerate() {
+        let Some(n) = n else { continue };
+        let count = nights.iter().flatten().filter(|o| *o == n).count();
+        if best.is_none_or(|(_, c)| count > c) {
+            best = Some((i, count));
+        }
+    }
+
+    let mut night = json!({
+        "bedtime": {"minutes": 22 * 60}, "bedtimeLevel": 0, "nightLevel": -20, "dawnLevel": 0,
+        "leadMinutes": 30, "nightAfterMinutes": 60, "dawnAfterMinutes": 240,
+        "offAfterAlarmMinutes": 30, "fallbackMinutes": 600,
+    });
+    let mut is_paused = false;
+    if let Some((i, _)) = best {
+        let day = days[i].expect("a night comes from a day");
+        let chosen = nights[i].clone().expect("best is a night");
+        night = night_plan(&name, day, &mut notes);
+        let other: Vec<String> = (0..7)
+            .filter(|&j| nights[j].as_ref().is_some_and(|n| *n != chosen))
+            .map(day_name)
+            .collect();
+        if !other.is_empty() {
+            notes.push(format!(
+                "{name}: Bedussi has one night plan for every day. It uses {}'s; {} had a different one.",
+                day_name(i),
+                list(&other)
+            ));
+        }
+        let off: Vec<String> = (0..7).filter(|&j| nights[j].is_none()).map(day_name).collect();
+        if !off.is_empty() {
+            notes.push(format!(
+                "{name}: free-sleep didn't turn the bed on on {}. Bedussi will run the night every day.",
+                list(&off)
+            ));
+        }
+    } else {
+        is_paused = true;
+        notes.push(format!(
+            "{name}: free-sleep never turned this side on by schedule. The profile is paused; resume it in the app."
+        ));
+    }
+
+    let alarms = alarms(&name, &days, new_id, &mut notes);
+    let profile = json!({
+        "id": new_id(),
+        "name": name,
+        "zone": zone,
+        "isPaused": is_paused,
+        "isAway": side.is_some_and(|s| s.away_mode),
+        "night": night,
+        "alarms": alarms,
+        "base": {"movesAtBedtime": false, "flatAfterAlarm": false},
+        "audio": {"playsAtBedtime": false, "minutes": 30},
+    });
+    let profile = serde_json::from_value(profile).expect("the profile JSON matches Profile");
+    (profile, notes)
+}
+
+/// One day's power schedule and set points as a three-phase night.
+fn night_plan(name: &str, day: &Day, notes: &mut Vec<String>) -> Value {
+    let power = day.power.as_ref().expect("a night has power");
+    let on = minutes(&power.on).unwrap_or(22 * 60);
+    let off = minutes(&power.off).map_or(600, |m| after(on, m));
+    let off = if off == 0 { 1440 } else { off };
+    let bedtime_level = level(power.on_temperature);
+    // Set points from bedtime until the bed turns off, in order.
+    let mut points: Vec<(i32, i32)> = day
+        .temperatures
+        .iter()
+        .filter_map(|(t, f)| Some((after(on, minutes(t)?), level(*f))))
+        .filter(|&(o, _)| o > 0 && o < off)
+        .collect();
+    points.sort_unstable();
+    let (night_after, night_level, dawn_after, dawn_level) = match points.as_slice() {
+        [] => (60, bedtime_level, 240, bedtime_level),
+        [(o, l)] => (*o, *l, 240, *l),
+        [(o1, l1), .., (o2, l2)] => (*o1, *l1, o2 - o1, *l2),
+    };
+    if points.len() > 2 {
+        let dropped: Vec<String> = points[1..points.len() - 1]
+            .iter()
+            .map(|(o, l)| format!("{} ({} °F)", hhmm(on + o), fahrenheit(*l)))
+            .collect();
+        notes.push(format!(
+            "{name}: Bedussi's night has three phases. Kept the first and last set points; dropped {}.",
+            list(&dropped)
+        ));
+    }
+    // free-sleep turns the bed off at `off`. Bedussi ends the night a while
+    // after an alarm, else after `fallbackMinutes`.
+    let off_after_alarm = day
+        .alarm
+        .as_ref()
+        .filter(|a| a.enabled)
+        .and_then(|a| minutes(&a.time))
+        .map_or(30, |a| (off - after(on, a)).clamp(0, 240));
+    json!({
+        "bedtime": {"minutes": on},
+        "bedtimeLevel": bedtime_level,
+        "nightLevel": night_level,
+        "dawnLevel": dawn_level,
+        // free-sleep turns the bed on at `on`, with no lead-in.
+        "leadMinutes": 0,
+        "nightAfterMinutes": night_after.clamp(0, 1440),
+        "dawnAfterMinutes": dawn_after.clamp(0, 1440),
+        "offAfterAlarmMinutes": off_after_alarm,
+        "fallbackMinutes": off.clamp(30, 1440),
+    })
+}
+
+/// What makes two free-sleep alarms the same: time, intensity, pattern and
+/// wake level.
+type AlarmKey = (i32, i32, String, Option<i32>);
+
+/// free-sleep's one alarm per weekday, as Bedussi alarms: the same alarm on
+/// several days becomes one alarm with those weekdays.
+fn alarms(name: &str, days: &[Option<&Day>], new_id: &mut dyn FnMut() -> String, notes: &mut Vec<String>) -> Vec<Value> {
+    // (time, intensity, pattern, wake level) → weekdays (1 is Sunday).
+    let mut groups: Vec<(AlarmKey, Vec<i32>)> = Vec::new();
+    let mut durations: Vec<i32> = Vec::new();
+    for (i, day) in days.iter().enumerate() {
+        let Some(a) = day.and_then(|d| d.alarm.as_ref()).filter(|a| a.enabled) else { continue };
+        let Some(time) = minutes(&a.time) else {
+            notes.push(format!("{name}: {}'s alarm has an unreadable time {:?}; skipped.", day_name(i), a.time));
+            continue;
+        };
+        let pattern = if a.vibration_pattern == "double" { "double" } else { "rise" }.to_owned();
+        let key = (time, a.vibration_intensity.clamp(1, 100), pattern, a.alarm_temperature.map(level));
+        let weekday = i32::try_from(i).unwrap_or(0) + 1;
+        match groups.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, w)) => w.push(weekday),
+            None => groups.push((key, vec![weekday])),
+        }
+        durations.extend(a.duration);
+    }
+    durations.sort_unstable();
+    durations.dedup();
+    if !durations.is_empty() {
+        let secs: Vec<String> = durations.iter().map(|d| format!("{d} s")).collect();
+        notes.push(format!(
+            "{name}: free-sleep's alarms rang for {}. Bedussi's ring for up to 3 minutes, or until stopped or snoozed.",
+            list(&secs)
+        ));
+    }
+    groups
+        .into_iter()
+        .map(|((time, intensity, pattern, wake), weekdays)| {
+            json!({
+                "id": new_id(),
+                "time": {"minutes": time},
+                "weekdays": weekdays,
+                "isEnabled": true,
+                "vibrates": true,
+                "vibrationIntensity": intensity,
+                "vibrationPattern": pattern,
+                // free-sleep sets the alarm temperature at the alarm; Bedussi
+                // warms towards it over the minutes before.
+                "thermalWakeMinutes": if wake.is_some() { 20 } else { 0 },
+                "thermalWakeLevel": wake.unwrap_or(0),
+            })
+        })
+        .collect()
+}
+
+// MARK: Showing and saving
+
+fn weekdays(days: &[i8]) -> String {
+    if days.len() == 7 {
+        return "every day".into();
+    }
+    let names: Vec<String> = days
+        .iter()
+        .filter_map(|&d| usize::try_from(d - 1).ok().filter(|&i| i < 7))
+        .map(|i| day_name(i)[..3].to_owned())
+        .collect();
+    list(&names)
+}
+
+fn signed(level: i32) -> String {
+    format!("{level:+} ({} °F)", fahrenheit(level))
+}
+
+/// The plan in plain words, for the migrate script to show before it writes.
+#[must_use]
+pub fn describe(p: &Plan) -> String {
+    let mut out = String::new();
+    let mut line = |s: String| {
+        out.push_str(&s);
+        out.push('\n');
+    };
+    line(format!("Time zone: {}", p.time_zone.as_deref().unwrap_or("none")));
+    match &p.daily_prime {
+        Some(d) if d.enabled => line(format!("Daily prime: on, at {}", hhmm(d.time.minutes))),
+        _ => line("Daily prime: off".into()),
+    }
+    for pr in &p.profiles {
+        let n = &pr.night;
+        let side = serde_json::to_value(pr.zone).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
+        let state = match (pr.is_paused, pr.is_away) {
+            (true, _) => " (paused)",
+            (false, true) => " (away)",
+            _ => "",
+        };
+        line(format!("Profile \"{}\", {side} side{state}:", pr.name));
+        line(format!("  {} bedtime at {}", hhmm(n.bedtime.minutes), signed(n.bedtime_level)));
+        line(format!(
+            "  {} night at {}",
+            hhmm(n.bedtime.minutes + n.night_after_minutes),
+            signed(n.night_level)
+        ));
+        line(format!(
+            "  {} dawn at {}",
+            hhmm(n.bedtime.minutes + n.night_after_minutes + n.dawn_after_minutes),
+            signed(n.dawn_level)
+        ));
+        line(format!(
+            "  off at {}, or {} min after an alarm",
+            hhmm(n.bedtime.minutes + n.fallback_minutes),
+            n.off_after_alarm_minutes
+        ));
+        for a in &pr.alarms {
+            let wake = if a.thermal_wake_minutes > 0 {
+                format!(", warms to {} over {} min", signed(a.thermal_wake_level), a.thermal_wake_minutes)
+            } else {
+                String::new()
+            };
+            line(format!(
+                "  alarm {} {}, {} vibration at {}{wake}",
+                hhmm(a.time.minutes),
+                weekdays(&a.weekdays),
+                a.vibration_pattern,
+                a.vibration_intensity
+            ));
+        }
+    }
+    if !p.notes.is_empty() {
+        line("Not carried over exactly:".into());
+        for n in &p.notes {
+            line(format!("  - {n}"));
+        }
+    }
+    out
+}
+
+/// Saves the plan into `sched`. Refuses when the hub already has profiles,
+/// so an import never mixes with or replaces what the app set up.
+pub fn apply(p: &Plan, sched: &mut Scheduler, now_ms: i64) -> Result<(), String> {
+    if !sched.view().profiles.is_empty() {
+        return Err("this hub already has profiles; the import only fills an empty hub".into());
+    }
+    if let Some(tz) = &p.time_zone {
+        sched.set_time_zone(tz)?;
+    }
+    for pr in &p.profiles {
+        sched.save_profile(pr.clone(), LIMITS)?;
+    }
+    if let Some(d) = p.daily_prime {
+        sched.set_daily_prime(d, now_ms)?;
+    }
+    Ok(())
+}
+
+/// A random version 4 UUID in upper case, as Swift's `UUID` writes it.
+fn uuid() -> String {
+    let mut b = [0u8; 16];
+    ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut b).expect("random bytes");
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let h: String = b.iter().map(|x| format!("{x:02X}")).collect();
+    format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32])
+}
+
+const USAGE: &str = "usage: bedussi-hub import-free-sleep [--dir DIR] [--write] SETTINGS SCHEDULES
+  Shows how free-sleep's settingsDB.json and schedulesDB.json would become
+  Bedussi profiles. --write saves them to DIR/schedule.json (default
+  /persistent/bedussi): only with bedussi-hub stopped, and only on a hub
+  with no profiles yet.";
+
+/// `bedussi-hub import-free-sleep`. Exit 0 done, 1 error, 2 usage, 3 the
+/// hub already has profiles.
+#[must_use]
+pub fn main(args: &[String]) -> i32 {
+    let mut dir = PathBuf::from("/persistent/bedussi");
+    let mut write = false;
+    let mut files = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--dir" => match it.next() {
+                Some(d) => dir = d.into(),
+                None => return usage("--dir needs a value"),
+            },
+            "--write" => write = true,
+            "-h" | "--help" => return usage(""),
+            f if f.starts_with('-') => return usage(&format!("unknown argument {f}")),
+            f => files.push(f.to_owned()),
+        }
+    }
+    let [settings, schedules] = files.as_slice() else {
+        return usage("needs SETTINGS and SCHEDULES");
+    };
+    let read = |path: &str| std::fs::read(path).map_err(|e| format!("{path}: {e}"));
+    let parsed = read(settings)
+        .and_then(|b| serde_json::from_slice::<Settings>(&b).map_err(|e| format!("{settings}: {e}")))
+        .and_then(|s| {
+            read(schedules)
+                .and_then(|b| serde_json::from_slice::<Schedules>(&b).map_err(|e| format!("{schedules}: {e}")))
+                .map(|w| (s, w))
+        });
+    let (s, w) = match parsed {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("bedussi-hub: {e}");
+            return 1;
+        }
+    };
+    let plan = plan(&s, &w, &mut uuid);
+    print!("{}", describe(&plan));
+    if !write {
+        return 0;
+    }
+    let now = crate::now_ms_i64();
+    let result = Scheduler::load(&dir, now)
+        .map_err(|e| format!("loading {}: {e}", dir.join("schedule.json").display()))
+        .and_then(|mut sched| {
+            if !sched.view().profiles.is_empty() {
+                return Err(String::new());
+            }
+            apply(&plan, &mut sched, now)
+        });
+    match result {
+        Ok(()) => {
+            println!("Saved to {}.", dir.join("schedule.json").display());
+            0
+        }
+        Err(e) if e.is_empty() => {
+            eprintln!("bedussi-hub: this hub already has profiles; nothing imported");
+            3
+        }
+        Err(e) => {
+            eprintln!("bedussi-hub: {e}");
+            1
+        }
+    }
+}
+
+fn usage(e: &str) -> i32 {
+    if !e.is_empty() {
+        eprintln!("bedussi-hub: {e}");
+    }
+    eprintln!("{USAGE}");
+    2
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// free-sleep's defaults (server/src/db/schedules.ts and settings.ts at
+    /// e517213), with names and a weekday alarm filled in.
+    fn files() -> (Settings, Schedules) {
+        let settings = serde_json::from_value(json!({
+            "id": "x", "timeZone": "America/New_York", "temperatureFormat": "fahrenheit", "rebootDaily": true,
+            "left": {"name": "Alex", "awayMode": false, "scheduleOverrides": {}, "taps": {}},
+            "right": {"name": "Sam", "awayMode": true, "scheduleOverrides": {}, "taps": {}},
+            "primePodDaily": {"enabled": true, "time": "14:00"},
+        }))
+        .unwrap();
+        let day = |alarm_on: bool| {
+            json!({
+                "temperatures": {"23:00": 78, "02:00": 74, "05:00": 80},
+                "alarm": {"time": "07:00", "enabled": alarm_on, "vibrationIntensity": 70,
+                          "vibrationPattern": "double", "duration": 10, "alarmTemperature": 82},
+                "power": {"on": "22:00", "off": "07:30", "onTemperature": 82, "enabled": true},
+            })
+        };
+        let mut left = serde_json::Map::new();
+        for (i, d) in DAYS.iter().enumerate() {
+            left.insert((*d).to_owned(), day((1..=5).contains(&i)));
+        }
+        let mut right = left.clone();
+        for d in DAYS {
+            right[d]["power"]["enabled"] = json!(false);
+            right[d]["alarm"]["enabled"] = json!(false);
+        }
+        let schedules = serde_json::from_value(json!({"left": left, "right": right})).unwrap();
+        (settings, schedules)
+    }
+
+    fn counter() -> impl FnMut() -> String {
+        let mut n = 0;
+        move || {
+            n += 1;
+            format!("ID{n}")
+        }
+    }
+
+    #[test]
+    fn converts_temperatures_like_free_sleep() {
+        assert_eq!(level(82.5), 0);
+        assert_eq!(level(55.0), -100);
+        assert_eq!(level(110.0), 100);
+        assert_eq!(level(74.0), -31);
+        assert_eq!(level(40.0), -100);
+        assert_eq!(fahrenheit(level(78.0)), 78);
+    }
+
+    #[test]
+    fn builds_a_night_from_the_power_schedule_and_set_points() {
+        let (s, w) = files();
+        let p = plan(&s, &w, &mut counter());
+        let alex = &p.profiles[0];
+        assert_eq!((alex.name.as_str(), alex.is_paused, alex.is_away), ("Alex", false, false));
+        let n = &alex.night;
+        assert_eq!(n.bedtime.minutes, 22 * 60);
+        assert_eq!(n.lead_minutes, 0);
+        assert_eq!(n.bedtime_level, level(82.0));
+        // 23:00 at 78 °F, then 05:00 at 80 °F; 02:00 is dropped.
+        assert_eq!((n.night_after_minutes, n.night_level), (60, level(78.0)));
+        assert_eq!((n.dawn_after_minutes, n.dawn_level), (360, level(80.0)));
+        // Off at 07:30: 30 minutes after the 07:00 alarm, 570 minutes after bedtime.
+        assert_eq!((n.off_after_alarm_minutes, n.fallback_minutes), (30, 570));
+        assert!(p.notes.iter().any(|n| n.contains("dropped 02:00 (74 °F)")));
+    }
+
+    #[test]
+    fn groups_alarms_by_weekday() {
+        let (s, w) = files();
+        let p = plan(&s, &w, &mut counter());
+        let a = &p.profiles[0].alarms;
+        assert_eq!(a.len(), 1);
+        assert_eq!(a[0].weekdays, [2, 3, 4, 5, 6]);
+        assert_eq!((a[0].time.minutes, a[0].vibration_intensity), (420, 70));
+        assert_eq!(a[0].vibration_pattern, "double");
+        assert_eq!((a[0].thermal_wake_level, a[0].thermal_wake_minutes), (level(82.0), 20));
+        assert!(p.notes.iter().any(|n| n.contains("rang for 10 s")));
+    }
+
+    #[test]
+    fn pauses_a_side_free_sleep_never_turned_on() {
+        let (s, w) = files();
+        let p = plan(&s, &w, &mut counter());
+        let sam = &p.profiles[1];
+        assert!(sam.is_paused && sam.is_away && sam.alarms.is_empty());
+        assert_eq!(sam.zone, crate::control::Zone::Right);
+    }
+
+    #[test]
+    fn notes_days_that_differ() {
+        let (s, mut w) = files();
+        let mut sat = w.left["saturday"].clone();
+        sat.power.as_mut().unwrap().on = "23:30".into();
+        w.left.insert("saturday".into(), sat);
+        let mut sun = w.left["sunday"].clone();
+        sun.power.as_mut().unwrap().enabled = false;
+        w.left.insert("sunday".into(), sun);
+        let p = plan(&s, &w, &mut counter());
+        assert_eq!(p.profiles[0].night.bedtime.minutes, 22 * 60);
+        assert!(p.notes.iter().any(|n| n.contains("It uses Monday's; Saturday had a different one")));
+        assert!(p.notes.iter().any(|n| n.contains("didn't turn the bed on on Sunday")));
+    }
+
+    #[test]
+    fn reads_missing_and_odd_fields() {
+        let s: Settings = serde_json::from_value(json!({"timeZone": null})).unwrap();
+        let w: Schedules = serde_json::from_value(json!({})).unwrap();
+        let p = plan(&s, &w, &mut counter());
+        assert_eq!(p.profiles.len(), 2);
+        assert!(p.profiles.iter().all(|p| p.is_paused));
+        assert_eq!(p.profiles[0].name, "Left");
+        assert!(p.time_zone.is_none() && p.daily_prime.is_none());
+    }
+
+    #[test]
+    fn profiles_have_every_field_the_app_decodes() {
+        let (s, w) = files();
+        let p = plan(&s, &w, &mut counter());
+        let v = serde_json::to_value(&p.profiles[0]).unwrap();
+        for key in ["id", "name", "zone", "isPaused", "isAway", "night", "alarms", "base", "audio"] {
+            assert!(v.get(key).is_some(), "missing {key}");
+        }
+        assert!(v["audio"].get("minutes").is_some());
+        assert!(uuid().len() == 36 && uuid().chars().nth(14) == Some('4'));
+    }
+
+    #[test]
+    fn saves_into_an_empty_hub_only() {
+        let dir = std::env::temp_dir().join(format!("bedussi-fs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (s, w) = files();
+        let p = plan(&s, &w, &mut uuid);
+        let mut sched = Scheduler::load(&dir, 0).unwrap();
+        apply(&p, &mut sched, 0).unwrap();
+        let again = Scheduler::load(&dir, 0).unwrap().view();
+        assert_eq!(again.time_zone.as_deref(), Some("America/New_York"));
+        assert_eq!(again.profiles.len(), 2);
+        assert!(again.daily_prime.setting.enabled);
+        let mut sched = Scheduler::load(&dir, 0).unwrap();
+        assert!(apply(&p, &mut sched, 0).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+        print!("{}", describe(&p));
+    }
+}

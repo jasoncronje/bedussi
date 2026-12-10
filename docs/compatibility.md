@@ -16,7 +16,7 @@ What Bedussi has been tested on so far. It is early, and everything below comes 
 |---|---|---|
 | Pod 1 | ❌ | No known way to root it. |
 | Pod 2 | ❌ | No known way to root it. |
-| Pod 3 | ❓ | free-sleep roots it the same way, but Bedussi hasn't been tried on one. |
+| Pod 3 | ❓ | free-sleep roots it the same way, but Bedussi hasn't been tried on one. The free-sleep migration refuses it (frank uses another socket). |
 | Pod 4 | ✅ | The hub everything below was tested on. |
 | Pod 5 | ❓ | Not tried. free-sleep supports it. |
 | Pod 6 | ❓ | Not tried. |
@@ -47,6 +47,7 @@ What Bedussi has been tested on so far. It is early, and everything below comes 
 | Move the Base, presets | ✅ | |
 | Soundscapes and volume | ✅ | Brown, pink, white noise and ocean |
 | Pair phones by QR code or by hand | ✅ | [Pair the app, step 1](pair.md#1-show-a-pairing-code) |
+| Moving from free-sleep, and back | 🟡 | [Moving from free-sleep](migrating-from-free-sleep.md), with its settings and health history. Pod 4 only; the history import is tested on fixtures, not yet on a free-sleep hub. |
 | Daily prime | 🟡 | [Daily prime](notes/daily-prime.md) |
 | Tap gestures on the cover | 🟡 | [Tap gestures](TAPS.md) |
 | Alarms (vibration) | 🔜 | Protocol decoded, not on the hub yet |

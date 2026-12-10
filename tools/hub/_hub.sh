@@ -7,6 +7,21 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 ssh_hub() { ssh -i "$KEY" -p 8822 -o ConnectTimeout=10 "root@$HUB" "$@"; }
 source "$ROOT/tools/hub/_build.sh"
 
+# Stops a script when free-sleep is running or enabled on the hub. free-sleep
+# serves dac.sock too, and takes it back every time it starts, so Bedussi in
+# control mode (or Eight Sleep's dac, which install and restore turn back on)
+# would fight it over the bed. tools/hub/migrate.sh moves a free-sleep hub
+# over (docs/migrating-from-free-sleep.md).
+refuse_if_free_sleep() {
+  [ -n "${MIGRATING:-}" ] && return 0  # migrate.sh switches free-sleep off itself
+  ssh_hub 'if systemctl is-active --quiet free-sleep.service || systemctl is-enabled --quiet free-sleep.service 2>/dev/null; then
+    echo "free-sleep is running or enabled on this hub (free-sleep.service)." >&2
+    echo "Bedussi and free-sleep would both try to run the bed, so nothing was changed." >&2
+    echo "To move from free-sleep to Bedussi: tools/hub/migrate.sh (docs/migrating-from-free-sleep.md)." >&2
+    exit 3
+  fi'
+}
+
 # Make Bedussi survive a reboot (docs/notes/storage.md). The Pod's / and
 # /persistent are overlays on a RAM pool, so:
 # - /persistent/bedussi is bind-mounted from the card (persistent-bedussi.mount),
@@ -41,10 +56,22 @@ persist_hub() {
       echo "boot units written to the eMMC root ($part)"
     fi
     put /etc/systemd/system
-    # The old RAM-only dac mask; the drop-in replaces it.
-    [ "$(readlink /etc/systemd/system/dac.service 2>/dev/null)" = /dev/null ] && rm -f /etc/systemd/system/dac.service
+    # The old RAM-only dac mask; the drop-in replaces it. Kept while
+    # free-sleep is installed: free-sleep masks dac itself, and in shadow
+    # mode the drop-in would let dac start next to free-sleep after a
+    # reboot. migrate.sh lifts that mask once free-sleep is stopped.
+    if [ ! -e /etc/systemd/system/free-sleep.service ] \
+      && [ "$(readlink /etc/systemd/system/dac.service 2>/dev/null)" = /dev/null ]; then
+      rm -f /etc/systemd/system/dac.service
+    fi
     systemctl daemon-reload
-    if ! mountpoint -q /persistent/bedussi; then
+    if ! mountpoint -q /overlay/lower/persistent; then
+      # No RAM overlay (older firmware, as on many free-sleep hubs): / and
+      # /persistent are the card already, so the units and folder written
+      # above survive a reboot, and the two card units skip themselves.
+      mkdir -p /persistent/bedussi
+      sync
+    elif ! mountpoint -q /persistent/bedussi; then
       systemctl stop bedussi-hub.service 2>/dev/null || true
       mkdir -p /overlay/lower/persistent/bedussi
       if [ -d /persistent/bedussi ]; then cp -a /persistent/bedussi/. /overlay/lower/persistent/bedussi/; fi
@@ -53,6 +80,12 @@ persist_hub() {
       echo "/persistent/bedussi now on the card"
       if [ -x /persistent/bedussi/bin/bedussi-hub ]; then systemctl start bedussi-hub.service; fi
     fi
-    mountpoint -q /persistent/bedussi
+    mountpoint -q /persistent/bedussi || ! mountpoint -q /overlay/lower/persistent
     rm -rf "$src"'
 }
+
+# On the hub: true when Bedussi's folder survives a reboot. With the RAM
+# overlay that takes the bind mount from the card; without it, /persistent is
+# the card.
+ON_CARD='{ mountpoint -q /persistent/bedussi || ! mountpoint -q /overlay/lower/persistent; }'
+

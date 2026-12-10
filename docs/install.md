@@ -25,6 +25,9 @@ Copy a signed release of the hub program from your Mac to your rooted hub. The h
 > [!NOTE]
 > You need a rooted hub with SSH on port 8822 first. See [Root the hub](runbooks/root-pod4.md).
 
+> [!TIP]
+> **Coming from free-sleep?** Use [Moving from free-sleep](migrating-from-free-sleep.md) instead: one script, and it can go back. While free-sleep is running or enabled, `install.sh`, `takeover.sh` and `restore.sh` stop without changing anything, so the two never both run the bed.
+
 ### What you need
 
 - The Bedussi repo on your Mac: `git clone https://github.com/jasoncronje/bedussi`

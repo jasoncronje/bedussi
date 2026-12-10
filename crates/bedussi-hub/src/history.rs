@@ -3,6 +3,11 @@
 //! in-bed stretches (PRD 5.7). Kept forever (PRD 5.8), unlike the 10 s
 //! data they summarise.
 //!
+//! Sessions can also come from another program the hub replaced
+//! (`source`, e.g. `free-sleep`, `free_sleep_history.rs`). Those keep their
+//! own readings in `imported_vitals`, apart from the hub's 10 s metrics, and
+//! are never pruned.
+//!
 //! Before this table, closed sessions were appended to `sessions.jsonl`.
 //! [`import_jsonl`] moves that file in once at start and renames it
 //! `sessions.jsonl.imported`.
@@ -42,9 +47,27 @@ pub(crate) fn init(conn: &Connection) -> rusqlite::Result<()> {
            UNIQUE (who, in_ms)
          );
          CREATE INDEX IF NOT EXISTS sessions_out ON sessions (out_ms);
-         CREATE INDEX IF NOT EXISTS sessions_date ON sessions (date);",
-    )
+         CREATE INDEX IF NOT EXISTS sessions_date ON sessions (date);
+         CREATE TABLE IF NOT EXISTS imported_vitals (
+           source TEXT NOT NULL,
+           side INTEGER NOT NULL,
+           at_ms INTEGER NOT NULL,
+           hr REAL, br REAL, hrv REAL,
+           PRIMARY KEY (source, side, at_ms)
+         ) WITHOUT ROWID;",
+    )?;
+    // Files from before imports: every session there is the hub's own.
+    let has_source = conn
+        .prepare("SELECT 1 FROM pragma_table_info('sessions') WHERE name = 'source'")?
+        .exists([])?;
+    if !has_source {
+        conn.execute_batch("ALTER TABLE sessions ADD COLUMN source TEXT NOT NULL DEFAULT 'hub'")?;
+    }
+    Ok(())
 }
+
+/// The `source` of the hub's own sessions.
+pub const OWN: &str = "hub";
 
 /// Whose session: a side, or one sleeper across the bed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -129,11 +152,14 @@ pub struct Stored {
     pub data_gap: bool,
     pub stretches: Vec<[i64; 2]>,
     pub summary: Summary,
+    /// Who recorded it: `hub`, or the program it was imported from
+    /// (`free-sleep`).
+    pub source: String,
     /// Always true until metrics are benchmarked (v2).
     pub uncalibrated: bool,
 }
 
-fn stat(mut v: Vec<f64>, windows: usize) -> Option<Stat> {
+pub(crate) fn stat(mut v: Vec<f64>, windows: usize) -> Option<Stat> {
     if v.is_empty() || windows == 0 {
         return None;
     }
@@ -191,7 +217,7 @@ fn kind_name(k: Kind) -> &'static str {
 }
 
 const COLUMNS: &str =
-    "id, who, kind, date, in_ms, out_ms, in_bed_ms, exits, exit_ms, unknown_ms, data_gap, stretches, summary";
+    "id, who, kind, date, in_ms, out_ms, in_bed_ms, exits, exit_ms, unknown_ms, data_gap, stretches, summary, source";
 
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Stored> {
     let text = |i: usize| -> rusqlite::Result<String> { r.get(i) };
@@ -209,6 +235,7 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Stored> {
         data_gap: r.get(10)?,
         stretches: serde_json::from_str(&text(11)?).unwrap_or_default(),
         summary: serde_json::from_str(&text(12)?).unwrap_or_default(),
+        source: text(13)?,
         uncalibrated: true,
     })
 }
@@ -245,27 +272,8 @@ impl Store {
     /// when it was already there.
     pub fn add_session(&self, who: Who, s: &Session, tz: &TimeZone) -> rusqlite::Result<Option<i64>> {
         let summary = summarize(&self.session_points(who, s.in_at, s.out_at, &s.stretches)?);
-        let conn = self.conn();
-        let n = conn.execute(
-            "INSERT OR IGNORE INTO sessions (who, kind, date, in_ms, out_ms, in_bed_ms, exits, exit_ms, unknown_ms,
-               data_gap, stretches, summary)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
-            params![
-                who.name(),
-                kind_name(s.kind),
-                s.date(tz).map(|d| d.to_string()).unwrap_or_default(),
-                s.in_at,
-                s.out_at,
-                s.in_bed_ms,
-                s.exits,
-                s.exit_ms,
-                s.unknown_ms,
-                s.data_gap,
-                serde_json::to_string(&s.stretches).unwrap_or_else(|_| "[]".into()),
-                serde_json::to_string(&summary).unwrap_or_else(|_| "{}".into()),
-            ],
-        )?;
-        Ok((n == 1).then(|| conn.last_insert_rowid()))
+        let date = s.date(tz).map(|d| d.to_string()).unwrap_or_default();
+        insert_session(&self.conn(), OWN, who, s, &date, &summary)
     }
 
     /// Sessions matching `f`, newest first.
@@ -286,6 +294,66 @@ impl Store {
 
     pub fn session(&self, id: i64) -> rusqlite::Result<Option<Stored>> {
         self.conn().query_row(&format!("SELECT {COLUMNS} FROM sessions WHERE id = ?1"), params![id], row).optional()
+    }
+}
+
+/// Inserts a session unless one with the same tracker and in time is there.
+pub(crate) fn insert_session(
+    conn: &Connection,
+    source: &str,
+    who: Who,
+    s: &Session,
+    date: &str,
+    summary: &Summary,
+) -> rusqlite::Result<Option<i64>> {
+    let n = conn.execute(
+        "INSERT OR IGNORE INTO sessions (who, kind, date, in_ms, out_ms, in_bed_ms, exits, exit_ms, unknown_ms,
+           data_gap, stretches, summary, source)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+        params![
+            who.name(),
+            kind_name(s.kind),
+            date,
+            s.in_at,
+            s.out_at,
+            s.in_bed_ms,
+            s.exits,
+            s.exit_ms,
+            s.unknown_ms,
+            s.data_gap,
+            serde_json::to_string(&s.stretches).unwrap_or_else(|_| "[]".into()),
+            serde_json::to_string(summary).unwrap_or_else(|_| "{}".into()),
+            source,
+        ],
+    )?;
+    Ok((n == 1).then(|| conn.last_insert_rowid()))
+}
+
+impl Store {
+    /// An imported session's readings from in to out, as points with no
+    /// quality or bed temperature. Empty for the hub's own sessions.
+    pub fn imported_points(&self, s: &Stored, to_ms: i64) -> rusqlite::Result<Vec<Point>> {
+        let conn = self.conn();
+        let mut st = conn.prepare_cached(
+            "SELECT side, at_ms, hr, br, hrv FROM imported_vitals
+             WHERE source = ?1 AND at_ms >= ?2 AND at_ms < ?3 AND (?4 < 0 OR side = ?4)
+             ORDER BY at_ms, side",
+        )?;
+        let side = s.who.side().map_or(-1, |x| x.index() as i64);
+        let rows = st.query_map(params![s.source, s.in_ms, to_ms, side], |r| {
+            Ok(Point {
+                side: if r.get::<_, i64>(0)? == 0 { Side::Left } else { Side::Right },
+                start_ms: r.get(1)?,
+                hr: r.get(2)?,
+                hr_quality: None,
+                br: r.get(3)?,
+                br_quality: None,
+                hrv: r.get(4)?,
+                hrv_quality: None,
+                bed_temp: None,
+            })
+        })?;
+        rows.collect()
     }
 }
 

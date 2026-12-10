@@ -4,6 +4,7 @@
 # during the switch, then follows the Eight Sleep app again.
 set -euo pipefail
 source "$(dirname "$0")/_hub.sh"
+refuse_if_free_sleep
 ssh_hub 'set -e
   echo shadow > /persistent/bedussi/mode
   sync

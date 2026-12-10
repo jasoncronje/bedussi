@@ -8,9 +8,10 @@
 # Capybara (audio, cloud agent) loses its link to dac.
 set -euo pipefail
 source "$(dirname "$0")/_hub.sh"
+refuse_if_free_sleep
 ssh_hub 'set -e
   test -x /persistent/bedussi/bin/bedussi-hub || { echo "bedussi-hub is not installed; run tools/hub/install.sh"; exit 1; }
-  mountpoint -q /persistent/bedussi || { echo "Bedussi is not on the card yet; run tools/hub/install.sh"; exit 1; }
+  '"$ON_CARD"' || { echo "Bedussi is not on the card yet; run tools/hub/install.sh"; exit 1; }
   echo control > /persistent/bedussi/mode
   sync
   systemctl stop dac.service

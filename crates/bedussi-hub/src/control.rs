@@ -385,12 +385,22 @@ fn poll(conn: &mut FrankConnection<UnixStream>, shared: &Shared) -> io::Result<O
     }
 }
 
-/// True when Eight Sleep's `dac.service` is running. Control mode refuses to
-/// start then, so the two never fight over `dac.sock`.
+/// Other programs that serve `dac.sock`: Eight Sleep's `dac`, and
+/// free-sleep, which unlinks the socket and listens again every time it
+/// starts (docs/proposals/free-sleep-migration.md, C2).
+pub const OTHER_CONTROLLERS: [(&str, &str); 2] =
+    [("dac.service", "Eight Sleep's dac.service"), ("free-sleep.service", "free-sleep")];
+
+/// The first other `dac.sock` server that is running, by name. Control mode
+/// refuses to start then, so two programs never fight over `dac.sock`.
 #[must_use]
-pub fn dac_service_active() -> bool {
+pub fn other_controller_active() -> Option<&'static str> {
+    OTHER_CONTROLLERS.iter().find(|(unit, _)| unit_active(unit)).map(|(_, name)| *name)
+}
+
+fn unit_active(unit: &str) -> bool {
     std::process::Command::new("systemctl")
-        .args(["is-active", "--quiet", "dac.service"])
+        .args(["is-active", "--quiet", unit])
         .status()
         .is_ok_and(|s| s.success())
 }

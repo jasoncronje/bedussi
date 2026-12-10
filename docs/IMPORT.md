@@ -5,6 +5,8 @@ Two ways of reading the nights Eight Sleep keeps in its cloud. Added 2026-12-09.
 1. **History on the hub.** The app copies your Eight Sleep history to the hub, so the Sleep screen has nights from before Bedussi.
 2. **Calibration reference.** A Mac tool saves Eight Sleep's raw nights next to the hub's own recordings, for the v2 calibration work (DEFERRED.md).
 
+Moving from free-sleep instead? Its sleep records and vitals are imported on the hub by the migrate script, not the app: [Moving from free-sleep, Health history](migrating-from-free-sleep.md#health-history).
+
 Both use Eight Sleep's **private app API**, the same one the Home Assistant integration and HealthDash use. It is undocumented and can change or stop working without notice, so import while the Eight Sleep account still works, before cancelling the subscription.
 
 ## How it fits "no cloud"

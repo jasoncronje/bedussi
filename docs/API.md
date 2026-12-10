@@ -566,7 +566,10 @@ Table `vitals`: heart rate, breathing and HRV per side per 10 s window
 (`side`, `start_ms`, `hr`, `hr_q`, `br`, `br_q`, `hrv`, `hrv_q`), written with
 the buckets and pruned with them. Only windows where the side showed a pulse
 have a row (well under 1 MB a day). Table `sessions`: closed sessions with
-their summaries, kept forever. See [Sessions and metrics](#sessions-and-metrics).
+their summaries, kept forever, each with a `source` (`hub`, or `free-sleep`
+for nights imported when a hub moved from free-sleep). Table
+`imported_vitals`: those imported nights' readings (`source`, `side`,
+`at_ms`, `hr`, `br`, `hrv`), apart from `vitals`, never pruned. See [Sessions and metrics](#sessions-and-metrics).
 
 ## Sessions and metrics
 
@@ -614,10 +617,18 @@ readings.
             "hrv":{"avg":47.0,"low":31.2,"high":66.0,"coverage":0.8},
             "bedTemp":{"avg":30.1,"low":29.6,"high":30.8,"coverage":1.0},
             "windows":2742},
- "uncalibrated":true}
+ "source":"hub","uncalibrated":true}
 ```
 
 - `who`: `left`, `right`, or `bed` (one sleeper across both sides).
+- `source`: `hub` for the hub's own sessions, `free-sleep` for nights
+  imported from free-sleep when the hub moved over
+  ([migrating-from-free-sleep.md](migrating-from-free-sleep.md#health-history)).
+  An imported session's summary is over free-sleep's own readings (one every
+  few minutes, whole numbers) in its in-bed stretches: `windows` counts those
+  readings, `coverage` the share that had the measure, `bedTemp` is null.
+  `GET /v1/sessions/<id>` for one gives `"windowSecs":null` and those
+  readings as points, with null qualities and `bedTemp`.
 - `date`: the wake date in the bed's time zone (UTC until one is set).
 - `stretches`: the in-bed periods. Sessions from before stretches were kept
   (imported from `sessions.jsonl`) have none; their summary covers in to out.

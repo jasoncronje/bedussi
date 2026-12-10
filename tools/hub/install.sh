@@ -23,6 +23,7 @@ set -euo pipefail
 source "$(dirname "$0")/_hub.sh"
 REPO="${BEDUSSI_REPO:-jasoncronje/bedussi}"
 want="${1:---dev}"
+refuse_if_free_sleep
 
 # Shows a pairing QR when no phone is paired.
 pair_if_needed() {

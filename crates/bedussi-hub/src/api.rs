@@ -478,6 +478,14 @@ fn metrics_route(app: &App, m: &str, path: &str, query: &str) -> Reply {
     // The whole night, exits included, so the app can draw it; capped like
     // the series route.
     let to = s.out_ms.min(s.in_ms + MAX_RANGE_MS);
+    // An imported session has the other program's readings, at its own
+    // irregular times, instead of the hub's 10 s windows.
+    if s.source != crate::history::OWN {
+        return match app.store.imported_points(&s, to) {
+            Ok(points) => ok(&json!({"session": s, "windowSecs": null, "points": points})),
+            Err(e) => err(500, &e.to_string()),
+        };
+    }
     match app.store.series(s.who.side(), s.in_ms, to) {
         Ok(points) => ok(&json!({"session": s, "windowSecs": 10, "points": points})),
         Err(e) => err(500, &e.to_string()),

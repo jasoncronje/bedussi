@@ -25,6 +25,7 @@ export default defineConfig({
             { label: 'Compatibility', slug: 'compatibility' },
             { label: 'Root the hub', slug: 'runbooks/root-pod4' },
             { label: 'Install Bedussi', slug: 'install' },
+            { label: 'Moving from free-sleep', slug: 'migrating-from-free-sleep' },
             { label: 'Pair the app', slug: 'pair' },
           ],
         },

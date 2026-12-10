@@ -75,6 +75,9 @@ About 650 MB a day, ~19 GB for 30 days, against 838 MB free on p8. The PRD's
   kept forever). Vitals cost about 0.05 % of one hub core (Cortex-A53,
   measured 2026-12-09 by replaying an hour of the sweep capture on the hub
   with every window computed on both sides).
+  Added 2026-12-10: free-sleep's health history, imported when a hub moves
+  over, as sessions with `source` `free-sleep` and their readings in table
+  `imported_vitals`, kept forever (docs/migrating-from-free-sleep.md).
 - **Deep, optional:** a helper in a Docker container on the user's server
   pulls the full raw stream from the hub (`GET /v1/raw`) and stores all of it
   as hourly gzip files. Built: [logger/](../../logger/README.md).

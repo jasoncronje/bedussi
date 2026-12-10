@@ -47,4 +47,18 @@ If `pip install --user pyserial` refuses (Homebrew Python is "externally managed
 
 - Garbage on the console, or no autoboot prompt: root guide step 7 has the fixes. Never force anything.
 - Hub won't boot after steps 10 and 11: root guide step 15 (reset the firmware). Tell the owner plainly.
+- A script says free-sleep is running or enabled: stop. Don't disable free-sleep yourself. Ask the owner, then follow [Moving from free-sleep](#moving-from-free-sleep) below, which skips rooting.
 - Install or takeover fails: run `tools/hub/restore.sh` to give the bed back to Eight Sleep's software, then report the output.
+
+## Moving from free-sleep
+
+For an owner whose hub already runs free-sleep. Read [compatibility.md](compatibility.md), [migrating-from-free-sleep.md](migrating-from-free-sleep.md) and [pair.md](pair.md) in full first. No rooting, nothing physical. The rules above still apply.
+
+1. Check compatibility. Gate: a Pod 4. On a Pod 3 or Pod 5, stop.
+2. Check the prerequisites in the guide's "What you need": `rustup`, the hub's address in `tools/hub/.hub-address`, and SSH with a key: `ssh -i ~/.ssh/bedussi_pod -p 8822 root@<hub> id`. If the owner's free-sleep key is elsewhere, put `KEY=<that path>` in front of every script.
+3. Run `tools/hub/migrate.sh latest` without `IMPORT=` or `HISTORY=`, so it asks. When it shows the profiles, show the owner the whole preview, including what didn't fit, and type their answer. Gate. Then the same for the health history counts, if it shows them. Gate.
+4. Check for `Bedussi is in control: frank connected after Ns`, then `Done`. Anything else: stop, show the owner the output, and use the guide's "If something goes wrong" table.
+5. Pair: pair.md.
+6. Finish with a short summary: Bedussi runs the bed, free-sleep is stopped with its files kept, the backup folder the script printed, and `tools/hub/migrate.sh --undo` to go back.
+
+Never run `install.sh`, `takeover.sh` or `restore.sh` on a free-sleep hub, and never disable free-sleep or touch `dac` by hand: the script does it in a safe order and can undo it.

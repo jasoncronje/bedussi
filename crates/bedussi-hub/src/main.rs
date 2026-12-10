@@ -19,6 +19,8 @@ mod clock;
 mod control;
 mod devices;
 mod files;
+mod free_sleep;
+mod free_sleep_history;
 mod history;
 mod imports;
 mod labels;
@@ -50,6 +52,10 @@ const USAGE: &str = "usage:
   bedussi-hub pair [--dir DIR] [--host HOST] [--port PORT] [--name NAME]
   bedussi-hub install [--dir DIR] MANIFEST   install DIR/update/package (signed)
   bedussi-hub guard [--dir DIR]              watch a switch (started by one)
+  bedussi-hub import-free-sleep [--dir DIR] [--write] SETTINGS SCHEDULES
+                                             free-sleep settings as profiles
+  bedussi-hub import-free-sleep-history [--dir DIR] [--write] DB
+                                             free-sleep's sleep records and vitals
   bedussi-hub version
 
   --listen  HTTPS address (default 0.0.0.0:8790)
@@ -355,6 +361,8 @@ fn main() {
     match argv.first().map(String::as_str) {
         Some("guard") => std::process::exit(update::guard_main(&argv[1..])),
         Some("install") => std::process::exit(update::install_main(&argv[1..])),
+        Some("import-free-sleep") => std::process::exit(free_sleep::main(&argv[1..])),
+        Some("import-free-sleep-history") => std::process::exit(free_sleep_history::main(&argv[1..])),
         Some("version" | "--version") => {
             println!("{}", update::VERSION);
             return;
@@ -404,8 +412,9 @@ fn pair(args: &Args, identity: &tls::Identity, name: &str) {
 
 fn serve(args: &Args, identity: &tls::Identity, name: String) {
     let wants_control = fs::read_to_string(args.dir.join("mode")).is_ok_and(|m| m.trim() == "control");
-    let mode = if wants_control && control::dac_service_active() {
-        eprintln!("bedussi-hub: mode is control but Eight Sleep's dac.service is running; staying in shadow mode");
+    let other = if wants_control { control::other_controller_active() } else { None };
+    let mode = if let Some(other) = other {
+        eprintln!("bedussi-hub: mode is control but {other} is running; staying in shadow mode");
         Mode::Shadow
     } else if wants_control {
         Mode::Control
