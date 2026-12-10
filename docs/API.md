@@ -568,7 +568,10 @@ a second per side) and, every 10 s, for each side whose piezo shows a pulse
 - `hr`: heart rate, beats a minute, over the last 30 s;
 - `br`: breathing rate, breaths a minute, over the last 60 s (null when
   there's no heart rate: the water pump looks like breathing on an empty bed);
-- `hrv`: SDNN of the beat intervals over the last 300 s, ms.
+- `hrv`: RMSSD of the beat intervals over the last 300 s, ms, the measure
+  Eight Sleep reports (and imports store as `hrv`). Hubs before 2026-12-10
+  stored SDNN here, which reads several times higher; older points and
+  session summaries keep that value.
 
 Each comes with a quality from 0 to 1 (`hrQuality`, `brQuality`,
 `hrvQuality`; for HRV, the share of the 300 s covered by good beats). A value

@@ -34,7 +34,12 @@ struct Args {
 }
 
 fn parse_args() -> Result<Args, String> {
-    let mut a = Args { files: Vec::new(), all: false, csv: false, cfg: Config::default() };
+    let mut a = Args {
+        files: Vec::new(),
+        all: false,
+        csv: false,
+        cfg: Config::default(),
+    };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
         match arg.as_str() {
@@ -51,6 +56,7 @@ fn parse_args() -> Result<Args, String> {
                     "minHrQuality" => a.cfg.min_hr_quality = v,
                     "minBrQuality" => a.cfg.min_br_quality = v,
                     "minHrvCoverage" => a.cfg.min_hrv_coverage = v,
+                    "minBeatMatch" => a.cfg.min_beat_match = v,
                     "movementRatio" => a.cfg.movement_ratio = v,
                     _ => return Err(format!("unknown setting {k}")),
                 }
@@ -69,7 +75,10 @@ fn unhex(s: &str) -> Option<Vec<u8>> {
     if !s.len().is_multiple_of(2) {
         return None;
     }
-    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok()).collect()
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok())
+        .collect()
 }
 
 fn read_records(path: &str, f: &mut impl FnMut(Record)) -> io::Result<()> {
@@ -89,12 +98,18 @@ fn read_records(path: &str, f: &mut impl FnMut(Record)) -> io::Result<()> {
         }
         return Ok(());
     }
-    let reader: Box<dyn Read> = if path == "-" { Box::new(io::stdin()) } else { Box::new(File::open(path)?) };
+    let reader: Box<dyn Read> = if path == "-" {
+        Box::new(io::stdin())
+    } else {
+        Box::new(File::open(path)?)
+    };
     for line in BufReader::new(reader).lines() {
         // A cut-off gzip stream ends in an error; keep what came before.
         let Ok(line) = line else { break };
         let mut parts = line.split_whitespace();
-        let (Some(_), Some(_), Some(hex)) = (parts.next(), parts.next(), parts.next()) else { continue };
+        let (Some(_), Some(_), Some(hex)) = (parts.next(), parts.next(), parts.next()) else {
+            continue;
+        };
         if let Some(r) = unhex(hex).and_then(|b| decode_record(&b).ok()) {
             f(r);
         }
@@ -138,7 +153,13 @@ fn main() -> ExitCode {
     let mut bucketer = Bucketer::new(&pcfg);
     let mut engine = Engine::new(args.cfg.clone());
     let mut busy = Duration::ZERO;
-    let mut stats = [0, 1].map(|_| Stats { windows: 0, gated: 0, hr: Vec::new(), br: Vec::new(), hrv: Vec::new() });
+    let mut stats = [0, 1].map(|_| Stats {
+        windows: 0,
+        gated: 0,
+        hr: Vec::new(),
+        br: Vec::new(),
+        hrv: Vec::new(),
+    });
     let (mut first, mut last) = (i64::MAX, i64::MIN);
     if args.csv {
         println!("side,start_ms,piezo_range,hr,hr_q,br,br_q,hrv,hrv_q");
@@ -147,7 +168,9 @@ fn main() -> ExitCode {
     let mut on_closed = |b: Bucket, engine: &mut Engine, busy: &mut Duration| {
         let st = &mut stats[b.side.index()];
         st.windows += 1;
-        let pulse = b.piezo_range().is_some_and(|r| r >= pcfg.piezo_range_threshold);
+        let pulse = b
+            .piezo_range()
+            .is_some_and(|r| r >= pcfg.piezo_range_threshold);
         if !(pulse || args.all) {
             return;
         }
@@ -224,7 +247,11 @@ fn main() -> ExitCode {
         );
     }
     let computed: usize = stats.iter().map(|s| s.gated).sum();
-    let per_s = if span_s > 0.0 { busy.as_secs_f64() / span_s * 100.0 } else { 0.0 };
+    let per_s = if span_s > 0.0 {
+        busy.as_secs_f64() / span_s * 100.0
+    } else {
+        0.0
+    };
     eprintln!(
         "engine CPU: {:.3} s for {span_s:.0} s of data = {per_s:.4} % of one core here ({} windows computed)",
         busy.as_secs_f64(),

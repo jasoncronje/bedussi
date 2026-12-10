@@ -103,7 +103,7 @@ pub struct Summary {
     pub hr: Option<Stat>,
     /// Breathing rate, breaths a minute.
     pub br: Option<Stat>,
-    /// HRV (SDNN over 300 s), ms. Experimental.
+    /// HRV (RMSSD over 300 s; SDNN before 2026-12-10), ms. Experimental.
     pub hrv: Option<Stat>,
     /// Bed temperature as the sensor reports it.
     pub bed_temp: Option<Stat>,
