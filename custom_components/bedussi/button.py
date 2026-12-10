@@ -1,4 +1,4 @@
-"""Buttons: stop or snooze a ringing alarm, and one per Base preset."""
+"""Buttons: stop or snooze a ringing alarm, prime, recalibrate presence, one per Base preset."""
 
 from __future__ import annotations
 
@@ -6,17 +6,17 @@ import time
 from typing import Any
 
 from homeassistant.components.button import ButtonEntity
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from .api import BedussiError, CommandRefused
 from .coordinator import BedussiConfigEntry, BedussiCoordinator
-from .entity import BedussiEntity, add_dynamic, node_of, slug
+from .entity import SIDES, BedussiEntity, add_dynamic, name_slug, node_of, slug
 
 PARALLEL_UPDATES = 1
-
-SNOOZE_MINUTES = 9
 
 
 async def async_setup_entry(
@@ -25,7 +25,14 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     coordinator = entry.runtime_data
-    async_add_entities([StopAlarmButton(coordinator), SnoozeAlarmButton(coordinator)])
+    async_add_entities(
+        [
+            StopAlarmButton(coordinator),
+            SnoozeAlarmButton(coordinator),
+            PrimeButton(coordinator),
+            *(CalibrateButton(coordinator, side) for side in SIDES),
+        ]
+    )
 
     def ids(data: dict[str, Any]) -> list[str]:
         return [p["id"] for p in data.get("presets") or [] if isinstance(p.get("id"), str)]
@@ -50,8 +57,41 @@ class StopAlarmButton(BedussiEntity, ButtonEntity):
         await self.coordinator.async_command({"type": "stopAlarm"})
 
 
+class PrimeButton(BedussiEntity, ButtonEntity):
+    """Starts priming now. Control mode only."""
+
+    _attr_translation_key = "prime"
+    _attr_icon = "mdi:water-sync"
+
+    def __init__(self, coordinator: BedussiCoordinator) -> None:
+        super().__init__(coordinator, "button", "hub", "prime")
+
+    async def async_press(self) -> None:
+        await self.coordinator.async_command({"type": "prime"})
+
+
+class CalibrateButton(BedussiEntity, ButtonEntity):
+    """"This side of the bed is empty now": a new presence baseline."""
+
+    _attr_translation_key = "calibrate_presence"
+    _attr_icon = "mdi:bed-empty"
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(self, coordinator: BedussiCoordinator, side: str) -> None:
+        super().__init__(coordinator, "button", side, f"{side}_calibrate_presence")
+        self.side = side
+
+    async def async_press(self) -> None:
+        try:
+            await self.coordinator.client.calibrate(self.side)
+        except CommandRefused as err:
+            raise HomeAssistantError(f"The hub refused it: {err}") from err
+        except BedussiError as err:
+            raise HomeAssistantError(f"Bedussi hub unreachable: {err}") from err
+
+
 class SnoozeAlarmButton(BedussiEntity, ButtonEntity):
-    """Snoozes every alarm ringing now, 9 minutes, as the MQTT button did."""
+    """Snoozes every alarm ringing now, for the snooze length (9 minutes by default)."""
 
     _attr_translation_key = "snooze_alarm"
     _attr_icon = "mdi:alarm-snooze"
@@ -69,8 +109,9 @@ class SnoozeAlarmButton(BedussiEntity, ButtonEntity):
         if not ringing:
             raise HomeAssistantError("No alarm is ringing")
         for alarm_id in ringing:
+            minutes = self.coordinator.snooze_minutes
             await self.coordinator.async_command(
-                {"type": "snoozeAlarm", "alarmId": alarm_id, "minutes": SNOOZE_MINUTES}
+                {"type": "snoozeAlarm", "alarmId": alarm_id, "minutes": minutes}
             )
 
 
@@ -80,7 +121,17 @@ class PresetButton(BedussiEntity, ButtonEntity):
     _attr_icon = "mdi:bed-king-outline"
 
     def __init__(self, coordinator: BedussiCoordinator, preset_id: str) -> None:
-        super().__init__(coordinator, "button", "base", f"base_preset_{slug(preset_id)}")
+        preset = next(
+            (p for p in (coordinator.data or {}).get("presets") or [] if p.get("id") == preset_id),
+            {},
+        )
+        super().__init__(
+            coordinator,
+            "button",
+            "base",
+            f"base_preset_{slug(preset_id)}",
+            f"base_preset_{name_slug(preset.get('name'), preset_id)}",
+        )
         self.preset_id = preset_id
 
     @property

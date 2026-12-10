@@ -106,13 +106,22 @@ class BedussiEntity(CoordinatorEntity[BedussiCoordinator]):
 
     _attr_has_entity_name = True
 
-    def __init__(self, coordinator: BedussiCoordinator, domain: str, device: str, key: str) -> None:
+    def __init__(
+        self,
+        coordinator: BedussiCoordinator,
+        domain: str,
+        device: str,
+        key: str,
+        object_id: str | None = None,
+    ) -> None:
         super().__init__(coordinator)
         self.key = key
         self._attr_unique_id = f"{node_of(coordinator)}_{key}"
         # The same entity ids as the MQTT bridge, so automations carry over
-        # once its entities are gone.
-        self.entity_id = f"{domain}.bedussi_{key}"
+        # once its entities are gone. Profiles, presets and alarms are named
+        # (`object_id`); their first ids held the hub's UUIDs (`legacy_entity_id`).
+        self.entity_id = f"{domain}.bedussi_{object_id or key}"
+        self.legacy_entity_id = f"{domain}.bedussi_{key}" if object_id else None
         self._attr_device_info = device_info(coordinator, device)
 
     @property
@@ -149,7 +158,9 @@ def add_dynamic(
         new = current - known
         if new:
             known.update(new)
-            async_add_entities([e for i in sorted(new) for e in make(i)])
+            entities = [e for i in sorted(new) for e in make(i)]
+            rename_legacy(coordinator, entities)
+            async_add_entities(entities)
         gone = known - current
         if gone:
             registry = er.async_get(coordinator.hass)
@@ -162,3 +173,26 @@ def add_dynamic(
 
     sync()
     entry.async_on_unload(coordinator.async_add_listener(sync))
+
+
+def name_slug(name: Any, fallback: str) -> str:
+    """An entity id part from a name; the id's slug when the name has none."""
+    value = re.sub(r"_+", "_", slug(str(name or ""))).strip("_")
+    return value or slug(fallback)
+
+
+@callback
+def rename_legacy(coordinator: BedussiCoordinator, entities: list[Entity]) -> None:
+    """Move entities still on their UUID entity id to the named one.
+
+    Only ids that were never renamed by hand; a taken name is left alone.
+    """
+    registry = er.async_get(coordinator.hass)
+    for entity in entities:
+        legacy = getattr(entity, "legacy_entity_id", None)
+        if not legacy or entity.entity_id == legacy or not entity.unique_id:
+            continue
+        domain = legacy.split(".", 1)[0]
+        current = registry.async_get_entity_id(domain, DOMAIN, entity.unique_id)
+        if current == legacy and not registry.async_is_registered(entity.entity_id):
+            registry.async_update_entity(legacy, new_entity_id=entity.entity_id)

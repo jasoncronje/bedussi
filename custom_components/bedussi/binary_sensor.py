@@ -1,4 +1,4 @@
-"""Binary sensors: occupancy, alarms ringing, water, priming, the Base moving."""
+"""Binary sensors: occupancy, alarms ringing, water, priming, the Base, links, the clock."""
 
 from __future__ import annotations
 
@@ -25,6 +25,7 @@ PARALLEL_UPDATES = 0
 @dataclass(frozen=True, kw_only=True)
 class BedussiBinaryDescription(BinarySensorEntityDescription):
     value: Callable[[dict[str, Any]], bool | None]
+    attributes: Callable[[dict[str, Any]], dict[str, Any]] | None = None
 
 
 def _occupied(side: str) -> Callable[[dict[str, Any]], bool | None]:
@@ -89,6 +90,31 @@ HUB_BINARY = [
         device_class=BinarySensorDeviceClass.RUNNING,
         value=lambda d: dig(d, "water", "isPriming"),
     ),
+    BedussiBinaryDescription(
+        key="pod_connected",
+        translation_key="pod_connected",
+        device_class=BinarySensorDeviceClass.CONNECTIVITY,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value=lambda d: dig(d, "frank", "up"),
+    ),
+    BedussiBinaryDescription(
+        key="clock_untrusted",
+        translation_key="clock_untrusted",
+        device_class=BinarySensorDeviceClass.PROBLEM,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value=lambda d: _negate(dig(d, "clock", "trusted")),
+        attributes=lambda d: {"reason": dig(d, "clock", "reason")},
+    ),
+]
+
+SPEAKER_BINARY = [
+    BedussiBinaryDescription(
+        key="speaker_connected",
+        translation_key="speaker_connected",
+        device_class=BinarySensorDeviceClass.CONNECTIVITY,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value=lambda d: dig(d, "speaker", "connected"),
+    ),
 ]
 
 BASE_BINARY = [
@@ -97,6 +123,13 @@ BASE_BINARY = [
         translation_key="base_moving",
         device_class=BinarySensorDeviceClass.MOVING,
         value=lambda d: dig(d, "base", "isMoving"),
+    ),
+    BedussiBinaryDescription(
+        key="base_connected",
+        translation_key="base_connected",
+        device_class=BinarySensorDeviceClass.CONNECTIVITY,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value=lambda d: dig(d, "base", "connected"),
     ),
 ]
 
@@ -109,6 +142,7 @@ async def async_setup_entry(
     coordinator = entry.runtime_data
     entities = [BedussiBinarySensor(coordinator, "hub", d.key, d) for d in HUB_BINARY]
     entities += [BedussiBinarySensor(coordinator, "base", d.key, d) for d in BASE_BINARY]
+    entities += [BedussiBinarySensor(coordinator, "speaker", d.key, d) for d in SPEAKER_BINARY]
     for i, side in enumerate(SIDES):
         entities += [
             BedussiBinarySensor(coordinator, side, f"{side}_{d.key}", d)
@@ -134,3 +168,8 @@ class BedussiBinarySensor(BedussiEntity, BinarySensorEntity):
     def is_on(self) -> bool | None:
         value = self.entity_description.value(self.state_data)
         return None if value is None else bool(value)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        attributes = self.entity_description.attributes
+        return attributes(self.state_data) if attributes else None

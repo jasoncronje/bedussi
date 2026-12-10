@@ -53,46 +53,172 @@
   },
   "entity": {
     "binary_sensor": {
-      "occupancy": { "name": "Occupied" },
-      "calibration_stale": { "name": "Presence calibration stale" },
-      "alarm_ringing": { "name": "Alarm ringing" },
-      "water_empty": { "name": "Water tank" },
-      "needs_priming": { "name": "Needs priming" },
-      "priming": { "name": "Priming" },
-      "base_moving": { "name": "Moving" }
+      "occupancy": {
+        "name": "Occupied"
+      },
+      "calibration_stale": {
+        "name": "Presence calibration stale"
+      },
+      "alarm_ringing": {
+        "name": "Alarm ringing"
+      },
+      "water_empty": {
+        "name": "Water tank"
+      },
+      "needs_priming": {
+        "name": "Needs priming"
+      },
+      "priming": {
+        "name": "Priming"
+      },
+      "base_moving": {
+        "name": "Moving"
+      },
+      "pod_connected": {
+        "name": "Pod connected"
+      },
+      "clock_untrusted": {
+        "name": "Clock problem"
+      },
+      "speaker_connected": {
+        "name": "Connected"
+      },
+      "base_connected": {
+        "name": "Connected"
+      }
     },
     "button": {
-      "stop_alarm": { "name": "Stop alarm" },
-      "snooze_alarm": { "name": "Snooze alarm" }
+      "stop_alarm": {
+        "name": "Stop alarm"
+      },
+      "snooze_alarm": {
+        "name": "Snooze alarm"
+      },
+      "prime": {
+        "name": "Prime"
+      },
+      "calibrate_presence": {
+        "name": "Recalibrate presence"
+      }
     },
     "number": {
-      "level": { "name": "Temperature level" },
-      "base_head": { "name": "Head" },
-      "base_feet": { "name": "Feet" },
-      "speaker_volume": { "name": "Volume" }
+      "level": {
+        "name": "Temperature level"
+      },
+      "base_head": {
+        "name": "Head"
+      },
+      "base_feet": {
+        "name": "Feet"
+      },
+      "speaker_volume": {
+        "name": "Volume"
+      },
+      "hub_light": {
+        "name": "Hub light"
+      },
+      "snooze_minutes": {
+        "name": "Snooze length"
+      }
     },
     "select": {
-      "speaker_sound": { "name": "Sound" }
+      "speaker_sound": {
+        "name": "Sound"
+      },
+      "base_preset": {
+        "name": "Preset"
+      }
     },
     "sensor": {
-      "current_level": { "name": "Current level" },
-      "water_temp": { "name": "Water temperature" },
-      "bed_temp": { "name": "Bed temperature" },
+      "current_level": {
+        "name": "Current level"
+      },
+      "water_temp": {
+        "name": "Water temperature"
+      },
+      "bed_temp": {
+        "name": "Bed temperature"
+      },
       "presence": {
         "name": "Presence",
-        "state": { "in": "In bed", "out": "Out of bed" }
+        "state": {
+          "in": "In bed",
+          "out": "Out of bed"
+        }
       },
-      "next_alarm": { "name": "Next alarm" },
-      "room_temp": { "name": "Room temperature" },
-      "room_humidity": { "name": "Room humidity" },
-      "water_level": { "name": "Water level" },
+      "next_alarm": {
+        "name": "Next alarm"
+      },
+      "room_temp": {
+        "name": "Room temperature"
+      },
+      "room_humidity": {
+        "name": "Room humidity"
+      },
+      "water_level": {
+        "name": "Water level"
+      },
       "mode": {
         "name": "Mode",
-        "state": { "control": "Control", "shadow": "Shadow" }
+        "state": {
+          "control": "Control",
+          "shadow": "Shadow"
+        }
+      },
+      "in_bed_since": {
+        "name": "In bed since"
+      },
+      "heart_rate": {
+        "name": "Heart rate"
+      },
+      "breath_rate": {
+        "name": "Breathing rate"
+      },
+      "hrv": {
+        "name": "HRV"
+      },
+      "last_heart_rate": {
+        "name": "Last night heart rate"
+      },
+      "last_breath_rate": {
+        "name": "Last night breathing rate"
+      },
+      "last_hrv": {
+        "name": "Last night HRV"
+      },
+      "last_time_in_bed": {
+        "name": "Last night time in bed"
+      },
+      "last_exits": {
+        "name": "Last night times up"
+      },
+      "last_in_bed": {
+        "name": "Last night in bed"
+      },
+      "last_out_of_bed": {
+        "name": "Last night out of bed"
+      },
+      "last_prime": {
+        "name": "Last prime"
       }
     },
     "switch": {
-      "power": { "name": "Power" }
+      "power": {
+        "name": "Power"
+      },
+      "daily_prime": {
+        "name": "Daily prime"
+      }
+    },
+    "time": {
+      "daily_prime_time": {
+        "name": "Daily prime time"
+      }
+    },
+    "update": {
+      "hub_software": {
+        "name": "Hub software"
+      }
     }
   }
 }

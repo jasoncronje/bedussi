@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from homeassistant.const import CONF_HOST, CONF_PORT
@@ -29,6 +30,15 @@ from custom_components.bedussi.const import (  # noqa: E402
 def auto_enable_custom_integrations(enable_custom_integrations):
     """Load custom_components/bedussi."""
     return
+
+
+@pytest.fixture(autouse=True)
+def no_github():
+    """Tests never reach GitHub; the update test fakes it."""
+    with patch(
+        "custom_components.bedussi.update.HubUpdate._newest_release", return_value=None
+    ) as newest:
+        yield newest
 
 
 @pytest.fixture

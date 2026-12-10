@@ -107,11 +107,19 @@ def initial_state() -> dict[str, Any]:
                 "isPaused": False,
                 "isAway": False,
                 "night": {},
-                "alarms": [{"id": "W1"}],
+                "alarms": [
+                    {"id": "W1", "time": {"minutes": 420}, "isEnabled": True, "weekdays": [2, 3]}
+                ],
             },
         ],
         "profileConflicts": [],
         "coolFastUntilMs": [None, None],
+        "dailyPrime": {
+            "enabled": False,
+            "time": {"minutes": 840},
+            "last": {"atMs": 1796853600000, "outcome": "skipped", "reason": "the left side is on"},
+        },
+        "clock": {"trusted": True, "reason": "ntp"},
         "alarmRingingUntilMs": [None, None],
         "nextAlarmsMs": [1796886000000, None],
         "alarms": [],
@@ -134,6 +142,11 @@ def initial_state() -> dict[str, Any]:
             "bedMode": "twoSleepers",
             "left": {"state": "in", "why": "both", "calibration": {"stale": False}},
             "right": {"state": "unknown", "why": "noBaseline", "calibration": None},
+            "sessions": {
+                "left": {"inAt": 1796845200000, "inBedMs": 8400000, "exits": 0, "inBedNow": True},
+                "right": None,
+                "bed": None,
+            },
         },
         "meta": {"changedMs": 1},
     }
@@ -149,6 +162,19 @@ class FakeHub:
         self._ssl.load_cert_chain(cert, key)
         self.state = initial_state()
         self.commands: list[dict[str, Any]] = []
+        # Polled routes. `points` are returned whatever the range asked.
+        self.points: list[dict[str, Any]] = []
+        self.sessions: list[dict[str, Any]] = []
+        self.calibrated: list[str] = []
+        self.update = {
+            "version": "0.2.0",
+            "channel": "stable",
+            "package": None,
+            "pending": None,
+            "last": None,
+        }
+        self.package: bytes | None = None
+        self.installed_manifest: dict[str, Any] | None = None
         self.tokens = {TOKEN}
         self.codes = {SHORT_CODE}
         self.paired: list[str] = []
@@ -156,6 +182,7 @@ class FakeHub:
         self._version = 0
         self._streams: set[web.StreamResponse] = set()
         self._runner: web.AppRunner | None = None
+        self._closing = False
         self.port = 0
         self.host = "127.0.0.1"
 
@@ -203,6 +230,8 @@ class FakeHub:
         return web.json_response(self.state)
 
     async def _events(self, request: web.Request) -> web.StreamResponse:
+        if self._closing:
+            return web.json_response({"error": "stopping"}, status=503)
         if not self._authed(request):
             return web.json_response({"error": "unauthorized"}, status=401)
         resp = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
@@ -242,12 +271,61 @@ class FakeHub:
             s["speaker"]["playingId"] = cmd["id"]
         elif kind == "stopSound":
             s["speaker"]["playingId"] = None
+        elif kind == "setLedBrightness":
+            s["frank"]["ledBrightness"] = cmd["level"]
+        elif kind == "setDailyPrime":
+            s["dailyPrime"].update(enabled=cmd["enabled"], time=cmd["time"])
         elif kind == "saveProfile":
             p = cmd["profile"]
             others = [x for x in s["profiles"] if x["id"] != p["id"]]
             s["profiles"] = [*others, p]
         await self.push()
         return web.json_response({"ok": True})
+
+    async def _metrics(self, request: web.Request) -> web.Response:
+        if not self._authed(request):
+            return web.json_response({"error": "unauthorized"}, status=401)
+        if "fromMs" not in request.query or "toMs" not in request.query:
+            return web.json_response({"error": "fromMs and toMs are required"}, status=400)
+        return web.json_response({"uncalibrated": True, "windowSecs": 10, "points": self.points})
+
+    async def _sessions(self, request: web.Request) -> web.Response:
+        if not self._authed(request):
+            return web.json_response({"error": "unauthorized"}, status=401)
+        return web.json_response({"sessions": self.sessions})
+
+    async def _calibrate(self, request: web.Request) -> web.Response:
+        if not self._authed(request):
+            return web.json_response({"error": "unauthorized"}, status=401)
+        self.calibrated.append((await request.json())["side"])
+        return web.json_response({"ok": True})
+
+    async def _update(self, request: web.Request) -> web.Response:
+        if not self._authed(request):
+            return web.json_response({"error": "unauthorized"}, status=401)
+        return web.json_response(self.update)
+
+    async def _package(self, request: web.Request) -> web.Response:
+        if not self._authed(request):
+            return web.json_response({"error": "unauthorized"}, status=401)
+        self.package = await request.read()
+        digest = hashlib.sha256(self.package).hexdigest()
+        return web.json_response({"size": len(self.package), "sha256": digest, "receivedMs": 1})
+
+    async def _install(self, request: web.Request) -> web.Response:
+        if not self._authed(request):
+            return web.json_response({"error": "unauthorized"}, status=401)
+        manifest = json.loads(await request.read())
+        if self.package is None or hashlib.sha256(self.package).hexdigest() != manifest["sha256"]:
+            return web.json_response({"error": "no matching package"}, status=409)
+        self.installed_manifest = manifest
+        # The switch is instant here: the new version reports itself.
+        old = self.update["version"]
+        self.update.update(version=manifest["version"], package=None)
+        self.update["last"] = {"result": "installed", "from": old, "to": manifest["version"]}
+        self.state["hub"]["version"] = manifest["version"]
+        await self.push()
+        return web.json_response({"switching": True, "to": manifest["version"]}, status=202)
 
     async def start(self) -> None:
         app = web.Application()
@@ -256,6 +334,12 @@ class FakeHub:
         app.router.add_get("/v1/state", self._state)
         app.router.add_get("/v1/events", self._events)
         app.router.add_post("/v1/commands", self._command)
+        app.router.add_get("/v1/metrics", self._metrics)
+        app.router.add_get("/v1/sessions", self._sessions)
+        app.router.add_post("/v1/presence/calibrate", self._calibrate)
+        app.router.add_get("/v1/update", self._update)
+        app.router.add_put("/v1/update/package", self._package)
+        app.router.add_post("/v1/update/install", self._install)
         self._runner = web.AppRunner(app, shutdown_timeout=0.1)
         await self._runner.setup()
         site = web.TCPSite(self._runner, self.host, 0, ssl_context=self._ssl)
@@ -263,7 +347,11 @@ class FakeHub:
         self.port = self._runner.addresses[0][1]
 
     async def stop(self) -> None:
+        # No new streams, then end the open ones; a stream that connected
+        # while stopping would outlive the test.
+        self._closing = True
         await self.drop_streams()
         if self._runner:
             await self._runner.cleanup()
+        await self.drop_streams()
         self._dir.cleanup()

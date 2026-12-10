@@ -1,4 +1,4 @@
-"""Sensors: levels, temperatures, presence, next alarm, room, water, mode."""
+"""Sensors: levels, temperatures, presence, vitals, last night, alarms, room, water, mode."""
 
 from __future__ import annotations
 
@@ -13,8 +13,13 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfTemperature
-from homeassistant.core import HomeAssistant
+from homeassistant.const import (
+    PERCENTAGE,
+    EntityCategory,
+    UnitOfTemperature,
+    UnitOfTime,
+)
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .coordinator import BedussiConfigEntry, BedussiCoordinator
@@ -26,9 +31,17 @@ PARALLEL_UPDATES = 0
 @dataclass(frozen=True, kw_only=True)
 class BedussiSensorDescription(SensorEntityDescription):
     value: Callable[[dict[str, Any]], Any]
+    # Extra attributes, from the same data as `value`.
+    attributes: Callable[[dict[str, Any]], dict[str, Any] | None] | None = None
+    # Reads the polled vitals and sessions instead of the pushed state.
+    metric: bool = False
 
 
-def _temperature(key: str, value: Callable[[dict[str, Any]], Any]) -> BedussiSensorDescription:
+def _temperature(
+    key: str,
+    value: Callable[[dict[str, Any]], Any],
+    category: EntityCategory | None = None,
+) -> BedussiSensorDescription:
     return BedussiSensorDescription(
         key=key,
         translation_key=key,
@@ -36,8 +49,97 @@ def _temperature(key: str, value: Callable[[dict[str, Any]], Any]) -> BedussiSen
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=1,
+        entity_category=category,
         value=value,
     )
+
+
+BPM = "bpm"
+BREATHS = "breaths/min"
+MS = UnitOfTime.MILLISECONDS
+VITALS = (("heart_rate", "hr", BPM, "mdi:heart-pulse"),
+          ("breath_rate", "br", BREATHS, "mdi:lungs"),
+          ("hrv", "hrv", MS, "mdi:heart-flash"))
+
+
+def _vital(side: str, key: str, field: str, unit: str, icon: str) -> BedussiSensorDescription:
+    """Live: the side's newest point in the last minute. Unknown out of bed."""
+    return BedussiSensorDescription(
+        key=key,
+        translation_key=key,
+        native_unit_of_measurement=unit,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
+        icon=icon,
+        metric=True,
+        value=lambda m: dig(m, "vitals", side, field),
+        attributes=lambda m: {
+            "quality": dig(m, "vitals", side, f"{field}Quality"),
+            "measured_at": _timestamp(dig(m, "vitals", side, "startMs")),
+            "uncalibrated": True,
+        },
+    )
+
+
+def _session_attributes(side: str) -> Callable[[dict[str, Any]], dict[str, Any] | None]:
+    def attributes(m: dict[str, Any]) -> dict[str, Any] | None:
+        session = dig(m, "sessions", side)
+        if not session:
+            return None
+        return {
+            "date": session.get("date"),
+            "kind": session.get("kind"),
+            "who": session.get("who"),
+            "in_bed_at": _timestamp(session.get("inMs")),
+            "out_of_bed_at": _timestamp(session.get("outMs")),
+        }
+
+    return attributes
+
+
+def _session_vital(
+    side: str, key: str, field: str, unit: str, icon: str
+) -> BedussiSensorDescription:
+    """Last night's average, with its 10th and 90th percentiles and coverage."""
+    session = _session_attributes(side)
+
+    def attributes(m: dict[str, Any]) -> dict[str, Any] | None:
+        summary = dig(m, "sessions", side, "summary", field) or {}
+        base = session(m)
+        if base is None:
+            return None
+        return {
+            **base,
+            "low": summary.get("low"),
+            "high": summary.get("high"),
+            "coverage": summary.get("coverage"),
+        }
+
+    return BedussiSensorDescription(
+        key=f"last_{key}",
+        translation_key=f"last_{key}",
+        native_unit_of_measurement=unit,
+        suggested_display_precision=0,
+        icon=icon,
+        metric=True,
+        value=lambda m: dig(m, "sessions", side, "summary", field, "avg"),
+        attributes=attributes,
+    )
+
+
+def _minutes(ms: Any) -> float | None:
+    return round(ms / 60000, 1) if isinstance(ms, (int, float)) else None
+
+
+def _in_bed_since(side: str) -> Callable[[dict[str, Any]], datetime | None]:
+    def value(d: dict[str, Any]) -> datetime | None:
+        sessions = dig(d, "presence", "sessions") or {}
+        session = sessions.get(side) or sessions.get("bed")
+        if not session or not session.get("inBedNow", True):
+            return None
+        return _timestamp(session.get("inAt"))
+
+    return value
 
 
 def _presence(side: str) -> Callable[[dict[str, Any]], Any]:
@@ -55,6 +157,7 @@ def _timestamp(ms: Any) -> datetime | None:
 
 
 def side_sensors(side: str, i: int) -> list[BedussiSensorDescription]:
+    session = _session_attributes(side)
     return [
         BedussiSensorDescription(
             key="current_level",
@@ -63,15 +166,65 @@ def side_sensors(side: str, i: int) -> list[BedussiSensorDescription]:
             icon="mdi:thermometer-lines",
             value=lambda d: dig(d, side, "currentLevel"),
         ),
-        _temperature("water_temp", lambda d: dig(d, side, "waterC")),
+        _temperature("water_temp", lambda d: dig(d, side, "waterC"), EntityCategory.DIAGNOSTIC),
         _temperature("bed_temp", lambda d: dig(d, side, "bedC", "side")),
         BedussiSensorDescription(
             key="presence",
             translation_key="presence",
             device_class=SensorDeviceClass.ENUM,
             options=["in", "out"],
+            entity_category=EntityCategory.DIAGNOSTIC,
             icon="mdi:bed",
             value=_presence(side),
+        ),
+        BedussiSensorDescription(
+            key="in_bed_since",
+            translation_key="in_bed_since",
+            device_class=SensorDeviceClass.TIMESTAMP,
+            icon="mdi:bed-clock",
+            value=_in_bed_since(side),
+        ),
+        *(_vital(side, *v) for v in VITALS),
+        *(_session_vital(side, *v) for v in VITALS),
+        BedussiSensorDescription(
+            key="last_time_in_bed",
+            translation_key="last_time_in_bed",
+            device_class=SensorDeviceClass.DURATION,
+            native_unit_of_measurement=UnitOfTime.MINUTES,
+            suggested_unit_of_measurement=UnitOfTime.HOURS,
+            suggested_display_precision=1,
+            icon="mdi:sleep",
+            metric=True,
+            value=lambda m: _minutes(dig(m, "sessions", side, "inBedMs")),
+            attributes=session,
+        ),
+        BedussiSensorDescription(
+            key="last_exits",
+            translation_key="last_exits",
+            icon="mdi:exit-run",
+            metric=True,
+            value=lambda m: dig(m, "sessions", side, "exits"),
+            attributes=lambda m: (
+                None
+                if session(m) is None
+                else {**session(m), "minutes_out": _minutes(dig(m, "sessions", side, "exitMs"))}
+            ),
+        ),
+        BedussiSensorDescription(
+            key="last_in_bed",
+            translation_key="last_in_bed",
+            device_class=SensorDeviceClass.TIMESTAMP,
+            icon="mdi:bed-clock",
+            metric=True,
+            value=lambda m: _timestamp(dig(m, "sessions", side, "inMs")),
+        ),
+        BedussiSensorDescription(
+            key="last_out_of_bed",
+            translation_key="last_out_of_bed",
+            device_class=SensorDeviceClass.TIMESTAMP,
+            icon="mdi:bed-clock",
+            metric=True,
+            value=lambda m: _timestamp(dig(m, "sessions", side, "outMs")),
         ),
         BedussiSensorDescription(
             key="next_alarm",
@@ -106,6 +259,17 @@ HUB_SENSORS = [
         state_class=SensorStateClass.MEASUREMENT,
         icon="mdi:water-percent",
         value=_water_level,
+    ),
+    BedussiSensorDescription(
+        key="last_prime",
+        translation_key="last_prime",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        icon="mdi:water-sync",
+        value=lambda d: _timestamp(dig(d, "dailyPrime", "last", "atMs")),
+        attributes=lambda d: {
+            "outcome": dig(d, "dailyPrime", "last", "outcome"),
+            "reason": dig(d, "dailyPrime", "last", "reason"),
+        },
     ),
     BedussiSensorDescription(
         key="mode",
@@ -148,6 +312,34 @@ class BedussiSensor(BedussiEntity, SensorEntity):
         super().__init__(coordinator, "sensor", device, key)
         self.entity_description = description
 
+    def _source(self) -> dict[str, Any]:
+        if self.entity_description.metric:
+            metrics = self.coordinator.metrics
+            return (metrics.data if metrics else None) or {}
+        return self.state_data
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        metrics = self.coordinator.metrics
+        if self.entity_description.metric and metrics is not None:
+            self.async_on_remove(metrics.async_add_listener(self._handle_metrics_update))
+
+    @callback
+    def _handle_metrics_update(self) -> None:
+        self.async_write_ha_state()
+
+    @property
+    def available(self) -> bool:
+        if not super().available:
+            return False
+        metrics = self.coordinator.metrics
+        return not self.entity_description.metric or bool(metrics and metrics.last_update_success)
+
     @property
     def native_value(self) -> Any:
-        return self.entity_description.value(self.state_data)
+        return self.entity_description.value(self._source())
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        attributes = self.entity_description.attributes
+        return attributes(self._source()) if attributes else None

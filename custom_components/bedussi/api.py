@@ -124,14 +124,28 @@ class BedussiClient:
     def _headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self.token}"} if self.token else {}
 
-    async def _request(self, method: str, path: str, body: Any = None, *, auth: bool = True) -> Any:
+    async def _request(
+        self,
+        method: str,
+        path: str,
+        body: Any = None,
+        *,
+        auth: bool = True,
+        raw: bytes | None = None,
+        content_type: str = "application/octet-stream",
+        timeout: float = REQUEST_TIMEOUT,
+    ) -> Any:
+        headers = self._headers() if auth else {}
+        if raw is not None:
+            headers = {**headers, "Content-Type": content_type}
         try:
-            async with asyncio.timeout(REQUEST_TIMEOUT):
+            async with asyncio.timeout(timeout):
                 async with self._session.request(
                     method,
                     self.base_url + path,
-                    json=body,
-                    headers=self._headers() if auth else {},
+                    json=body if raw is None else None,
+                    data=raw,
+                    headers=headers,
                     ssl=self._pin,
                 ) as resp:
                     if resp.status == 401:
@@ -170,6 +184,38 @@ class BedussiClient:
     async def command(self, command: dict[str, Any]) -> None:
         """`POST /v1/commands`. Raises CommandRefused with the hub's reason."""
         await self._request("POST", "/v1/commands", command)
+
+    async def metrics(self, from_ms: int, to_ms: int) -> list[dict[str, Any]]:
+        """`GET /v1/metrics`: both sides' 10 s points between the two times."""
+        reply = await self._request("GET", f"/v1/metrics?fromMs={from_ms}&toMs={to_ms}")
+        points = reply.get("points") if isinstance(reply, dict) else None
+        return [p for p in points or [] if isinstance(p, dict)]
+
+    async def sessions(self, limit: int = 20) -> list[dict[str, Any]]:
+        """`GET /v1/sessions`: closed sessions, newest first."""
+        reply = await self._request("GET", f"/v1/sessions?limit={limit}")
+        sessions = reply.get("sessions") if isinstance(reply, dict) else None
+        return [s for s in sessions or [] if isinstance(s, dict)]
+
+    async def calibrate(self, side: str) -> None:
+        """`POST /v1/presence/calibrate`: the side's bed is empty now."""
+        await self._request("POST", "/v1/presence/calibrate", {"side": side})
+
+    async def update_status(self) -> dict[str, Any]:
+        """`GET /v1/update`: version, channel, a switch in progress."""
+        return await self._request("GET", "/v1/update")
+
+    async def upload_package(self, binary: bytes) -> dict[str, Any]:
+        """`PUT /v1/update/package`: a release binary, checked against the manifest later."""
+        return await self._request(
+            "PUT", "/v1/update/package", raw=binary, timeout=REQUEST_TIMEOUT * 20
+        )
+
+    async def install(self, manifest: bytes) -> dict[str, Any]:
+        """`POST /v1/update/install` with the manifest exactly as downloaded."""
+        return await self._request(
+            "POST", "/v1/update/install", raw=manifest, content_type="application/json"
+        )
 
     async def events(self) -> AsyncIterator[dict[str, Any]]:
         """`GET /v1/events`: yields the full state on connect and after each change.

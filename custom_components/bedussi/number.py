@@ -1,11 +1,13 @@
-"""Numbers: each side's temperature level, the Base's head and feet, the volume."""
+"""Numbers: side levels, the Base's head and feet, volume, hub light, snooze length."""
 
 from __future__ import annotations
 
-from homeassistant.components.number import NumberEntity, NumberMode
+from homeassistant.components.number import NumberEntity, NumberMode, RestoreNumber
+from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from .const import DEFAULT_SNOOZE_MINUTES
 from .coordinator import BedussiConfigEntry, BedussiCoordinator
 from .entity import SIDES, BedussiEntity, dig
 
@@ -28,6 +30,8 @@ async def async_setup_entry(
             BaseNumber(coordinator, "head"),
             BaseNumber(coordinator, "feet"),
             VolumeNumber(coordinator),
+            LightNumber(coordinator),
+            SnoozeNumber(coordinator),
         ]
     )
 
@@ -120,3 +124,56 @@ class VolumeNumber(BedussiEntity, NumberEntity):
 
     async def async_set_native_value(self, value: float) -> None:
         await self.coordinator.async_command({"type": "setVolume", "volume": round(value)})
+
+
+class LightNumber(BedussiEntity, NumberEntity):
+    """The hub's light, 0..100. The hub keeps it across reboots."""
+
+    _attr_translation_key = "hub_light"
+    _attr_icon = "mdi:led-on"
+    _attr_native_min_value = 0
+    _attr_native_max_value = 100
+    _attr_native_step = 1
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_mode = NumberMode.SLIDER
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(self, coordinator: BedussiCoordinator) -> None:
+        super().__init__(coordinator, "number", "hub", "hub_light")
+
+    @property
+    def native_value(self) -> float | None:
+        return dig(self.state_data, "frank", "ledBrightness")
+
+    async def async_set_native_value(self, value: float) -> None:
+        await self.coordinator.async_command({"type": "setLedBrightness", "level": round(value)})
+
+
+class SnoozeNumber(BedussiEntity, RestoreNumber):
+    """How long the snooze button snoozes, 1..30 minutes. Kept in Home Assistant."""
+
+    _attr_translation_key = "snooze_minutes"
+    _attr_icon = "mdi:alarm-snooze"
+    _attr_native_min_value = 1
+    _attr_native_max_value = 30
+    _attr_native_step = 1
+    _attr_native_unit_of_measurement = UnitOfTime.MINUTES
+    _attr_mode = NumberMode.BOX
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(self, coordinator: BedussiCoordinator) -> None:
+        super().__init__(coordinator, "number", "hub", "snooze_minutes")
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        last = await self.async_get_last_number_data()
+        if last and isinstance(last.native_value, (int, float)):
+            self.coordinator.snooze_minutes = int(last.native_value)
+
+    @property
+    def native_value(self) -> float:
+        return self.coordinator.snooze_minutes
+
+    async def async_set_native_value(self, value: float) -> None:
+        self.coordinator.snooze_minutes = max(1, min(30, round(value))) or DEFAULT_SNOOZE_MINUTES
+        self.async_write_ha_state()

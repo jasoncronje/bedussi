@@ -42,14 +42,14 @@ async def test_entities(hass: HomeAssistant, hub: FakeHub, loaded: MockConfigEnt
     assert state(hass, "binary_sensor.bedussi_base_moving") == "off"
     assert state(hass, "number.bedussi_speaker_volume") == "30"
     assert state(hass, "select.bedussi_speaker_sound") == "Off"
-    assert state(hass, "switch.bedussi_profile_p_alex_paused") == "off"
-    assert state(hass, "switch.bedussi_profile_p_alex_away") == "off"
+    assert state(hass, "switch.bedussi_profile_alex_paused") == "off"
+    assert state(hass, "switch.bedussi_profile_alex_away") == "off"
     assert state(hass, "button.bedussi_stop_alarm") == "unknown"
-    preset = "button.bedussi_base_preset_bed00000_0000_4000_8000_000000000002"
+    preset = "button.bedussi_base_preset_sleep"
     assert state(hass, preset) == "unknown"
     assert hass.states.get(preset).attributes["friendly_name"] == "Bedussi Base Preset Sleep"
     assert (
-        hass.states.get("switch.bedussi_profile_p_alex_away").attributes["friendly_name"]
+        hass.states.get("switch.bedussi_profile_alex_away").attributes["friendly_name"]
         == "Bedussi profiles Alex away"
     )
     assert (
@@ -79,8 +79,8 @@ async def test_commands(hass: HomeAssistant, hub: FakeHub, loaded: MockConfigEnt
     await call("number", "set_value", "number.bedussi_base_feet", value=12)
     await call("number", "set_value", "number.bedussi_speaker_volume", value=55)
     await call("select", "select_option", "select.bedussi_speaker_sound", option="Ocean")
-    await call("button", "press", "button.bedussi_base_preset_bed00000_0000_4000_8000_000000000002")
-    await call("switch", "turn_on", "switch.bedussi_profile_p_alex_away")
+    await call("button", "press", "button.bedussi_base_preset_sleep")
+    await call("switch", "turn_on", "switch.bedussi_profile_alex_away")
     await call("select", "select_option", "select.bedussi_speaker_sound", option="Off")
     await call("button", "press", "button.bedussi_stop_alarm")
     assert hub.commands[:6] == [
@@ -94,9 +94,10 @@ async def test_commands(hass: HomeAssistant, hub: FakeHub, loaded: MockConfigEnt
     profile = hub.commands[6]["profile"]
     assert hub.commands[6]["type"] == "saveProfile"
     assert profile["isAway"] is True and profile["isPaused"] is False
-    assert profile["alarms"] == [{"id": "W1"}], "the whole profile goes back"
+    assert profile["alarms"] == hub.state["profiles"][0]["alarms"], "the whole profile goes back"
+    assert profile["alarms"][0]["time"] == {"minutes": 420}
     assert hub.commands[7:] == [{"type": "stopSound"}, {"type": "stopAlarm"}]
-    await wait_for(hass, lambda: state(hass, "switch.bedussi_profile_p_alex_away") == "on")
+    await wait_for(hass, lambda: state(hass, "switch.bedussi_profile_alex_away") == "on")
     assert state(hass, "number.bedussi_right_level") == "35"
 
     with pytest.raises(HomeAssistantError, match="No alarm is ringing"):
@@ -130,18 +131,16 @@ async def test_profiles_come_and_go(
         {"id": "P-SAM", "name": "Sam", "zone": "right", "isPaused": True, "isAway": False}
     )
     await hub.push()
-    await wait_for(hass, lambda: state(hass, "switch.bedussi_profile_p_sam_paused") == "on")
+    await wait_for(hass, lambda: state(hass, "switch.bedussi_profile_sam_paused") == "on")
     hub.state["profiles"] = [p for p in hub.state["profiles"] if p["id"] != "P-ALEX"]
     hub.state["presets"] = hub.state["presets"][:1]
     await hub.push()
-    await wait_for(hass, lambda: hass.states.get("switch.bedussi_profile_p_alex_paused") is None)
+    await wait_for(hass, lambda: hass.states.get("switch.bedussi_profile_alex_paused") is None)
     registry = er.async_get(hass)
-    assert registry.async_get("switch.bedussi_profile_p_alex_away") is None
-    assert (
-        registry.async_get("button.bedussi_base_preset_bed00000_0000_4000_8000_000000000002")
-        is None
-    )
-    assert registry.async_get("switch.bedussi_profile_p_sam_away") is not None
+    assert registry.async_get("switch.bedussi_profile_alex_away") is None
+    assert registry.async_get("button.bedussi_base_preset_sleep") is None
+    assert registry.async_get("switch.bedussi_profile_alex_alarm_0700") is None
+    assert registry.async_get("switch.bedussi_profile_sam_away") is not None
 
 
 async def test_reconnect(hass: HomeAssistant, hub: FakeHub, loaded: MockConfigEntry) -> None:
