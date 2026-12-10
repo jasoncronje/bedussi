@@ -6,3 +6,7 @@
 # Eight Sleep 1Password references (local only).
 /tools/eightsleep/credentials.env.op
 tools/hub/.hub-address
+
+# Python (Home Assistant integration and its tests)
+__pycache__/
+.pytest_cache/

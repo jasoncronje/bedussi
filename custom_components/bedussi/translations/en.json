@@ -1,0 +1,98 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Bedussi hub",
+        "description": "The hub's address. On the Mac, `tools/hub/pair.sh` prints it with a code: `Address 192.168.1.50:8790 · code 123456 · check A1B2 C3D4`.",
+        "data": {
+          "host": "Address",
+          "port": "Port"
+        },
+        "data_description": {
+          "host": "The hub's IP address or host name on your network.",
+          "port": "8790 unless you changed it."
+        }
+      },
+      "pair": {
+        "title": "Pair with {name}",
+        "description": "{host} shows the certificate check **{check}**.\n\nCompare it with the check `pair.sh` printed. Only if they match, type the code to pair; if they differ, stop: something else answered at that address.",
+        "data": {
+          "code": "Pairing code"
+        },
+        "data_description": {
+          "code": "The 6-digit code. It works once and expires after 10 minutes."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Pair again with {name}",
+        "description": "The hub no longer accepts this Home Assistant (its device was removed). Run `tools/hub/pair.sh` again, check that it prints **{check}**, and type the new code.",
+        "data": {
+          "code": "Pairing code"
+        }
+      },
+      "reconfigure": {
+        "title": "New address",
+        "description": "The hub's new address. It must be the same hub (the same certificate).",
+        "data": {
+          "host": "Address",
+          "port": "Port"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Can't reach a Bedussi hub there.",
+      "invalid_code": "That code is wrong, used or expired. Run pair.sh for a new one.",
+      "wrong_certificate": "The hub's certificate changed since the check was shown. Start again."
+    },
+    "abort": {
+      "already_configured": "This hub is already set up. Its address was updated.",
+      "reauth_successful": "Paired again.",
+      "reconfigure_successful": "Address updated.",
+      "wrong_hub": "That is a different hub (another certificate). Add it as a new hub instead."
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "occupancy": { "name": "Occupied" },
+      "calibration_stale": { "name": "Presence calibration stale" },
+      "alarm_ringing": { "name": "Alarm ringing" },
+      "water_empty": { "name": "Water tank" },
+      "needs_priming": { "name": "Needs priming" },
+      "priming": { "name": "Priming" },
+      "base_moving": { "name": "Moving" }
+    },
+    "button": {
+      "stop_alarm": { "name": "Stop alarm" },
+      "snooze_alarm": { "name": "Snooze alarm" }
+    },
+    "number": {
+      "level": { "name": "Temperature level" },
+      "base_head": { "name": "Head" },
+      "base_feet": { "name": "Feet" },
+      "speaker_volume": { "name": "Volume" }
+    },
+    "select": {
+      "speaker_sound": { "name": "Sound" }
+    },
+    "sensor": {
+      "current_level": { "name": "Current level" },
+      "water_temp": { "name": "Water temperature" },
+      "bed_temp": { "name": "Bed temperature" },
+      "presence": {
+        "name": "Presence",
+        "state": { "in": "In bed", "out": "Out of bed" }
+      },
+      "next_alarm": { "name": "Next alarm" },
+      "room_temp": { "name": "Room temperature" },
+      "room_humidity": { "name": "Room humidity" },
+      "water_level": { "name": "Water level" },
+      "mode": {
+        "name": "Mode",
+        "state": { "control": "Control", "shadow": "Shadow" }
+      }
+    },
+    "switch": {
+      "power": { "name": "Power" }
+    }
+  }
+}

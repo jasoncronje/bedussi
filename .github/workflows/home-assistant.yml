@@ -1,0 +1,44 @@
+name: Home Assistant integration
+
+on:
+  push:
+    paths:
+      - "custom_components/**"
+      - "tests/homeassistant/**"
+      - "hacs.json"
+      - ".github/workflows/home-assistant.yml"
+  pull_request:
+    paths:
+      - "custom_components/**"
+      - "tests/homeassistant/**"
+      - "hacs.json"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  hassfest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: home-assistant/actions/hassfest@master
+
+  hacs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: hacs/action@main
+        with:
+          category: integration
+          # Not in the HACS default list: installed as a custom repository.
+          ignore: brands description topics
+
+  pytest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: pip install -r tests/homeassistant/requirements.txt
+      - run: python -m pytest tests/homeassistant -q
