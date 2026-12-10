@@ -3,7 +3,7 @@
 How the hub starts a profile's night when the sleeper goes to bed before the scheduled bedtime.
 
 > [!NOTE]
-> Agreed on 2026-12-09. Not built yet.
+> Agreed on 2026-12-09. Shadow mode is built; nothing acts on the bed yet. See [Build status](#build-status).
 
 ## The problem
 
@@ -52,3 +52,9 @@ Live presence has been tested on recordings only. Before it acts on the bed, it 
 ## In the app
 
 The night shows how it started, for example "Night started 21:40, in bed" or "Night started 22:30, by schedule".
+
+## Build status
+
+- Done (`crates/bedussi-hub/src/schedule/night_start.rs`): shadow mode. Every 10 s the presence thread checks each running profile (not paused, Away or napping) against the rules above and logs what it would do: `night start (shadow): …` in the hub's log and one JSON line per event in `/persistent/bedussi/night-start.jsonl` (`start`, `cancel`, and a `night` line at each bedtime with `earlyStartMs`, null for the clock). Manual turn-ons come from `setPower` on, or `setLevel` on a side that was off, through the API (the app and Home Assistant). Runs in shadow and control mode.
+- The watch is in memory: a hub restart in the window starts the 10-minute count again and forgets a turn-on.
+- Left: score the shadow nights, then let a start move the night (Bedtime, Base, Night and Dawn) and show it in the app.

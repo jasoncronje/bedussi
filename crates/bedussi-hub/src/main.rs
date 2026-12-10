@@ -38,7 +38,7 @@ mod update;
 
 use std::fs;
 use std::net::{TcpListener, UdpSocket};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -235,12 +235,17 @@ fn spawn_presence(
     presence: Arc<Mutex<occupancy::Occupancy>>,
     schedule: Arc<Mutex<schedule::Scheduler>>,
     store: Arc<store::Store>,
+    dir: PathBuf,
 ) {
+    let mut night_start = schedule::night_start::Watcher::default();
     thread::spawn(move || loop {
         thread::sleep(Duration::from_secs(10));
         let now = now_ms_i64();
         let buckets = recorder.drain(now);
-        let view = schedule.lock().unwrap_or_else(std::sync::PoisonError::into_inner).view();
+        let (view, tz, manual_on) = {
+            let s = schedule.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            (s.view(), s.tz(), s.manual_on())
+        };
         let mode = occupancy::BedMode::from_profiles(&view.profiles);
         let mut o = presence.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut closed = o.on_buckets(buckets, mode);
@@ -264,12 +269,34 @@ fn spawn_presence(
         o.save_if_due(now, false);
         let next = o.view(now);
         drop(o);
+        if let Some(tz) = tz {
+            let events =
+                night_start.step(now, &tz, &view.profiles, |zone| schedule::night_start::seen(&next, zone), manual_on);
+            log_night_start(&dir, &tz, &events);
+        }
         shared.update(|s| {
             let changed = !s.presence.same_shape(&next);
             s.presence = next;
             changed
         });
     });
+}
+
+/// Night start runs in shadow mode: each event goes to the log and to
+/// `night-start.jsonl`, for scoring against real nights (`docs/NIGHT-START.md`).
+fn log_night_start(dir: &Path, tz: &jiff::tz::TimeZone, events: &[schedule::night_start::Event]) {
+    use std::io::Write;
+    if events.is_empty() {
+        return;
+    }
+    let file = fs::OpenOptions::new().create(true).append(true).open(dir.join("night-start.jsonl"));
+    let mut file = file.map_err(|e| eprintln!("bedussi-hub: night start: {e}")).ok();
+    for e in events {
+        eprintln!("bedussi-hub: night start (shadow): {}", e.describe(tz));
+        if let (Some(f), Ok(line)) = (file.as_mut(), serde_json::to_string(e)) {
+            let _ = writeln!(f, "{line}");
+        }
+    }
 }
 
 /// Moves the Base for the schedule on its own thread, since a move takes
@@ -425,7 +452,7 @@ fn serve(args: &Args, identity: &tls::Identity, name: String) {
         Err(e) => eprintln!("bedussi-hub: importing sessions.jsonl: {e}"),
     }
     let schedule = Arc::new(Mutex::new(schedule));
-    spawn_presence(shared.clone(), recorder.clone(), presence.clone(), schedule.clone(), store.clone());
+    spawn_presence(shared.clone(), recorder.clone(), presence.clone(), schedule.clone(), store.clone(), args.dir.clone());
     let base = Arc::new(base::Base::new());
     let speaker = Arc::new(speaker::Speaker::new(&args.dir));
     speaker.set_time_zone(schedule.lock().unwrap_or_else(std::sync::PoisonError::into_inner).view().time_zone.as_deref());

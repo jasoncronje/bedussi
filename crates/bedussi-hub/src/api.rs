@@ -917,7 +917,23 @@ pub fn command(app: &App, body: &[u8]) -> Reply {
             None => return err(502, "frank has not reported its settings yet"),
         }
     } else {
+        // A level change on a side that is off turns it on.
+        let was_off = |zone: &crate::control::Zone| {
+            let live = app.shared.state().live;
+            zone.sides().iter().any(|s| match s {
+                frank_proto::Side::Left => live.left.is_on != Some(true),
+                frank_proto::Side::Right => live.right.is_on != Some(true),
+            })
+        };
+        let turned_on = match &cmd {
+            Cmd::SetPower { zone, is_on: true } => Some(*zone),
+            Cmd::SetLevel { zone, .. } if was_off(zone) => Some(*zone),
+            _ => None,
+        };
         let mut schedule = lock(&app.schedule);
+        if let Some(zone) = turned_on {
+            schedule.turned_on(zone, now);
+        }
         let effects: Result<Vec<Effect>, String> = match &cmd {
             Cmd::CoolFast { zone, minutes } => Ok(schedule.cool_fast(*zone, *minutes, now, limits)),
             Cmd::StartNap { profile_id, minutes } => schedule.start_nap(profile_id, *minutes, now),

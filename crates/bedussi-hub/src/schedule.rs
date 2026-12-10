@@ -26,6 +26,7 @@ use crate::files;
 use crate::speaker::AlarmSound;
 use crate::taps::{Gesture, Tap, TapAction, TapSettings};
 
+pub mod night_start;
 pub mod presets;
 pub mod prime;
 pub use presets::{BaseAutomation, BaseMove, BasePreset};
@@ -526,6 +527,9 @@ pub struct Scheduler {
     base_move: Option<BaseMove>,
     last_ms: i64,
     clock: Option<ClockView>,
+    /// Per side: the last time the bed was turned on by hand (Unix ms),
+    /// for night start (`night_start`).
+    manual_on: [Option<i64>; 2],
 }
 
 fn time_zone(name: &str) -> Result<TimeZone, String> {
@@ -567,6 +571,7 @@ impl Scheduler {
             base_move: None,
             last_ms: now_ms,
             clock: None,
+            manual_on: [None; 2],
         }
     }
 
@@ -721,6 +726,25 @@ impl Scheduler {
         for &side in zone.sides() {
             self.cool_fast_until[side_index(side)] = None;
         }
+    }
+
+    /// The bed was turned on by hand on `zone`.
+    pub fn turned_on(&mut self, zone: Zone, now: i64) {
+        for &side in zone.sides() {
+            self.manual_on[side_index(side)] = Some(now);
+        }
+    }
+
+    /// Per side, left then right: the last manual turn-on.
+    #[must_use]
+    pub fn manual_on(&self) -> [Option<i64>; 2] {
+        self.manual_on
+    }
+
+    /// The bed's time zone, if set.
+    #[must_use]
+    pub fn tz(&self) -> Option<TimeZone> {
+        self.tz.clone()
     }
 
     pub fn cool_fast(&mut self, zone: Zone, minutes: i32, now: i64, limits: (i32, i32)) -> Vec<Effect> {
