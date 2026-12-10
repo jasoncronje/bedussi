@@ -15,7 +15,7 @@ Where Bedussi is going. No dates: it's built in spare time. For exactly what has
 - **Alarms:** vibration per side, a gentle warm-up before wake, and an alarm sound.
 - **Sleep metrics:** time in bed, heart rate, breathing rate, bed temperature and HRV per night. Shown as uncalibrated at first.
 - **Presence:** knowing when each side is in or out of bed.
-- **Home Assistant:** the bed shows up on its own over MQTT.
+- **Home Assistant:** a native integration, installed through HACS and paired like a phone. No MQTT broker needed.
 - **Hub admin in the app:** status, updates, logs, data export and restart.
 - **Daily prime, tap gestures and Eight Sleep history import:** built, still being checked on a real bed.
 

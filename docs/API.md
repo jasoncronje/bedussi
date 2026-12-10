@@ -465,8 +465,9 @@ Files in the state directory: `presence.json` (baselines, last automatic try, tr
 
 ## MQTT
 
-Home Assistant over MQTT ([HOME-ASSISTANT.md](HOME-ASSISTANT.md) is the user
-guide). Off by default. `PUT /v1/mqtt` takes any of:
+Home Assistant over MQTT. Legacy: the native integration
+(`custom_components/bedussi`, [HOME-ASSISTANT.md](HOME-ASSISTANT.md)) uses the
+routes above instead and replaces this once it is proven. Off by default. `PUT /v1/mqtt` takes any of:
 
 ```json
 {

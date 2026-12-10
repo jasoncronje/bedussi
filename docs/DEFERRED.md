@@ -66,12 +66,6 @@ Things we decided to leave out of v1. Each entry says what it is, why it waits, 
 - **Why deferred:** it needs a relay or an open port, and both add risk. A personal VPN already works.
 - **Unblocked by:** a need the VPN route doesn't cover.
 
-## Custom Home Assistant integration (v2)
-
-- **What:** a native Home Assistant integration that talks to the hub's local API.
-- **Why deferred:** v1 covers Home Assistant through MQTT with auto-discovery.
-- **Unblocked by:** v1 MQTT shipping, plus something MQTT can't express well.
-
 ## Widgets and Live Activities (v2)
 
 - **What:** Home Screen and Lock Screen widgets (bed temperature, last night's sleep) and Live Activities.

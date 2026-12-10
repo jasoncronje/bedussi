@@ -46,7 +46,6 @@ Listed in full, with reasons and what unblocks each, in [DEFERRED.md](DEFERRED.m
 - Automatic snore response (v2).
 - Shortcuts and Siri actions (v2).
 - Widgets and Live Activities (v2).
-- Custom Home Assistant integration (v2).
 - Apple Watch app (no version chosen).
 - Full bed control in the browser.
 - Remote access away from home.
@@ -141,7 +140,7 @@ On the hub, Eight Sleep's cloud process and update services are switched off.
 - If the program crashes, it is restarted automatically.
 - After any crash or restart, the hub restores the exact state from before: temperatures, schedule position, alarms, Base and speaker.
 - There is no forced switch-off. The bed is not turned off because the program went down.
-- While the program is down, Home Assistant sees the hub as offline (MQTT availability), so it can alert.
+- While the program is down, Home Assistant sees the hub as offline (its entities turn unavailable), so it can alert.
 
 To verify in checkpoint 1: what `frank` does on its own while our program is down (whether it holds temperature and fires alarms that were already set).
 
@@ -182,8 +181,9 @@ Security gets more investment than in free-sleep. Details are worked out in desi
 
 ### 5.15 Home Assistant
 
-- The hub publishes to an existing MQTT broker with Home Assistant auto-discovery.
+- A native Home Assistant integration (`custom_components/bedussi`, installed through HACS as a custom repository) talks to the hub's local API: paired like a phone, pinned to the hub's certificate, pushed by the event stream. Moved into v1 on 2026-12-09.
 - Temperature, Base, speaker, alarms and presence appear as devices.
+- The hub's MQTT bridge (publishing to an existing broker with auto-discovery) stays as the legacy path until the integration has replaced it on the owner's Home Assistant.
 
 ### 5.16 Admin tasks in the app
 

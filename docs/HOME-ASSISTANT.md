@@ -1,79 +1,87 @@
 # Home Assistant
 
-Bedussi shows your bed in Home Assistant through MQTT. Once it's set up, the
-bed appears on its own (MQTT discovery): temperature, the Base, the speaker,
-alarms, profiles and presence, ready for dashboards and automations. Nothing
-goes through the internet.
+Bedussi has its own Home Assistant integration. Home Assistant talks to the
+hub directly over your network, the same way the app does: paired once with
+a code, then the hub pushes every change. You get temperature, the Base, the
+speaker, alarms, profiles and presence, ready for dashboards and
+automations. No MQTT broker, and nothing goes through the internet.
+
+The older MQTT bridge still works; see [MQTT (legacy)](#mqtt-legacy).
 
 ## What you need
 
-- Home Assistant with the **MQTT** integration set up.
-- An MQTT broker on your network. The usual one is the **Mosquitto broker**
-  add-on (Settings → Add-ons). Give Bedussi its own login: in the add-on's
-  configuration, or as a Home Assistant user.
-- The Bedussi hub installed and paired with the app.
+- Home Assistant 2025.1 or later, with [HACS](https://hacs.xyz).
+- The Bedussi hub installed (`tools/hub/install.sh`).
+- A Mac with this repository and SSH access to the hub, to print a pairing
+  code (`tools/hub/pair.sh`).
 
-## Turn it on
+## Install
 
-MQTT is off until you give the hub a broker. Send the settings to the hub's
-API from a paired device (the app's settings screen for this is not built
-yet):
+1. In Home Assistant, open **HACS** → ⋮ (top right) → **Custom repositories**.
+2. Repository `https://github.com/jasoncronje/bedussi`, type **Integration**,
+   **Add**.
+3. Find **Bedussi** in HACS, **Download**, then restart Home Assistant
+   (Settings → System → ⏻ → Restart).
 
-```sh
-curl --cacert hub.pem -H "Authorization: Bearer $TOKEN" \
-  -X PUT https://192.168.1.50:8790/v1/mqtt \
-  -d '{"enabled":true,"host":"192.168.1.60","port":1883,"username":"bedussi","password":"…"}'
-```
+Without HACS: copy `custom_components/bedussi` from this repository into
+the `custom_components` folder of your Home Assistant configuration, then
+restart.
 
-`192.168.1.50` is the hub and `192.168.1.60` the broker in this example.
-Then check the link:
+## Pair
 
-```sh
-curl … https://192.168.1.50:8790/v1/mqtt
-```
+1. On the Mac, print a code:
 
-`"status": {"state": "connected"}` means it worked. `error` comes with a
-`lastError` such as `wrong username or password` or `Connection refused`.
-The hub keeps trying every minute or so until it gets through.
+   ```sh
+   tools/hub/pair.sh
+   ```
 
-The password is stored on the hub only (on its card, readable by Bedussi
-alone). It is never shown again, not in the API and not in the logs.
+   The last line reads
+   `Address 192.168.1.50:8790 · code 123456 · check A1B2 C3D4`.
+   The code works once and expires after 10 minutes.
+2. In Home Assistant: Settings → Devices & services → **Add integration** →
+   **Bedussi**.
+3. Type the address (`192.168.1.50`) and keep port `8790`.
+4. The next screen shows the hub's name and a **check**. Compare it with the
+   check `pair.sh` printed. Only if they match, type the 6-digit code and
+   submit. If they differ, stop: something else answered at that address.
 
-### TLS
+Home Assistant now trusts that hub's certificate and nothing else. It shows
+up on the hub as a paired device called *Home Assistant* (Settings → Hub →
+Devices in the app).
 
-For a broker on port 8883 with TLS, add `"tls": true`. If the broker uses
-your own certificate authority (the usual case at home), also send that CA
-certificate as PEM in `caCert`:
+Five wrong codes in a row void every outstanding short code; run `pair.sh`
+again for a new one.
 
-```sh
-jq -n --rawfile ca ca.crt '{tls: true, port: 8883, caCert: $ca}' \
-  | curl … -X PUT https://192.168.1.50:8790/v1/mqtt -d @-
-```
+### When the hub's address changes
 
-`host` must then be the name on the broker's certificate.
+Settings → Devices & services → Bedussi → ⋮ → **Reconfigure**, and type the
+new address. It must be the same hub (the same certificate). Adding the hub
+again also updates the address.
 
-### Turn it off
+### When Home Assistant has to pair again
 
-`{"enabled": false}`. Home Assistant shows the bed as unavailable. To remove
-it from Home Assistant as well, delete the Bedussi devices under Settings →
-Devices.
+If the *Home Assistant* device is removed on the hub (from the app), the hub
+refuses Home Assistant's token. The entities turn unavailable and the
+Bedussi entry asks for attention under Settings → Devices & services
+(**Reconfigure**). Run `pair.sh`, check that it prints the same check value
+as before, and type the new code.
 
 ## What shows up
 
-Five devices, each with its entities:
+Five devices under one hub:
 
 **Bedussi left side** and **Bedussi right side**
 
 | Entity | Type | |
 |---|---|---|
-| Temperature level | number, −100 to 100 | The side's set point, as in the app (−10 to +10 there) |
+| Temperature level | number, −100 to 100 | The side's set point, as in the app (−10 to +10 there). Limited to the hub's limits |
 | Power | switch | Heating or cooling on or off |
 | Current level | sensor | Where the bed is now |
 | Water temperature, Bed temperature | sensor, °C | |
-| Presence | sensor: `in`, `out`, `unknown` | From the bed's sensors. May lag up to 2 minutes |
-| Occupied | binary sensor (occupancy) | The same, as on/off; unknown when presence is |
+| Presence | sensor: In bed, Out of bed | From the bed's sensors, uncalibrated. Unknown while the hub can't tell |
+| Occupied | binary sensor (occupancy) | The same, as on/off |
 | Presence calibration stale | binary sensor (problem) | On when the empty-bed baseline is over 7 days old. Presence still works; the bed needs to be empty for a while, or press "Bed is empty, calibrate now" in the app |
-| Next alarm | timestamp | The next alarm of the profile on this side (a snooze counts) |
+| Next alarm | timestamp | The next alarm of the profile on this side (a snooze counts). Needs a hub with `nextAlarmsMs` (after 2026-12-09) |
 | Alarm ringing | binary sensor | |
 
 **Bedussi** (the hub)
@@ -81,11 +89,12 @@ Five devices, each with its entities:
 | Entity | Type | |
 |---|---|---|
 | Room temperature, Room humidity | sensor | |
+| Water level | sensor, % | The tank |
 | Water tank | binary sensor (problem) | On when the tank needs water |
+| Needs priming | binary sensor (problem) | |
 | Priming | binary sensor | |
-| Stop alarm, Snooze alarm | button | Snooze is 9 minutes |
+| Stop alarm, Snooze alarm | button | Snooze is 9 minutes, for every alarm ringing now |
 | Mode | sensor | `control` when Bedussi runs the bed, `shadow` when Eight Sleep's software does |
-| Last command error | sensor | Why the hub refused the last command from Home Assistant |
 
 **Bedussi Base**: Head and Feet (numbers, in the Eight Sleep app's units),
 Moving, and a button per preset.
@@ -95,7 +104,12 @@ Moving, and a button per preset.
 **Bedussi profiles**: per profile, a *paused* switch and an *away* switch.
 
 Profiles and presets come and go with the app: a new profile gets its
-switches, a deleted one loses them.
+switches at once, a deleted one loses them.
+
+Entity ids start with `bedussi_`, for example `number.bedussi_left_level`,
+`switch.bedussi_left_power`, `binary_sensor.bedussi_left_occupancy`,
+`switch.bedussi_profile_<id>_away`. They are the same ids the MQTT bridge
+used, so automations keep working after a move (see below).
 
 ## Rules
 
@@ -105,15 +119,20 @@ Commands from Home Assistant go through the same checks as the app's:
   commands are refused. The Base, speaker and profile switches still work.
 - **One active profile per side.** Turning a profile's *paused* switch off
   is refused if another active profile already has that side; pause that one
-  first. The switch stays as it was and *Last command error* says why.
+  first.
 - Levels are kept within the hub's limits, like in the app.
+
+A refused command shows an error in Home Assistant with the hub's reason
+(in an automation, in its trace), and the entity keeps its real state.
 
 ## When the hub is down
 
-The hub tells the broker in advance what to say if it disappears (MQTT's
-"last will"). If Bedussi stops or loses the network, every Bedussi entity
-turns **unavailable** within about a minute and a half at most, usually at
-once. An automation on that is the way to be told:
+Home Assistant keeps a connection open to the hub and gets each change as
+it happens. If the hub stops or drops off the network, every Bedussi entity
+turns **unavailable** at once (or within 45 seconds if the network just goes
+quiet). Home Assistant tries again after 1 second, then 2, 4… up to once a
+minute, and the entities come back as soon as the hub answers. An
+automation on that is the way to be told:
 
 ```yaml
 automation:
@@ -129,11 +148,7 @@ automation:
           message: The Bedussi hub is offline.
 ```
 
-The bed keeps its temperature while the program is down, and the hub puts
-everything back when it restarts.
-
-When Home Assistant restarts, the hub sends everything again, so nothing
-needs to be set up twice.
+The bed keeps its temperature while the program is down.
 
 ## Example automations
 
@@ -174,9 +189,58 @@ automation:
           entity_id: switch.bedussi_profile_<id>_away
 ```
 
-Entity ids start with `bedussi_` followed by the names above; check
-Settings → Entities for the exact ones.
+Check Settings → Entities for the exact ids.
+
+## Moving from MQTT
+
+1. Turn the bridge off: `{"enabled": false}` to `PUT /v1/mqtt` (below).
+2. In Home Assistant, delete the five MQTT Bedussi devices (Settings →
+   Devices, each device → ⋮ → Delete), so their entity ids are free.
+3. Install and pair the integration as above. Its entities take the same
+   ids, so automations and dashboards carry on.
+
+If both run at once, the integration's entities get a `_2` suffix.
+
+What's different: the MQTT *Last command error* sensor is gone (a refused
+command now fails visibly where it was sent), and there are two new
+entities, *Water level* and *Needs priming*.
 
 ## For developers
 
-Topics, payloads and the API are in [API.md](API.md#mqtt).
+The integration is in `custom_components/bedussi`; it uses the hub's API
+([API.md](API.md)): `POST /v1/pair`, `GET /v1/state`, `GET /v1/events` and
+`POST /v1/commands`. Tests run against a fake hub with its own certificate:
+
+```sh
+python3.14 -m venv .venv && .venv/bin/pip install -r tests/homeassistant/requirements.txt
+.venv/bin/python -m pytest tests/homeassistant
+```
+
+CI (`.github/workflows/home-assistant.yml`) also runs hassfest and the HACS
+check.
+
+## MQTT (legacy)
+
+The hub can still publish to an MQTT broker with Home Assistant discovery.
+It will be removed once the integration has replaced it. Topics, payloads
+and settings are in [API.md](API.md#mqtt).
+
+It needs the **MQTT** integration and a broker (the **Mosquitto broker**
+add-on, with its own login for Bedussi). MQTT is off until you give the hub
+a broker, from a paired device:
+
+```sh
+curl --cacert hub.pem -H "Authorization: Bearer $TOKEN" \
+  -X PUT https://192.168.1.50:8790/v1/mqtt \
+  -d '{"enabled":true,"host":"192.168.1.60","port":1883,"username":"bedussi","password":"…"}'
+```
+
+`192.168.1.50` is the hub and `192.168.1.60` the broker in this example.
+`GET /v1/mqtt` shows `"status": {"state": "connected"}` when it works, or
+`error` with a `lastError`. For TLS, add `"tls": true` (port 8883) and the
+broker's CA as PEM in `caCert`; `host` must then be the name on the broker's
+certificate. The password stays on the hub and is never shown again.
+
+The bridge shows the same entities as the integration, minus *Water level*
+and *Needs priming*, plus *Last command error*. `{"enabled": false}` turns
+it off.
