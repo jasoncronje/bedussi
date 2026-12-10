@@ -6,8 +6,8 @@
 !/.easignore
 
 **/node_modules/
-/expo/.expo/
-/expo/dist/
-/expo/android/
-/expo/ios/
-/hub-client/dist/
+/expo/.expo
+/expo/dist
+/expo/android
+/expo/ios
+/hub-client/dist
