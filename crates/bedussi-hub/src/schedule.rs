@@ -517,6 +517,29 @@ pub struct View {
     pub profile_conflicts: Vec<Conflict>,
     /// Night start's mode and the nights it started early.
     pub night_start: night_start::Stored,
+    /// Per side, left then right: the stage the side's profile runs now
+    /// (`Scheduler::stages`), null when nothing runs. Filled by `api::publish`.
+    pub profile_stages: [Option<RunningStage>; 2],
+}
+
+/// What a profile is running on a side now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Stage {
+    Bedtime,
+    Night,
+    Dawn,
+    /// An alarm's warm-up has started, or the alarm rings or is snoozed.
+    Alarm,
+    Nap,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunningStage {
+    pub stage: Stage,
+    pub profile_id: String,
+    pub profile_name: String,
 }
 
 pub struct Scheduler {
@@ -615,6 +638,7 @@ impl Scheduler {
             presets: self.stored.presets.clone(),
             profile_conflicts: conflicts(&self.stored.profiles),
             night_start: self.stored.night_start.clone(),
+            profile_stages: [None, None],
         }
     }
 
@@ -1089,6 +1113,38 @@ impl Scheduler {
                 (Some(a), Some(b)) => Some(a.min(b)),
                 (a, b) => a.or(b),
             }
+        })
+    }
+
+    /// Per side, left then right: the stage the side's running profile is in
+    /// at `now`. An alarm's warm-up (once started, until it rings), its
+    /// ringing and a pending snooze are `alarm`; a nap is `nap`; else the
+    /// night's phase. None without a time zone, a trusted clock (nothing
+    /// runs then, nor in shadow mode), a running profile, or a night.
+    #[must_use]
+    pub fn stages(&self, now: i64) -> [Option<RunningStage>; 2] {
+        let Some(tz) = &self.tz else { return [None, None] };
+        if !self.clock.is_some_and(|c| c.trusted) {
+            return [None, None];
+        }
+        Side::BOTH.map(|side| {
+            let p = self.owner(side).filter(|p| p.is_running())?;
+            let mine = |id: &str| p.alarms.iter().any(|a| a.id == id);
+            let warming = p.alarms.iter().any(|a| self.warmups.get(&a.id).is_some_and(|&fire| fire > now));
+            let ringing = self.ringing_on(side, now).is_some_and(|r| mine(&r.ring.alarm));
+            let snoozed = self.snoozes.iter().any(|(r, b)| b.side == side && mine(&r.alarm));
+            let stage = if warming || ringing || snoozed {
+                Stage::Alarm
+            } else if p.nap_end().is_some_and(|e| now < e) {
+                Stage::Nap
+            } else {
+                match p.target(now, tz, night_start::early_for(&self.stored.night_start, p))?.0 {
+                    Phase::Bedtime => Stage::Bedtime,
+                    Phase::Night => Stage::Night,
+                    Phase::Dawn => Stage::Dawn,
+                }
+            };
+            Some(RunningStage { stage, profile_id: p.id.clone(), profile_name: p.name.clone() })
         })
     }
 
@@ -1721,6 +1777,42 @@ pub(crate) mod tests {
         assert_eq!(s.tap(tap(Side::Right, Gesture::Double), None, at(8, 7, 1), LIMITS), Some(TapEffect::StopAlarm));
         assert!(s.take_buzzes().is_empty());
         assert_eq!(s.view().alarm_ringing_until_ms, [None, None]);
+    }
+
+    fn stage(s: &Scheduler, now: i64) -> Option<Stage> {
+        s.stages(now)[0].as_ref().map(|r| r.stage)
+    }
+
+    #[test]
+    fn stages_follow_the_night_and_the_alarm() {
+        let mut s = scheduler(at(7, 21, 0));
+        s.save_profile(snoozing(alex("left")), LIMITS).unwrap();
+        // Nothing runs until the clock is trusted.
+        assert_eq!(s.stages(at(7, 22, 10)), [None, None]);
+        s.set_clock(crate::clock::ClockView {
+            trusted: true,
+            reason: crate::clock::Reason::Ntp,
+            ntp_synced: true,
+            last_jump_ms: None,
+            last_jump_at_ms: None,
+        });
+        assert_eq!(stage(&s, at(7, 21, 0)), None, "before the lead-in");
+        let bedtime = s.stages(at(7, 21, 40))[0].clone().unwrap();
+        assert_eq!((bedtime.stage, bedtime.profile_id.as_str(), bedtime.profile_name.as_str()), (Stage::Bedtime, "A1", "Alex"));
+        assert_eq!(stage(&s, at(7, 23, 0)), Some(Stage::Night));
+        assert_eq!(stage(&s, at(8, 3, 0)), Some(Stage::Dawn));
+        assert_eq!(s.stages(at(8, 3, 0))[1], None, "nobody on the right");
+        // The warm-up starts at 06:40 and the alarm rings at 07:00.
+        run(&mut s, at(8, 6, 30), at(8, 6, 39));
+        assert_eq!(stage(&s, at(8, 6, 39)), Some(Stage::Dawn));
+        run(&mut s, at(8, 6, 40), at(8, 7, 0));
+        assert_eq!(stage(&s, at(8, 6, 50)), Some(Stage::Alarm));
+        assert_eq!(stage(&s, at(8, 7, 1)), Some(Stage::Alarm), "ringing");
+        s.snooze_alarm("W1", 9, at(8, 7, 1));
+        assert_eq!(stage(&s, at(8, 7, 2)), Some(Stage::Alarm), "snoozed");
+        s.alarm_stopped();
+        assert_eq!(stage(&s, at(8, 7, 3)), Some(Stage::Dawn), "over: the night until it ends");
+        assert_eq!(stage(&s, at(8, 7, 30)), None, "the night ended");
     }
 
     #[test]

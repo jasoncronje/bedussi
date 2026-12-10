@@ -42,15 +42,6 @@ async def async_setup_entry(
 
     add_dynamic(coordinator, entry, async_add_entities, ids, make, unique_ids)
 
-    def alarm_ids(data: dict[str, Any]) -> list[str]:
-        return [
-            f"{p['id']}/{a['id']}"
-            for p in data.get("profiles") or []
-            if isinstance(p.get("id"), str)
-            for a in p.get("alarms") or []
-            if isinstance(a, dict) and isinstance(a.get("id"), str)
-        ]
-
     def make_alarm(key: str) -> list[Entity]:
         profile_id, alarm_id = key.split("/", 1)
         name = profile_object_id(coordinator.data or {}, profile_id)
@@ -61,6 +52,17 @@ async def async_setup_entry(
         return [("switch", f"{node_of(coordinator)}_{alarm_key(profile_id, alarm_id)}")]
 
     add_dynamic(coordinator, entry, async_add_entities, alarm_ids, make_alarm, alarm_unique_ids)
+
+
+def alarm_ids(data: dict[str, Any]) -> list[str]:
+    """`<profile id>/<alarm id>` for every alarm of every profile."""
+    return [
+        f"{p['id']}/{a['id']}"
+        for p in data.get("profiles") or []
+        if isinstance(p.get("id"), str)
+        for a in p.get("alarms") or []
+        if isinstance(a, dict) and isinstance(a.get("id"), str)
+    ]
 
 
 def profile_object_id(data: dict[str, Any], profile_id: str) -> str:

@@ -1,4 +1,4 @@
-"""Sensors: levels, temperatures, presence, vitals, last night, alarms, room, water, mode."""
+"""Sensors: levels, running stage, temperatures, presence, vitals, last night, alarms, room, water, mode."""
 
 from __future__ import annotations
 
@@ -156,9 +156,45 @@ def _timestamp(ms: Any) -> datetime | None:
     return datetime.fromtimestamp(ms / 1000, tz=UTC)
 
 
+# `profileStages` values, plus `off` when nothing runs on the side.
+STAGES = ["off", "bedtime", "night", "dawn", "alarm", "nap"]
+
+
+def _stage(i: int) -> Callable[[dict[str, Any]], str | None]:
+    def value(d: dict[str, Any]) -> str | None:
+        stages = d.get("profileStages")
+        if not isinstance(stages, list):
+            return None  # a hub from before profileStages
+        stage = dig(stages, i, "stage")
+        if stage is None:
+            return "off"
+        return stage if stage in STAGES else None
+
+    return value
+
+
+def _stage_profile(i: int) -> Callable[[dict[str, Any]], dict[str, Any]]:
+    def attributes(d: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "profile": dig(d, "profileStages", i, "profileName"),
+            "profile_id": dig(d, "profileStages", i, "profileId"),
+        }
+
+    return attributes
+
+
 def side_sensors(side: str, i: int) -> list[BedussiSensorDescription]:
     session = _session_attributes(side)
     return [
+        BedussiSensorDescription(
+            key="stage",
+            translation_key="stage",
+            device_class=SensorDeviceClass.ENUM,
+            options=STAGES,
+            icon="mdi:weather-night",
+            value=_stage(i),
+            attributes=_stage_profile(i),
+        ),
         BedussiSensorDescription(
             key="current_level",
             translation_key="current_level",

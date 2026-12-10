@@ -88,6 +88,7 @@ Five devices under one hub:
 | Last night time in bed, times up, in bed, out of bed | sensor | The same session: hours in bed, how often you got up (and `minutes_out`), when it started and ended |
 | Presence calibration stale | binary sensor (problem) | On when the empty-bed baseline is over 7 days old. Presence still works; the bed needs to be empty for a while, or press Recalibrate presence |
 | Recalibrate presence | button (config) | "This side is empty now": a new baseline. Only press it with nobody on that side |
+| Stage | sensor: Off, Bedtime, Night, Dawn, Alarm, Nap | What the profile on this side runs now: the night's stage, `alarm` from the alarm's warm-up until it stops ringing (a snooze counts), `nap` during a nap; `off` otherwise (no night, profile paused or away, clock not trusted, shadow mode). `profile` and `profile_id` attributes name the profile running it. Needs a hub with `profileStages` (after 2026-12-10); unknown on older hubs |
 | Next alarm | timestamp | The next alarm of the profile on this side (a snooze counts). Needs a hub with `nextAlarmsMs` (after 2026-12-09) |
 | Alarm ringing | binary sensor | |
 
@@ -119,9 +120,17 @@ button per preset, Moving, and Connected (diagnostic).
 `extra: {minutes: 30}`), Volume and Sound (the older number and select), and
 Connected (diagnostic).
 
-**Bedussi profiles**: per profile, a *paused* and an *away* switch, and a
-switch per alarm (`<name> alarm 07:00`, with `days`, `vibrates`, `sound`
-attributes). Two profiles with the same name get their zone added.
+**Bedussi profiles**:
+
+| Entity | Type | |
+|---|---|---|
+| `<name> paused`, `<name> away` | switch | Per profile |
+| `<name> bedtime level`, `night level`, `dawn level` | number, −100 to 100 | Per profile: the level each stage of the night sets, the same scale as Temperature level. Limited to the hub's limits |
+| `<name> alarm 07:00` | switch | Per alarm, on or off; `time`, `days`, `vibrates`, `sound` attributes |
+| `<name> alarm 07:00 time` | time | Per alarm: changes that alarm's time in place (the same alarm, on/off and days kept) |
+
+Two profiles with the same name get their zone added. Every change saves the
+whole profile through the hub, as the app does, so the app shows it at once.
 
 Profiles, presets and alarms come and go with the app: a new one gets its
 entities at once, a deleted one loses them.
@@ -129,9 +138,21 @@ entities at once, a deleted one loses them.
 Entity ids start with `bedussi_`, for example `climate.bedussi_left`,
 `number.bedussi_left_level`, `switch.bedussi_left_power`,
 `binary_sensor.bedussi_left_occupancy`, `switch.bedussi_profile_alex_away`,
-`switch.bedussi_profile_alex_alarm_0700`, `button.bedussi_base_preset_sleep`.
-Profile, preset and alarm ids follow the name they had when they were added
-and keep it after a rename. The side, hub and Base ids are the ones the MQTT
+`switch.bedussi_profile_alex_alarm_0700`, `button.bedussi_base_preset_sleep`,
+`sensor.bedussi_left_stage`, `number.bedussi_profile_alex_night_level`,
+`time.bedussi_profile_alex_alarm_0700_time`.
+Profile, preset and alarm ids follow the name (and an alarm's time) they had
+when they were added and keep it after a rename or a new time: an alarm moved
+from 07:00 to 06:45 stays `switch.bedussi_profile_alex_alarm_0700` and
+`time.bedussi_profile_alex_alarm_0700_time`; only its name shows 06:45.
+
+Unique ids (what dashboards and displays that bind by registry id use) never
+change: `<node>_<key>`, where `<node>` is `bedussi_` plus the first 12
+characters of the hub's certificate SHA-256, and `<key>` is for example
+`left_stage`, `profile_<profile id>_night_level` (`bedtime`, `night`,
+`dawn`), `profile_<profile id>_alarm_<alarm id>` (the switch) and
+`profile_<profile id>_alarm_<alarm id>_time`, with ids lower case and
+anything but `a-z0-9` as `_`. The side, hub and Base ids are the ones the MQTT
 bridge used, so automations keep working after a move (see below). Earlier
 versions of the integration named profiles and presets by their UUIDs; those
 ids move to the named ones once, unless you renamed them.
@@ -141,7 +162,9 @@ ids move to the named ones once, unless you renamed them.
 Commands from Home Assistant go through the same checks as the app's:
 
 - In **shadow mode** the hub only reads, so temperature, power and alarm
-  commands are refused. The Base, speaker and profile switches still work.
+  commands are refused. The Base, speaker and profile entities (switches,
+  stage levels, alarm times) still work: the hub stores them and runs them
+  once it controls the bed.
 - **One active profile per side.** Turning a profile's *paused* switch off
   is refused if another active profile already has that side; pause that one
   first.
@@ -212,6 +235,26 @@ automation:
       - action: switch.turn_on
         target:
           entity_id: switch.bedussi_profile_alex_away
+```
+
+Make Alex's nights a little warmer:
+
+```yaml
+action: number.set_value
+target:
+  entity_id: number.bedussi_profile_alex_night_level
+data:
+  value: -10
+```
+
+Move Alex's weekday alarm:
+
+```yaml
+action: time.set_value
+target:
+  entity_id: time.bedussi_profile_alex_alarm_0700_time
+data:
+  time: "06:45:00"
 ```
 
 Check Settings → Entities for the exact ids.

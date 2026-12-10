@@ -130,6 +130,25 @@
       }
     },
     "sensor": {
+      "stage": {
+        "name": "Stage",
+        "state": {
+          "off": "Off",
+          "bedtime": "Bedtime",
+          "night": "Night",
+          "dawn": "Dawn",
+          "alarm": "Alarm",
+          "nap": "Nap"
+        },
+        "state_attributes": {
+          "profile": {
+            "name": "Profile"
+          },
+          "profile_id": {
+            "name": "Profile id"
+          }
+        }
+      },
       "current_level": {
         "name": "Current level"
       },

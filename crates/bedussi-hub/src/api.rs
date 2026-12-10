@@ -807,6 +807,7 @@ pub fn publish(shared: &Shared, schedule: &Scheduler) {
     #[allow(clippy::cast_possible_wrap)]
     let now = crate::now_ms() as i64;
     view.next_alarms_ms = schedule.next_alarms(now);
+    view.profile_stages = schedule.stages(now);
     shared.update(|s| s.set_schedule(view, crate::now_ms()));
 }
 

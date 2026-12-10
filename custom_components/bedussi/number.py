@@ -1,15 +1,22 @@
-"""Numbers: side levels, the Base's head and feet, volume, hub light, snooze length."""
+"""Numbers: side levels, each profile's stage levels, the Base's head and feet, volume,
+hub light, snooze length."""
 
 from __future__ import annotations
+
+import copy
+from typing import Any
 
 from homeassistant.components.number import NumberEntity, NumberMode, RestoreNumber
 from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfTime
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DEFAULT_SNOOZE_MINUTES
 from .coordinator import BedussiConfigEntry, BedussiCoordinator
-from .entity import SIDES, BedussiEntity, dig
+from .entity import SIDES, BedussiEntity, add_dynamic, dig, node_of, slug
+from .switch import _profile, profile_label, profile_object_id
 
 PARALLEL_UPDATES = 1
 
@@ -35,6 +42,27 @@ async def async_setup_entry(
         ]
     )
 
+    def ids(data: dict[str, Any]) -> list[str]:
+        return [p["id"] for p in data.get("profiles") or [] if isinstance(p.get("id"), str)]
+
+    def make(profile_id: str) -> list[Entity]:
+        name = profile_object_id(coordinator.data or {}, profile_id)
+        return [StageLevelNumber(coordinator, profile_id, stage, name) for stage in STAGES]
+
+    def unique_ids(profile_id: str) -> list[tuple[str, str]]:
+        node = node_of(coordinator)
+        return [("number", f"{node}_{stage_key(profile_id, stage)}") for stage in STAGES]
+
+    add_dynamic(coordinator, entry, async_add_entities, ids, make, unique_ids)
+
+
+# A profile's night stages and their level fields in BedussiKit's `NightPlan`.
+STAGES = {"bedtime": "bedtimeLevel", "night": "nightLevel", "dawn": "dawnLevel"}
+
+
+def stage_key(profile_id: str, stage: str) -> str:
+    return f"profile_{slug(profile_id)}_{stage}_level"
+
 
 class LevelNumber(BedussiEntity, NumberEntity):
     """The side's set point, −100..100 (−10..+10 in the app)."""
@@ -50,13 +78,11 @@ class LevelNumber(BedussiEntity, NumberEntity):
 
     @property
     def native_min_value(self) -> float:
-        value = dig(self.state_data, "limits", "minLevel")
-        return value if isinstance(value, (int, float)) else -100
+        return _limit(self, "minLevel", -100)
 
     @property
     def native_max_value(self) -> float:
-        value = dig(self.state_data, "limits", "maxLevel")
-        return value if isinstance(value, (int, float)) else 100
+        return _limit(self, "maxLevel", 100)
 
     @property
     def native_value(self) -> float | None:
@@ -66,6 +92,72 @@ class LevelNumber(BedussiEntity, NumberEntity):
         await self.coordinator.async_command(
             {"type": "setLevel", "zone": self.side, "level": round(value)}
         )
+
+
+def _limit(entity: BedussiEntity, key: str, default: float) -> float:
+    value = dig(entity.state_data, "limits", key)
+    return value if isinstance(value, (int, float)) else default
+
+
+class StageLevelNumber(BedussiEntity, NumberEntity):
+    """A profile's bedtime, night or dawn level, −100..100. Changing it saves the
+    whole profile, so the hub's checks apply and the app shows it at once."""
+
+    _attr_icon = "mdi:thermometer-lines"
+    _attr_native_step = 1
+    _attr_mode = NumberMode.SLIDER
+
+    def __init__(
+        self, coordinator: BedussiCoordinator, profile_id: str, stage: str, profile_object: str
+    ) -> None:
+        super().__init__(
+            coordinator,
+            "number",
+            "profiles",
+            stage_key(profile_id, stage),
+            f"{profile_object}_{stage}_level",
+        )
+        # New entities: no UUID-named ones to move.
+        self.legacy_entity_id = None
+        self.profile_id = profile_id
+        self.stage = stage
+        self.field = STAGES[stage]
+
+    def _profile(self) -> dict[str, Any] | None:
+        return _profile(self.state_data, self.profile_id)
+
+    @property
+    def name(self) -> str:
+        """`<profile> bedtime level`, following renames."""
+        return f"{profile_label(self.state_data, self.profile_id)} {self.stage} level"
+
+    @property
+    def available(self) -> bool:
+        return super().available and self._profile() is not None
+
+    @property
+    def native_min_value(self) -> float:
+        return _limit(self, "minLevel", -100)
+
+    @property
+    def native_max_value(self) -> float:
+        return _limit(self, "maxLevel", 100)
+
+    @property
+    def native_value(self) -> float | None:
+        value = dig(self._profile(), "night", self.field)
+        return value if isinstance(value, (int, float)) else None
+
+    async def async_set_native_value(self, value: float) -> None:
+        profile = self._profile()
+        if profile is None:
+            raise HomeAssistantError("That profile is gone")
+        profile = copy.deepcopy(profile)
+        night = profile.get("night")
+        if not isinstance(night, dict):
+            raise HomeAssistantError("That profile has no night plan yet")
+        night[self.field] = round(value)
+        await self.coordinator.async_command({"type": "saveProfile", "profile": profile})
 
 
 class BaseNumber(BedussiEntity, NumberEntity):

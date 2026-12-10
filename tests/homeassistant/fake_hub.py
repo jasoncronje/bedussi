@@ -106,7 +106,7 @@ def initial_state() -> dict[str, Any]:
                 "zone": "left",
                 "isPaused": False,
                 "isAway": False,
-                "night": {},
+                "night": {"bedtimeLevel": 0, "nightLevel": -20, "dawnLevel": 10},
                 "alarms": [
                     {"id": "W1", "time": {"minutes": 420}, "isEnabled": True, "weekdays": [2, 3]}
                 ],
@@ -122,6 +122,10 @@ def initial_state() -> dict[str, Any]:
         "clock": {"trusted": True, "reason": "ntp"},
         "alarmRingingUntilMs": [None, None],
         "nextAlarmsMs": [1796886000000, None],
+        "profileStages": [
+            {"stage": "night", "profileId": "P-ALEX", "profileName": "Alex"},
+            None,
+        ],
         "alarms": [],
         "presets": [
             {

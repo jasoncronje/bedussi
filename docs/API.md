@@ -376,6 +376,7 @@ The hub watches each running profile in the 3 hours before its bedtime and start
   },
   "alarmRingingUntilMs": [null, null],
   "nextAlarmsMs": [1796886000000, null],
+  "profileStages": [{"stage": "night", "profileId": "...", "profileName": "Alex"}, null],
   "alarms": [{"id": "<alarm id>", "sides": ["left"], "startedAtMs": 1796853600000,
               "ringingUntilMs": 1796853780000, "snoozedUntilMs": null}],
   "presets": [{"id": "BED00000-0000-4000-8000-000000000001", "name": "Flat", "head": 0.0, "feet": 0.0, "symbol": "bed.double.fill"},
@@ -424,6 +425,7 @@ Every value can be `null` until the hub has seen its source (within ~10 s).
 | `dailyPrime` | The setting, and `last`: `null` or the last day's result, `outcome` `ran`, `skipped` or `failed`, with `reason` unless it ran | Same, never runs |
 | `alarmRingingUntilMs` | Left, right: an alarm rings (vibrates, sounds, or both) until (Unix ms) | `[null, null]` |
 | `nextAlarmsMs` | Left, right: when the next alarm of the profile running there rings (Unix ms); a pending snooze counts. `null` without a time zone, a running profile or an alarm. Worked out when the schedule is published (each second in control mode) | Same, worked out only when the schedule changes |
+| `profileStages` | Left, right: what the side's running profile (not paused, not Away) runs now, `null` when nothing does. `stage` is `bedtime`, `night` or `dawn` (the night's phase), `alarm` from an alarm's warm-up start until it stops ringing (a pending snooze counts), or `nap`; `profileId` and `profileName` name the profile. `null` while the clock is not trusted. Worked out when the schedule is published (each second in control mode) | `[null, null]` |
 | `alarms` | Alarms ringing or snoozed, one entry per alarm: `id` (the profile's alarm id), `sides` (`left`, `right` or both), `startedAtMs` and `ringingUntilMs` while it rings, `snoozedUntilMs` (when it rings again) while snoozed. Previews are left out. Empty normally | `[]` |
 | `presets` | The Base's presets (`schedule.json`). A hub starts with BedussiKit's built-ins (Flat, Sleep, Relax, Read, same fixed ids), so a profile saved against them finds them | Same |
 | `taps` | Tap actions per side for sides no unpaused profile has ([Tap gestures](#tap-gestures)) | Same, not run |
