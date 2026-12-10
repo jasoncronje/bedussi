@@ -22,7 +22,7 @@ Browsers can't pin a self-signed certificate, which is why the web app goes thro
 
 ## How the shared frontend works
 
-- **One API client** in TypeScript (`expo/` package, later reusable by the MCP server): types for `/v1`, pairing, and the `/v1/events` stream.
+- **One API client** in TypeScript (`hub-client/`, package `@bedussi/hub-client`, shared by the Expo app and the MCP server): types for `/v1`, pairing, and the `/v1/events` stream.
 - **The container passes `/v1` through unchanged**, so screens call the same endpoints on both platforms. Only the transport differs:
   - Android: `https://<hub>:8790` with the pin and the token in SecureStore.
   - Web: same-origin `/v1` on the container, with a session cookie; the container adds the hub token.
