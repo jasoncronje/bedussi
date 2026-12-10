@@ -15,5 +15,5 @@ The hub side is built (`crates/bedussi-hub/src/taps.rs`, API in [Tap gestures](A
 
 ## 2. iOS settings screen
 
-Built: Settings → The bed → Tap gestures (`ios/Bedussi/Settings/TapsView.swift`, captures `ios/design/screens/taps-*.png`). One panel per side, named by who sleeps there; each gesture picks Nothing, Warmer, Cooler, Stop alarm or Snooze alarm, with "By" (1–5 points, in the phone's unit) or "For" (minutes). Each change is sent at once with `setTapAction`. The row is hidden on a hub that doesn't serve `taps`.
+Built, in each profile's editor (Settings → a profile → Tap gestures; `ios/Bedussi/Settings/ProfileEditor.swift`, `TapRow.swift`, captures `ios/design/screens/profile-taps-*.png`). Each gesture picks Nothing, Warmer, Cooler, Stop alarm or Snooze alarm, with "By" (1–5 points, in the phone's unit) or "For" (minutes). Changes go to the hub with `setTapAction` when the profile is saved. The hub keeps taps per side, not per profile: a paused profile on the same side shows and changes the same taps, and a profile on both sides sets both. The section is hidden on a hub that doesn't serve `taps`.
 - **Optional, not built:** show a Stop button while `alarmRingingUntilMs` for a side is in the future (`stopAlarm` command).

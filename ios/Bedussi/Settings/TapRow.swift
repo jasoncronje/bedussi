@@ -1,63 +1,8 @@
 import BedussiKit
 import SwiftUI
 
-/// What a double, triple or quad tap on the bed does, per side
-/// (`docs/API.md`, Tap gestures). Each change goes to the hub at once.
-struct TapsView: View {
-    let snapshot: HubSnapshot
-
-    @Environment(BedStore.self) private var store
-    @AppStorage(SettingsKey.temperatureUnit) private var unit = TemperatureUnit.scale
-    /// The hub's settings, changed here at once so a choice doesn't flick
-    /// back while the hub's next state is on its way.
-    @State private var taps = TapSettings()
-
-    var body: some View {
-        Screen(title: "Tap gestures") {
-            ForEach(Side.allCases) { side in
-                SectionLabel(label(side))
-                Panel {
-                    ForEach(BedGesture.allCases) { gesture in
-                        TapRow(
-                            gesture: gesture,
-                            action: Binding(
-                                get: { taps[side][gesture] },
-                                set: { action in
-                                    taps[side][gesture] = action
-                                    store.send(.setTapAction(side, gesture, action))
-                                }
-                            ),
-                            unit: unit,
-                            showsLine: gesture != .double
-                        )
-                    }
-                }
-            }
-            if store.isReadOnly {
-                Text("Eight Sleep handles taps while it runs the bed.")
-                    .font(.footnote)
-                    .foregroundStyle(Theme.dim)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.top, 12)
-            }
-        }
-        .disabled(store.isOffline)
-        .onChange(of: snapshot.taps, initial: true) { _, new in
-            if let new { taps = new }
-        }
-    }
-
-    /// "Left · Alex": the side, and who sleeps there.
-    private func label(_ side: Side) -> String {
-        let names = snapshot.profiles
-            .filter { !$0.isPaused && $0.zone.sides.contains(side) }
-            .map(\.name)
-        return ([side == .left ? "Left" : "Right"] + names).joined(separator: " · ")
-    }
-}
-
 /// One gesture: what it does, and how much for those that take an amount.
-private struct TapRow: View {
+struct TapRow: View {
     let gesture: BedGesture
     @Binding var action: TapAction?
     let unit: TemperatureUnit
