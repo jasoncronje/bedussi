@@ -53,6 +53,7 @@ struct WireState: Decodable, Equatable {
         var stopsAtMs: Double?
         var soundscapes: [Soundscape]?
         var alarmTones: [Soundscape]?
+        var endel: Bool?
     }
 
     var hub: Hub?
@@ -152,7 +153,8 @@ extension WireState.Speaker {
         snapshot.speaker = SpeakerState(
             volume: volume ?? snapshot.speaker.volume,
             playingID: playingId,
-            stopsAt: stopsAtMs.map { Date(timeIntervalSince1970: $0 / 1000) }
+            stopsAt: stopsAtMs.map { Date(timeIntervalSince1970: $0 / 1000) },
+            endel: endel
         )
     }
 }
@@ -187,6 +189,7 @@ struct WireCommand: Encodable, Equatable {
     var soundID: String?
     var soundVolume: Int?
     var seconds: Int?
+    var enabled: Bool?
 
     /// Nil for commands the hub does not run yet.
     init?(_ command: HubCommand) {
@@ -218,6 +221,9 @@ struct WireCommand: Encodable, Equatable {
             self.init(type: "playSound", minutes: minutes, id: id)
         case .stopSound:
             self.init(type: "stopSound")
+        case .setEndel(let enabled):
+            self.init(type: "setEndel")
+            self.enabled = enabled
         case .savePreset(let preset):
             self.init(type: "savePreset", preset: preset)
         case .deletePreset(let id):

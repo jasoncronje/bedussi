@@ -156,6 +156,8 @@ pub struct SpeakerState {
     /// When the sleep timer ends playback. Null plays until stopped.
     pub stops_at_ms: Option<u64>,
     pub soundscapes: Vec<SoundInfo>,
+    /// Experimental: Endel's soundscapes are listed and play (`setEndel`).
+    pub endel: bool,
     /// Sounds made for alarms only. `chimes`, a soundscape, suits alarms too.
     pub alarm_tones: Vec<SoundInfo>,
 }
@@ -173,6 +175,19 @@ pub struct SoundInfo {
 #[must_use]
 pub fn soundscapes() -> Vec<SoundInfo> {
     infos(SOUNDS)
+}
+
+/// The soundscapes with Endel's after them.
+#[must_use]
+pub fn with_endel() -> Vec<SoundInfo> {
+    let mut list = soundscapes();
+    list.extend(crate::endel::MODES.iter().map(|m| SoundInfo {
+        id: m.id.to_owned(),
+        name: m.name.to_owned(),
+        symbol: m.symbol.to_owned(),
+        custom: false,
+    }));
+    list
 }
 
 #[must_use]
@@ -199,6 +214,8 @@ pub struct Track {
     lavfi: Option<(&'static str, &'static str)>,
     /// A recording, looped.
     file: Option<PathBuf>,
+    /// An Endel sound bank, streamed into ffmpeg's stdin.
+    endel: Option<&'static str>,
 }
 
 impl Track {
@@ -210,11 +227,16 @@ impl Track {
             name: sound.name.to_owned(),
             lavfi: sound.file.is_empty().then_some((sound.source, sound.filter)),
             file: (!sound.file.is_empty()).then(|| tone_path(sounds, sound)),
+            endel: None,
         }
     }
 
+    fn endel(mode: &crate::endel::Mode) -> Track {
+        Track { id: mode.id.to_owned(), name: mode.name.to_owned(), lavfi: None, file: None, endel: Some(mode.bank) }
+    }
+
     fn custom(tone: &crate::tones::Tone, file: PathBuf) -> Track {
-        Track { id: tone.id.clone(), name: tone.name.clone(), lavfi: None, file: Some(file) }
+        Track { id: tone.id.clone(), name: tone.name.clone(), lavfi: None, file: Some(file), endel: None }
     }
 
     /// A recording whose file is missing cannot play.
@@ -241,8 +263,8 @@ pub fn alarm_args(track: &Track, seconds: u32, preview: bool) -> Vec<String> {
 
 fn stream_args(track: &Track, seconds: Option<u32>, fade_in: u32, fade_out: u32) -> Vec<String> {
     let mut chain: Vec<String> = Vec::new();
-    if track.file.is_some() {
-        // The built-in tones are 48 kHz; the stream is 44.1 kHz.
+    if track.file.is_some() || track.endel.is_some() {
+        // The built-in tones are 48 kHz and Endel 32 kHz; the stream is 44.1 kHz.
         chain.push("aresample=44100".to_owned());
     }
     if let Some((_, filter)) = track.lavfi
@@ -265,6 +287,10 @@ fn stream_args(track: &Track, seconds: Option<u32>, fade_in: u32, fade_out: u32)
         (None, Some((source, _))) => {
             args.extend(["-f", "lavfi", "-i"].map(String::from));
             args.push(format!("{source}:sample_rate=44100"));
+        }
+        (None, None) if track.endel.is_some() => {
+            // ADTS AAC from curl.
+            args.extend(["-f", "aac", "-i", "pipe:0"].map(String::from));
         }
         (None, None) => {}
     }
@@ -377,6 +403,8 @@ fn ensure_sink() -> Result<String, String> {
 #[serde(rename_all = "camelCase")]
 struct Saved {
     volume: i32,
+    #[serde(default)]
+    endel: bool,
     playing_id: Option<String>,
     stops_at_ms: Option<u64>,
 }
@@ -388,6 +416,8 @@ struct Playing {
     alarm: bool,
     /// Plays at its own volume (an alarm's), not the speaker's.
     own_volume: bool,
+    /// curl streaming Endel's audio into ffmpeg.
+    feeder: Option<Child>,
     ffmpeg: Child,
     pacat: Child,
 }
@@ -408,6 +438,10 @@ impl Playing {
         let _ = self.ffmpeg.kill();
         let _ = self.pacat.wait();
         let _ = self.ffmpeg.wait();
+        if let Some(mut f) = self.feeder {
+            let _ = f.kill();
+            let _ = f.wait();
+        }
     }
 
     /// Either process has ended.
@@ -419,6 +453,10 @@ impl Playing {
 
 struct Inner {
     volume: i32,
+    /// Experimental Endel soundscapes are on.
+    endel: bool,
+    /// The bed's time zone, for Endel's time of day. None: UTC.
+    tz: Option<jiff::tz::TimeZone>,
     playing: Option<Playing>,
     /// What played before a restart: the sound and when its timer ends.
     resume: Option<(String, Option<u64>)>,
@@ -471,6 +509,8 @@ impl Speaker {
             sounds,
             inner: Mutex::new(Inner {
                 volume: saved.volume.clamp(0, 100),
+                endel: saved.endel,
+                tz: None,
                 playing: None,
                 resume: saved.playing_id.map(|id| (id, saved.stops_at_ms)),
                 alarm: None,
@@ -505,6 +545,7 @@ impl Speaker {
         };
         let saved = Saved {
             volume: g.volume,
+            endel: g.endel,
             playing_id,
             stops_at_ms,
         };
@@ -523,10 +564,13 @@ impl Speaker {
         self.start(id, seconds, now_ms)
     }
 
-    /// A built-in sound or a custom tone.
+    /// A built-in sound, an Endel soundscape while those are on, or a custom tone.
     fn track(&self, id: &str) -> Option<Track> {
         if let Some(s) = sound(id) {
             return Some(Track::of(s, &self.sounds));
+        }
+        if let Some(m) = crate::endel::mode(id) {
+            return lock(&self.inner).endel.then(|| Track::endel(m));
         }
         self.tones.get(id).map(|(t, file)| Track::custom(&t, file))
     }
@@ -547,16 +591,57 @@ impl Speaker {
     fn start(&self, id: &str, seconds: Option<u32>, now_ms: u64) -> Result<(), String> {
         let sound = self.track(id).ok_or_else(|| format!("unknown sound {id:?}"))?;
         let sink = ensure_sink()?;
+        let feed = match sound.endel {
+            Some(bank) => Some(self.endel_feed(bank, seconds, now_ms)?),
+            None => None,
+        };
         let mut g = lock(&self.inner);
         // Chosen over a ringing alarm: the alarm's sound is done, and what
         // it interrupted stays off.
         g.before_alarm = None;
-        Self::spawn(&mut g, &sound, &sink, ffmpeg_args(&sound, seconds), seconds, false, None, now_ms)?;
+        Self::spawn(&mut g, &sound, &sink, ffmpeg_args(&sound, seconds), seconds, false, None, feed.as_deref(), now_ms)?;
         self.save(&g);
         Ok(())
     }
 
-    /// Replaces what plays with `args` piped into pacat.
+    /// Fetches Endel's playlist for this hour and writes the curl config
+    /// that streams it. Network work, done before taking the lock.
+    fn endel_feed(&self, bank: &str, seconds: Option<u32>, now_ms: u64) -> Result<PathBuf, String> {
+        let tz = lock(&self.inner).tz.clone().unwrap_or(jiff::tz::TimeZone::UTC);
+        let hour = crate::endel::local_hour(now_ms, &tz);
+        let urls = crate::endel::fetch(bank, hour, crate::endel::minutes_for(seconds))?;
+        eprintln!("bedussi-hub: Endel {bank} at hour {hour}: {} segments", urls.len());
+        let config = self.path.with_file_name("endel.curl");
+        files::write_atomic(&config, crate::endel::curl_config(&urls).as_bytes())
+            .map_err(|e| format!("Endel: {}: {e}", config.display()))?;
+        Ok(config)
+    }
+
+    /// Turns the experimental Endel soundscapes on or off. Off stops one
+    /// that is playing.
+    pub fn set_endel(&self, enabled: bool) {
+        let mut g = lock(&self.inner);
+        g.endel = enabled;
+        if !enabled {
+            if g.playing.as_ref().is_some_and(|p| crate::endel::mode(&p.id).is_some())
+                && let Some(p) = g.playing.take()
+            {
+                p.kill();
+            }
+            if g.before_alarm.as_ref().is_some_and(|(id, _)| crate::endel::mode(id).is_some()) {
+                g.before_alarm = None;
+            }
+        }
+        self.save(&g);
+    }
+
+    /// The bed's time zone (IANA name), for Endel's time of day.
+    pub fn set_time_zone(&self, name: Option<&str>) {
+        lock(&self.inner).tz = name.and_then(|n| jiff::tz::db().get(n).ok());
+    }
+
+    /// Replaces what plays with `args` piped into pacat. With `feed`, a curl
+    /// config, curl's output is ffmpeg's input.
     fn spawn(
         g: &mut Inner,
         sound: &Track,
@@ -565,20 +650,45 @@ impl Speaker {
         seconds: Option<u32>,
         alarm: bool,
         own_volume: Option<i32>,
+        feed: Option<&Path>,
         now_ms: u64,
     ) -> Result<(), String> {
         if let Some(p) = g.playing.take() {
             p.kill();
         }
-        let mut ffmpeg = Command::new("ffmpeg")
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| format!("ffmpeg: {e}"))?;
+        let mut feeder = match feed {
+            Some(config) => Some(
+                Command::new("curl")
+                    .args(crate::endel::stream_args(config))
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .map_err(|e| format!("Endel: curl: {e}"))?,
+            ),
+            None => None,
+        };
+        let stdin = match feeder.as_mut().and_then(|f| f.stdout.take()) {
+            Some(out) => Stdio::from(out),
+            None => Stdio::null(),
+        };
+        let kill_feeder = |f: Option<Child>| {
+            if let Some(mut f) = f {
+                let _ = f.kill();
+                let _ = f.wait();
+            }
+        };
+        let ffmpeg = Command::new("ffmpeg").args(args).stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
+        let mut ffmpeg = match ffmpeg {
+            Ok(f) => f,
+            Err(e) => {
+                kill_feeder(feeder);
+                return Err(format!("ffmpeg: {e}"));
+            }
+        };
         let Some(pcm) = ffmpeg.stdout.take() else {
             let _ = ffmpeg.kill();
+            kill_feeder(feeder);
             return Err("ffmpeg: no output".into());
         };
         let pacat = pulse("pacat")
@@ -592,6 +702,7 @@ impl Speaker {
             Err(e) => {
                 let _ = ffmpeg.kill();
                 let _ = ffmpeg.wait();
+                kill_feeder(feeder);
                 return Err(format!("pacat: {e}"));
             }
         };
@@ -600,6 +711,7 @@ impl Speaker {
             stops_at_ms: seconds.map(|s| now_ms + u64::from(s) * 1000),
             alarm,
             own_volume: own_volume.is_some(),
+            feeder,
             ffmpeg,
             pacat,
         });
@@ -660,7 +772,7 @@ impl Speaker {
         }
         let volume = w.volume.map_or_else(|| "the speaker's volume".to_owned(), |v| format!("volume {v}"));
         eprintln!("bedussi-hub: alarm {} sounds {} for {seconds} s at {volume}", w.alarm, sound.id);
-        let result = Self::spawn(&mut g, &sound, &sink, alarm_args(&sound, seconds, w.alarm == crate::schedule::PREVIEW), Some(seconds), true, w.volume, now_ms);
+        let result = Self::spawn(&mut g, &sound, &sink, alarm_args(&sound, seconds, w.alarm == crate::schedule::PREVIEW), Some(seconds), true, w.volume, None, now_ms);
         if result.is_err() {
             g.alarm = None;
         }
@@ -668,11 +780,12 @@ impl Speaker {
         result
     }
 
-    /// The sound an alarm with `id` plays: [`CHIMES`] for an unknown id or a
-    /// tone whose file is missing.
+    /// The sound an alarm with `id` plays: [`CHIMES`] for an unknown id, a
+    /// tone whose file is missing, or an Endel stream (a wake-up should not
+    /// hang on the internet).
     fn alarm_sound(&self, id: &str) -> Track {
         self.track(id)
-            .filter(Track::playable)
+            .filter(|t| t.playable() && t.endel.is_none())
             .unwrap_or_else(|| Track::of(sound(CHIMES).unwrap_or(&SOUNDS[0]), &self.sounds))
     }
 
@@ -741,7 +854,8 @@ impl Speaker {
             volume: g.volume,
             playing_id: g.playing.as_ref().map(|p| p.id.clone()),
             stops_at_ms: g.playing.as_ref().and_then(|p| p.stops_at_ms),
-            soundscapes: soundscapes(),
+            soundscapes: if g.endel { with_endel() } else { soundscapes() },
+            endel: g.endel,
             alarm_tones: self.alarm_tones(),
         }
     }
@@ -897,7 +1011,7 @@ mod tests {
 
     fn fake(id: &str, alarm: bool) -> Playing {
         let child = || Command::new("sleep").arg("30").spawn().unwrap();
-        Playing { id: id.into(), stops_at_ms: None, alarm, own_volume: false, ffmpeg: child(), pacat: child() }
+        Playing { id: id.into(), stops_at_ms: None, alarm, own_volume: false, feeder: None, ffmpeg: child(), pacat: child() }
     }
 
     #[test]
@@ -940,6 +1054,30 @@ mod tests {
         s.alarm(None, 0).unwrap();
         assert_eq!(s.view(None).playing_id.as_deref(), Some("ocean"));
         s.stop();
+    }
+
+    #[test]
+    fn endel_is_off_until_turned_on_and_streams_from_stdin() {
+        let dir = files::test_dir("speaker-endel");
+        let s = Speaker::new(&dir);
+        assert!(!s.view(None).endel);
+        assert!(s.track("endel-sleep").is_none());
+        assert!(s.play("endel-sleep", None, 0).unwrap_err().starts_with("unknown sound"));
+        assert!(!s.view(None).soundscapes.iter().any(|x| x.id == "endel-sleep"));
+        s.set_endel(true);
+        let v = Speaker::new(&dir).view(None);
+        assert!(v.endel);
+        assert_eq!(v.soundscapes.last().map(|x| x.id.as_str()), Some("endel-sleep"));
+        let t = s.track("endel-sleep").unwrap();
+        let a = ffmpeg_args(&t, Some(1800)).join(" ");
+        assert!(a.contains("-f aac -i pipe:0 -af aresample=44100,afade=t=in:d=3,afade=t=out:st=1790:d=10 -t 1800"), "{a}");
+        // Never an alarm's sound.
+        assert_eq!(s.alarm_sound("endel-sleep").id, CHIMES);
+        // Turning it off stops it playing.
+        lock(&s.inner).playing = Some(fake("endel-sleep", false));
+        s.set_endel(false);
+        assert_eq!(s.view(None).playing_id, None);
+        assert!(!Speaker::new(&dir).view(None).endel);
     }
 
     #[test]

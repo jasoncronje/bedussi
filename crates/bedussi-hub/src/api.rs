@@ -839,6 +839,9 @@ pub fn command(app: &App, body: &[u8]) -> Reply {
         if result.is_some() {
             publish(&app.shared, &schedule);
         }
+        if let (Cmd::SetTimeZone { time_zone }, Some(Ok(()))) = (&cmd, &result) {
+            app.speaker.set_time_zone(Some(time_zone));
+        }
         result
     };
     if let Some(result) = stored {
@@ -876,6 +879,10 @@ pub fn command(app: &App, body: &[u8]) -> Reply {
         Cmd::PlaySound { id, minutes } => Some(app.speaker.play(id, *minutes, crate::now_ms())),
         Cmd::StopSound => {
             app.speaker.stop();
+            Some(Ok(()))
+        }
+        Cmd::SetEndel { enabled } => {
+            app.speaker.set_endel(*enabled);
             Some(Ok(()))
         }
         _ => None,

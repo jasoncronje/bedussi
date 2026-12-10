@@ -210,6 +210,13 @@ import Testing
         #expect(playing.alarmTones.isEmpty)
         #expect(away.alarmTones.isEmpty)
         #expect(away.speaker.playingID == nil)
+
+        // Experimental Endel: nil from an older hub, which hides the setting.
+        #expect(try json(.setEndel(true)) == ["type": "setEndel", "enabled": true])
+        #expect(playing.speaker.endel == nil)
+        let endel = try applied(#"{"speaker":{"connected":true,"volume":30,"endel":true,"soundscapes":[{"id":"endel-sleep","name":"Endel Sleep","symbol":"moon.stars"}]}}"#)
+        #expect(endel.speaker.endel == true)
+        #expect(endel.soundName("endel-sleep") == "Endel Sleep")
     }
 
     @Test func profilesComeBackFromTheHub() throws {

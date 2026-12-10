@@ -12,6 +12,7 @@
 mod admin;
 mod api;
 mod base;
+mod endel;
 mod speaker;
 mod store;
 mod clock;
@@ -423,6 +424,7 @@ fn serve(args: &Args, identity: &tls::Identity, name: String) {
     spawn_presence(shared.clone(), recorder.clone(), presence.clone(), schedule.clone(), store.clone());
     let base = Arc::new(base::Base::new());
     let speaker = Arc::new(speaker::Speaker::new(&args.dir));
+    speaker.set_time_zone(schedule.lock().unwrap_or_else(std::sync::PoisonError::into_inner).view().time_zone.as_deref());
     let control = (mode == Mode::Control).then(|| {
         let tx = control::spawn(args.socket.clone(), shared.clone(), args.dir.clone());
         let alarm_sound = speaker::spawn_alarm(shared.clone(), speaker.clone());

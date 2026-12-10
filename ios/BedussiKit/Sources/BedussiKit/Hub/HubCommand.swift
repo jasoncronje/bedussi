@@ -40,4 +40,6 @@ public enum HubCommand: Equatable, Sendable {
     /// `minutes` is the sleep timer. Nil plays until stopped.
     case playSound(id: String, minutes: Int?)
     case stopSound
+    /// Experimental: Endel's soundscapes on the speaker.
+    case setEndel(Bool)
 }

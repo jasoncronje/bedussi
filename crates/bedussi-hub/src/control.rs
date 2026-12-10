@@ -92,6 +92,8 @@ pub enum Cmd {
         minutes: Option<i32>,
     },
     StopSound,
+    /// Experimental: lists and plays Endel's soundscapes.
+    SetEndel { enabled: bool },
     /// Runs the zone at the coldest level for a while, then hands back to the night.
     #[serde(rename_all = "camelCase")]
     CoolFast { zone: Zone, minutes: i32 },
@@ -485,6 +487,7 @@ mod tests {
         assert_eq!(cmd(r#"{"type":"playSound","id":"ocean"}"#), Cmd::PlaySound { id: "ocean".into(), minutes: None });
         assert_eq!(cmd(r#"{"type":"setVolume","volume":40}"#), Cmd::SetVolume { volume: 40 });
         assert_eq!(cmd(r#"{"type":"stopSound"}"#), Cmd::StopSound);
+        assert_eq!(cmd(r#"{"type":"setEndel","enabled":true}"#), Cmd::SetEndel { enabled: true });
         assert_eq!(cmd(r#"{"type":"moveBase","head":10,"feet":0}"#), Cmd::MoveBase { head: 10.0, feet: 0.0 });
         assert!(serde_json::from_str::<Cmd>(r#"{"type":"setLevel","zone":"middle","level":1}"#).is_err());
         assert!(serde_json::from_str::<Cmd>(r#"{"zone":"left"}"#).is_err());

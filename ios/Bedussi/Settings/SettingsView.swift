@@ -118,6 +118,16 @@ struct SettingsView: View {
                 Text("The bed keeps running. This phone forgets it and has to pair again.")
             }
             }
+
+            if let endel = snapshot.speaker.endel {
+                SectionLabel("Experimental")
+                Panel {
+                Toggle(isOn: Binding(get: { endel }, set: { store.send(.setEndel($0)) })) {
+                    Row(title: "Endel soundscapes", subtitle: "Adds Endel Sleep to the speaker's sounds. Streams from Endel's web player, an unofficial route that may stop working.", showsLine: false)
+                }
+                .tint(Theme.cool)
+                }
+            }
         }
         .buttonStyle(.plain)
         .task {

@@ -11,6 +11,7 @@ extension HubSnapshot {
             hubName: "Demo bed",
             hubVersion: "simulated",
             presets: presets,
+            speaker: SpeakerState(endel: false),
             soundscapes: [
                 Soundscape(id: "brown-noise", name: "Brown noise", symbol: "waveform"),
                 Soundscape(id: "white-noise", name: "White noise", symbol: "waveform"),

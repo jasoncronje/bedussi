@@ -275,6 +275,17 @@ public actor SimulatedHub: HubClient {
         case .stopSound:
             stored.snapshot.speaker.playingID = nil
             stored.snapshot.speaker.stopsAt = nil
+
+        case .setEndel(let enabled):
+            let endel = Soundscape(id: "endel-sleep", name: "Endel Sleep", symbol: "moon.stars")
+            stored.snapshot.speaker.endel = enabled
+            stored.snapshot.soundscapes.removeAll { $0.id == endel.id }
+            if enabled {
+                stored.snapshot.soundscapes.append(endel)
+            } else if stored.snapshot.speaker.playingID == endel.id {
+                stored.snapshot.speaker.playingID = nil
+                stored.snapshot.speaker.stopsAt = nil
+            }
         }
     }
 
