@@ -24,15 +24,24 @@ Environment:
   BEDUSSI_HUB       hub address, overrides the paired one (if the hub moves)
   BEDUSSI_NAME      device name shown on the hub, default "Bedussi logger"
 
+Health: GET http://<container>:8080/health (BEDUSSI_HEALTH_PORT) answers 200
+while a raw record arrived in the last 120 s (BEDUSSI_STALE_SECONDS), else
+503, with a JSON body saying why. For Gatus or any HTTP monitor.
+
 Uses only the Python standard library.
 """
-import gzip, hashlib, http.client, json, os, signal, ssl, sys, threading, time
+import gzip, hashlib, http.client, http.server, json, os, signal, ssl, sys, threading, time
 from urllib.parse import parse_qs, urlparse
 
 STATE = os.environ.get("BEDUSSI_STATE", "/state")
 DATA = os.environ.get("BEDUSSI_DATA", "/data")
 READ_TIMEOUT = 60  # the hub sends a keepalive every 15 s
+HEALTH_PORT = int(os.environ.get("BEDUSSI_HEALTH_PORT", "8080"))
+STALE_S = int(os.environ.get("BEDUSSI_STALE_SECONDS", "120"))
 stop = threading.Event()
+# What /health reports; written by the stream threads.
+health = {"rawConnected": False, "eventsConnected": False, "lastRawAt": None,
+          "lastEventAt": None, "lastError": None, "gaps": 0, "startedAt": time.time()}
 
 
 def log(msg):
@@ -176,6 +185,7 @@ def run_raw(hub):
                    {"lastRecordMs": cur.get("ms"), "epoch": cur["epoch"], "seq": cur["seq"], "savedAt": time.time()})
 
     def gap(text):
+        health["gaps"] += 1
         gaps.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {text}\n")
         gaps.flush()
         log(f"GAP {text}")
@@ -187,6 +197,7 @@ def run_raw(hub):
         try:
             c, r = open_stream(hub, "/v1/raw" + q)
             log(f"raw: connected{(' resuming after ' + str(cur['seq'])) if q else ''}")
+            health["rawConnected"] = True
             delay = 1
             for raw in r:
                 if stop.is_set():
@@ -212,6 +223,7 @@ def run_raw(hub):
                 for f in RAW_CONSUMERS:
                     f(seq, ms, subject, hexp)
                 cur["seq"], cur["ms"] = seq, ms
+                health["lastRawAt"] = time.time()
                 count += 1
                 now = time.time()
                 if count % 2000 == 0 or now - last_save > 5:
@@ -228,6 +240,8 @@ def run_raw(hub):
             if stop.is_set():
                 break
             log(f"raw: {type(e).__name__}: {e}; retrying in {delay} s")
+            health["lastError"] = f"raw: {type(e).__name__}: {e}"[:300]
+        health["rawConnected"] = False
         save()
         stop.wait(delay)
         delay = min(delay * 2, 30)
@@ -245,6 +259,7 @@ def run_events(hub):
         try:
             c, r = open_stream(hub, "/v1/events")
             log("events: connected")
+            health["eventsConnected"] = True
             delay = 1
             data, n = [], 0
             for raw in r:
@@ -257,6 +272,7 @@ def run_events(hub):
                     ms = int(time.time() * 1000)
                     files.write(ms, (f'{{"ms":{ms},"state":' + "\n".join(data) + "}\n").encode())
                     data = []
+                    health["lastEventAt"] = time.time()
                     n += 1
                     if n % 30 == 0:
                         files.flush()
@@ -265,10 +281,46 @@ def run_events(hub):
             if stop.is_set():
                 break
             log(f"events: {type(e).__name__}: {e}; retrying in {delay} s")
+        health["eventsConnected"] = False
         files.flush()
         stop.wait(delay)
         delay = min(delay * 2, 30)
     files.close()
+
+
+# --- /health for monitoring (Gatus) ------------------------------------------
+
+def health_report():
+    now = time.time()
+    age = None if health["lastRawAt"] is None else round(now - health["lastRawAt"], 1)
+    ok = age is not None and age <= STALE_S
+    return ok, {"ok": ok, "lastRecordAgeSeconds": age, "staleAfterSeconds": STALE_S,
+                "rawConnected": health["rawConnected"], "eventsConnected": health["eventsConnected"],
+                "lastEventAgeSeconds": None if health["lastEventAt"] is None else round(now - health["lastEventAt"], 1),
+                "gapsSinceStart": health["gaps"], "lastError": health["lastError"],
+                "uptimeSeconds": round(now - health["startedAt"])}
+
+
+class HealthHandler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path.split("?")[0] not in ("/health", "/"):
+            self.send_error(404)
+            return
+        ok, body = health_report()
+        data = json.dumps(body).encode()
+        self.send_response(200 if ok else 503)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, *_):
+        pass
+
+
+def serve_health():
+    srv = http.server.ThreadingHTTPServer(("", HEALTH_PORT), HealthHandler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
 
 
 def main():
@@ -281,6 +333,7 @@ def main():
     signal.signal(signal.SIGTERM, on_term)
     signal.signal(signal.SIGINT, on_term)
 
+    serve_health()
     log(f"logging hub {os.environ.get('BEDUSSI_HUB') or hub['host']}:{hub['port']} to {DATA}")
     ev = threading.Thread(target=run_events, args=(hub,), daemon=True)
     ev.start()

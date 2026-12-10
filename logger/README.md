@@ -16,7 +16,10 @@ now legacy).
 - Resumes after the last stored record; the hub keeps 10 minutes, so a
   restart or short outage loses nothing. Unfillable gaps go to
   `<data>/gaps.log`. A hard kill can repeat up to 5 s of records.
-- Reconnects forever. `<data>/status.json` feeds the Docker healthcheck.
+- Reconnects forever.
+- `GET :8080/health` answers 200 while a raw record arrived in the last
+  120 s, else 503, with JSON saying why (`lastRecordAgeSeconds`,
+  `rawConnected`, `lastError`, ...). The Docker healthcheck and Gatus use it.
 
 Autopilot verdicts are not here yet: `RAW_CONSUMERS` in `bedussi_logger.py`
 is the seam for them.
