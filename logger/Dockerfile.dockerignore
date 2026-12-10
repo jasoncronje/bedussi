@@ -1,6 +1,8 @@
 # The build context is the repo root; send only what the image needs.
 *
+!logger/run.py
 !logger/bedussi_logger.py
+!logger/webserver.py
 !logger/dashboard.py
 !logger/hubadmin.py
 !logger/web

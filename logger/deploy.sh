@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Deploys the committed logger to the Docker host and rebuilds it there.
 #
-# Ships logger/Dockerfile*, logger/bedussi_logger.py, logger/dashboard.py, logger/hubadmin.py, logger/web/
+# Ships logger/Dockerfile*, logger/run.py, logger/bedussi_logger.py, logger/webserver.py,
+# logger/dashboard.py, logger/hubadmin.py, logger/web/
 # and tools/eightsleep/pull.py
 # from git (a commit, not the working tree) into the host's build folder, runs
 # `docker compose up -d --build bedussi-logger`, and waits for /health.
@@ -26,7 +27,7 @@ host="${BEDUSSI_DEPLOY_HOST:-homelab}"
 dir="${BEDUSSI_DEPLOY_DIR:-/opt/docker/apps/bedussi-logger}"
 compose="${BEDUSSI_COMPOSE_FILE:-/opt/docker/compose/compose.yaml}"
 wrap="${BEDUSSI_DEPLOY_WRAP:-}"
-files=(logger/Dockerfile logger/Dockerfile.dockerignore logger/bedussi_logger.py logger/dashboard.py logger/hubadmin.py logger/web tools/eightsleep/pull.py)
+files=(logger/Dockerfile logger/Dockerfile.dockerignore logger/run.py logger/bedussi_logger.py logger/webserver.py logger/dashboard.py logger/hubadmin.py logger/web tools/eightsleep/pull.py)
 
 cd "$(git rev-parse --show-toplevel)"
 rev="$(git rev-parse --short "$ref")"

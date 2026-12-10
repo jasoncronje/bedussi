@@ -3,9 +3,11 @@
 # the hub's metrics and sessions, and (with credentials) pulls Eight Sleep.
 # Settings come from .env next to this file (git-ignored, see .env.example).
 # Build context is the repo root: the image also takes tools/eightsleep/pull.py.
-# Port 8080 serves /health and the dashboard with no login: to reach it,
-# publish it on the home network only (README, Dashboard). Hub updates from
-# the page need BEDUSSI_ADMIN_TOKEN.
+# Two processes (run.py): the recorder, and a web server on port 8080 with
+# /health, the dashboard (no login), and the web app with its /v1
+# pass-through to the hub (login: BEDUSSI_WEB_PASSWORD). Publish 8080 on the
+# home network only, behind an HTTPS reverse proxy (README, Web app). Hub
+# updates from the dashboard need BEDUSSI_ADMIN_TOKEN.
 services:
   bedussi-logger:
     build:
@@ -22,6 +24,12 @@ services:
       - BEDUSSI_HUB=${BEDUSSI_HUB:-}
       # Turns on installing hub updates from the Hub page (it asks for this value).
       - BEDUSSI_ADMIN_TOKEN=${BEDUSSI_ADMIN_TOKEN:-}
+      # The web app's login. Empty: the web app can't control the bed (/v1 is off).
+      - BEDUSSI_WEB_PASSWORD=${BEDUSSI_WEB_PASSWORD:-}
+      # The Expo web export, if mounted or built in; empty: the dashboard keeps /.
+      - BEDUSSI_WEB_ROOT=${BEDUSSI_WEB_ROOT:-}
+      # Extra allowed origins for POSTs, if the proxy rewrites Host (e.g. https://bedussi.lan).
+      - BEDUSSI_WEB_ORIGINS=${BEDUSSI_WEB_ORIGINS:-}
     # EIGHT_SLEEP_USERNAME / EIGHT_SLEEP_PASSWORD turn the Eight Sleep pull on.
     env_file:
       - path: ${BEDUSSI_LOGGER_STATE:-./state}/eightsleep.env
@@ -29,7 +37,10 @@ services:
     volumes:
       - ${BEDUSSI_LOGGER_STATE:-./state}:/state
       - ${BEDUSSI_LOGGER_DATA:-./data}:/data
+      # The web app: mount the Expo web export and set BEDUSSI_WEB_ROOT=/webapp.
+      # - ./webapp:/webapp:ro
     deploy:
       resources:
         limits:
-          memory: 128M
+          # Two Python processes now; the web one goes first if memory runs out.
+          memory: 192M

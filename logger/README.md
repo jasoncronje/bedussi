@@ -24,15 +24,83 @@ now legacy).
   (a state or the 15 s keepalive) arrived in the last 120 s and `/data` has at
   least 5 GB free (`BEDUSSI_MIN_FREE_GB`); else 503. The JSON says why
   (`problems`, `lastRecordAgeSeconds`, `eventsLineAgeSeconds`, `freeBytes`,
-  `lastError`, and the archive and Eight Sleep status). The Docker
-  healthcheck and Gatus use it.
+  `lastError`, and the archive and Eight Sleep status). Gatus uses it; the
+  Docker healthcheck asks the recorder directly on `:8079/health`
+  (`BEDUSSI_HEALTH_PORT`), the same answer without the web server in between.
+
+## Two processes
+
+The container runs `run.py`, which starts two processes:
+
+- **Recorder** (`bedussi_logger.py`): everything above. It serves only
+  `/health`, on port 8079. If it exits, `run.py` stops the web server and
+  exits with its code, and Docker restarts the container.
+- **Web server** (`webserver.py`): port 8080, everything below, and `/health`
+  passed through from the recorder unchanged (503 "recorder not answering"
+  if the recorder doesn't answer). If it exits, `run.py` starts it again
+  (1 s, doubling to 60 s while it keeps failing); recording carries on. It
+  asks the kernel to kill it first if the container runs out of memory.
+
+A supervisor in one image rather than a second compose service: the host's
+compose file and `deploy.sh` keep one service, one image and the same port,
+and both processes share `/state` (the hub token) and `/data` without new
+volumes. The memory limit went from 128 MB to 192 MB for the second process.
+
+## Web app (control from a browser)
+
+The Expo app's web build (docs/proposals/android-and-web.md) runs here,
+because a browser can't pin the hub's self-signed certificate. The browser
+trusts the reverse proxy's certificate; the web server pins the hub's
+certificate (as the recorder does) and adds the hub token itself. The token
+never reaches the browser.
+
+- **Login:** one password, `BEDUSSI_WEB_PASSWORD`. Unset or empty: the
+  control part is off (`/v1` and login answer 503), not open.
+  `POST /auth/login {"password"}` sets a session cookie (`HttpOnly`,
+  `Secure`, `SameSite=Strict`, 30 days); `POST /auth/logout` ends it;
+  `GET /auth/session` says `{"enabled","loggedIn"}`. Sessions live in the web
+  server's memory: a restart or deploy logs everyone out, and so does a
+  password change (it needs a restart).
+- **HTTPS only:** the cookie is `Secure`, so serve port 8080 through an HTTPS
+  reverse proxy with a LAN-only name. Plain `http://<address>:8080` shows the
+  dashboard but can't keep a login (browsers make an exception only for
+  `localhost`).
+- **Rate limit:** 10 failed logins per client address, and 30 from
+  everyone, per 10 minutes; after that 429 with `Retry-After`, even for the
+  right password. Behind a reverse proxy every client has the proxy's
+  address, so the limit is shared.
+- **CSRF:** besides `SameSite=Strict`, every POST, PUT, PATCH and DELETE
+  (login, logout, `/v1`) needs an `Origin` that matches `Host` or
+  `X-Forwarded-Host`; a proxy that rewrites both can list the site in
+  `BEDUSSI_WEB_ORIGINS` (`https://bedussi.lan`, comma-separated).
+- **`/v1/*`** goes to the hub unchanged: method, path, query, body
+  (streamed, up to 64 MB for update uploads) and status. `/v1/events` is
+  streamed as it arrives, never buffered (`X-Accel-Buffering: no` for nginx).
+  Request headers passed on: `Content-Type`, `Accept`, `Last-Event-ID`,
+  `If-None-Match`, `If-Match`; the browser's cookies and `Authorization`
+  are dropped. Response headers passed back: `Content-Type`,
+  `Cache-Control`, `ETag`, `Last-Modified`, `Retry-After`,
+  `Content-Disposition`, `Location`. Without a session: 401. Hub down or the
+  wrong certificate: 502. Not paired yet: 503.
+- **The app's files:** `BEDUSSI_WEB_ROOT` points at the Expo web export
+  (`npx expo export -p web`, the `dist/` folder), e.g. mounted read-only at
+  `/webapp` (compose.yaml). Paths are served from it (`/x` also tries
+  `x.html` and `x/index.html`); an unknown path without a file extension gets
+  `index.html` so the app's router takes it; a missing file with an
+  extension is 404. `/_expo/static/` is cached for a year (hashed names),
+  everything else revalidates. Without a root (or one with no `index.html`)
+  the dashboard keeps `/`.
 
 ## Dashboard
 
-Every other path on port 8080 is a web page (`dashboard.py`, `hubadmin.py`,
-`web/`): no login, so publish it only on the home network (a LAN-only
-reverse-proxy name, or a published port the firewall keeps inside). Only the
-Hub tab's install and rollback write to the hub, and only with the admin token.
+The plain-JS logging dashboard (`dashboard.py`, `hubadmin.py`, `web/`) is
+served by the web server with no login, as before, so publish port 8080 only
+on the home network. Its page is at **`/dashboard`**, and also at `/` while
+no web app is installed; once `BEDUSSI_WEB_ROOT` is set, `/` is the web app
+and the dashboard is only at `/dashboard`. Its `/static/`, `/api/` and
+`/files/` paths are unchanged. The web app's logging section replaces it
+later (task 7 in the proposal). Only the Hub tab's install and rollback
+write to the hub, and only with the admin token.
 
 - **Status:** recording or not, seconds since the last record, the events
   stream, raw MB in the last hour and today, free disk, the last gaps from
@@ -79,7 +147,7 @@ Downloads serve only raw and state hour files under the data dir.
 
 | Path | |
 |---|---|
-| `/` | the page (`#/status`, `#/nights`, `#/night/<day>`) |
+| `/dashboard` (and `/` without a web app) | the page (`#/status`, `#/nights`, `#/night/<day>`) |
 | `/api/status`, `/api/nights`, `/api/night/<day>` | the page's JSON |
 | `/api/hub`, `/api/hub/update` | diagnostics; update status, offer and progress |
 | `POST /api/hub/update/check` | look for a release (no token) |
@@ -147,9 +215,12 @@ docker compose up -d --build
 docker compose logs -f
 ```
 
+Outside Docker: `python3 logger/run.py` runs both processes;
+`python3 logger/bedussi_logger.py` records only.
+
 The build context is the repo root (the image also takes
-`tools/eightsleep/pull.py`). The hub address, token and Eight Sleep login
-never go in git: `.env`, `state/` and `data/` are git-ignored. If the hub's
+`tools/eightsleep/pull.py`). The hub address, token, web password and Eight
+Sleep login never go in git: `.env`, `state/` and `data/` are git-ignored. If the hub's
 address changes, set `BEDUSSI_HUB`.
 
 ## Deploy to a Docker host
@@ -158,8 +229,8 @@ address changes, set `BEDUSSI_HUB`.
 logger/deploy.sh            # or: logger/deploy.sh <commit>
 ```
 
-Ships the committed `logger/Dockerfile*`, `logger/bedussi_logger.py`,
-`logger/dashboard.py`, `logger/hubadmin.py`, `logger/web/` and `tools/eightsleep/pull.py` (with a `REVISION` file) into the host's build
+Ships the committed `logger/Dockerfile*`, `logger/run.py`,
+`logger/bedussi_logger.py`, `logger/webserver.py`, `logger/dashboard.py`, `logger/hubadmin.py`, `logger/web/` and `tools/eightsleep/pull.py` (with a `REVISION` file) into the host's build
 folder, builds the image there, runs `docker compose up -d bedussi-logger` and waits for `/health`. Host, folder and compose file:
 `BEDUSSI_DEPLOY_HOST`, `BEDUSSI_DEPLOY_DIR`, `BEDUSSI_COMPOSE_FILE` (the
 project's main compose file); `BEDUSSI_DEPLOY_WRAP` prefixes the restart,

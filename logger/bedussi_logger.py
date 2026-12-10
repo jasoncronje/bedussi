@@ -30,21 +30,18 @@ Environment:
                     needed only for the first start; or put it in <state>/pair-url
   BEDUSSI_HUB       hub address, overrides the paired one (if the hub moves)
   BEDUSSI_NAME      device name shown on the hub, default "Bedussi logger"
-  BEDUSSI_ADMIN_TOKEN  turns on installing and rolling back hub updates from
-                    the web page (hubadmin.py); the page asks for it
   TZ                the bed's time zone: metrics days are local days
   EIGHT_SLEEP_USERNAME, EIGHT_SLEEP_PASSWORD   turn the Eight Sleep pull on
   EIGHT_SLEEP_TZ    zone for Eight Sleep days and the pull time, default
                     America/Los_Angeles
 
-Health: GET http://<container>:8080/health (BEDUSSI_HEALTH_PORT) answers 200
+Health: GET http://<container>:8079/health (BEDUSSI_HEALTH_PORT) answers 200
 while a raw record and an events line (state or keepalive) arrived in the last
 120 s (BEDUSSI_STALE_SECONDS) and /data has at least 5 GB free
-(BEDUSSI_MIN_FREE_GB), else 503; the JSON body says why. For Gatus.
-
-Dashboard: every other path on the same port is a web page (dashboard.py):
-status, nights, and each night's charts, from the files above, plus hub
-diagnostics and software updates (hubadmin.py).
+(BEDUSSI_MIN_FREE_GB), else 503; the JSON body says why. It is the only thing
+this process serves. The web server (webserver.py, its own process, started
+next to this one by run.py) passes it through at :8080/health for Gatus, and
+serves the dashboard and the web app.
 
 Uses only the Python standard library.
 """
@@ -55,14 +52,10 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 from zoneinfo import ZoneInfo
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import dashboard  # noqa: E402 - next to this file, here and in the image
-import hubadmin  # noqa: E402
-
 STATE = os.environ.get("BEDUSSI_STATE", "/state")
 DATA = os.environ.get("BEDUSSI_DATA", "/data")
 READ_TIMEOUT = 60  # the hub sends a keepalive every 15 s
-HEALTH_PORT = int(os.environ.get("BEDUSSI_HEALTH_PORT", "8080"))
+HEALTH_PORT = int(os.environ.get("BEDUSSI_HEALTH_PORT", "8079"))
 STALE_S = int(os.environ.get("BEDUSSI_STALE_SECONDS", "120"))
 MIN_FREE_BYTES = int(float(os.environ.get("BEDUSSI_MIN_FREE_GB", "5")) * 1e9)
 ARCHIVE_DAYS = 28        # the hub prunes 10 s buckets after 30 days
@@ -178,7 +171,7 @@ def get_json(hub, path):
 
 
 def hub_request(hub, method, path, body=None, headers=None, timeout=20):
-    """One request to the hub: (status, body bytes). For hubadmin.py."""
+    """One request to the hub: (status, body bytes). For hubadmin.py (webserver.py)."""
     c = Pinned(hub_host(hub), hub["port"], hub["fingerprint"], timeout)
     try:
         h = {"Authorization": f"Bearer {hub['token']}", **(headers or {})}
@@ -536,22 +529,16 @@ def health_report(now=None, free=None):
 
 
 class HealthHandler(http.server.BaseHTTPRequestHandler):
-    """/health for monitoring; every other path is the dashboard."""
-
-    def do_POST(self):
-        path = self.path.split("?")[0]
-        try:
-            if path.startswith("/api/hub/"):
-                hubadmin.handle_post(self, path, dashboard._json)
-            else:
-                dashboard._not_found(self)
-        except (BrokenPipeError, ConnectionResetError):
-            pass
+    """/health for monitoring, and nothing else: the web lives in webserver.py."""
 
     def do_GET(self):
-        path = self.path.split("?")[0]
-        if path != "/health":
-            dashboard.handle(self, path)
+        if self.path.split("?")[0] != "/health":
+            data = b'{"error":"not found"}'
+            self.send_response(404)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
             return
         ok, body = health_report()
         data = json.dumps(body).encode()
@@ -565,16 +552,11 @@ class HealthHandler(http.server.BaseHTTPRequestHandler):
         pass
 
 
-def serve_health(hub=None):
-    """/health and the dashboard on HEALTH_PORT; the dashboard's summary builder."""
-    dashboard.configure(DATA, status=lambda: health_report()[1],
-                        hub_get=(lambda p: get_json(hub, p)) if hub else None)
-    hubadmin.configure((lambda *a, **k: hub_request(hub, *a, **k)) if hub else None,
-                       os.environ.get("BEDUSSI_ADMIN_TOKEN"))
+def serve_health():
+    """/health on HEALTH_PORT."""
     srv = http.server.ThreadingHTTPServer(("", HEALTH_PORT), HealthHandler)
     srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    threading.Thread(target=dashboard.run_builder, args=(stop, log), daemon=True).start()
 
 
 def main():
@@ -587,7 +569,7 @@ def main():
     signal.signal(signal.SIGTERM, on_term)
     signal.signal(signal.SIGINT, on_term)
 
-    serve_health(hub)
+    serve_health()
     log(f"logging hub {os.environ.get('BEDUSSI_HUB') or hub['host']}:{hub['port']} to {DATA}")
     ev = threading.Thread(target=run_events, args=(hub,), daemon=True)
     ev.start()

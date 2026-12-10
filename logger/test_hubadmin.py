@@ -198,9 +198,10 @@ class Routes(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        import bedussi_logger as bl
+        import webserver as ws
 
-        cls.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), bl.HealthHandler)
+        ws.configure()
+        cls.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), ws.Handler)
         threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
 
     @classmethod

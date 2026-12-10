@@ -13,6 +13,7 @@ time.tzset()
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bedussi_logger as bl  # noqa: E402
 import dashboard as db  # noqa: E402
+import webserver as ws  # noqa: E402
 
 LA = ZoneInfo("America/Los_Angeles")
 NIGHT = date(2026, 12, 7)
@@ -305,14 +306,19 @@ class Routes(unittest.TestCase):
         bl.health["lastRawAt"] = bl.health["lastEventsLineAt"] = time.time()
         bl.health["rawConnected"] = True
         db.configure(cls.data, status=lambda: bl.health_report(free=100_000_000_000)[1])
-        cls.srv = bl.http.server.ThreadingHTTPServer(("127.0.0.1", 0), bl.HealthHandler)
+        # The recorder's /health on its own port; the web server passes it through.
+        cls.rec = bl.http.server.ThreadingHTTPServer(("127.0.0.1", 0), bl.HealthHandler)
+        threading.Thread(target=cls.rec.serve_forever, daemon=True).start()
+        ws.configure(health_url=f"http://127.0.0.1:{cls.rec.server_address[1]}/health")
+        cls.srv = bl.http.server.ThreadingHTTPServer(("127.0.0.1", 0), ws.Handler)
         cls.port = cls.srv.server_address[1]
         threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
 
     @classmethod
     def tearDownClass(cls):
-        cls.srv.shutdown()
-        cls.srv.server_close()
+        for s in (cls.srv, cls.rec):
+            s.shutdown()
+            s.server_close()
         bl.health.clear()
         bl.health.update(cls.saved)
         bl.DATA = cls.saved_data
