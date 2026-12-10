@@ -28,7 +28,9 @@ final class AlarmNotifications: NSObject, UNUserNotificationCenterDelegate {
     private static let category = "alarm"
     private static let prefix = "bedussi.alarm."
     @ObservationIgnored private var scheduled: [String: String] = [:]
-    @ObservationIgnored private var ringing: Set<UUID> = []
+    /// Nil until the first snapshot, so the first one always clears what
+    /// rang while the app was not looking.
+    @ObservationIgnored private var ringing: Set<UUID>?
     @ObservationIgnored private var askedPermission = false
 
     private var center: UNUserNotificationCenter { .current() }
@@ -64,13 +66,22 @@ final class AlarmNotifications: NSObject, UNUserNotificationCenterDelegate {
         let nowRinging = Set(snapshot.activeAlarms.filter(\.isRinging).map(\.id))
         if nowRinging != ringing {
             ringing = nowRinging
-            Task {
-                let stale = await center.deliveredNotifications().filter { note in
-                    let id = note.request.content.userInfo["alarmID"] as? String
-                    return note.request.identifier.hasPrefix(Self.prefix) && !nowRinging.contains { $0.uuidString == id }
-                }
-                center.removeDeliveredNotifications(withIdentifiers: stale.map(\.request.identifier))
+            clearDelivered()
+        }
+    }
+
+    /// Removes delivered notifications, and the app icon's badge, for alarms
+    /// that no longer ring. Also called when the app comes to the front, since
+    /// an alarm stopped while the app slept may leave the snapshot unchanged.
+    func clearDelivered() {
+        let nowRinging = ringing ?? []
+        Task {
+            let stale = await center.deliveredNotifications().filter { note in
+                let id = note.request.content.userInfo["alarmID"] as? String
+                return note.request.identifier.hasPrefix(Self.prefix) && !nowRinging.contains { $0.uuidString == id }
             }
+            center.removeDeliveredNotifications(withIdentifiers: stale.map(\.request.identifier))
+            if nowRinging.isEmpty { try? await center.setBadgeCount(0) }
         }
     }
 

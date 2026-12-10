@@ -10,6 +10,7 @@ struct MainView: View {
     @State private var tab = AppTab.bed
     @State private var isAddingProfile = false
     @Environment(BedStore.self) private var store
+    @Environment(\.scenePhase) private var scenePhase
 
     private var profile: Profile? {
         snapshot.profile(UUID(uuidString: profileID)) ?? snapshot.profiles.first
@@ -69,6 +70,9 @@ struct MainView: View {
                 // The demo bed rings nothing on the phone.
                 let ringsHere = store.isDemo ? nil : ringProfile
                 AlarmNotifications.shared.update(snapshot, profile: ringsHere)
+            }
+            .onChange(of: scenePhase) {
+                if scenePhase == .active { AlarmNotifications.shared.clearDelivered() }
             }
             .onChange(of: AlarmNotifications.shared.pending?.alarmID, initial: true) {
                 guard let pending = AlarmNotifications.shared.pending else { return }
