@@ -1,0 +1,8 @@
+{
+  "name": "hub-tls",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Pins the paired Bedussi hub's self-signed certificate for React Native networking on Android.",
+  "main": "index.ts",
+  "types": "index.ts"
+}

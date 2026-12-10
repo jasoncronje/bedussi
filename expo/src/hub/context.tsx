@@ -9,13 +9,32 @@
 //               or null when unpaired
 //   unpair()    forget the hub on this device
 //
-// The provider below is a stand-in that serves fixture state, so screens can
-// be built before pairing and the live connection exist. The real provider
-// (pairing, pinned transport, events stream) replaces its body and keeps
-// this contract.
+// Android: the paired hub ({host, port, fp, token, name}) is kept in secure
+// storage. On launch the provider pins its certificate (hub-tls) and follows
+// /v1/events with hub-client's watchState, which reconnects with backoff.
+// A 401 means this device was removed on the hub: it is forgotten and goes
+// "unpaired". Web: same-origin /v1 on the container, no token, no pin, never
+// "unpaired".
+//
+// Pass `value` to serve fixed data instead (previews, tests).
 
-import { createContext, useContext, useMemo, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { AppState } from "react-native";
+import { HubError, HubUnauthorizedError, watchState } from "@bedussi/hub-client";
 import type { HubClient, HubCommand, HubState } from "@bedussi/hub-client";
+
+import { clearPairedHub, loadPairedHub, subscribePairedHub } from "./session";
+import type { StoredHub } from "./storage";
+import { directClient, isWeb, requirePinning, webClient } from "./transport";
 
 export type HubConnection = "unpaired" | "connecting" | "live" | "offline";
 
@@ -37,24 +56,117 @@ export function HubProvider({
   children: ReactNode;
   value?: HubContextValue;
 }) {
-  const fallback = useMemo<HubContextValue>(
-    () => ({
-      state: null,
-      connection: "unpaired",
-      hubName: null,
-      async send() {
-        throw new Error("Not paired with a hub");
-      },
-      client: null,
-      async unpair() {},
-    }),
-    [],
-  );
-  return <HubContext.Provider value={value ?? fallback}>{children}</HubContext.Provider>;
+  if (value) return <HubContext.Provider value={value}>{children}</HubContext.Provider>;
+  return <LiveHubProvider>{children}</LiveHubProvider>;
 }
 
 export function useHub(): HubContextValue {
   const v = useContext(HubContext);
   if (!v) throw new Error("useHub() outside <HubProvider>");
   return v;
+}
+
+/** The paired hub on Android; undefined while secure storage is read. */
+function usePairedHub(): StoredHub | null | undefined {
+  const [hub, setHub] = useState<StoredHub | null | undefined>(undefined);
+  useEffect(() => {
+    if (isWeb) return;
+    let alive = true;
+    const off = subscribePairedHub((h) => alive && setHub(h));
+    loadPairedHub().then((h) => alive && setHub(h));
+    return () => {
+      alive = false;
+      off();
+    };
+  }, []);
+  return hub;
+}
+
+function LiveHubProvider({ children }: { children: ReactNode }) {
+  const paired = usePairedHub();
+  const [state, setState] = useState<HubState | null>(null);
+  const [connection, setConnection] = useState<HubConnection>(isWeb ? "connecting" : "unpaired");
+  const [webName, setWebName] = useState<string | null>(null);
+  // Bumped to restart the watcher (app back in the foreground while offline).
+  const [attempt, setAttempt] = useState(0);
+  const connectionRef = useRef(connection);
+  connectionRef.current = connection;
+
+  const client = useMemo<HubClient | null>(() => {
+    if (isWeb) return webClient();
+    if (!paired) return null;
+    return directClient(paired.host, paired.port, paired.token);
+  }, [paired]);
+
+  useEffect(() => {
+    setState(null);
+    if (!client) {
+      // Native only: "connecting" while secure storage is read, then "unpaired".
+      setConnection(paired === null ? "unpaired" : "connecting");
+      return;
+    }
+    if (!isWeb) {
+      try {
+        requirePinning();
+      } catch (e) {
+        console.warn(String((e as Error).message));
+        setConnection("offline");
+        return;
+      }
+    }
+    setConnection("connecting");
+    const stop = new AbortController();
+    if (isWeb) {
+      client
+        .health(stop.signal)
+        .then((h) => setWebName(h.name))
+        .catch(() => {});
+    }
+    void watchState(client, {
+      signal: stop.signal,
+      onState: (s) => {
+        setState(s);
+        setConnection("live");
+      },
+      onConnection: (live) => setConnection(live ? "live" : "offline"),
+      onError: (error, willRetry) => {
+        if (stop.signal.aborted) return;
+        if (error instanceof HubUnauthorizedError && !isWeb) {
+          // Removed on the hub (or the token is gone): pair again.
+          void clearPairedHub();
+          return;
+        }
+        if (!willRetry || connectionRef.current !== "live") setConnection("offline");
+      },
+    });
+    return () => stop.abort();
+  }, [client, paired, attempt]);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (s) => {
+      if (s === "active" && connectionRef.current === "offline") setAttempt((n) => n + 1);
+    });
+    return () => sub.remove();
+  }, []);
+
+  const send = useCallback(
+    async (cmd: HubCommand): Promise<void> => {
+      if (!client) throw new HubError("Not paired with a hub");
+      await client.command(cmd);
+    },
+    [client],
+  );
+
+  const unpair = useCallback(async (): Promise<void> => {
+    if (isWeb) return;
+    await clearPairedHub();
+  }, []);
+
+  const hubName = state?.hub.name ?? (isWeb ? webName : (paired?.name ?? null));
+
+  const value = useMemo<HubContextValue>(
+    () => ({ state, connection, hubName, send, client, unpair }),
+    [state, connection, hubName, send, client, unpair],
+  );
+  return <HubContext.Provider value={value}>{children}</HubContext.Provider>;
 }
