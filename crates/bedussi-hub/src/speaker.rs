@@ -1067,7 +1067,9 @@ mod tests {
         s.set_endel(true);
         let v = Speaker::new(&dir).view(None);
         assert!(v.endel);
-        assert_eq!(v.soundscapes.last().map(|x| x.id.as_str()), Some("endel-sleep"));
+        let ids: Vec<&str> = v.soundscapes.iter().rev().take(2).map(|x| x.id.as_str()).collect();
+        assert_eq!(ids, ["endel-rain", "endel-sleep"]);
+        assert_eq!(s.track("endel-rain").unwrap().endel, Some("sleep_rain"));
         let t = s.track("endel-sleep").unwrap();
         let a = ffmpeg_args(&t, Some(1800)).join(" ");
         assert!(a.contains("-f aac -i pipe:0 -af aresample=44100,afade=t=in:d=3,afade=t=out:st=1790:d=10 -t 1800"), "{a}");

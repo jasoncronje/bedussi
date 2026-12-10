@@ -4,8 +4,8 @@
 //! an unauthenticated HLS playlist, `app.endel.io/api/pacific`, of 60 s ADTS
 //! AAC files on `endelcdn.net` (see docs/ENDEL.md). This is not a public or
 //! supported API: Endel can change or close it at any time, and using it
-//! outside their app may be against their terms. Only Endel's free banks are
-//! listed.
+//! outside their app may be against their terms, Rainy Outside most of all:
+//! it is for Endel subscribers.
 //!
 //! The Pod's ffmpeg has no TLS, so the hub fetches the playlist with the
 //! Pod's curl, and a second curl streams the segments one after another
@@ -32,13 +32,11 @@ pub struct Mode {
     pub bank: &'static str,
 }
 
-/// Free banks only: Endel's premium ones answer too, but are for subscribers.
-pub const MODES: &[Mode] = &[Mode {
-    id: "endel-sleep",
-    name: "Endel Sleep",
-    symbol: "moon.stars",
-    bank: "sleep",
-}];
+/// Sleep is free; Rainy Outside is a premium bank in Endel's apps.
+pub const MODES: &[Mode] = &[
+    Mode { id: "endel-sleep", name: "Endel Sleep", symbol: "moon.stars", bank: "sleep" },
+    Mode { id: "endel-rain", name: "Endel Rainy Outside", symbol: "cloud.rain", bank: "sleep_rain" },
+];
 
 #[must_use]
 pub fn mode(id: &str) -> Option<&'static Mode> {

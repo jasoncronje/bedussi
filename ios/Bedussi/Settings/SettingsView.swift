@@ -123,7 +123,7 @@ struct SettingsView: View {
                 SectionLabel("Experimental")
                 Panel {
                 Toggle(isOn: Binding(get: { endel }, set: { store.send(.setEndel($0)) })) {
-                    Row(title: "Endel soundscapes", subtitle: "Adds Endel Sleep to the speaker's sounds. Streams from Endel's web player, an unofficial route that may stop working.", showsLine: false)
+                    Row(title: "Endel soundscapes", subtitle: "Adds Endel Sleep and Rainy Outside to the speaker's sounds. Streams from Endel's web player, an unofficial route that may stop working.", showsLine: false)
                 }
                 .tint(Theme.cool)
                 }
