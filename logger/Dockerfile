@@ -1,7 +1,11 @@
 # Bedussi data logger: standard-library Python, no packages.
+# Build context: the repo root (logger/compose.yaml, logger/deploy.sh).
 FROM python:3.12-alpine
 RUN apk add --no-cache tzdata
-COPY bedussi_logger.py /app/bedussi_logger.py
+# REVISION (the deployed commit) exists only in deploy.sh's build folder.
+COPY logger/bedussi_logger.py logger/dashboard.py REVISION* /app/
+COPY logger/web /app/web
+COPY tools/eightsleep/pull.py /app/eightsleep_pull.py
 USER 1000:1000
 ENV PYTHONUNBUFFERED=1 BEDUSSI_STATE=/state BEDUSSI_DATA=/data
 EXPOSE 8080

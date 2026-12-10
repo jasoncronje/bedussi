@@ -1,4 +1,4 @@
-import struct, sys
+import struct, sys, time
 def dec(b, i=0):
     ib = b[i]; mt, ai = ib >> 5, ib & 31; i += 1
     if ai == 31:  # indefinite
@@ -36,8 +36,19 @@ def dec(b, i=0):
         for _ in range(n): k, i = dec(b, i); v, i = dec(b, i); d[k] = v
         return d, i
     if mt == 7: return {20: False, 21: True, 22: None}.get(ai, ai), i
+def when(t):
+    """A line's time: "HH:MM:SS" (night recorder, UTC seconds) as it is, or the
+    data logger's unix ms as "HH:MM:SS.mmm" UTC."""
+    if ":" in t:
+        return t
+    ms = int(t)
+    return time.strftime("%H:%M:%S", time.gmtime(ms // 1000)) + f".{ms % 1000:03d}"
 for line in open(sys.argv[1]):
-    t, subj, h = line.split()
+    p = line.split()
+    if len(p) != 3:
+        continue
+    t, subj, h = p
+    t = when(t)
     d, _ = dec(bytes.fromhex(h))
     d.pop("type", None); d.pop("version", None); ts = d.pop("ts", None)
     print(t, subj.split(".")[-1], d)
