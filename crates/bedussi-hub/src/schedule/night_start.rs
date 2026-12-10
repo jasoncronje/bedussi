@@ -1,6 +1,8 @@
-//! Night start, in shadow mode (`docs/NIGHT-START.md`): notices when a
-//! sleeper goes to bed for the night before the scheduled bedtime and logs
-//! when the night would have started. It changes nothing on the bed yet.
+//! Night start (`docs/NIGHT-START.md`): notices when a sleeper goes to bed
+//! for the night before the scheduled bedtime. In `shadow` mode (the
+//! default) it only logs when the night would have started; in `on` mode
+//! the night starts then: Bedtime's level now, the Base to its bedtime
+//! preset, and Night and Dawn counted from the real start.
 //!
 //! Within 3 hours before a running profile's bedtime, the night would start:
 //! - at once, when the bed was turned on by hand on the profile's side in
@@ -10,16 +12,18 @@
 //! Out of bed for more than 30 minutes before bedtime cancels it. When
 //! presence is unknown nothing starts or cancels: the clock runs the night.
 //! At bedtime each watched night is summed up in one `Night` event.
-//! Progress is kept in memory only; a restart starts the watch again.
+//! The watch is kept in memory only; a restart starts it again. An early
+//! start the schedule acted on is stored, so a restart keeps the night.
 
 use std::collections::HashMap;
 
 use jiff::ToSpan;
 use jiff::tz::TimeZone;
 use presence::detect::State;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-use super::{MINUTE_MS, Profile, local_date, side_index};
+use super::presets::{self, BaseMove};
+use super::{MINUTE_MS, Profile, Scheduler, local_date, side_index};
 use crate::control::Zone;
 use crate::occupancy;
 
@@ -29,6 +33,134 @@ pub const WINDOW_MS: i64 = 180 * MINUTE_MS;
 pub const IN_BED_MS: i64 = 10 * MINUTE_MS;
 /// Out of bed longer than this before bedtime cancels an early start.
 pub const BACK_OUT_MS: i64 = 30 * MINUTE_MS;
+
+/// Whether a start acts on the bed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Mode {
+    /// Log only.
+    #[default]
+    Shadow,
+    /// The night starts early.
+    On,
+}
+
+/// A night the schedule started early (`on` mode).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EarlyStart {
+    pub profile_id: String,
+    /// The scheduled bedtime it replaced (Unix ms).
+    pub bedtime_ms: i64,
+    /// When the night started (Unix ms).
+    pub start_ms: i64,
+    pub reason: Reason,
+}
+
+/// What `schedule.json` keeps, and the API shows as `nightStart`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Stored {
+    pub mode: Mode,
+    pub early_starts: Vec<EarlyStart>,
+}
+
+/// `p`'s early start, if its night was started early.
+#[must_use]
+pub fn early_for<'a>(stored: &'a Stored, p: &Profile) -> Option<&'a EarlyStart> {
+    stored.early_starts.iter().find(|e| e.profile_id == p.id)
+}
+
+/// Early starts are dropped this long after their bedtime: the night is
+/// over by then (an alarm ends it within 16 h, the fallback within 24 h).
+const KEEP_MS: i64 = 24 * 60 * MINUTE_MS;
+
+impl Scheduler {
+    pub(super) fn early(&self, p: &Profile) -> Option<&EarlyStart> {
+        early_for(&self.stored.night_start, p)
+    }
+
+    /// Switches night start between shadow and on. Back to shadow ends any
+    /// early start as a cancel does: the side stays as it is until the
+    /// clock's night.
+    pub fn set_night_start(&mut self, mode: Mode) -> Result<(), String> {
+        self.stored.night_start.mode = mode;
+        if mode == Mode::Shadow {
+            for e in std::mem::take(&mut self.stored.night_start.early_starts) {
+                self.applied.remove(&e.profile_id);
+            }
+        }
+        self.save()
+    }
+
+    /// Acts on the watcher's events in `on` mode. A start begins the night
+    /// now (the next tick applies Bedtime's level) and moves the Base; a
+    /// cancel hands the night back to the clock and leaves the side as it
+    /// is. A second start for a night already started (the watch restarts
+    /// with the hub) keeps the first. Returns whether anything changed.
+    pub fn night_start_events(&mut self, events: &[Event]) -> bool {
+        if self.stored.night_start.mode != Mode::On {
+            return false;
+        }
+        let mut changed = false;
+        for e in events {
+            let early = &mut self.stored.night_start.early_starts;
+            match e.kind {
+                Kind::Start => {
+                    if early.iter().any(|x| x.profile_id == e.profile_id && x.bedtime_ms == e.bedtime_ms) {
+                        continue;
+                    }
+                    early.retain(|x| x.profile_id != e.profile_id);
+                    early.push(EarlyStart {
+                        profile_id: e.profile_id.clone(),
+                        bedtime_ms: e.bedtime_ms,
+                        start_ms: e.at_ms,
+                        reason: e.reason.unwrap_or(Reason::InBed),
+                    });
+                    self.base_at_early_start(&e.profile_id);
+                    changed = true;
+                }
+                Kind::Cancel => {
+                    let before = early.len();
+                    early.retain(|x| x.profile_id != e.profile_id);
+                    if early.len() != before {
+                        // Forget the level the night applied, so the clock
+                        // doesn't switch the side off: it holds until the
+                        // clock's night.
+                        self.applied.remove(&e.profile_id);
+                        changed = true;
+                    }
+                }
+                Kind::Night => {}
+            }
+        }
+        if changed && let Err(e) = self.save() {
+            eprintln!("bedussi-hub: {e}");
+        }
+        changed
+    }
+
+    /// The Base moves to the profile's bedtime preset, as it would at
+    /// bedtime.
+    fn base_at_early_start(&mut self, profile_id: &str) {
+        let Some(p) = self.stored.profiles.iter().find(|p| p.id == profile_id) else { return };
+        let Some(base) = p.base.as_ref().filter(|b| b.moves_at_bedtime) else { return };
+        let Some(preset) = base.bedtime_preset_id.as_deref().and_then(|id| self.preset(id)) else {
+            eprintln!("bedussi-hub: early start of {:?}: its Base preset is gone", p.name);
+            return;
+        };
+        let reason = presets::Reason::Bedtime { profile: p.name.clone(), preset: preset.name.clone() };
+        self.base_move = Some(BaseMove { head: preset.head, feet: preset.feet, reason });
+    }
+
+    /// Drops early starts of nights long over. Returns whether any went.
+    pub(super) fn prune_early_starts(&mut self, now: i64) -> bool {
+        let early = &mut self.stored.night_start.early_starts;
+        let before = early.len();
+        early.retain(|e| now - e.bedtime_ms < KEEP_MS);
+        early.len() != before
+    }
+}
 
 /// What presence says for a profile's zone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,7 +190,7 @@ pub fn seen(view: &occupancy::View, zone: Zone) -> Seen {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Reason {
     TurnedOn,
@@ -109,10 +241,10 @@ impl Event {
         };
         let name = self.profile.trim();
         match self.kind {
-            Kind::Start => format!("{name}: night would start at {} (bedtime {}){why}", hm(self.at_ms), hm(self.bedtime_ms)),
+            Kind::Start => format!("{name}: night starts at {} (bedtime {}){why}", hm(self.at_ms), hm(self.bedtime_ms)),
             Kind::Cancel => format!("{name}: early start cancelled at {}, out of bed", hm(self.at_ms)),
             Kind::Night => match self.early_start_ms.flatten() {
-                Some(s) => format!("{name}: bedtime {}; night would have started at {}{why}", hm(self.bedtime_ms), hm(s)),
+                Some(s) => format!("{name}: bedtime {}; night started at {}{why}", hm(self.bedtime_ms), hm(s)),
                 None => format!("{name}: bedtime {}; night by the clock", hm(self.bedtime_ms)),
             },
         }
@@ -357,6 +489,118 @@ mod tests {
         let mut p = alex("left");
         p.nap_ends_at = Some(1e15);
         assert!(run(&mut w, &p, at(7, 21, 0), at(7, 22, 0), |_| Seen::In, None).is_empty());
+    }
+
+    // `on` mode: the schedule acts on the events.
+
+    use super::super::Effect;
+    use super::super::tests::{LIMITS, scheduler};
+    use frank_proto::Side;
+
+    fn start(p: &Profile, at_ms: i64) -> Event {
+        Event {
+            kind: Kind::Start,
+            profile_id: p.id.clone(),
+            profile: p.name.clone(),
+            bedtime_ms: at(7, 22, 0),
+            at_ms,
+            early_start_ms: None,
+            reason: Some(Reason::TurnedOn),
+        }
+    }
+
+    fn cancel(p: &Profile, at_ms: i64) -> Event {
+        Event { kind: Kind::Cancel, reason: None, ..start(p, at_ms) }
+    }
+
+    /// Ticks every minute from `from` to `to`, handing `events` (time,
+    /// event) to the schedule as the presence thread would. Returns (time,
+    /// level) of every effect on the left.
+    fn levels(s: &mut Scheduler, from: i64, to: i64, events: &[(i64, Event)]) -> Vec<(i64, Option<i32>)> {
+        let mut out = Vec::new();
+        let mut t = from;
+        while t <= to {
+            let due: Vec<Event> = events.iter().filter(|(at, _)| *at == t).map(|(_, e)| e.clone()).collect();
+            s.night_start_events(&due);
+            for Effect { side, level, .. } in s.tick(t, LIMITS).0 {
+                if side == Side::Left {
+                    out.push((t, level));
+                }
+            }
+            t += MINUTE_MS;
+        }
+        out
+    }
+
+    fn on_scheduler(now: i64) -> (Scheduler, Profile) {
+        let mut s = scheduler(now);
+        let p = alex("left");
+        s.save_profile(p.clone(), LIMITS).unwrap();
+        s.set_night_start(Mode::On).unwrap();
+        (s, p)
+    }
+
+    #[test]
+    fn on_mode_starts_the_night_early_and_counts_phases_from_it() {
+        let (mut s, p) = on_scheduler(at(7, 20, 0));
+        let got = levels(&mut s, at(7, 20, 0), at(8, 2, 30), &[(at(7, 21, 0), start(&p, at(7, 21, 0)))]);
+        // Bedtime at 21:00 instead of the 21:30 lead-in, Night 60 min after
+        // the start (not after 22:00), Dawn 240 min after that.
+        assert_eq!(got, [(at(7, 21, 0), Some(0)), (at(7, 22, 0), Some(-20)), (at(8, 2, 0), Some(0))]);
+        assert_eq!(s.view().night_start.early_starts[0].start_ms, at(7, 21, 0));
+    }
+
+    #[test]
+    fn shadow_mode_changes_nothing() {
+        let mut s = scheduler(at(7, 20, 0));
+        let p = alex("left");
+        s.save_profile(p.clone(), LIMITS).unwrap();
+        let got = levels(&mut s, at(7, 20, 0), at(7, 23, 0), &[(at(7, 21, 0), start(&p, at(7, 21, 0)))]);
+        assert_eq!(got, [(at(7, 21, 30), Some(0)), (at(7, 23, 0), Some(-20))]);
+        assert!(s.view().night_start.early_starts.is_empty());
+    }
+
+    #[test]
+    fn a_cancel_leaves_the_side_as_it_is_until_the_clock() {
+        let (mut s, p) = on_scheduler(at(7, 19, 30));
+        let events = [(at(7, 20, 0), start(&p, at(7, 20, 0))), (at(7, 20, 45), cancel(&p, at(7, 20, 45)))];
+        let got = levels(&mut s, at(7, 19, 30), at(7, 21, 30), &events);
+        // On at 20:00; no switch-off at the cancel; the clock's lead-in at
+        // 21:30 applies Bedtime again.
+        assert_eq!(got, [(at(7, 20, 0), Some(0)), (at(7, 21, 30), Some(0))]);
+    }
+
+    #[test]
+    fn a_second_start_keeps_the_first_and_a_restart_keeps_it() {
+        let (mut s, p) = on_scheduler(at(7, 20, 0));
+        assert!(s.night_start_events(&[start(&p, at(7, 20, 30))]));
+        assert!(!s.night_start_events(&[start(&p, at(7, 20, 50))]));
+        // What schedule.json holds brings the early start back.
+        let stored: super::super::Stored = serde_json::from_slice(&serde_json::to_vec(&s.stored).unwrap()).unwrap();
+        let mut again = Scheduler::new(stored, at(7, 21, 0));
+        again.set_time_zone("America/Los_Angeles").unwrap();
+        let got = levels(&mut again, at(7, 21, 0), at(7, 21, 30), &[]);
+        // Night 60 min after 20:30.
+        assert_eq!(got, [(at(7, 21, 0), Some(0)), (at(7, 21, 30), Some(-20))]);
+    }
+
+    #[test]
+    fn back_to_shadow_hands_the_night_to_the_clock() {
+        let (mut s, p) = on_scheduler(at(7, 20, 0));
+        let mut got = levels(&mut s, at(7, 20, 0), at(7, 20, 10), &[(at(7, 20, 0), start(&p, at(7, 20, 0)))]);
+        s.set_night_start(Mode::Shadow).unwrap();
+        got.extend(levels(&mut s, at(7, 20, 11), at(7, 21, 30), &[]));
+        assert_eq!(got, [(at(7, 20, 0), Some(0)), (at(7, 21, 30), Some(0))]);
+    }
+
+    #[test]
+    fn old_early_starts_are_dropped() {
+        let (mut s, p) = on_scheduler(at(7, 20, 0));
+        s.night_start_events(&[start(&p, at(7, 21, 0))]);
+        s.tick(at(8, 21, 59), LIMITS);
+        assert_eq!(s.view().night_start.early_starts.len(), 1);
+        s.tick(at(8, 22, 0), LIMITS);
+        assert!(s.view().night_start.early_starts.is_empty());
     }
 
     #[test]

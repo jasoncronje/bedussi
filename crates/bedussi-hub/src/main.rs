@@ -272,7 +272,15 @@ fn spawn_presence(
         if let Some(tz) = tz {
             let events =
                 night_start.step(now, &tz, &view.profiles, |zone| schedule::night_start::seen(&next, zone), manual_on);
-            log_night_start(&dir, &tz, &events);
+            log_night_start(&dir, &tz, &events, view.night_start.mode);
+            if !events.is_empty() {
+                // In `on` mode the schedule acts on them; its next tick
+                // (within a second) sends the level.
+                let mut s = schedule.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                if s.night_start_events(&events) {
+                    api::publish(&shared, &s);
+                }
+            }
         }
         shared.update(|s| {
             let changed = !s.presence.same_shape(&next);
@@ -282,9 +290,14 @@ fn spawn_presence(
     });
 }
 
-/// Night start runs in shadow mode: each event goes to the log and to
-/// `night-start.jsonl`, for scoring against real nights (`docs/NIGHT-START.md`).
-fn log_night_start(dir: &Path, tz: &jiff::tz::TimeZone, events: &[schedule::night_start::Event]) {
+/// Each night start event goes to the log and to `night-start.jsonl`, for
+/// scoring against real nights (`docs/NIGHT-START.md`).
+fn log_night_start(
+    dir: &Path,
+    tz: &jiff::tz::TimeZone,
+    events: &[schedule::night_start::Event],
+    mode: schedule::night_start::Mode,
+) {
     use std::io::Write;
     if events.is_empty() {
         return;
@@ -292,7 +305,11 @@ fn log_night_start(dir: &Path, tz: &jiff::tz::TimeZone, events: &[schedule::nigh
     let file = fs::OpenOptions::new().create(true).append(true).open(dir.join("night-start.jsonl"));
     let mut file = file.map_err(|e| eprintln!("bedussi-hub: night start: {e}")).ok();
     for e in events {
-        eprintln!("bedussi-hub: night start (shadow): {}", e.describe(tz));
+        let label = match mode {
+            schedule::night_start::Mode::Shadow => "shadow",
+            schedule::night_start::Mode::On => "on",
+        };
+        eprintln!("bedussi-hub: night start ({label}): {}", e.describe(tz));
         if let (Some(f), Ok(line)) = (file.as_mut(), serde_json::to_string(e)) {
             let _ = writeln!(f, "{line}");
         }

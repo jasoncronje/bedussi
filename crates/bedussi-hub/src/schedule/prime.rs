@@ -192,10 +192,10 @@ impl Scheduler {
             if p.nap_end().is_some_and(|e| now < e) {
                 return Some(format!("{}'s nap is running", p.name));
             }
-            if p.night_at(now, tz).is_some() {
+            if p.night_at(now, tz, self.early(p)).is_some() {
                 return Some(format!("{}'s night is running", p.name));
             }
-            if p.night_at(now + NIGHT_CLEARANCE_MS, tz).is_some() {
+            if p.night_at(now + NIGHT_CLEARANCE_MS, tz, self.early(p)).is_some() {
                 return Some(format!("{}'s night starts within an hour", p.name));
             }
         }

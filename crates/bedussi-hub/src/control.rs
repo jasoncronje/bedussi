@@ -121,6 +121,8 @@ pub enum Cmd {
     SetTimeZone { time_zone: String },
     /// Primes once a day at `time` (`{"minutes": ...}` after local midnight).
     SetDailyPrime(DailyPrime),
+    /// Night start: `shadow` logs only, `on` starts the night early.
+    SetNightStart { mode: crate::schedule::night_start::Mode },
     /// Any other `type`: known to the app, not built on the hub yet.
     #[serde(other)]
     Unsupported,

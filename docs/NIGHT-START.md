@@ -3,7 +3,7 @@
 How the hub starts a profile's night when the sleeper goes to bed before the scheduled bedtime.
 
 > [!NOTE]
-> Agreed on 2026-12-09. Shadow mode is built; nothing acts on the bed yet. See [Build status](#build-status).
+> Agreed on 2026-12-09. Built; runs in shadow mode (nothing acts on the bed) until `setNightStart` `on`. See [Build status](#build-status).
 
 ## The problem
 
@@ -57,4 +57,6 @@ The night shows how it started, for example "Night started 21:40, in bed" or "Ni
 
 - Done (`crates/bedussi-hub/src/schedule/night_start.rs`): shadow mode. Every 10 s the presence thread checks each running profile (not paused, Away or napping) against the rules above and logs what it would do: `night start (shadow): …` in the hub's log and one JSON line per event in `/persistent/bedussi/night-start.jsonl` (`start`, `cancel`, and a `night` line at each bedtime with `earlyStartMs`, null for the clock). Manual turn-ons come from `setPower` on, or `setLevel` on a side that was off, through the API (the app and Home Assistant). Runs in shadow and control mode.
 - The watch is in memory: a hub restart in the window starts the 10-minute count again and forgets a turn-on.
-- Left: score the shadow nights, then let a start move the night (Bedtime, Base, Night and Dawn) and show it in the app.
+- Done (2026-12-10): `on` mode, off by default (`{"type":"setNightStart","mode":"on"}`, [API.md](API.md#night-start)). A start moves the night: Bedtime's level at once, the Base to its bedtime preset, Night and Dawn from the real start. Early starts are stored in `schedule.json`, so a restart keeps the night; a cancel or going back to shadow leaves the side as it is until the clock's night.
+- Shadow nights so far: 2026-12-09, would have started 20:00 (turned on and in bed), in bed 19:59. Pass (1 of 7).
+- Left: 6 more shadow nights, then turn it on; show "Night started 21:40, in bed" in the app (`nightStart.earlyStarts`).

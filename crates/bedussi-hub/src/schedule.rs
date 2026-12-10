@@ -194,10 +194,11 @@ impl Profile {
         self.alarms.iter().filter_map(|a| a.next_fire(after, tz)).min()
     }
 
-    /// Bedtime and end of the night running at `now`. A night runs from the
-    /// lead-in before bedtime until a while after the morning's alarm, or for
-    /// `fallback_minutes` when no alarm ends it.
-    fn night_at(&self, now: i64, tz: &TimeZone) -> Option<(i64, i64)> {
+    /// Where the night running at `now` counts its phases from (bedtime, or
+    /// an early start, `night_start`), and its end. A night runs from the
+    /// lead-in before bedtime (or the early start) until a while after the
+    /// morning's alarm, or for `fallback_minutes` when no alarm ends it.
+    fn night_at(&self, now: i64, tz: &TimeZone, early: Option<&night_start::EarlyStart>) -> Option<(i64, i64)> {
         let today = local_date(now, tz)?;
         for offset in [0, 1, -1] {
             let Some(bedtime) = today
@@ -207,7 +208,9 @@ impl Profile {
             else {
                 continue;
             };
-            let start = bedtime - i64::from(self.night.lead_minutes) * MINUTE_MS;
+            let early = early.filter(|e| e.bedtime_ms == bedtime).map(|e| e.start_ms);
+            let lead_in = bedtime - i64::from(self.night.lead_minutes) * MINUTE_MS;
+            let start = early.map_or(lead_in, |e| e.min(lead_in));
             let mut end = bedtime + i64::from(self.night.fallback_minutes) * MINUTE_MS;
             if let Some(alarm) = self.next_alarm(bedtime, tz)
                 && alarm < bedtime + ALARM_WINDOW_MS
@@ -215,16 +218,16 @@ impl Profile {
                 end = alarm + i64::from(self.night.off_after_alarm_minutes) * MINUTE_MS;
             }
             if now >= start && now < end {
-                return Some((bedtime, end));
+                return Some((early.unwrap_or(bedtime), end));
             }
         }
         None
     }
 
     /// The phase and level the night asks for at `now`.
-    fn target(&self, now: i64, tz: &TimeZone) -> Option<(Phase, i32)> {
-        let (bedtime, _) = self.night_at(now, tz)?;
-        let phase = self.night.phase((now - bedtime).div_euclid(MINUTE_MS));
+    fn target(&self, now: i64, tz: &TimeZone, early: Option<&night_start::EarlyStart>) -> Option<(Phase, i32)> {
+        let (origin, _) = self.night_at(now, tz, early)?;
+        let phase = self.night.phase((now - origin).div_euclid(MINUTE_MS));
         Some((phase, self.night.level(phase)))
     }
 
@@ -461,6 +464,9 @@ pub struct Stored {
     /// hub stored presets starts with the built-ins.
     #[serde(default = "presets::built_in")]
     pub presets: Vec<BasePreset>,
+    /// Night start's mode and the early starts it made.
+    #[serde(default)]
+    pub night_start: night_start::Stored,
 }
 
 impl Default for Stored {
@@ -471,6 +477,7 @@ impl Default for Stored {
             taps: TapSettings::default(),
             prime: prime::Stored::default(),
             presets: presets::built_in(),
+            night_start: night_start::Stored::default(),
         }
     }
 }
@@ -502,6 +509,8 @@ pub struct View {
     pub presets: Vec<BasePreset>,
     /// Active profiles sharing a side (`conflicts`). Empty normally.
     pub profile_conflicts: Vec<Conflict>,
+    /// Night start's mode and the nights it started early.
+    pub night_start: night_start::Stored,
 }
 
 pub struct Scheduler {
@@ -592,6 +601,7 @@ impl Scheduler {
             daily_prime: self.prime_view(),
             presets: self.stored.presets.clone(),
             profile_conflicts: conflicts(&self.stored.profiles),
+            night_start: self.stored.night_start.clone(),
         }
     }
 
@@ -662,7 +672,7 @@ impl Scheduler {
         let mut end = self.cool_fast_until[side_index(side)];
         if let Some(p) = profile {
             if let Some(tz) = &self.tz
-                && let Some((_, night_end)) = p.night_at(now, tz)
+                && let Some((_, night_end)) = p.night_at(now, tz, self.early(p))
             {
                 end = end.max(Some(night_end));
             }
@@ -859,6 +869,10 @@ impl Scheduler {
             else {
                 continue;
             };
+            // Started early: the Base moved then.
+            if night_start::early_for(&self.stored.night_start, p).is_some_and(|e| e.bedtime_ms == bedtime) {
+                continue;
+            }
             let preset = base.bedtime_preset_id.as_deref().and_then(|id| self.preset(id));
             let Some(preset) = preset else {
                 eprintln!("bedussi-hub: bedtime of {:?}: its Base preset is gone", p.name);
@@ -1108,6 +1122,7 @@ impl Scheduler {
         let last = std::mem::replace(&mut self.last_ms, now);
         let mut out = std::mem::take(&mut self.pending);
         let mut changed = false;
+        changed |= self.prune_early_starts(now);
         if let Some(tz) = self.tz.clone() {
             self.run_cool_fast(now, &tz, &mut out, &mut changed);
             self.run_nights(now, &tz, limits, &mut out);
@@ -1200,7 +1215,7 @@ impl Scheduler {
             let owner = self.owner(side);
             if let Some(p) = owner {
                 let id = p.id.clone();
-                let off = p.is_away || p.target(now, tz).is_none();
+                let off = p.is_away || p.target(now, tz, night_start::early_for(&self.stored.night_start, p)).is_none();
                 self.applied.remove(&id);
                 if !off {
                     continue;
@@ -1212,7 +1227,8 @@ impl Scheduler {
 
     fn run_nights(&mut self, now: i64, tz: &TimeZone, limits: (i32, i32), out: &mut [Option<Effect>; 2]) {
         for p in self.stored.profiles.iter().filter(|p| !p.is_paused) {
-            let wanted = if p.is_away { None } else { p.target(now, tz).map(|t| t.1) };
+            let early = night_start::early_for(&self.stored.night_start, p);
+            let wanted = if p.is_away { None } else { p.target(now, tz, early).map(|t| t.1) };
             if wanted == self.applied.get(&p.id).copied() {
                 continue;
             }
@@ -1302,7 +1318,7 @@ impl Scheduler {
             p.nap_ends_at = None;
             changed = true;
             eprintln!("bedussi-hub: nap of {:?} ended", p.name);
-            if !p.is_paused && p.target(now, tz).is_none() {
+            if !p.is_paused && p.target(now, tz, night_start::early_for(&self.stored.night_start, p)).is_none() {
                 for &side in p.zone.sides() {
                     out[side_index(side)] = Some(Effect { side, level: None, seconds: 0 });
                 }
@@ -1934,7 +1950,7 @@ pub(crate) mod tests {
         let sunday = TimeOfDay { minutes: 1320 }.on(civil::date(2026, 11, 1), &tz).unwrap();
         assert_eq!(sunday - saturday, 25 * 60 * MINUTE_MS);
         // Sunday night ends 30 minutes after Monday's 07:00 alarm, local time.
-        let (bedtime, end) = p.night_at(sunday + MINUTE_MS, &tz).unwrap();
+        let (bedtime, end) = p.night_at(sunday + MINUTE_MS, &tz, None).unwrap();
         assert_eq!(bedtime, sunday);
         assert_eq!(end - bedtime, (9 * 60 + 30) * MINUTE_MS);
     }

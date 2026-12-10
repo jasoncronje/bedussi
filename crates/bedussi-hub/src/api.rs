@@ -842,6 +842,7 @@ pub fn command(app: &App, body: &[u8]) -> Reply {
             Cmd::CancelNap { profile_id } => Some(schedule.cancel_nap(profile_id)),
             Cmd::SetTimeZone { time_zone } => Some(schedule.set_time_zone(time_zone)),
             Cmd::SetDailyPrime(setting) => Some(schedule.set_daily_prime(*setting, now)),
+            Cmd::SetNightStart { mode } => Some(schedule.set_night_start(*mode)),
             Cmd::SetTapAction { zone, gesture, action } => Some(schedule.set_tap_action(*zone, *gesture, *action)),
             _ => None,
         };

@@ -220,6 +220,7 @@ Stored in either mode; run only in control mode.
 | `{"type":"deletePreset","id":"<id>"}` | 404 unknown id. A profile whose bedtime preset is gone no longer moves the Base at bedtime. **Either mode.** |
 | `{"type":"cancelNap","profileId":"<id>"}` | Ends the nap timer; the side keeps running until the night or a command changes it. |
 | `{"type":"setDailyPrime","enabled":true,"time":{"minutes":840}}` | Daily prime, hub-wide. `time` is minutes after local midnight (BedussiKit's `TimeOfDay`). Off by default, 14:00. See [Daily prime](#daily-prime). |
+| `{"type":"setNightStart","mode":"on"}` | Night start, hub-wide: `shadow` (default) only logs when a night would start early; `on` starts it. See [Night start](#night-start). |
 | `{"type":"setTapAction","zone":"left","gesture":"triple","action":{"type":"warmer","steps":1}}` | What a tap gesture does on a side (`both` sets both). `gesture`: `double`, `triple`, `quad`. No `action` (or `null`) clears it. See [Tap gestures](#tap-gestures). |
 
 ### Replies
@@ -315,6 +316,15 @@ In control mode, with `dailyPrime.enabled` and a time zone set, the hub sends fr
 
 Open items are in [Daily prime notes](notes/daily-prime.md).
 
+## Night start
+
+The hub watches each running profile in the 3 hours before its bedtime and starts the night early when the sleeper is in bed for it: turned on by hand and in bed, or 10 minutes in bed ([NIGHT-START.md](NIGHT-START.md)). `nightStart.mode` in the state says what it does:
+
+- **`shadow`** (default): logs only (`night start (shadow): …` in the hub's log and `night-start.jsonl`).
+- **`on`**: the night starts then. Bedtime's level applies at once, the Base moves to the bedtime preset, and Night and Dawn count from the start instead of the scheduled bedtime. Alarms and the night's end don't move. More than 30 minutes out of bed before bedtime cancels it: the night goes back to the clock and the side stays as it is until then. Switching back to `shadow` does the same for a night already started.
+
+`nightStart.earlyStarts` lists the nights started early (`profileId`, `bedtimeMs` it replaced, `startMs`, `reason`: `turnedOn` or `inBed`); each stays 24 h after its bedtime. They are stored, so a restart keeps the night as started.
+
 ## State object
 
 ```json
@@ -355,6 +365,8 @@ Open items are in [Daily prime notes](notes/daily-prime.md).
   "profiles": [ { "id": "...", "name": "Alex", "zone": "left", "isPaused": false, "...": "BedussiKit Profile" } ],
   "profileConflicts": [],
   "coolFastUntilMs": [null, null],
+  "nightStart": {"mode": "shadow", "earlyStarts": [
+    {"profileId": "...", "bedtimeMs": 1796877000000, "startMs": 1796875220906, "reason": "turnedOn"}]},
   "dailyPrime": {
     "enabled": true,
     "time": {"minutes": 840},
