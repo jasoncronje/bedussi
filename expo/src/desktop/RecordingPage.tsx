@@ -57,7 +57,6 @@ export function RecordingPage() {
         </View>
       }
       meta={s?.revision ? `Revision ${s.revision}` : undefined}
-      maxWidth={980}
     >
       {content}
     </DesktopPage>

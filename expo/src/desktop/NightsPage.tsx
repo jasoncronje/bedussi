@@ -94,7 +94,7 @@ export function NightsPage() {
     );
   }
   return (
-    <DesktopPage title="Nights" meta={profile ? `${profile.name} · ${zoneNames[profile.zone]}` : undefined} mood={moods.night} groundHeight={420} groundAt="55% 0%" maxWidth={1080}>
+    <DesktopPage title="Nights" meta={profile ? `${profile.name} · ${zoneNames[profile.zone]}` : undefined} mood={moods.night} groundHeight={420} groundAt="55% 0%">
       {logger.error && !logger.data ? (
         <T style={[dtext(13), { marginBottom: 12 }]} tone="dim">
           The logger didn&apos;t answer ({logger.error}); these are the hub&apos;s nights only.

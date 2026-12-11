@@ -145,7 +145,7 @@ export default function HubLogsScreen() {
   if (desk) {
     return (
       <>
-        <DesktopPage title="Logs" trailing={shareKey} maxWidth={1080} scrollRef={scroll} onContentSizeChange={follow}>
+        <DesktopPage title="Logs" trailing={shareKey} scrollRef={scroll} onContentSizeChange={follow}>
           {body}
         </DesktopPage>
         {dialog}

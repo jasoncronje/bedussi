@@ -29,12 +29,10 @@ import { moodForTemperature, moods, numeral, useTheme } from '@/design';
 import { clockText, countdown, formatLevel, timeText, type TemperatureUnit } from '@/design/format';
 import { hoursText, nightOf } from '@/web/loggerApi';
 
-import { DesktopPage } from './DesktopPage';
+import { DesktopPage, pageFrame, pageGutter } from './DesktopPage';
 import { ProfileSwitcher } from './ProfileSwitcher';
 import { Act, DPanel, DRow, dtext, tabular, useDesk } from './ui';
 
-/** The widest the page gets; the hero, Tonight and the cards share its edges. */
-const pageWidth = 1120;
 /** Below this content width the three cards don't fit in one row: Elevation takes its own. */
 const threeAcross = 900;
 
@@ -56,10 +54,10 @@ export function DesktopBed() {
   const side = state[profileSide(profile.zone)];
   const mood = side.isOn ? moodForTemperature(pending ?? side.targetLevel ?? 0, state.limits) : moods.off;
   // The content column's width: the window less the sidebar and the page's gutters (Shell, DesktopPage).
-  const wide = Math.min(width - 224 - 72, pageWidth) >= threeAcross;
+  const wide = Math.min(width - 224 - pageGutter * 2, pageFrame) >= threeAcross;
   const elevation = state.presets.length > 0 ? <Elevation state={state} /> : null;
   return (
-    <DesktopPage title="Bed" crumb={null} meta={dateLine(now)} mood={mood} groundHeight={640} groundSpread="58% 78%" maxWidth={pageWidth}>
+    <DesktopPage title="Bed" crumb={null} meta={dateLine(now)} mood={mood} groundHeight={640} groundSpread="58% 78%">
       <ProfileSwitcher />
       <Hero key={profile.id} state={state} profile={profile} now={now} pending={pending} setPending={setPending} />
       {wide ? (

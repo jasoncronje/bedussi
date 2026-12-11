@@ -9,7 +9,7 @@ import type { ReactNode } from 'react';
 import { KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { DesktopPage } from '@/desktop/DesktopPage';
+import { DesktopPage, readingWidth } from '@/desktop/DesktopPage';
 import { Act, dtext } from '@/desktop/ui';
 import { useDesktop } from '@/desktop/useDesktop';
 import { moods, useTheme, type Mood } from '@/design';
@@ -176,7 +176,7 @@ export function SheetScreen({
         title={title}
         crumb={back ? { label: backLabel, onPress: onCancel } : undefined}
         mood={mood}
-        maxWidth={640}
+        width={readingWidth}
         trailing={
           <View style={styles.paneActions}>
             {trailing}

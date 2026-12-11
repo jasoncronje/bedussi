@@ -96,7 +96,6 @@ export function NightPage({ day }: { day: string }) {
       groundHeight={520}
       groundAt="55% 0%"
       groundSpread="70% 80%"
-      maxWidth={1180}
     >
       {body}
     </DesktopPage>

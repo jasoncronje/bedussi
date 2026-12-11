@@ -10,7 +10,7 @@ import type { ComponentProps, ReactElement, ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, View, type RefreshControlProps } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { DesktopPage } from '@/desktop/DesktopPage';
+import { DesktopPage, pageFrame, readingWidth } from '@/desktop/DesktopPage';
 import { useDesk } from '@/desktop/ui';
 import { useDesktop, useDesktopScale } from '@/desktop/useDesktop';
 import { moods, sizes, spacing, useTheme, type Mood } from '@/design';
@@ -19,9 +19,6 @@ import { Glass } from './Glass';
 import { KeyPress } from './Press';
 import { Ground } from './Sky';
 import { T } from './Text';
-
-/** How wide a phone screen's column grows in the desktop layout: rows a reader can follow across, as the Bed page's Tonight panel. */
-const desktopColumn = 680;
 
 /** Room the floating tab bar takes at the bottom of a tab's screen. */
 export const tabBarSpace = 88;
@@ -38,6 +35,7 @@ export function Screen({
   trailing,
   inTabs = false,
   refreshControl,
+  desktopWide = false,
   children,
 }: {
   title?: string;
@@ -51,6 +49,8 @@ export function Screen({
   trailing?: ReactNode;
   inTabs?: boolean;
   refreshControl?: ReactElement<RefreshControlProps>;
+  /** In the desktop layout, the whole page frame rather than a column of rows (a page that lays itself out in two columns). */
+  desktopWide?: boolean;
   children: ReactNode;
 }) {
   const insets = useSafeAreaInsets();
@@ -59,7 +59,7 @@ export function Screen({
   const desktop = useDesktop();
   if (desktop && !header) {
     return (
-      <DesktopPage title={title} trailing={trailing} mood={clear ? moods.off : mood} maxWidth={desktopColumn}>
+      <DesktopPage title={title} trailing={trailing} mood={clear ? moods.off : mood} width={desktopWide ? pageFrame : readingWidth}>
         {children}
       </DesktopPage>
     );
