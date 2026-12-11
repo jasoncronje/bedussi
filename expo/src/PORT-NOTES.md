@@ -11,9 +11,6 @@ Run Metro without CI=1 (CI=1 turns off file watching). Turn off the dev
 client's floating Tools button in its dev menu: it sits on the gear key.
 
 Left:
-- The gear key's shadow on the Bed screen is clipped to a square on Android.
-  It only shows on the plain white ground of an off side; cause not found.
-- Declare toqr in package.json (used by the pairing code sheet).
 - The hub sends bed temperature in the sensor's units (hundredths of a
   degree); the app scales values over 100 to °C. The hub should send °C.
 

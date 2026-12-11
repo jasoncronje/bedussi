@@ -20,6 +20,9 @@ import { T } from './Text';
 /** Room the floating tab bar takes at the bottom of a tab's screen. */
 export const tabBarSpace = 88;
 
+/** How far a bar key's shadow reaches below the bar (Glass: 10 down, 28 blur). */
+const shadowRoom = 40;
+
 export function Screen({
   title,
   mood = moods.neutral,
@@ -48,7 +51,11 @@ export function Screen({
   return (
     <View style={styles.fill}>
       {!clear && <Ground mood={mood} />}
-      <View style={{ paddingTop: insets.top }}>{header ?? (title !== undefined ? <TitleBar title={title} trailing={trailing} /> : null)}</View>
+      {/* The bar's box runs on under the top of the scroll (pointer events
+          pass through) and draws above it: on Android a key's shadow is cut
+          off at the box's edge and painted over by the scroll's content,
+          which showed as a square shadow around the gear on a white ground. */}
+      <View pointerEvents="box-none" style={[styles.header, { paddingTop: insets.top }]}>{header ?? (title !== undefined ? <TitleBar title={title} trailing={trailing} /> : null)}</View>
       <ScrollView
         style={styles.fill}
         contentContainerStyle={[
@@ -91,6 +98,7 @@ export function TitleBar({ title, trailing }: { title: string; trailing?: ReactN
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
+  header: { zIndex: 1, paddingBottom: shadowRoom, marginBottom: -shadowRoom },
   content: { paddingHorizontal: spacing.screenGutter, paddingTop: spacing.screenTop, alignItems: 'center' },
   column: { width: '100%' },
   bar: { height: 60, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, gap: 12 },
