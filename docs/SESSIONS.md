@@ -111,4 +111,11 @@ free-sleep's `sleep_detector.py` ignores in-bed stretches under 1 minute, joins 
 - Done: the session engine (`crates/bedussi-hub/src/sessions.rs`): debounce, joining, closing, data gaps, keep or drop, night or nap, wake date, settings, rebuild from readings. Tested against every example above. Wired into the hub with presence (`occupancy.rs`): live readings feed one tracker per side, or one for the bed in one-sleeper mode; tracker state survives restarts.
 - Done (2026-12-09): closed sessions, with their in-bed stretches, go to table `sessions` in the hub's SQLite file (`history.rs`), kept forever, each with a summary of heart rate, breathing, HRV and bed temperature over its stretches. The old `sessions.jsonl` is moved in once at start. Heart rate, breathing and HRV come from `crates/vitals`, every 10 s per side with a pulse. API: `GET /v1/sessions`, `/v1/sessions/<id>`, `/v1/metrics` ([API.md](API.md#sessions-and-metrics)).
 - Done (2026-12-10): nights imported from free-sleep when a hub moves over ([migrating-from-free-sleep.md](migrating-from-free-sleep.md#health-history)) are sessions with `source` `free-sleep`, their readings in `imported_vitals`.
-- Left: a real bed-mode setting (the hub derives it from the profiles for now); the nightly hindsight rerun; API and app screens for settings, hand edits and rebuild; app screens for sessions and metrics.
+- Done (2026-12-11), hub and API ([API.md](API.md#session-settings)):
+  - The settings above, `GET` / `PUT /v1/sessions/settings`, kept in `presence.json`.
+  - A bed-mode setting: `auto` (from the profiles, as before) or one of the four modes.
+  - Hand edits, `PATCH` / `DELETE /v1/sessions/<id>`: flip, new times, delete and bring back, with `edited`, `deleted` and `original` on each session. On a time edit the kind stays unless the edit names one.
+  - Rebuild from the stored buckets (`rebuild.rs`): on a settings change with "rebuild history", and `POST /v1/sessions/rebuild`. A rebuilt session that overlaps a protected one (hand-edited, deleted, imported, begun before the rebuilt time) is dropped whole rather than trimmed.
+  - The hindsight rerun ([PRESENCE.md](PRESENCE.md#scope)): within about a minute of a session closing, a rebuild over it and the day before.
+- Known limits: a rebuild uses today's baseline for every past day (no baseline history is kept), and the bed mode in use now for the whole rebuilt time.
+- Left: app screens for sessions, metrics, settings, hand edits and rebuild (iOS, Expo, `hub-client` types).

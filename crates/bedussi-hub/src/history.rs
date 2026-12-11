@@ -8,6 +8,11 @@
 //! own readings in `imported_vitals`, apart from the hub's 10 s metrics, and
 //! are never pruned.
 //!
+//! Sessions can be fixed by hand ([`Store::edit_session`]): deleted, flipped
+//! between night and nap, or given other in and out times. A deleted
+//! session keeps its row, marked, so a rebuild (`rebuild.rs`) leaves its
+//! time alone and v2 tuning can learn from it.
+//!
 //! Before this table, closed sessions were appended to `sessions.jsonl`.
 //! [`import_jsonl`] moves that file in once at start and renames it
 //! `sessions.jsonl.imported`.
@@ -62,6 +67,14 @@ pub(crate) fn init(conn: &Connection) -> rusqlite::Result<()> {
         .exists([])?;
     if !has_source {
         conn.execute_batch("ALTER TABLE sessions ADD COLUMN source TEXT NOT NULL DEFAULT 'hub'")?;
+    }
+    // Hand edits, added 2026-12-11. `original` is the kind and times from
+    // before the first edit, as JSON.
+    for (name, decl) in [("edited", "INTEGER NOT NULL DEFAULT 0"), ("deleted", "INTEGER NOT NULL DEFAULT 0"), ("original", "TEXT")] {
+        let has = conn.prepare("SELECT 1 FROM pragma_table_info('sessions') WHERE name = ?1")?.exists([name])?;
+        if !has {
+            conn.execute_batch(&format!("ALTER TABLE sessions ADD COLUMN {name} {decl}"))?;
+        }
     }
     Ok(())
 }
@@ -155,8 +168,83 @@ pub struct Stored {
     /// Who recorded it: `hub`, or the program it was imported from
     /// (`free-sleep`).
     pub source: String,
+    /// Changed by hand (kind or times).
+    pub edited: bool,
+    /// Deleted by hand. Kept, so a rebuild leaves its time alone.
+    pub deleted: bool,
+    /// The kind and times from before the first hand edit.
+    pub original: Option<Original>,
     /// Always true until metrics are benchmarked (v2).
     pub uncalibrated: bool,
+}
+
+/// What a session was before it was edited by hand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Original {
+    pub kind: Kind,
+    pub in_ms: i64,
+    pub out_ms: i64,
+}
+
+/// A hand edit (docs/SESSIONS.md). Fields left out stay as they are.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Edit {
+    pub kind: Option<Kind>,
+    pub in_ms: Option<i64>,
+    pub out_ms: Option<i64>,
+    /// `false` brings a deleted session back; `true` deletes it.
+    pub deleted: Option<bool>,
+}
+
+/// Why a hand edit was turned down.
+#[derive(Debug)]
+pub enum EditError {
+    NotFound,
+    /// The body asks for something that can't be (400).
+    Bad(String),
+    /// It would collide with another session (409).
+    Conflict(String),
+    Db(rusqlite::Error),
+}
+
+impl From<rusqlite::Error> for EditError {
+    fn from(e: rusqlite::Error) -> Self {
+        EditError::Db(e)
+    }
+}
+
+/// The longest a session can be made by hand.
+pub const MAX_EDIT_MS: i64 = 36 * 3_600_000;
+
+/// A session's stretches and counts after its in and out times were moved
+/// by hand: stretches are cut to the new times, and the first and last are
+/// stretched to reach them. Sessions without stretches keep none.
+fn retime(s: &Stored, in_ms: i64, out_ms: i64) -> (Vec<[i64; 2]>, i64, u32, i64, i64, bool) {
+    if s.stretches.is_empty() {
+        let span = out_ms - in_ms;
+        let exit_ms = s.exit_ms.min(span);
+        let unknown_ms = s.unknown_ms.min(span - exit_ms);
+        return (Vec::new(), span - exit_ms - unknown_ms, s.exits, exit_ms, unknown_ms, s.data_gap);
+    }
+    let mut v: Vec<[i64; 2]> =
+        s.stretches.iter().map(|&[a, b]| [a.max(in_ms), b.min(out_ms)]).filter(|[a, b]| a < b).collect();
+    if v.is_empty() {
+        v.push([in_ms, out_ms]);
+    } else {
+        let last = v.len() - 1;
+        v[0][0] = in_ms;
+        v[last][1] = out_ms;
+    }
+    let in_bed: i64 = v.iter().map(|[a, b]| b - a).sum();
+    let gaps = v.len() as u32 - 1;
+    let away = out_ms - in_ms - in_bed;
+    // Which of the gaps that are left were exits and which were data gaps
+    // isn't stored; exits come first.
+    let exits = s.exits.min(gaps);
+    let unknown_ms = if exits == 0 { away } else if gaps > exits { s.unknown_ms.min(away) } else { 0 };
+    (v, in_bed, exits, away - unknown_ms, unknown_ms, s.data_gap && unknown_ms > 0)
 }
 
 pub(crate) fn stat(mut v: Vec<f64>, windows: usize) -> Option<Stat> {
@@ -209,15 +297,15 @@ pub fn summarize(points: &[Point]) -> Summary {
     }
 }
 
-fn kind_name(k: Kind) -> &'static str {
+pub(crate) fn kind_name(k: Kind) -> &'static str {
     match k {
         Kind::Night => "night",
         Kind::Nap => "nap",
     }
 }
 
-const COLUMNS: &str =
-    "id, who, kind, date, in_ms, out_ms, in_bed_ms, exits, exit_ms, unknown_ms, data_gap, stretches, summary, source";
+const COLUMNS: &str = "id, who, kind, date, in_ms, out_ms, in_bed_ms, exits, exit_ms, unknown_ms, data_gap, stretches, \
+     summary, source, edited, deleted, original";
 
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Stored> {
     let text = |i: usize| -> rusqlite::Result<String> { r.get(i) };
@@ -236,6 +324,9 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Stored> {
         stretches: serde_json::from_str(&text(11)?).unwrap_or_default(),
         summary: serde_json::from_str(&text(12)?).unwrap_or_default(),
         source: text(13)?,
+        edited: r.get(14)?,
+        deleted: r.get(15)?,
+        original: r.get::<_, Option<String>>(16)?.and_then(|t| serde_json::from_str(&t).ok()),
         uncalibrated: true,
     })
 }
@@ -253,6 +344,8 @@ pub struct Filter {
     /// Wake dates up to this (inclusive).
     pub to_date: Option<String>,
     pub limit: usize,
+    /// Also sessions deleted by hand.
+    pub deleted: bool,
 }
 
 impl Store {
@@ -282,14 +375,121 @@ impl Store {
         let mut st = conn.prepare_cached(&format!(
             "SELECT {COLUMNS} FROM sessions
              WHERE (?1 IS NULL OR who = ?1) AND (?2 IS NULL OR out_ms >= ?2) AND (?3 IS NULL OR in_ms < ?3)
-               AND (?4 IS NULL OR date >= ?4) AND (?5 IS NULL OR date <= ?5)
+               AND (?4 IS NULL OR date >= ?4) AND (?5 IS NULL OR date <= ?5) AND (?7 OR NOT deleted)
              ORDER BY out_ms DESC, id DESC LIMIT ?6"
         ))?;
         let rows = st.query_map(
-            params![f.who.map(Who::name), f.from_ms, f.to_ms, f.from_date, f.to_date, f.limit.min(MAX_LIMIT) as i64],
+            params![
+                f.who.map(Who::name),
+                f.from_ms,
+                f.to_ms,
+                f.from_date,
+                f.to_date,
+                f.limit.min(MAX_LIMIT) as i64,
+                f.deleted
+            ],
             row,
         )?;
         rows.collect()
+    }
+
+    /// Every session that ends at or after `from_ms`, deleted ones too,
+    /// oldest first. For rebuilds.
+    pub fn sessions_from(&self, from_ms: i64) -> rusqlite::Result<Vec<Stored>> {
+        let conn = self.conn();
+        let mut st =
+            conn.prepare_cached(&format!("SELECT {COLUMNS} FROM sessions WHERE out_ms >= ?1 ORDER BY in_ms, id"))?;
+        let rows = st.query_map(params![from_ms], row)?;
+        rows.collect()
+    }
+
+    /// A session's summary over `stretches`, or None when the hub has no
+    /// 10 s data there (older than the retention, or imported).
+    pub fn summary_of(&self, who: Who, in_ms: i64, out_ms: i64, stretches: &[[i64; 2]]) -> rusqlite::Result<Option<Summary>> {
+        let sum = summarize(&self.session_points(who, in_ms, out_ms, stretches)?);
+        Ok((sum.windows > 0).then_some(sum))
+    }
+
+    /// Applies a hand edit and marks the session. Times that change cut or
+    /// stretch its in-bed stretches ([`retime`]) and redo the wake date and,
+    /// where the hub still has the 10 s data, the summary. The kind only
+    /// changes when the edit names one. A deleted session takes no edit but
+    /// `deleted: false`.
+    pub fn edit_session(&self, id: i64, e: &Edit, tz: &TimeZone) -> Result<Stored, EditError> {
+        let old = self.session(id)?.ok_or(EditError::NotFound)?;
+        if *e == Edit::default() {
+            return Err(EditError::Bad("nothing to change: send kind, inMs, outMs or deleted".into()));
+        }
+        let deleted = e.deleted.unwrap_or(old.deleted);
+        if old.deleted && deleted {
+            return Err(EditError::Conflict("the session is deleted; send {\"deleted\": false} to bring it back".into()));
+        }
+        let (in_ms, out_ms) = (e.in_ms.unwrap_or(old.in_ms), e.out_ms.unwrap_or(old.out_ms));
+        if in_ms < 0 || out_ms <= in_ms {
+            return Err(EditError::Bad("outMs must be after inMs".into()));
+        }
+        if out_ms - in_ms > MAX_EDIT_MS {
+            return Err(EditError::Bad(format!("a session can be at most {} h long", MAX_EDIT_MS / 3_600_000)));
+        }
+        let kind = e.kind.unwrap_or(old.kind);
+        let retimed = (in_ms, out_ms) != (old.in_ms, old.out_ms);
+        let edited = old.edited || retimed || kind != old.kind;
+        let original = old.original.or((edited && !old.edited).then_some(Original {
+            kind: old.kind,
+            in_ms: old.in_ms,
+            out_ms: old.out_ms,
+        }));
+        let mut new = Stored { kind, in_ms, out_ms, edited, deleted, original, ..old.clone() };
+        if retimed {
+            (new.stretches, new.in_bed_ms, new.exits, new.exit_ms, new.unknown_ms, new.data_gap) = retime(&old, in_ms, out_ms);
+            new.date = jiff::Timestamp::from_millisecond(out_ms)
+                .map(|t| t.to_zoned(tz.clone()).date().to_string())
+                .unwrap_or(old.date.clone());
+            if let Some(sum) = self.summary_of(new.who, in_ms, out_ms, &new.stretches)? {
+                new.summary = sum;
+            }
+        }
+        let conn = self.conn();
+        if !deleted && (retimed || old.deleted) {
+            let clash: bool = conn
+                .prepare_cached(
+                    "SELECT 1 FROM sessions WHERE who = ?1 AND id != ?2 AND NOT deleted AND in_ms < ?4 AND out_ms > ?3",
+                )?
+                .exists(params![new.who.name(), id, in_ms, out_ms])?;
+            if clash {
+                return Err(EditError::Conflict("another session covers part of that time".into()));
+            }
+        }
+        let done = conn.execute(
+            "UPDATE sessions SET kind = ?2, date = ?3, in_ms = ?4, out_ms = ?5, in_bed_ms = ?6, exits = ?7, exit_ms = ?8,
+               unknown_ms = ?9, data_gap = ?10, stretches = ?11, summary = ?12, edited = ?13, deleted = ?14, original = ?15
+             WHERE id = ?1",
+            params![
+                id,
+                kind_name(new.kind),
+                new.date,
+                new.in_ms,
+                new.out_ms,
+                new.in_bed_ms,
+                new.exits,
+                new.exit_ms,
+                new.unknown_ms,
+                new.data_gap,
+                serde_json::to_string(&new.stretches).unwrap_or_else(|_| "[]".into()),
+                serde_json::to_string(&new.summary).unwrap_or_else(|_| "{}".into()),
+                new.edited,
+                new.deleted,
+                new.original.and_then(|o| serde_json::to_string(&o).ok()),
+            ],
+        );
+        match done {
+            Ok(_) => Ok(new),
+            // UNIQUE (who, in_ms): a deleted session starts at that time.
+            Err(rusqlite::Error::SqliteFailure(f, _)) if f.code == rusqlite::ErrorCode::ConstraintViolation => {
+                Err(EditError::Conflict("another session starts at that time".into()))
+            }
+            Err(e) => Err(e.into()),
+        }
     }
 
     pub fn session(&self, id: i64) -> rusqlite::Result<Option<Stored>> {
@@ -488,6 +688,99 @@ mod tests {
         assert_eq!(store.sessions(&day("2026-12-08")).unwrap().len(), 1, "the 30 min bed session woke on the 8th");
         let late = Filter { from_ms: Some(t0 + 2 * h), limit: 10, ..Filter::default() };
         assert_eq!(store.sessions(&late).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn hand_edits_mark_retime_and_delete() {
+        let dir = files::test_dir("history-edit");
+        let store = Store::open(&dir).unwrap();
+        let tz = jiff::tz::db().get("Europe/London").unwrap();
+        let t0: i64 = "2026-12-08T23:00:00Z".parse::<jiff::Timestamp>().unwrap().as_millisecond();
+        let h = 3_600_000;
+        fill(&store, t0 - h, t0 + 9 * h);
+        // In 23:00 to 03:00 and 03:30 to 07:00.
+        let s = night(t0, vec![[t0, t0 + 4 * h], [t0 + 4 * h + h / 2, t0 + 8 * h]]);
+        let id = store.add_session(Who::Left, &s, &tz).unwrap().unwrap();
+        let edit = |e: Edit| store.edit_session(id, &e, &tz);
+
+        // Night to nap: marked, with what it was.
+        let got = edit(Edit { kind: Some(Kind::Nap), ..Edit::default() }).unwrap();
+        assert_eq!((got.kind, got.edited, got.deleted), (Kind::Nap, true, false));
+        assert_eq!(got.original, Some(Original { kind: Kind::Night, in_ms: t0, out_ms: t0 + 8 * h }));
+        assert_eq!((got.in_bed_ms, got.exits), (15 * h / 2, 1), "times untouched");
+
+        // In at 22:30 and out at 02:00: the first stretch reaches back, the
+        // second goes, and with it the exit. The kind stays as set by hand.
+        let got = edit(Edit { in_ms: Some(t0 - h / 2), out_ms: Some(t0 + 3 * h), ..Edit::default() }).unwrap();
+        assert_eq!(got.stretches, vec![[t0 - h / 2, t0 + 3 * h]]);
+        assert_eq!((got.in_bed_ms, got.exits, got.exit_ms, got.kind), (7 * h / 2, 0, 0, Kind::Nap));
+        assert_eq!(i64::from(got.summary.windows), (7 * h / 2) / W, "summary redone over the new stretch");
+        assert_eq!(got.original.map(|o| o.in_ms), Some(t0), "the first values stay");
+        assert_eq!(store.session(id).unwrap().unwrap(), got);
+        // Out on the 10th: the wake date follows.
+        let got = edit(Edit { out_ms: Some(t0 + 26 * h), ..Edit::default() }).unwrap();
+        assert_eq!(got.date, "2026-12-10");
+
+        // Refused: nothing to change, out before in, too long, onto another session.
+        assert!(matches!(edit(Edit::default()), Err(EditError::Bad(_))));
+        assert!(matches!(edit(Edit { out_ms: Some(t0 - h), ..Edit::default() }), Err(EditError::Bad(_))));
+        assert!(matches!(edit(Edit { out_ms: Some(t0 + 40 * h), ..Edit::default() }), Err(EditError::Bad(_))));
+        let nap = night(t0 + 30 * h, vec![[t0 + 30 * h, t0 + 31 * h]]);
+        let other = store.add_session(Who::Left, &nap, &tz).unwrap().unwrap();
+        assert!(matches!(edit(Edit { out_ms: Some(t0 + 30 * h + 1), ..Edit::default() }), Err(EditError::Conflict(_))));
+        assert!(matches!(store.edit_session(999, &Edit { kind: Some(Kind::Nap), ..Edit::default() }, &tz), Err(EditError::NotFound)));
+
+        // Deleted: kept and marked, out of the list unless asked for.
+        let gone = edit(Edit { deleted: Some(true), ..Edit::default() }).unwrap();
+        assert!(gone.deleted);
+        let list = |deleted| store.sessions(&Filter { limit: 10, deleted, ..Filter::default() }).unwrap();
+        assert_eq!(list(false).iter().map(|s| s.id).collect::<Vec<_>>(), vec![other]);
+        assert_eq!(list(true).len(), 2);
+        assert!(matches!(edit(Edit { kind: Some(Kind::Night), ..Edit::default() }), Err(EditError::Conflict(_))));
+        // The other session may now take its time, and then it can't come back.
+        let wide = Edit { in_ms: Some(t0 + 20 * h), ..Edit::default() };
+        store.edit_session(other, &wide, &tz).unwrap();
+        assert!(matches!(edit(Edit { deleted: Some(false), ..Edit::default() }), Err(EditError::Conflict(_))));
+        store.edit_session(other, &Edit { in_ms: Some(t0 + 30 * h), ..Edit::default() }, &tz).unwrap();
+        let back = edit(Edit { deleted: Some(false), ..Edit::default() }).unwrap();
+        assert!(!back.deleted && back.edited);
+        assert_eq!(list(false).len(), 2);
+    }
+
+    #[test]
+    fn retiming_cuts_and_stretches() {
+        let base = |stretches: Vec<[i64; 2]>, exits, exit_ms, unknown_ms| Stored {
+            id: 1,
+            who: Who::Left,
+            kind: Kind::Night,
+            date: String::new(),
+            in_ms: 0,
+            out_ms: 1000,
+            in_bed_ms: 1000 - exit_ms - unknown_ms,
+            exits,
+            exit_ms,
+            unknown_ms,
+            data_gap: unknown_ms > 0,
+            stretches,
+            summary: Summary::default(),
+            source: OWN.into(),
+            edited: false,
+            deleted: false,
+            original: None,
+            uncalibrated: true,
+        };
+        // An exit (300 to 400) and a data gap (600 to 650).
+        let s = base(vec![[0, 300], [400, 600], [650, 1000]], 1, 100, 50);
+        assert_eq!(retime(&s, 0, 1000), (s.stretches.clone(), 850, 1, 100, 50, true));
+        // Cut to the first two stretches: one gap left, counted as the exit.
+        assert_eq!(retime(&s, 100, 500), (vec![[100, 300], [400, 500]], 300, 1, 100, 0, false));
+        // Wider than it was: the ends stretch.
+        assert_eq!(retime(&s, -50, 1100).0, vec![[-50, 300], [400, 600], [650, 1100]]);
+        // Wholly inside the exit: one stretch.
+        assert_eq!(retime(&s, 320, 380), (vec![[320, 380]], 60, 0, 0, 0, false));
+        // No stretches kept (from sessions.jsonl): none made up.
+        let old = base(Vec::new(), 1, 100, 0);
+        assert_eq!(retime(&old, 0, 500), (Vec::new(), 400, 1, 100, 0, false));
     }
 
     #[test]

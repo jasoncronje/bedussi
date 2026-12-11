@@ -29,6 +29,7 @@ mod metrics;
 mod mqtt;
 mod nats;
 mod raw;
+mod rebuild;
 mod occupancy;
 mod schedule;
 mod sessions;
@@ -240,7 +241,7 @@ fn bed_tz(name: Option<&str>) -> jiff::tz::TimeZone {
 }
 
 /// Live presence: every 10 s, classifies the buckets the recorder closed,
-/// feeds the session trackers for the bed mode the profiles imply, stores
+/// feeds the session trackers for the bed mode in use, stores
 /// sessions that close, runs the daily calibration when due and publishes
 /// the result in the state. Reads the schedule only for the profiles and
 /// time zone; never sends anything to frank.
@@ -261,8 +262,9 @@ fn spawn_presence(
             let s = schedule.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             (s.view(), s.tz(), s.manual_on())
         };
-        let mode = occupancy::BedMode::from_profiles(&view.profiles);
         let mut o = presence.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        // The bed-mode setting, or on `auto` what the profiles imply.
+        let mode = o.mode_for(occupancy::BedMode::from_profiles(&view.profiles));
         let mut closed = o.on_buckets(buckets, mode);
         closed.extend(o.tick(now));
         if !closed.is_empty() {
@@ -501,6 +503,7 @@ fn serve(args: &Args, identity: &tls::Identity, name: String) {
     }
     let schedule = Arc::new(Mutex::new(schedule));
     spawn_presence(shared.clone(), recorder.clone(), presence.clone(), schedule.clone(), store.clone(), args.dir.clone());
+    rebuild::spawn_hindsight(presence.clone(), store.clone(), schedule.clone());
     let base = Arc::new(base::Base::new());
     let speaker = Arc::new(speaker::Speaker::new(&args.dir));
     speaker.set_time_zone(schedule.lock().unwrap_or_else(std::sync::PoisonError::into_inner).view().time_zone.as_deref());

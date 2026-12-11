@@ -133,7 +133,9 @@ impl Store {
     pub fn buckets(&self, from_ms: i64, to_ms: i64) -> rusqlite::Result<Vec<Bucket>> {
         let conn = lock(&self.conn);
         let mut st = conn.prepare_cached(
-            "SELECT * FROM buckets WHERE start_ms >= ?1 AND start_ms < ?2 ORDER BY start_ms, side",
+            // `side IN` lets the (side, start_ms) key find the range; without
+            // it every call reads the whole table.
+            "SELECT * FROM buckets WHERE side IN (0, 1) AND start_ms >= ?1 AND start_ms < ?2 ORDER BY start_ms, side",
         )?;
         let rows = st.query_map(params![from_ms, to_ms], |r| {
             Ok(Bucket {

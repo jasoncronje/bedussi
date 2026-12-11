@@ -69,8 +69,6 @@ impl Settings {
     }
 
     /// Rejects values the rules can't work with.
-    // For the settings API, still to come.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn validate(&self) -> Result<(), String> {
         if !(1..=24 * 60).contains(&self.shortest_minutes) {
             return Err("shortest session must be 1 min to 24 h".into());
@@ -393,11 +391,11 @@ impl Tracker {
     }
 }
 
-/// Builds sessions from a run of readings (a rebuild from raw history).
-/// Returns the closed sessions and the tracker, whose open session (if
-/// any) is still going at the end of the readings.
-// For rebuilds, still to come.
-#[cfg_attr(not(test), allow(dead_code))]
+/// Builds sessions from a run of readings. Returns the closed sessions and
+/// the tracker, whose open session (if any) is still going at the end of
+/// the readings. The hub's rebuild from stored buckets (`rebuild.rs`) feeds
+/// its trackers the same way.
+#[cfg(test)]
 pub fn rebuild(s: &Settings, readings: impl IntoIterator<Item = (i64, bool)>) -> (Vec<Session>, Tracker) {
     let mut t = Tracker::default();
     let mut done = Vec::new();

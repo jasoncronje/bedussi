@@ -82,8 +82,13 @@ On iOS this means a `URLSessionDelegate` that handles `NSURLAuthenticationMethod
 | `GET /v1/presence/labels` | yes | `{"labels":[...]}`, newest first. `?limit=` (default 100, at most 1000), `?sinceMs=` |
 | `GET /v1/presence/labels.txt` | yes | Every label as `text/plain`, oldest first, one `<unix secs> <side> <in\|out>` line each, for `presence-replay --labels` |
 | `DELETE /v1/presence/labels/<id>` | yes | `{"removed":{...label}}`; 404 unknown id |
-| `GET /v1/sessions` | yes | `{"sessions":[...]}`, newest first. `?side=left\|right\|bed`, `?from=` / `?to=` wake dates (`YYYY-MM-DD`, inclusive), `?fromMs=` (ends at or after) / `?toMs=` (starts before), `?limit=` (default 100, at most 1000). See [Sessions and metrics](#sessions-and-metrics) |
+| `GET /v1/sessions` | yes | `{"sessions":[...]}`, newest first. `?side=left\|right\|bed`, `?from=` / `?to=` wake dates (`YYYY-MM-DD`, inclusive), `?fromMs=` (ends at or after) / `?toMs=` (starts before), `?limit=` (default 100, at most 1000), `?deleted=true` to include sessions deleted by hand. See [Sessions and metrics](#sessions-and-metrics) |
 | `GET /v1/sessions/<id>` | yes | `{"session":{...},"windowSecs":10,"points":[...]}`: the session and its 10 s points from in to out time (at most 36 h); 404 unknown id |
+| `PATCH /v1/sessions/<id>` | yes | A hand edit: any of `{"kind":"night"\|"nap","inMs":…,"outMs":…,"deleted":false}`. `{"session":{...}}`; 400 bad body or times, 404 unknown id, 409 when another session covers part of the new time or the session is deleted. See [Hand edits](#hand-edits) |
+| `DELETE /v1/sessions/<id>` | yes | Marks the session deleted (it is kept, see [Hand edits](#hand-edits)). `{"session":{...}}`; 404 unknown id, 409 already deleted |
+| `GET /v1/sessions/settings` | yes | The session settings, the bed-mode setting and the rebuild's status. See [Session settings](#session-settings) |
+| `PUT /v1/sessions/settings` | yes | Changes them (only the fields sent). The same reply as `GET`; 400 bad settings (nothing changes) |
+| `POST /v1/sessions/rebuild` | yes | Rebuilds the sessions of the last 30 days from the stored 10 s data, on its own thread. 202 with the same reply as `GET /v1/sessions/settings`; 409 when a rebuild is running. See [Rebuilds and hindsight](#rebuilds-and-hindsight) |
 | `GET /v1/metrics` | yes | `{"uncalibrated":true,"windowSecs":10,"points":[...]}` for `?fromMs=&toMs=` (required, at most 36 h apart), `?side=left\|right` (default both) |
 | `GET /v1/mqtt` | yes | Home Assistant over MQTT: the broker settings without the password, and the link's status. See [MQTT](#mqtt) |
 | `PUT /v1/mqtt` | yes | Changes the broker settings (only the fields sent). The same reply as `GET`; 400 bad settings |
@@ -420,6 +425,7 @@ Dawn starts `dawnAfterMinutes` after the sleep onset (`sinceMs`, at most 30 minu
   "presence": {
     "uncalibrated": true,
     "bedMode": "twoSleepers",
+    "bedModeSetting": "auto",
     "left": {"state": "in", "why": "both", "atMs": 1796853600000, "capZ": 61.4, "piezoRange": 24350.0,
              "calibration": {"takenAtMs": 1796810000000, "manual": false, "stale": false, "bedC": 27.12},
              "lastRejected": null},
@@ -475,7 +481,8 @@ Calibrated in-bed detection ([PRESENCE.md](PRESENCE.md)), updated every 10 s. Me
 | Field | Meaning |
 |---|---|
 | `uncalibrated` | `true` until Validation passes; show "uncalibrated" |
-| `bedMode` | `twoSleepers`, `leftOnly`, `rightOnly` or `oneSleeper`. From the active profiles that are not Away: any `both` profile is one sleeper, otherwise the sides with such a profile; none is two sleepers |
+| `bedMode` | The bed mode in use: `twoSleepers`, `leftOnly`, `rightOnly` or `oneSleeper`. The setting below, or on `auto` from the active profiles that are not Away: any `both` profile is one sleeper, otherwise the sides with such a profile; none is two sleepers |
+| `bedModeSetting` | `auto` (the default) or one of the four modes, set with `PUT /v1/sessions/settings` ([Session settings](#session-settings)). It decides which side's presence makes sessions, nothing else |
 | `left`, `right`.`state` | `in`, `out` or `unknown`. Unknown is a data gap, not out of bed |
 | `why` | `both` (in), `neither`, `capOnly` (load without pulse), `piezoOnly` (pulse without load), `noBaseline`, `noCap`, `noPiezo` (too few readings in the window) |
 | `atMs` | Start of the 10 s window the reading is for. `null` before the first |
@@ -484,7 +491,7 @@ Calibrated in-bed detection ([PRESENCE.md](PRESENCE.md)), updated every 10 s. Me
 | `lastRejected` | The last automatic baseline the sanity guard refused since the hub started: `{"atMs","channel","movedStd"}`, `channel` `out`, `cen` or `in` |
 | `sessions` | Open sessions ([SESSIONS.md](SESSIONS.md)): `left`, `right` (two sleepers or one side) or `bed` (one sleeper), each `null` or `{"inAt","inBedMs","exits","inBedNow"}` |
 
-Files in the state directory: `presence.json` (baselines, last automatic try, trackers; written at most once a minute) and `sessions.jsonl` (one closed session per line: `who` `left`/`right`/`bed`, `kind` `night`/`nap`, `inAt`, `outAt`, `inBedMs`, `exits`, `exitMs`, `unknownMs`, `dataGap`). Calibration runs every 24 h per side (hourly until the first baseline) and logs to the journal.
+Files in the state directory: `presence.json` (baselines, last automatic try, trackers, the session settings and the bed-mode setting; written at most once a minute, and at once when a setting changes) and `sessions.jsonl` (one closed session per line: `who` `left`/`right`/`bed`, `kind` `night`/`nap`, `inAt`, `outAt`, `inBedMs`, `exits`, `exitMs`, `unknownMs`, `dataGap`). Calibration runs every 24 h per side (hourly until the first baseline) and logs to the journal.
 
 ## Mapping to the app's `HubSnapshot`
 
@@ -607,7 +614,9 @@ Table `vitals`: heart rate, breathing, HRV and movement per side per 10 s window
 the buckets and pruned with them. Only windows where the side showed a pulse
 have a row (well under 1 MB a day). Table `sessions`: closed sessions with
 their summaries, kept forever, each with a `source` (`hub`, or `free-sleep`
-for nights imported when a hub moved from free-sleep). Table
+for nights imported when a hub moved from free-sleep) and its hand-edit
+marks (`edited`, `deleted`, and `original`: the kind and times from before
+the first edit, as JSON). Table
 `imported_vitals`: those imported nights' readings (`source`, `side`,
 `at_ms`, `hr`, `br`, `hrv`), apart from `vitals`, never pruned. See [Sessions and metrics](#sessions-and-metrics).
 
@@ -666,7 +675,8 @@ temperature in °C (the mean of the side's `out`, `cen` and `in` sensors, as
             "hrv":{"avg":47.0,"low":31.2,"high":66.0,"coverage":0.8},
             "bedTemp":{"avg":30.1,"low":29.6,"high":30.8,"coverage":1.0},
             "windows":2742},
- "source":"hub","uncalibrated":true}
+ "source":"hub","edited":false,"deleted":false,"original":null,
+ "uncalibrated":true}
 ```
 
 - `who`: `left`, `right`, or `bed` (one sleeper across both sides).
@@ -685,8 +695,107 @@ temperature in °C (the mean of the side's `out`, `cen` and `in` sensors, as
   values, `low` and `high` their 10th and 90th percentiles, `coverage` the
   share of in-bed windows that had a value. A measure with no values is null.
   For `bed`, each window takes the side with the better quality. Worked out
-  once when the session closes. Units: `hr` beats a minute, `br` breaths a
-  minute, `hrv` ms, `bedTemp` °C.
+  when the session closes, and again when a hand edit or a rebuild moves
+  its stretches. Units: `hr` beats a minute, `br` breaths a minute, `hrv`
+  ms, `bedTemp` °C.
+- `edited`, `deleted`, `original`: the [hand-edit](#hand-edits) marks.
+  `original` is `{"kind","inMs","outMs"}` from before the first edit, null on
+  a session nobody edited.
+
+### Session settings
+
+One set for the whole bed ([SESSIONS.md](SESSIONS.md#settings)), kept in
+`presence.json`. `GET /v1/sessions/settings`:
+
+```json
+{"settings":{"shortestMinutes":15,"nightMinutes":180,"longExitMinutes":120,
+             "onChange":"forwardOnly"},
+ "bedMode":"auto","bedModeInUse":"twoSleepers",
+ "rebuild":{"running":false,"retentionDays":30,
+            "last":{"reason":"settings","atMs":1796853600000,
+                    "fromMs":1794261600000,"toMs":1796853600000,
+                    "added":1,"changed":2,"removed":0,"unchanged":41,
+                    "protected":1,"error":null}}}
+```
+
+| Field | Values |
+|---|---|
+| `shortestMinutes` | Shortest session: 1 to 1440 |
+| `nightMinutes` | Night cutoff: 1 to 1440, not under `shortestMinutes` |
+| `longExitMinutes` | Long-exit limit: 15 to 720 |
+| `onChange` | `forwardOnly` or `rebuild` |
+| `bedMode` | `auto`, `twoSleepers`, `leftOnly`, `rightOnly` or `oneSleeper`. `bedModeInUse` is what `auto` comes to now |
+
+`PUT /v1/sessions/settings` takes any of those five fields, flat
+(`{"nightMinutes":240,"bedMode":"leftOnly"}`), and changes only the ones
+sent. A value out of range, an unknown field or a night cutoff under the
+shortest session is 400 and changes nothing.
+
+- New values count from the next reading: an open session carries on under
+  them.
+- When `shortestMinutes`, `nightMinutes` or `longExitMinutes` changes and
+  `onChange` is `rebuild` (as sent or as it was), a rebuild starts
+  (`rebuild.running` is true in the reply). Changing only `onChange` or
+  `bedMode` rebuilds nothing.
+- A new bed mode takes hold within 10 s and drops the sessions that were
+  open (they belong to the old mode's trackers).
+
+### Hand edits
+
+`PATCH /v1/sessions/<id>` fixes a session the sensor got wrong
+([SESSIONS.md](SESSIONS.md#hand-edits)). Any of:
+
+- `kind`: `night` or `nap`.
+- `inMs`, `outMs`: new in and out times. `outMs` must be after `inMs`, at
+  most 36 h later, and the time must not overlap another session of the same
+  `who` (409). The in-bed stretches are cut to the new times and the first
+  and last stretched to reach them; `inBedMs`, `exits`, `exitMs`,
+  `unknownMs`, `date` and (where the hub still has the 10 s data) `summary`
+  follow. The kind does not: it changes only when the edit names one.
+- `deleted`: `false` brings a deleted session back (409 when another session
+  has taken its time since). `true` is the same as `DELETE`.
+
+An edit that changes the kind or a time sets `edited` and, the first time,
+`original`. `DELETE /v1/sessions/<id>` sets `deleted`: the row stays, so a
+rebuild never brings the session back, but `GET /v1/sessions` leaves it out
+unless `?deleted=true`. A deleted session takes no other edit until it is
+brought back. Edits work on imported sessions too. The stored 10 s data is
+never changed.
+
+### Rebuilds and hindsight
+
+A rebuild runs the presence detector and the session rules again over the
+stored 10 s buckets, with the baselines, session settings and bed mode of
+the moment it starts ([SESSIONS.md](SESSIONS.md#rebuilding)). It starts
+three ways: a settings change with `onChange` `rebuild`, `POST
+/v1/sessions/rebuild`, and a session closing (hindsight). One runs at a
+time; it takes a few seconds and never touches the bed or live presence.
+
+- It covers the time the hub still has buckets for (30 days at most).
+  Hindsight covers only the sessions that closed and the day before them,
+  and nothing from before the last settings change, so `forwardOnly` holds.
+- Per tracker (`left`, `right` or `bed`, by the bed mode in use) it stops
+  where that tracker's open session began.
+- It replaces only the hub's own sessions that nobody edited or deleted and
+  that lie wholly in that time. Hand-edited, deleted and imported sessions,
+  sessions that began earlier, and `bed` sessions when the mode now tracks
+  the sides (or the other way round) are protected: a rebuilt session that
+  overlaps one is dropped, and what was stored under it stays.
+- A rebuilt session that starts when a stored one did keeps its `id`; one
+  that comes out the same is not written. Others are added or removed.
+
+`rebuild.last` is the last rebuild since the hub started (null before the
+first): `reason` (`settings`, `manual` or `hindsight`), when it started
+(`atMs`), the time it covered (`fromMs`, `toMs`), how many sessions it
+`added`, `changed`, `removed` and left `unchanged`, how many rebuilt
+sessions a protected one held back (`protected`), and `error` (for example
+a side with no baseline yet, which rebuilds nothing).
+
+> [!NOTE]
+> A rebuild judges old buckets against today's baseline, not the one of
+> that day. The capacitance baseline drifts little (PRESENCE.md, empty-bed
+> sweep), but a rebuild after a manual calibration with something on the
+> bed would see the past wrongly. Recalibrate on an empty bed first.
 
 Before this table, closed sessions went to `sessions.jsonl` in the hub's
 folder. The hub moves that file into the table once at start and renames it

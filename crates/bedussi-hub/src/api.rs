@@ -394,7 +394,7 @@ pub fn route(app: &App, req: &Request, now_ms: u64) -> Reply {
                 Err(e) => err(500, &e.to_string()),
             }
         }
-        (_, p) if p == SESSIONS || p.starts_with(SESSIONS_ONE) || p == METRICS => metrics_route(app, m, p, &req.query),
+        (_, p) if p == SESSIONS || p.starts_with(SESSIONS_ONE) || p == METRICS => metrics_route(app, m, p, &req.query, &req.body, now_ms),
         (_, p) if p == LABELS || p == LABELS_TEXT || p.starts_with(LABELS_ONE) => labels_route(app, m, p, &req.query, &req.body, &device, now_ms),
         (_, p) if p == IMPORTS || p.starts_with(IMPORTS_PROFILE) => imports_route(app, m, p, &req.query, &req.body),
         (_, p) if p == UPDATE || p.starts_with("/v1/update/") => update_route(app, m, p, &req.body, now_ms),
@@ -413,6 +413,115 @@ const RAW: &str = "/v1/raw";
 const SESSIONS: &str = "/v1/sessions";
 const SESSIONS_ONE: &str = "/v1/sessions/";
 const METRICS: &str = "/v1/metrics";
+const SESSION_SETTINGS: &str = "/v1/sessions/settings";
+const SESSION_REBUILD: &str = "/v1/sessions/rebuild";
+
+/// `PUT /v1/sessions/settings`: only the fields sent change.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SessionSettingsBody {
+    shortest_minutes: Option<u32>,
+    night_minutes: Option<u32>,
+    long_exit_minutes: Option<u32>,
+    on_change: Option<crate::sessions::OnChange>,
+    bed_mode: Option<crate::occupancy::ModeSetting>,
+}
+
+/// The session settings, the bed-mode setting and the rebuild's status.
+fn session_settings_view(app: &App) -> serde_json::Value {
+    let (auto, _) = crate::rebuild::context(&app.schedule);
+    let o = lock(&app.presence);
+    let (running, last) = o.rebuild_state();
+    json!({
+        "settings": o.settings(),
+        "bedMode": o.mode_setting(),
+        "bedModeInUse": o.mode_for(auto),
+        "rebuild": {"running": running, "last": last, "retentionDays": crate::store::RETENTION_DAYS},
+    })
+}
+
+/// Session settings and rebuilds (docs/SESSIONS.md, Settings and
+/// Rebuilding). A rebuild runs on its own thread; `GET` shows how it went.
+fn session_settings_route(app: &App, m: &str, path: &str, body: &[u8], now_ms: u64) -> Reply {
+    use crate::rebuild::{self, Reason};
+    use crate::sessions::{OnChange, Settings};
+    let now = i64::try_from(now_ms).unwrap_or(i64::MAX);
+    match (m, path) {
+        ("GET", SESSION_SETTINGS) => ok(&session_settings_view(app)),
+        ("PUT", SESSION_SETTINGS) => {
+            let b = match serde_json::from_slice::<SessionSettingsBody>(body) {
+                Ok(b) => b,
+                Err(e) => return err(400, &format!("bad settings: {e}")),
+            };
+            let context = rebuild::context(&app.schedule);
+            let (rules_changed, settings) = {
+                let mut o = lock(&app.presence);
+                let old = o.settings();
+                let new = Settings {
+                    shortest_minutes: b.shortest_minutes.unwrap_or(old.shortest_minutes),
+                    night_minutes: b.night_minutes.unwrap_or(old.night_minutes),
+                    long_exit_minutes: b.long_exit_minutes.unwrap_or(old.long_exit_minutes),
+                    on_change: b.on_change.unwrap_or(old.on_change),
+                };
+                let mode = b.bed_mode.unwrap_or(o.mode_setting());
+                match o.set_settings(new, mode, now) {
+                    Ok(changed) => (changed, new),
+                    Err(e) => return err(400, &e),
+                }
+            };
+            eprintln!("bedussi-hub: session settings changed");
+            // Busy: the rebuild that is running started under the old
+            // values; the app can ask for another when it ends.
+            let job = (rules_changed && settings.on_change == OnChange::Rebuild)
+                .then(|| rebuild::start(&app.presence, &app.store, context, Reason::Settings, None, now).ok())
+                .flatten();
+            let view = session_settings_view(app);
+            if let Some(job) = job {
+                job.spawn();
+            }
+            ok(&view)
+        }
+        ("POST", SESSION_REBUILD) => {
+            let context = rebuild::context(&app.schedule);
+            match rebuild::start(&app.presence, &app.store, context, Reason::Manual, None, now) {
+                Ok(job) => {
+                    let view = session_settings_view(app);
+                    job.spawn();
+                    Reply::Json(202, view.to_string())
+                }
+                Err(e) => err(409, &e),
+            }
+        }
+        _ => err(405, "method not allowed"),
+    }
+}
+
+/// Hand edits (docs/SESSIONS.md): `PATCH /v1/sessions/<id>` flips night and
+/// nap, moves the in and out times or brings a deleted session back;
+/// `DELETE` marks it deleted.
+fn session_edit_route(app: &App, m: &str, path: &str, body: &[u8]) -> Reply {
+    use crate::history::{Edit, EditError};
+    let Ok(id) = path[SESSIONS_ONE.len()..].parse::<i64>() else { return err(404, "no such session") };
+    let edit = match m {
+        "DELETE" => Edit { deleted: Some(true), ..Edit::default() },
+        "PATCH" => match serde_json::from_slice::<Edit>(body) {
+            Ok(e) => e,
+            Err(e) => return err(400, &format!("bad edit: {e}")),
+        },
+        _ => return err(405, "method not allowed"),
+    };
+    let tz = lock(&app.schedule).tz().unwrap_or(jiff::tz::TimeZone::UTC);
+    match app.store.edit_session(id, &edit, &tz) {
+        Ok(s) => {
+            eprintln!("bedussi-hub: session {id} {} by hand", if s.deleted { "deleted" } else { "edited" });
+            ok(&json!({"session": s}))
+        }
+        Err(EditError::NotFound) => err(404, "no such session"),
+        Err(EditError::Bad(e)) => err(400, &e),
+        Err(EditError::Conflict(e)) => err(409, &e),
+        Err(EditError::Db(e)) => err(500, &e.to_string()),
+    }
+}
 
 /// A query parameter as a number; Err when present but not one.
 fn num_param(query: &str, name: &str) -> Result<Option<i64>, Reply> {
@@ -422,10 +531,17 @@ fn num_param(query: &str, name: &str) -> Result<Option<i64>, Reply> {
 }
 
 /// Sessions, one session with its windows, and the 10 s metrics series
-/// (`history.rs`, `metrics.rs`, docs/API.md). Read-only; all uncalibrated.
-fn metrics_route(app: &App, m: &str, path: &str, query: &str) -> Reply {
+/// (`history.rs`, `metrics.rs`, docs/API.md); all uncalibrated. Also where
+/// the session settings, rebuilds and hand edits come in.
+fn metrics_route(app: &App, m: &str, path: &str, query: &str, body: &[u8], now_ms: u64) -> Reply {
     use crate::history::{Filter, MAX_LIMIT, Who};
     use crate::metrics::MAX_RANGE_MS;
+    if path == SESSION_SETTINGS || path == SESSION_REBUILD {
+        return session_settings_route(app, m, path, body, now_ms);
+    }
+    if path.starts_with(SESSIONS_ONE) && m != "GET" {
+        return session_edit_route(app, m, path, body);
+    }
     if m != "GET" {
         return err(405, "method not allowed");
     }
@@ -472,7 +588,12 @@ fn metrics_route(app: &App, m: &str, path: &str, query: &str) -> Reply {
             Ok(l) => l.map_or(100, |l| usize::try_from(l).unwrap_or(0).clamp(1, MAX_LIMIT)),
             Err(e) => return e,
         };
-        let f = Filter { who: side, from_ms, to_ms, from_date, to_date, limit };
+        let deleted = match query_param(query, "deleted") {
+            None | Some("false" | "0") => false,
+            Some("true" | "1") => true,
+            Some(_) => return err(400, "deleted must be true or false"),
+        };
+        let f = Filter { who: side, from_ms, to_ms, from_date, to_date, limit, deleted };
         return match app.store.sessions(&f) {
             Ok(list) => ok(&json!({"sessions": list})),
             Err(e) => err(500, &e.to_string()),
@@ -1731,6 +1852,94 @@ pub(crate) mod tests {
         assert_eq!(call(&a, "GET", "/v1/metrics?fromMs=0", Some(&t), "").0, 400);
         assert_eq!(call(&a, "GET", &format!("/v1/metrics?fromMs=0&toMs={}", 200_000_000), Some(&t), "").0, 400);
         assert_eq!(call(&a, "POST", "/v1/sessions", Some(&t), "").0, 405);
+    }
+
+    #[test]
+    fn session_settings_edits_and_rebuild_routes() {
+        use crate::history::Who;
+        use crate::sessions::{Kind, Session};
+        let a = app(None);
+        let t = paired(&a);
+        let p = "/v1/sessions/settings";
+        assert_eq!(call(&a, "GET", p, None, "").0, 401);
+        let (c, v) = call(&a, "GET", p, Some(&t), "");
+        assert_eq!(c, 200, "{v}");
+        assert_eq!(v["settings"], json!({"shortestMinutes": 15, "nightMinutes": 180, "longExitMinutes": 120, "onChange": "forwardOnly"}));
+        assert_eq!((v["bedMode"].as_str(), v["bedModeInUse"].as_str()), (Some("auto"), Some("twoSleepers")));
+        assert_eq!(v["rebuild"], json!({"running": false, "last": null, "retentionDays": 30}));
+
+        // Only the fields sent change.
+        let (c, v) = call(&a, "PUT", p, Some(&t), r#"{"nightMinutes":240,"bedMode":"leftOnly"}"#);
+        assert_eq!(c, 200, "{v}");
+        assert_eq!((v["settings"]["nightMinutes"].as_i64(), v["settings"]["shortestMinutes"].as_i64()), (Some(240), Some(15)));
+        assert_eq!((v["bedMode"].as_str(), v["bedModeInUse"].as_str()), (Some("leftOnly"), Some("leftOnly")));
+        assert_eq!(v["rebuild"]["running"], false, "forward only");
+        for bad in [r#"{"nightMinutes":5}"#, r#"{"longExitMinutes":5}"#, r#"{"onChange":"sometimes"}"#, r#"{"bedMode":"middle"}"#, r#"{"nights":1}"#, "x"] {
+            assert_eq!(call(&a, "PUT", p, Some(&t), bad).0, 400, "{bad}");
+        }
+        assert_eq!(call(&a, "GET", p, Some(&t), "").1["settings"]["nightMinutes"], 240, "a bad change changes nothing");
+        assert_eq!(call(&a, "POST", p, Some(&t), "").0, 405);
+
+        // A rebuild runs on its own thread; with no baseline it says so.
+        let wait = || {
+            for _ in 0..200 {
+                let v = call(&a, "GET", p, Some(&t), "").1;
+                if v["rebuild"]["running"] == false {
+                    return v;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            panic!("the rebuild never ended");
+        };
+        let (c, v) = call(&a, "POST", "/v1/sessions/rebuild", Some(&t), "");
+        assert_eq!(c, 202, "{v}");
+        assert_eq!(v["rebuild"]["running"], true);
+        let v = wait();
+        assert_eq!(v["rebuild"]["last"]["reason"], "manual");
+        assert!(v["rebuild"]["last"]["error"].as_str().is_some_and(|e| e.contains("no baseline")), "{v}");
+        // "Rebuild history" on a settings change starts one too.
+        let (c, v) = call(&a, "PUT", p, Some(&t), r#"{"onChange":"rebuild","shortestMinutes":20}"#);
+        assert_eq!((c, v["rebuild"]["running"].as_bool()), (200, Some(true)), "{v}");
+        assert_eq!(wait()["rebuild"]["last"]["reason"], "settings");
+        assert_eq!(call(&a, "GET", "/v1/sessions/rebuild", Some(&t), "").0, 405);
+
+        // Hand edits.
+        let t0 = 1_796_800_000_000_i64;
+        let s = Session {
+            kind: Kind::Nap,
+            in_at: t0,
+            out_at: t0 + 1_200_000,
+            in_bed_ms: 1_200_000,
+            exits: 0,
+            exit_ms: 0,
+            unknown_ms: 0,
+            data_gap: false,
+            stretches: vec![[t0, t0 + 1_200_000]],
+        };
+        let id = a.store.add_session(Who::Left, &s, &jiff::tz::TimeZone::UTC).unwrap().unwrap();
+        let one = format!("/v1/sessions/{id}");
+        assert_eq!(call(&a, "PATCH", &one, None, r#"{"kind":"night"}"#).0, 401);
+        let (c, v) = call(&a, "PATCH", &one, Some(&t), &format!(r#"{{"kind":"night","outMs":{}}}"#, t0 + 600_000));
+        assert_eq!(c, 200, "{v}");
+        let got = &v["session"];
+        assert_eq!((got["kind"].as_str(), got["edited"].as_bool(), got["inBedMs"].as_i64()), (Some("night"), Some(true), Some(600_000)));
+        assert_eq!(got["original"], json!({"kind": "nap", "inMs": t0, "outMs": t0 + 1_200_000}));
+        for bad in ["{}", r#"{"kind":"siesta"}"#, r#"{"inMs":"now"}"#, r#"{"id":3}"#, &format!(r#"{{"outMs":{}}}"#, t0 - 1)] {
+            assert_eq!(call(&a, "PATCH", &one, Some(&t), bad).0, 400, "{bad}");
+        }
+        assert_eq!(call(&a, "PATCH", "/v1/sessions/999", Some(&t), r#"{"kind":"nap"}"#).0, 404);
+        assert_eq!(call(&a, "PUT", &one, Some(&t), "{}").0, 405);
+
+        let (c, v) = call(&a, "DELETE", &one, Some(&t), "");
+        assert_eq!((c, v["session"]["deleted"].as_bool()), (200, Some(true)), "{v}");
+        assert_eq!(call(&a, "DELETE", &one, Some(&t), "").0, 409, "already deleted");
+        assert_eq!(call(&a, "GET", "/v1/sessions", Some(&t), "").1["sessions"].as_array().unwrap().len(), 0);
+        assert_eq!(call(&a, "GET", "/v1/sessions?deleted=true", Some(&t), "").1["sessions"].as_array().unwrap().len(), 1);
+        assert_eq!(call(&a, "GET", "/v1/sessions?deleted=maybe", Some(&t), "").0, 400);
+        assert_eq!(call(&a, "GET", &one, Some(&t), "").1["session"]["deleted"], true);
+        let (c, v) = call(&a, "PATCH", &one, Some(&t), r#"{"deleted":false}"#);
+        assert_eq!((c, v["session"]["deleted"].as_bool()), (200, Some(false)), "{v}");
+        assert_eq!(call(&a, "GET", "/v1/sessions", Some(&t), "").1["sessions"].as_array().unwrap().len(), 1);
     }
 
     #[test]

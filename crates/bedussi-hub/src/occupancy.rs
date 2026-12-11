@@ -40,9 +40,9 @@ const SAVE_EVERY_MS: i64 = 60_000;
 const AUTO_EVERY_MS: i64 = DAY_MS;
 
 /// Which side's presence feeds which session tracker (SESSIONS.md rule 2).
-/// Derived from the profiles that count (`from_profiles`): a `both` profile
-/// is one sleeper across the bed, otherwise the sides that have a profile.
-/// None: two sleepers.
+/// Set by hand ([`ModeSetting`]) or, on `auto`, derived from the profiles
+/// that count (`from_profiles`): a `both` profile is one sleeper across the
+/// bed, otherwise the sides that have a profile. None: two sleepers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum BedMode {
@@ -77,6 +77,66 @@ impl BedMode {
     }
 }
 
+impl BedMode {
+    /// The trackers this mode feeds.
+    pub fn whos(self) -> &'static [Who] {
+        match self {
+            BedMode::TwoSleepers => &[Who::Left, Who::Right],
+            BedMode::LeftOnly => &[Who::Left],
+            BedMode::RightOnly => &[Who::Right],
+            BedMode::OneSleeper => &[Who::Bed],
+        }
+    }
+
+    /// What one 10 s window gives each tracker: `pair` is each side's
+    /// reading (None: unknown or missing), `seen` whether the side had one.
+    /// Unknown is never fed (a gap, not an exit).
+    pub fn feed(self, pair: [Option<bool>; 2], seen: [bool; 2]) -> impl Iterator<Item = (Who, bool)> {
+        let (left, right, bed) = match self {
+            BedMode::TwoSleepers => (pair[0], pair[1], None),
+            BedMode::LeftOnly => (pair[0], None, None),
+            BedMode::RightOnly => (None, pair[1], None),
+            // In when either side is in; out only when both sides read out.
+            BedMode::OneSleeper => {
+                let bed = if pair.contains(&Some(true)) {
+                    Some(true)
+                } else if seen == [true, true] && pair == [Some(false), Some(false)] {
+                    Some(false)
+                } else {
+                    None
+                };
+                (None, None, bed)
+            }
+        };
+        [(Who::Left, left), (Who::Right, right), (Who::Bed, bed)].into_iter().filter_map(|(w, v)| Some((w, v?)))
+    }
+}
+
+/// The bed-mode setting: one of the modes, or `auto` to follow the profiles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ModeSetting {
+    #[default]
+    Auto,
+    TwoSleepers,
+    LeftOnly,
+    RightOnly,
+    OneSleeper,
+}
+
+impl ModeSetting {
+    /// The mode in use, given what the profiles imply.
+    pub fn resolve(self, auto: BedMode) -> BedMode {
+        match self {
+            ModeSetting::Auto => auto,
+            ModeSetting::TwoSleepers => BedMode::TwoSleepers,
+            ModeSetting::LeftOnly => BedMode::LeftOnly,
+            ModeSetting::RightOnly => BedMode::RightOnly,
+            ModeSetting::OneSleeper => BedMode::OneSleeper,
+        }
+    }
+}
+
 /// Why the last automatic baseline was turned down (the sanity guard).
 /// Kept in memory only.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -105,6 +165,37 @@ struct Trackers {
     bed: Tracker,
 }
 
+impl Trackers {
+    fn of(&mut self, who: Who) -> &mut Tracker {
+        match who {
+            Who::Left => &mut self.left,
+            Who::Right => &mut self.right,
+            Who::Bed => &mut self.bed,
+        }
+    }
+}
+
+/// Sessions closed since the last hindsight rerun (`rebuild.rs`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Hindsight {
+    /// The earliest in time among them, Unix ms.
+    pub from_ms: i64,
+}
+
+/// What a rebuild needs from live presence, taken under the lock.
+#[derive(Debug, Clone)]
+pub struct Plan {
+    pub cfg: Config,
+    pub baselines: [Option<Baseline>; 2],
+    pub settings: Settings,
+    pub mode: BedMode,
+    /// The in time of each of the mode's trackers' open session, if any.
+    pub open: Vec<(Who, Option<i64>)>,
+    /// When the session settings last changed, Unix ms.
+    pub settings_changed_ms: Option<i64>,
+}
+
 /// `presence.json`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -115,6 +206,13 @@ struct Stored {
     #[serde(skip)]
     rejected: [Option<Rejection>; 2],
     trackers: Trackers,
+    /// The session settings (SESSIONS.md), changeable in the app.
+    settings: Settings,
+    /// When they last changed, Unix ms.
+    settings_changed_ms: Option<i64>,
+    bed_mode: ModeSetting,
+    /// Set when a session closes; the hindsight rerun takes it.
+    hindsight: Option<Hindsight>,
 }
 
 /// One side in `/v1/state`.
@@ -160,6 +258,8 @@ pub struct View {
     /// Always true until Validation passes (PRESENCE.md).
     pub uncalibrated: bool,
     pub bed_mode: BedMode,
+    /// The setting: `auto` (from the profiles) or one of the modes.
+    pub bed_mode_setting: ModeSetting,
     pub left: SideView,
     pub right: SideView,
     pub sessions: SessionsView,
@@ -179,6 +279,7 @@ impl Default for View {
         View {
             uncalibrated: true,
             bed_mode: BedMode::default(),
+            bed_mode_setting: ModeSetting::default(),
             left: side.clone(),
             right: side,
             sessions: SessionsView::default(),
@@ -194,6 +295,7 @@ impl View {
         let live = |l: &Option<Live>| l.map(|l| (l.in_at, l.exits, l.in_bed_now));
         let sessions = |v: &SessionsView| (live(&v.left), live(&v.right), live(&v.bed));
         self.bed_mode == other.bed_mode
+            && self.bed_mode_setting == other.bed_mode_setting
             && key(&self.left) == key(&other.left)
             && key(&self.right) == key(&other.right)
             && sessions(&self.sessions) == sessions(&other.sessions)
@@ -209,7 +311,6 @@ pub struct Closed {
 
 pub struct Occupancy {
     cfg: Config,
-    settings: Settings,
     path: PathBuf,
     stored: Stored,
     dirty: bool,
@@ -217,6 +318,10 @@ pub struct Occupancy {
     /// The last day of buckets per side, oldest first.
     recent: [VecDeque<Bucket>; 2],
     readings: [Option<Reading>; 2],
+    /// A rebuild is running (`rebuild.rs`); one at a time.
+    rebuilding: bool,
+    /// What the last rebuild since the hub started did.
+    last_rebuild: Option<crate::rebuild::Report>,
 }
 
 impl Occupancy {
@@ -240,14 +345,106 @@ impl Occupancy {
         }
         Occupancy {
             cfg,
-            settings: Settings::default(),
             path,
             stored,
             dirty: false,
             saved_ms: 0,
             recent: [VecDeque::new(), VecDeque::new()],
             readings: [None, None],
+            rebuilding: false,
+            last_rebuild: None,
         }
+    }
+
+    pub fn settings(&self) -> Settings {
+        self.stored.settings
+    }
+
+    pub fn mode_setting(&self) -> ModeSetting {
+        self.stored.bed_mode
+    }
+
+    /// The bed mode in use: the setting, or on `auto` what the profiles
+    /// imply (`auto`).
+    pub fn mode_for(&self, auto: BedMode) -> BedMode {
+        self.stored.bed_mode.resolve(auto)
+    }
+
+    /// Changes the session settings and the bed-mode setting and saves them.
+    /// Returns whether a setting that decides sessions (not `onChange`)
+    /// changed. Open sessions carry on under the new values; a new bed mode
+    /// takes hold with the next readings.
+    pub fn set_settings(&mut self, settings: Settings, mode: ModeSetting, now: i64) -> Result<bool, String> {
+        settings.validate()?;
+        let old = self.stored.settings;
+        let rules = Settings { on_change: old.on_change, ..settings } != old;
+        if settings == old && mode == self.stored.bed_mode {
+            return Ok(false);
+        }
+        self.stored.settings = settings;
+        self.stored.bed_mode = mode;
+        if rules {
+            self.stored.settings_changed_ms = Some(now);
+        }
+        self.dirty = true;
+        self.save(now).map_err(|e| e.to_string())?;
+        Ok(rules)
+    }
+
+    /// Starts a rebuild: what it needs to know, or Err when one is running.
+    /// `mode` is the bed mode in use. Pair with [`Occupancy::end_rebuild`].
+    pub fn begin_rebuild(&mut self, mode: BedMode, now: i64) -> Result<Plan, String> {
+        if self.rebuilding {
+            return Err(crate::rebuild::BUSY.into());
+        }
+        self.rebuilding = true;
+        let t = &self.stored.trackers;
+        // A tracker the live mode doesn't feed has nothing open worth keeping.
+        let live = t.mode == mode;
+        let open = mode
+            .whos()
+            .iter()
+            .map(|&w| {
+                let tracker = match w {
+                    Who::Left => &t.left,
+                    Who::Right => &t.right,
+                    Who::Bed => &t.bed,
+                };
+                (w, live.then(|| tracker.live(now).map(|l| l.in_at)).flatten())
+            })
+            .collect();
+        Ok(Plan {
+            cfg: self.cfg.clone(),
+            baselines: self.stored.baselines.clone(),
+            settings: self.stored.settings,
+            mode,
+            open,
+            settings_changed_ms: self.stored.settings_changed_ms,
+        })
+    }
+
+    pub fn end_rebuild(&mut self, report: crate::rebuild::Report) {
+        self.rebuilding = false;
+        self.last_rebuild = Some(report);
+    }
+
+    /// Whether a rebuild is running, and what the last one did.
+    pub fn rebuild_state(&self) -> (bool, Option<&crate::rebuild::Report>) {
+        (self.rebuilding, self.last_rebuild.as_ref())
+    }
+
+    /// Takes the note that sessions closed since the last hindsight rerun.
+    pub fn take_hindsight(&mut self) -> Option<Hindsight> {
+        let h = self.stored.hindsight.take();
+        self.dirty |= h.is_some();
+        h
+    }
+
+    /// Puts a hindsight note back (the rerun could not run).
+    pub fn want_hindsight(&mut self, from_ms: i64) {
+        let from_ms = self.stored.hindsight.map_or(from_ms, |h| h.from_ms.min(from_ms));
+        self.stored.hindsight = Some(Hindsight { from_ms });
+        self.dirty = true;
     }
 
     /// Fills the day of buckets from the database at start. Not classified:
@@ -286,7 +483,7 @@ impl Occupancy {
         }
         readings.sort_by_key(|r| (r.at, r.side));
         let mut closed = Vec::new();
-        let s = self.settings;
+        let s = self.stored.settings;
         let t = &mut self.stored.trackers;
         let mut i = 0;
         while i < readings.len() {
@@ -300,39 +497,8 @@ impl Occupancy {
                 pair[r.side.index()] = r.in_bed();
                 i += 1;
             }
-            match mode {
-                BedMode::TwoSleepers => {
-                    if let Some(v) = pair[0] {
-                        closed.extend(t.left.push(&s, at, v).into_iter().map(|s| (Who::Left, s)));
-                    }
-                    if let Some(v) = pair[1] {
-                        closed.extend(t.right.push(&s, at, v).into_iter().map(|s| (Who::Right, s)));
-                    }
-                }
-                BedMode::LeftOnly => {
-                    if let Some(v) = pair[0] {
-                        closed.extend(t.left.push(&s, at, v).into_iter().map(|s| (Who::Left, s)));
-                    }
-                }
-                BedMode::RightOnly => {
-                    if let Some(v) = pair[1] {
-                        closed.extend(t.right.push(&s, at, v).into_iter().map(|s| (Who::Right, s)));
-                    }
-                }
-                BedMode::OneSleeper => {
-                    // In when either side is in; out only when both sides
-                    // read out. Anything else is unknown, so not fed.
-                    let v = if pair.contains(&Some(true)) {
-                        Some(true)
-                    } else if seen == [true, true] && pair == [Some(false), Some(false)] {
-                        Some(false)
-                    } else {
-                        None
-                    };
-                    if let Some(v) = v {
-                        closed.extend(t.bed.push(&s, at, v).into_iter().map(|s| (Who::Bed, s)));
-                    }
-                }
+            for (who, v) in mode.feed(pair, seen) {
+                closed.extend(t.of(who).push(&s, at, v).into_iter().map(|s| (who, s)));
             }
         }
         for r in readings {
@@ -356,17 +522,11 @@ impl Occupancy {
     /// Advances the trackers with no reading, so sessions close and data
     /// gaps show even when no buckets come.
     pub fn tick(&mut self, now: i64) -> Vec<Closed> {
-        let s = self.settings;
+        let s = self.stored.settings;
         let t = &mut self.stored.trackers;
         let mut closed: Vec<(Who, Session)> = Vec::new();
-        match t.mode {
-            BedMode::TwoSleepers => {
-                closed.extend(t.left.tick(&s, now).into_iter().map(|s| (Who::Left, s)));
-                closed.extend(t.right.tick(&s, now).into_iter().map(|s| (Who::Right, s)));
-            }
-            BedMode::LeftOnly => closed.extend(t.left.tick(&s, now).into_iter().map(|s| (Who::Left, s))),
-            BedMode::RightOnly => closed.extend(t.right.tick(&s, now).into_iter().map(|s| (Who::Right, s))),
-            BedMode::OneSleeper => closed.extend(t.bed.tick(&s, now).into_iter().map(|s| (Who::Bed, s))),
+        for &who in t.mode.whos() {
+            closed.extend(t.of(who).tick(&s, now).into_iter().map(|s| (who, s)));
         }
         self.log_closed(closed)
     }
@@ -375,6 +535,7 @@ impl Occupancy {
         let closed: Vec<Closed> = closed.into_iter().map(|(who, session)| Closed { who, session }).collect();
         for c in &closed {
             self.dirty = true;
+            self.want_hindsight(c.session.in_at);
             eprintln!(
                 "bedussi-hub: presence: {} {:?} closed, {} min in bed, {} exits",
                 c.who.name(),
@@ -527,7 +688,7 @@ impl Occupancy {
             BedMode::RightOnly => SessionsView { right: t.right.live(now), ..SessionsView::default() },
             BedMode::OneSleeper => SessionsView { bed: t.bed.live(now), ..SessionsView::default() },
         };
-        View { uncalibrated: true, bed_mode: t.mode, left: side(Side::Left), right: side(Side::Right), sessions }
+        View { uncalibrated: true, bed_mode: t.mode, bed_mode_setting: self.stored.bed_mode, left: side(Side::Left), right: side(Side::Right), sessions }
     }
 }
 
@@ -542,7 +703,7 @@ pub fn daytime(tz: Option<&str>) -> impl Fn(i64) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::files;
 
@@ -565,14 +726,14 @@ mod tests {
             .collect()
     }
 
-    fn both(from: i64, to: i64, cap: [f64; 2], piezo: [f64; 2]) -> Vec<Bucket> {
+    pub(crate) fn both(from: i64, to: i64, cap: [f64; 2], piezo: [f64; 2]) -> Vec<Bucket> {
         let mut v = run(Side::Left, from, to, cap[0], piezo[0]);
         v.extend(run(Side::Right, from, to, cap[1], piezo[1]));
         v
     }
 
     /// Feeds buckets the way the hub does: one batch per 10 s window.
-    fn feed(o: &mut Occupancy, buckets: Vec<Bucket>, mode: BedMode) -> Vec<Closed> {
+    pub(crate) fn feed(o: &mut Occupancy, buckets: Vec<Bucket>, mode: BedMode) -> Vec<Closed> {
         let mut by_window: std::collections::BTreeMap<i64, Vec<Bucket>> = Default::default();
         for b in buckets {
             by_window.entry(b.start).or_default().push(b);
@@ -670,6 +831,39 @@ mod tests {
         assert_eq!(closed[0].who, Who::Bed);
         assert_eq!(closed[0].session.exits, 0);
         assert_eq!(closed[0].session.in_bed_ms, 3600 * 1000);
+    }
+
+    #[test]
+    fn settings_and_bed_mode_are_kept_and_used() {
+        let dir = files::test_dir("occupancy-settings");
+        let mut o = Occupancy::load(&dir, Config::default());
+        assert_eq!((o.settings(), o.mode_setting()), (Settings::default(), ModeSetting::Auto));
+        assert_eq!(o.mode_for(BedMode::LeftOnly), BedMode::LeftOnly);
+        // Shortest session 60 min, and one sleeper whatever the profiles say.
+        let s = Settings { shortest_minutes: 60, ..Settings::default() };
+        assert_eq!(o.set_settings(s, ModeSetting::OneSleeper, 5), Ok(true));
+        assert_eq!(o.set_settings(s, ModeSetting::OneSleeper, 6), Ok(false), "nothing changed");
+        let on_change = Settings { on_change: crate::sessions::OnChange::Rebuild, ..s };
+        assert_eq!(o.set_settings(on_change, ModeSetting::OneSleeper, 7), Ok(false), "onChange alone rebuilds nothing");
+        assert!(o.set_settings(Settings { night_minutes: 10, ..s }, ModeSetting::Auto, 8).is_err());
+        assert_eq!(o.mode_for(BedMode::LeftOnly), BedMode::OneSleeper);
+        let mode = o.mode_for(BedMode::TwoSleepers);
+        feed(&mut o, both(0, 600, [1000.0; 2], [500.0; 2]), mode);
+        o.auto_calibrate(600 * 1000, |_| false);
+        // 40 minutes in bed: under the new shortest session, so dropped.
+        let mut closed = feed(&mut o, both(600, 3000, [1100.0, 1000.0], [50_000.0, 500.0]), mode);
+        closed.extend(feed(&mut o, both(3000, 6600, [1000.0; 2], [500.0; 2]), mode));
+        assert!(closed.is_empty(), "{closed:?}");
+        assert!(o.take_hindsight().is_none());
+        let v = o.view(6600 * 1000);
+        assert_eq!((v.bed_mode, v.bed_mode_setting), (BedMode::OneSleeper, ModeSetting::OneSleeper));
+
+        // Survives a restart.
+        let back = Occupancy::load(&dir, Config::default());
+        assert_eq!((back.settings(), back.mode_setting()), (on_change, ModeSetting::OneSleeper));
+        let plan = { back }.begin_rebuild(BedMode::OneSleeper, 6600 * 1000).unwrap();
+        assert_eq!(plan.settings_changed_ms, Some(5));
+        assert_eq!(plan.open, vec![(Who::Bed, None)]);
     }
 
     #[test]
