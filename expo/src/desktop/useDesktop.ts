@@ -1,0 +1,15 @@
+/**
+ * Whether the web app shows its desktop layout: a sidebar and a wide content
+ * column (the owner's mockup A). Only a browser window at least this wide;
+ * narrower windows and Android keep the phone layout. On native this is
+ * always false, so every branch on it leaves the phone app as it was.
+ */
+
+import { Platform, useWindowDimensions } from 'react-native';
+
+export const desktopMinWidth = 1024;
+
+export function useDesktop(): boolean {
+  const { width } = useWindowDimensions();
+  return Platform.OS === 'web' && width >= desktopMinWidth;
+}

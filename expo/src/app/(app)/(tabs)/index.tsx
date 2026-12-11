@@ -19,10 +19,17 @@ import { Ground } from '@/components/Sky';
 import { TimeSheet } from '@/components/TimeSheet';
 import { useBed } from '@/components/useBed';
 import { useNow } from '@/components/useNow';
+import { DesktopBed } from '@/desktop/DesktopBed';
+import { useDesktop } from '@/desktop/useDesktop';
 import { moodForTemperature, moods } from '@/design';
 import { countdown, timeText } from '@/design/format';
 
 export default function BedScreen() {
+  // The web's desktop layout has its own Bed page (always false on native).
+  return useDesktop() ? <DesktopBed /> : <PhoneBed />;
+}
+
+function PhoneBed() {
   const { state, profile, send, save, canControl } = useBed();
   const now = useNow();
   const [pending, setPending] = useState<number | null>(null);

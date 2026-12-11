@@ -10,6 +10,8 @@ import type { ComponentProps, ReactElement, ReactNode } from 'react';
 import { ScrollView, StyleSheet, View, type RefreshControlProps } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { DesktopPage } from '@/desktop/DesktopPage';
+import { useDesktop } from '@/desktop/useDesktop';
 import { moods, sizes, spacing, useTheme, type Mood } from '@/design';
 
 import { Glass } from './Glass';
@@ -48,6 +50,16 @@ export function Screen({
   children: ReactNode;
 }) {
   const insets = useSafeAreaInsets();
+  // The web's desktop layout: the page in the content column beside the
+  // sidebar, with a large title and no back key (always false on native).
+  const desktop = useDesktop();
+  if (desktop && !header) {
+    return (
+      <DesktopPage title={title} trailing={trailing} mood={clear ? moods.off : mood}>
+        {children}
+      </DesktopPage>
+    );
+  }
   return (
     <View style={styles.fill}>
       {!clear && <Ground mood={mood} />}

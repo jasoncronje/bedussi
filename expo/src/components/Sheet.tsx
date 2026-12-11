@@ -9,6 +9,9 @@ import type { ReactNode } from 'react';
 import { KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { DesktopPage } from '@/desktop/DesktopPage';
+import { Act } from '@/desktop/ui';
+import { useDesktop } from '@/desktop/useDesktop';
 import { moods, useTheme, type Mood } from '@/design';
 
 import { Glass } from './Glass';
@@ -41,6 +44,29 @@ export function Sheet({
   const insets = useSafeAreaInsets();
   const window = useWindowDimensions();
   const sheetHeight = height ? height + insets.bottom : window.height - insets.top - 12;
+  // The web's desktop layout: a dialog in the middle of the window, not a
+  // sheet from the bottom (always false on native).
+  const desktop = useDesktop();
+  if (desktop) {
+    return (
+      <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel}>
+        <Pressable style={[StyleSheet.absoluteFill, styles.scrim]} onPress={onCancel} accessibilityLabel="Close" />
+        <View style={styles.center} pointerEvents="box-none">
+          <View style={[styles.dialog, { backgroundColor: colors.background, borderColor: colors.line, height: height ? height + 24 : undefined, maxHeight: window.height * 0.86 }]}>
+            <Ground mood={mood} />
+            <SheetBar title={title} onCancel={onCancel} confirm={confirm} />
+            {scroll ? (
+              <ScrollView contentContainerStyle={[styles.content, { paddingBottom: 24 }]} keyboardShouldPersistTaps="handled">
+                {children}
+              </ScrollView>
+            ) : (
+              <View style={[styles.content, { flex: 1, paddingBottom: 16 }]}>{children}</View>
+            )}
+          </View>
+        </View>
+      </Modal>
+    );
+  }
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onCancel} statusBarTranslucent navigationBarTranslucent>
@@ -132,6 +158,28 @@ export function SheetScreen({
   mood?: Mood;
 }) {
   const insets = useSafeAreaInsets();
+  // The web's desktop layout: the sheet's content as a page in the content
+  // column, Cancel and the confirming action beside its title (always false on native).
+  const desktop = useDesktop();
+  if (desktop) {
+    return (
+      <DesktopPage
+        title={title}
+        crumb={back ? { label: 'Back' } : undefined}
+        mood={mood}
+        maxWidth={640}
+        trailing={
+          <View style={styles.paneActions}>
+            {trailing}
+            {back ? null : <Act title="Cancel" onPress={onCancel} />}
+            {confirm ? <Act title={confirm.title} onPress={confirm.onPress} disabled={confirm.disabled} primary /> : null}
+          </View>
+        }
+      >
+        {children}
+      </DesktopPage>
+    );
+  }
   return (
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
       <Ground mood={mood} />
@@ -158,4 +206,7 @@ const styles = StyleSheet.create({
   title: { flex: 1, textAlign: 'center' },
   confirm: { height: 44, minWidth: 44, borderRadius: 22, paddingHorizontal: 18, alignItems: 'center', justifyContent: 'center' },
   content: { paddingHorizontal: 16, paddingTop: 8 },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 40 },
+  dialog: { width: '100%', maxWidth: 520, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden', boxShadow: '0px 24px 60px rgba(0, 0, 0, 0.25)' },
+  paneActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
 });
