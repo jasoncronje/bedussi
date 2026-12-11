@@ -186,10 +186,29 @@ function hub(): HubDiagnostics {
   };
 }
 
+/** A release body as GitHub serves it (docs/releases/<version>.md): alert banner, bold, lists, links, code. */
+const releaseNotes = `> [!NOTE]
+> Drafted by my AI agent (a model), reviewed by me.
+
+A stable release of the Bedussi hub.
+
+- **Crash recovery:** the night's progress survives a hub crash or a Pod reboot. A level you changed by hand holds, Cool fast carries on, and a ringing or snoozed alarm rings again. Tested on a real bed ([notes](https://github.com/jasoncronje/bedussi/blob/main/docs/notes/crash-recovery.md)).
+- **Alarms:** they vibrate until you stop them, up to 30 minutes, not for 3 minutes.
+- **Security:** removing a device also ends its open live-state and raw-data streams at once.
+- **Sturdier start:** frank's \`null\` heat level for the first ~25 s after a reboot no longer drops the whole status.
+- **Profiles:** two profiles can't share a name, and tap gestures belong to each profile.
+
+Install from a Mac with \`tools/hub/install.sh 0.4.1\`, or update from the app. See [Releases and updates](https://bedussi.app/docs/releases/).`;
+
 const update: LoggerUpdateView = {
   adminEnabled: true,
   status: { version: '0.4.0', channel: 'stable', previous: '0.3.2', last: { result: 'installed', to: '0.4.0', atMs: Date.now() - 6 * 86400000 } },
-  offer: { checkedMs: Date.now() - 3600000, channel: 'stable', release: { version: '0.4.0', newer: false }, error: null },
+  offer: {
+    checkedMs: Date.now() - 3600000,
+    channel: 'stable',
+    release: { version: '0.4.1', newer: true, notes: releaseNotes, pageUrl: 'https://github.com/jasoncronje/bedussi/releases/tag/v0.4.1' },
+    error: null,
+  },
   job: { kind: null, step: null, running: false, error: null, result: null },
 };
 

@@ -11,6 +11,7 @@ import { Platform, StyleSheet, TextInput, View } from 'react-native';
 
 import { Dialog } from '@/components/Dialog';
 import { Panel } from '@/components/Glass';
+import { ReleaseNotes } from '@/components/hub/ReleaseNotes';
 import { systemGreen } from '@/components/hub/UpdatePanel';
 import { Action, Row, SectionLabel } from '@/components/Row';
 import { T, useBodyText } from '@/components/Text';
@@ -152,12 +153,41 @@ export function LoggerUpdates() {
         <Row title="Running" showsLine={false} trailing={<T>{s.version ?? '–'}</T>} />
         <Row title="Channel" trailing={<T>{s.channel ?? '–'}</T>} />
         <Row
-          title="Newest release"
+          title={offerText}
+          titleColor={o?.error ? colors.warm : undefined}
           subtitle={o?.checkedMs ? `Checked ${when(o.checkedMs)}` : null}
           trailing={busy ? null : <Action title={checking ? 'Checking' : 'Check'} busy={checking} onPress={() => void check()} />}
         />
-        <Row title={offerText} titleColor={o?.error ? colors.warm : undefined} subtitle={rel?.newer && rel.notes ? rel.notes : null} />
-        {rel?.newer && rel.minAppVersion ? <Row title="Needs iPhone app" trailing={<T>{`${rel.minAppVersion} or newer`}</T>} /> : null}
+        {rel?.newer ? (
+          <View style={styles.release}>
+            <ReleaseNotes text={rel.notes} />
+            {rel.pageUrl ? (
+              <T
+                variant="subheadline"
+                weight="semibold"
+                color={colors.accent}
+                accessibilityRole="link"
+                {...({ href: rel.pageUrl, hrefAttrs: { target: '_blank', rel: 'noopener noreferrer' } } as object)}
+              >
+                Release notes on GitHub
+              </T>
+            ) : null}
+            {rel.minAppVersion ? (
+              <T variant="footnote" tone="dim">
+                {`Needs the iPhone app ${rel.minAppVersion} or newer.`}
+              </T>
+            ) : null}
+            {!busy && u.adminEnabled && hasToken ? (
+              <View style={styles.actions}>
+                <Action title={`Install ${rel.version}`} onPress={() => setAsking('install')} />
+              </View>
+            ) : !busy && u.adminEnabled ? (
+              <T variant="footnote" tone="dim">
+                Unlock with the admin token below to install it from this page.
+              </T>
+            ) : null}
+          </View>
+        ) : null}
         <Row title="Last update" subtitle={lastText} />
         <Row title="Previous version" trailing={<T>{s.previous ?? 'None kept'}</T>} />
         {busy ? <Row title={`${job?.step ?? 'Working'}…`} subtitle="The bed keeps its setting while the hub restarts." /> : null}
@@ -186,7 +216,6 @@ export function LoggerUpdates() {
         ) : null}
         {!busy && u.adminEnabled && hasToken ? (
           <View style={styles.actions}>
-            {rel?.newer ? <Action title={`Install ${rel.version}`} onPress={() => setAsking('install')} /> : null}
             {s.previous ? <Action title={`Go back to ${s.previous}`} onPress={() => setAsking('rollback')} /> : null}
             <Action
               title="Lock"
@@ -235,5 +264,6 @@ const styles = StyleSheet.create({
   token: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   field: { width: 180, height: 32, borderRadius: 8, paddingHorizontal: 10 },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingVertical: 12 },
+  release: { gap: 10, paddingBottom: 14 },
   note: { paddingTop: 10, paddingHorizontal: 20 },
 });

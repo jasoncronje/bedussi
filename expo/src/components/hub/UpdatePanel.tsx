@@ -7,8 +7,8 @@
 
 import Ionicons from '@expo/vector-icons/Ionicons';
 import type { UpdateChannel, UpdateLast } from '@bedussi/hub-client';
-import { useState, type ReactNode } from 'react';
-import { ActivityIndicator, Linking, Platform, Pressable, StyleSheet, View } from 'react-native';
+import { useState } from 'react';
+import { ActivityIndicator, Linking, Pressable, StyleSheet, View } from 'react-native';
 
 import { iconForSymbol, numeral, useTheme } from '@/design';
 
@@ -20,6 +20,7 @@ import { Caps, T } from '../Text';
 import { useNow } from '../useNow';
 
 import { byteCount, dayMonth, relative } from './format';
+import { ReleaseNotes } from './ReleaseNotes';
 import { channelNames, type AvailableRelease, type UpdateStep } from './release';
 import { useHubAdmin, type Install } from './useHubAdmin';
 
@@ -90,7 +91,6 @@ function Available({ release, onInstall }: { release: AvailableRelease; onInstal
   const { colors } = useTheme();
   const { manifest } = release;
   const published = manifest.published ? new Date(manifest.published) : null;
-  const notes = releaseNotes(manifest.notes);
   return (
     <View style={styles.block}>
       <View style={styles.availableTop}>
@@ -104,11 +104,7 @@ function Available({ release, onInstall }: { release: AvailableRelease; onInstal
           </T>
         ) : null}
       </View>
-      {notes ? (
-        <T variant="subheadline" color={colors.ink} style={{ opacity: 0.85 }} numberOfLines={8}>
-          {notes}
-        </T>
-      ) : null}
+      <ReleaseNotes text={manifest.notes} />
       {release.pageUrl ? (
         <Tap onPress={() => void Linking.openURL(release.pageUrl!)} accessibilityRole="link" style={{ alignSelf: 'flex-start' }}>
           <T variant="subheadline" weight="semibold" color={colors.accent}>
@@ -139,49 +135,6 @@ function PrimaryButton({ title, onPress, disabled }: { title: string; onPress: (
     </Pressable>
   );
 }
-
-/**
- * The release notes as shown: inline Markdown, without the quoted
- * disclosure banner GitHub notes start with.
- */
-function releaseNotes(text: string | null | undefined): ReactNode[] | null {
-  if (!text) return null;
-  const body = text
-    .split('\n')
-    .filter((line) => !line.startsWith('>'))
-    .map((line) => (line.startsWith('- ') ? `• ${line.slice(2)}` : line))
-    .join('\n')
-    .trim();
-  if (!body) return null;
-  return inlineMarkdown(body);
-}
-
-/** **bold**, *italic* or _italic_, `code` and [links](url), as nested text. */
-function inlineMarkdown(text: string): ReactNode[] {
-  const pattern = /\*\*(.+?)\*\*|\*(.+?)\*|_(.+?)_|`(.+?)`|\[(.+?)\]\((.+?)\)/g;
-  const parts: ReactNode[] = [];
-  let at = 0;
-  let key = 0;
-  for (let m = pattern.exec(text); m; m = pattern.exec(text)) {
-    if (m.index > at) parts.push(text.slice(at, m.index));
-    if (m[1] !== undefined) parts.push(<T key={key++} variant="subheadline" weight="semibold" style={styles.inherit}>{m[1]}</T>);
-    else if (m[2] !== undefined || m[3] !== undefined) parts.push(<T key={key++} variant="subheadline" style={[styles.inherit, { fontStyle: 'italic' }]}>{m[2] ?? m[3]}</T>);
-    else if (m[4] !== undefined) parts.push(<T key={key++} variant="subheadline" style={[styles.inherit, { fontFamily: mono }]}>{m[4]}</T>);
-    else if (m[5] !== undefined) {
-      const url = m[6]!;
-      parts.push(
-        <T key={key++} variant="subheadline" style={[styles.inherit, { textDecorationLine: 'underline' }]} onPress={() => void Linking.openURL(url)}>
-          {m[5]}
-        </T>,
-      );
-    }
-    at = m.index + m[0].length;
-  }
-  if (at < text.length) parts.push(text.slice(at));
-  return parts;
-}
-
-const mono = Platform.select({ web: 'ui-monospace, Menlo, monospace', default: 'monospace' });
 
 // MARK: Installing
 
@@ -319,5 +272,4 @@ const styles = StyleSheet.create({
   step: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   stepIcon: { width: 22, alignItems: 'center' },
   result: { flexDirection: 'row', alignItems: 'flex-start' },
-  inherit: {},
 });
