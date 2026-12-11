@@ -1,6 +1,6 @@
 /** While the hub's first state is on its way, or the hub can't be reached (ConnectedView.swift). */
 
-import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Platform, StyleSheet, View } from 'react-native';
 
 import { moods, useTheme } from '@/design';
 import { useHub } from '@/hub/context';
@@ -8,6 +8,8 @@ import { useHub } from '@/hub/context';
 import { Action } from './Row';
 import { Ground } from './Sky';
 import { T } from './Text';
+
+const isWeb = Platform.OS === 'web';
 
 export function Waiting() {
   const { colors } = useTheme();
@@ -21,10 +23,14 @@ export function Waiting() {
             Can&apos;t reach the hub
           </T>
           <T tone="dim" style={{ textAlign: 'center' }}>
-            Check that the phone is on the same network as the hub.
+            {isWeb ? 'Bedussi keeps trying. Check that the server and the hub are on.' : 'Check that the phone is on the same network as the hub.'}
           </T>
           <ActivityIndicator color={colors.dim} />
-          <Action title="Forget this hub" onPress={() => void unpair()} />
+          {isWeb ? (
+            <Action title="Try again" onPress={() => window.location.reload()} />
+          ) : (
+            <Action title="Forget this hub" onPress={() => void unpair()} />
+          )}
         </>
       ) : (
         <>

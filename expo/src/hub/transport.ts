@@ -31,7 +31,16 @@ export function directClient(host: string, port: number, token: string | null = 
   return new HubClient({ baseUrl: hubBaseUrl(host, port), token, fetch: hubFetch });
 }
 
-/** The web build's client: same origin, the container's session cookie, no token. */
-export function webClient(): HubClient {
-  return new HubClient({ baseUrl: "", fetch: hubFetch, init: { credentials: "include" } });
+/**
+ * The web build's client: same origin, the container's session cookie, no
+ * token. `onSignedOut` runs when the container answers 401 (the session
+ * expired or was ended elsewhere), whichever request saw it.
+ */
+export function webClient(onSignedOut?: () => void): HubClient {
+  const fetch: FetchLike = async (input, init) => {
+    const res = await hubFetch(input, init);
+    if (res.status === 401) onSignedOut?.();
+    return res;
+  };
+  return new HubClient({ baseUrl: "", fetch, init: { credentials: "include" } });
 }

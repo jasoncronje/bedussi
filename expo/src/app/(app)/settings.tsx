@@ -18,6 +18,7 @@ import { isMockHub } from '@/dev/MockHub';
 import { useTheme } from '@/design';
 import { unitNames, zoneNames, type TemperatureUnit } from '@/design/format';
 
+const isWeb = Platform.OS === 'web';
 const units: TemperatureUnit[] = ['scale', 'celsius', 'fahrenheit'];
 
 export default function SettingsScreen() {
@@ -66,7 +67,7 @@ export default function SettingsScreen() {
         <LinkRow title="Add profile" trailing={<View />} onPress={() => router.push({ pathname: '/profile/[id]', params: { id: 'new' } })} />
       </Panel>
 
-      <SectionLabel>This phone</SectionLabel>
+      <SectionLabel>{isWeb ? 'This browser' : 'This phone'}</SectionLabel>
       <Panel>
         <Dropdown
           title="Temperature"
@@ -101,7 +102,7 @@ export default function SettingsScreen() {
         <LinkRow title="In-bed labels" subtitle="For testing how well the hub sees you" href="/labels" />
         {!isDemo ? <LinkRow title="Pair another phone" href="/pairing" /> : null}
         {/* Browsers refuse Eight Sleep's API (CORS), so the web build can't import. */}
-        {!isDemo && Platform.OS !== 'web' ? <LinkRow title="Eight Sleep history" href="/eight-sleep" /> : null}
+        {!isDemo && !isWeb ? <LinkRow title="Eight Sleep history" href="/eight-sleep" /> : null}
         <Row
           title="Prime the water"
           subtitle={state.water.hasWater === false ? 'The tank is empty' : null}
@@ -111,9 +112,16 @@ export default function SettingsScreen() {
         />
         <View>
           <Hairline />
-          <T color={colors.red} style={styles.destructive} onPress={() => setConfirmingLeave(true)} accessibilityRole="button">
-            Leave this hub
-          </T>
+          {/* The web build holds no pairing: the container does. It signs out instead. */}
+          {isWeb ? (
+            <T color={colors.red} style={styles.destructive} onPress={() => void hub.signOut()} accessibilityRole="button">
+              Sign out
+            </T>
+          ) : (
+            <T color={colors.red} style={styles.destructive} onPress={() => setConfirmingLeave(true)} accessibilityRole="button">
+              Leave this hub
+            </T>
+          )}
         </View>
       </Panel>
 

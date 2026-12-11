@@ -2,19 +2,24 @@
 //
 // Contract (screens may rely on exactly this):
 //   state       the hub's latest state, or null before the first event
-//   connection  "unpaired" | "connecting" | "live" | "offline"
+//   connection  "unpaired" | "connecting" | "live" | "offline", and on the
+//               web "signedOut" (show sign-in) | "webOff" (the container has
+//               no BEDUSSI_WEB_PASSWORD, so it serves no control)
 //   hubName     the paired hub's name, or null
 //   send(cmd)   POST /v1/commands; rejects with a hub-client error
 //   client      the HubClient for other routes (profiles, alarms, updates),
 //               or null when unpaired
-//   unpair()    forget the hub on this device
+//   unpair()    forget the hub on this device (Android)
+//   signIn(pw)  web: sign in to the container; rejects with a SignInError
+//   signOut()   web: end this browser's session
 //
 // Android: the paired hub ({host, port, fp, token, name}) is kept in secure
 // storage. On launch the provider pins its certificate (hub-tls) and follows
 // /v1/events with hub-client's watchState, which reconnects with backoff.
 // A 401 means this device was removed on the hub: it is forgotten and goes
 // "unpaired". Web: same-origin /v1 on the container, no token, no pin, never
-// "unpaired".
+// "unpaired". It asks /auth/session first and only then follows the state;
+// any 401 from /v1 (the session ran out) lands back on "signedOut".
 //
 // Pass `value` to serve fixed data instead (previews, tests).
 
@@ -35,8 +40,14 @@ import type { HubClient, HubCommand, HubState } from "@bedussi/hub-client";
 import { clearPairedHub, loadPairedHub, subscribePairedHub } from "./session";
 import type { StoredHub } from "./storage";
 import { directClient, isWeb, requirePinning, webClient } from "./transport";
+import { webSession, webSignIn, webSignOut, type WebSession } from "./webAuth";
 
-export type HubConnection = "unpaired" | "connecting" | "live" | "offline";
+export type HubConnection = "unpaired" | "connecting" | "live" | "offline" | "signedOut" | "webOff";
+
+/** Whether this connection belongs on the bed's screens rather than pairing or sign-in. */
+export function hasHub(connection: HubConnection): boolean {
+  return connection !== "unpaired" && connection !== "signedOut" && connection !== "webOff";
+}
 
 export interface HubContextValue {
   state: HubState | null;
@@ -45,6 +56,8 @@ export interface HubContextValue {
   send(cmd: HubCommand): Promise<void>;
   client: HubClient | null;
   unpair(): Promise<void>;
+  signIn(password: string): Promise<void>;
+  signOut(): Promise<void>;
 }
 
 const HubContext = createContext<HubContextValue | null>(null);
@@ -87,18 +100,29 @@ function LiveHubProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<HubState | null>(null);
   const [connection, setConnection] = useState<HubConnection>(isWeb ? "connecting" : "unpaired");
   const [webName, setWebName] = useState<string | null>(null);
+  // Web: the container's answer about this browser's session.
+  const [webAuth, setWebAuth] = useState<WebSession | "checking" | "unreachable">("checking");
+  const [sessionCheck, setSessionCheck] = useState(0);
   // Bumped to restart the watcher (app back in the foreground while offline).
   const [attempt, setAttempt] = useState(0);
-  const connectionRef = useRef(connection);
-  useEffect(() => {
-    connectionRef.current = connection;
-  }, [connection]);
+  // The connection as shown (web sign-in states included), for the retry on resume.
+  const connectionRef = useRef<HubConnection>(connection);
 
+  useEffect(() => {
+    if (!isWeb) return;
+    const stop = new AbortController();
+    webSession(stop.signal)
+      .then((s) => !stop.signal.aborted && setWebAuth(s))
+      .catch(() => !stop.signal.aborted && setWebAuth("unreachable"));
+    return () => stop.abort();
+  }, [sessionCheck]);
+
+  const signedIn = webAuth === "signedIn";
   const client = useMemo<HubClient | null>(() => {
-    if (isWeb) return webClient();
+    if (isWeb) return signedIn ? webClient(() => setWebAuth("signedOut")) : null;
     if (!paired) return null;
     return directClient(paired.host, paired.port, paired.token);
-  }, [paired]);
+  }, [paired, signedIn]);
 
   // The client the shown state came from. A retry with the same client keeps
   // the state on screen: clearing it showed Waiting and unmounted the whole
@@ -113,6 +137,7 @@ function LiveHubProvider({ children }: { children: ReactNode }) {
       setState(null);
     }
     if (!client) {
+      if (isWeb) return; // the web's connection comes from webAuth below
       // Native only: "connecting" while secure storage is read, then "unpaired".
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setConnection(paired === null ? "unpaired" : "connecting");
@@ -149,9 +174,10 @@ function LiveHubProvider({ children }: { children: ReactNode }) {
       },
       onError: (error, willRetry) => {
         if (stop.signal.aborted) return;
-        if (error instanceof HubUnauthorizedError && !isWeb) {
-          // Removed on the hub (or the token is gone): pair again.
-          void clearPairedHub();
+        if (error instanceof HubUnauthorizedError) {
+          // Web: the session ran out (webClient already went "signedOut").
+          // Android: removed on the hub (or the token is gone): pair again.
+          if (!isWeb) void clearPairedHub();
           return;
         }
         if (!willRetry || connectionRef.current !== "live") setConnection("offline");
@@ -162,7 +188,9 @@ function LiveHubProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const sub = AppState.addEventListener("change", (s) => {
-      if (s === "active" && connectionRef.current === "offline") setAttempt((n) => n + 1);
+      if (s !== "active" || connectionRef.current !== "offline") return;
+      setAttempt((n) => n + 1);
+      if (isWeb) setSessionCheck((n) => n + 1);
     });
     return () => sub.remove();
   }, []);
@@ -180,11 +208,38 @@ function LiveHubProvider({ children }: { children: ReactNode }) {
     await clearPairedHub();
   }, []);
 
+  const signIn = useCallback(async (password: string): Promise<void> => {
+    await webSignIn(password);
+    setWebAuth("signedIn");
+  }, []);
+
+  const signOut = useCallback(async (): Promise<void> => {
+    await webSignOut();
+    setWebAuth("signedOut");
+  }, []);
+
   const hubName = state?.hub.name ?? (isWeb ? webName : (paired?.name ?? null));
 
+  // Web, before or without a session: the sign-in states stand in for the stream's.
+  const shown: HubConnection = !isWeb || signedIn
+    ? connection
+    : webAuth === "off"
+      ? "webOff"
+      : webAuth === "signedOut"
+        ? "signedOut"
+        : webAuth === "unreachable"
+          ? "offline"
+          : "connecting";
+  // Keeps the shown state from a signed-out session off the screen.
+  const shownState = !isWeb || signedIn ? state : null;
+
+  useEffect(() => {
+    connectionRef.current = shown;
+  }, [shown]);
+
   const value = useMemo<HubContextValue>(
-    () => ({ state, connection, hubName, send, client, unpair }),
-    [state, connection, hubName, send, client, unpair],
+    () => ({ state: shownState, connection: shown, hubName, send, client, unpair, signIn, signOut }),
+    [shownState, shown, hubName, send, client, unpair, signIn, signOut],
   );
   return <HubContext.Provider value={value}>{children}</HubContext.Provider>;
 }

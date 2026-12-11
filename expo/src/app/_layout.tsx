@@ -13,7 +13,7 @@ import type { ReactNode } from 'react';
 import { SettingsProvider } from '@/components/settings';
 import { useTheme } from '@/design';
 import { isMockHub, MockHubProvider } from '@/dev/MockHub';
-import { HubProvider, useHub } from '@/hub/context';
+import { hasHub, HubProvider, useHub } from '@/hub/context';
 
 /** The real hub, or the pretend one while EXPO_PUBLIC_MOCK_HUB is set (development only). */
 function Hub({ children }: { children: ReactNode }) {
@@ -21,18 +21,22 @@ function Hub({ children }: { children: ReactNode }) {
   return <HubProvider>{children}</HubProvider>;
 }
 
-/** Onboarding until a hub is chosen, then the bed (RootView.swift). */
+/** Onboarding until a hub is chosen (web: sign-in until signed in), then the bed (RootView.swift). */
 function Root() {
   const { colors } = useTheme();
   const { connection } = useHub();
-  const paired = connection !== 'unpaired';
+  const paired = hasHub(connection);
+  const signingIn = connection === 'signedOut' || connection === 'webOff';
   return (
     <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background }, animation: 'fade' }}>
       <Stack.Protected guard={paired}>
         <Stack.Screen name="(app)" />
       </Stack.Protected>
-      <Stack.Protected guard={!paired}>
+      <Stack.Protected guard={connection === 'unpaired'}>
         <Stack.Screen name="onboarding" />
+      </Stack.Protected>
+      <Stack.Protected guard={signingIn}>
+        <Stack.Screen name="sign-in" />
       </Stack.Protected>
     </Stack>
   );

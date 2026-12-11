@@ -6,7 +6,8 @@
  *
  * EXPO_PUBLIC_MOCK_HUB values: `1` paired with the demo bed; `unpaired`
  * starts at onboarding; `paused` shows Partner paused on a taken side;
- * `snoozed` has Me's alarm snoozed.
+ * `snoozed` has Me's alarm snoozed; `signedOut` starts at the web sign-in
+ * (any password but "wrong" signs in); `webOff` shows web control as off.
  */
 
 import type { HubClient, HubCommand, HubState, Profile, ReleaseManifest, UpdateChannel, UpdateKind, UpdateStatus } from '@bedussi/hub-client';
@@ -14,6 +15,7 @@ import { createContext, useCallback, useContext, useMemo, useState, type ReactNo
 
 import { sha256Hex } from '@/components/hub/sha256';
 import { HubProvider, type HubConnection, type HubContextValue } from '@/hub/context';
+import { SignInError } from '@/hub/webAuth';
 
 import { ALARM_ID, demoSessions, demoState, partner } from './fixtures';
 
@@ -262,8 +264,9 @@ function mockClient(): HubClient {
 }
 
 export function MockHubProvider({ children }: { children: ReactNode }) {
-  const [state, setState] = useState<HubState | null>(mockHub === 'unpaired' ? null : initialState);
-  const connection: HubConnection = state ? 'live' : 'unpaired';
+  const [gate, setGate] = useState<'signedOut' | 'webOff' | null>(mockHub === 'signedOut' || mockHub === 'webOff' ? mockHub : null);
+  const [state, setState] = useState<HubState | null>(mockHub === 'unpaired' || gate ? null : initialState);
+  const connection: HubConnection = gate ?? (state ? 'live' : 'unpaired');
   const client = useMemo(() => mockClient(), []);
 
   const send = useCallback(async (cmd: HubCommand) => {
@@ -280,6 +283,16 @@ export function MockHubProvider({ children }: { children: ReactNode }) {
       client: state ? client : null,
       async unpair() {
         setState(null);
+      },
+      async signIn(password: string) {
+        await pause(400);
+        if (password === 'wrong') throw new SignInError('wrong', "That's not the password. Try again.");
+        setGate(null);
+        setState(initialState());
+      },
+      async signOut() {
+        setState(null);
+        setGate('signedOut');
       },
     }),
     [state, connection, send, client],
