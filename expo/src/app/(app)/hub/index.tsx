@@ -5,7 +5,7 @@
 
 import { useIsFocused } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Platform, RefreshControl, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, RefreshControl, StyleSheet, View } from 'react-native';
 
 import { Dialog } from '@/components/Dialog';
 import { Panel } from '@/components/Glass';
@@ -20,9 +20,6 @@ import { Caps, T } from '@/components/Text';
 import { useBed } from '@/components/useBed';
 import { useNow } from '@/components/useNow';
 import { numeral, useTheme } from '@/design';
-
-/** Android has no way to hand a file on yet (no file system or sharing module in the build); the web build downloads it. */
-const canExport = Platform.OS === 'web';
 
 export default function HubScreen() {
   const { colors, scheme } = useTheme();
@@ -105,15 +102,7 @@ export default function HubScreen() {
   const exportData = async () => {
     setExporting(true);
     try {
-      const blob = await model.export();
-      if (blob && typeof document !== 'undefined') {
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = 'bedussi.sqlite';
-        link.click();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
-      }
+      await model.export();
     } finally {
       setExporting(false);
     }
@@ -178,16 +167,14 @@ export default function HubScreen() {
           href="/hub/devices"
           value={model.devices ? String(model.devices.devices.length) : null}
         />
-        {canExport ? (
-          <Tap onPress={() => void exportData()} disabled={isExporting} accessibilityRole="button">
-            <Row
-              title="Export data"
-              subtitle="One SQLite file"
-              icon="square.and.arrow.up"
-              trailing={isExporting ? <ActivityIndicator color={colors.dim} /> : null}
-            />
-          </Tap>
-        ) : null}
+        <Tap onPress={() => void exportData()} disabled={isExporting} accessibilityRole="button">
+          <Row
+            title="Export data"
+            subtitle="One SQLite file"
+            icon="square.and.arrow.up"
+            trailing={isExporting ? <ActivityIndicator color={colors.dim} /> : null}
+          />
+        </Tap>
         <Row
           title="Restart the hub"
           icon="arrow.clockwise"

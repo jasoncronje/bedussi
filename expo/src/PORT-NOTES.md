@@ -12,14 +12,15 @@ Run Metro without CI=1 (CI=1 turns off file watching). Turn off the dev
 client's floating Tools button in its dev menu: it sits on the gear key.
 
 Left:
-- Export data on the Hub screen is web only: Android needs expo-sharing and
-  expo-file-system, so a new dev build.
 - The gear key's shadow on the Bed screen is clipped to a square on Android.
   It only shows on the plain white ground of an off side; cause not found.
 - Declare toqr in package.json (used by the pairing code sheet).
 - The hub sends bed temperature in the sensor's units (hundredths of a
   degree); the app scales values over 100 to °C. The hub should send °C.
 - The mock lacks exportDatabase and the update install calls.
+
+Done since: Export data on Android saves "Bedussi <day>.db" to the cache
+and opens the share sheet (expo-file-system, expo-sharing).
 
 Differences from iOS, on purpose:
 - Glass is painted, not refracted (see d59409f for why).

@@ -11,6 +11,7 @@ import { useMemo, useSyncExternalStore } from 'react';
 
 import { useHub } from '@/hub/context';
 
+import { handOnExport } from './exportFile';
 import { errorText, isNotFound } from './format';
 import { checkForUpdate, installRelease, rollbackRelease, type AvailableRelease, type UpdateOffer, type UpdateStep } from './release';
 
@@ -232,13 +233,12 @@ class HubAdminStore {
     }
   };
 
-  /** The hub's database as a Blob, or null after a failure. */
-  export = async (): Promise<Blob | null> => {
+  /** Fetches the hub's database and hands it on: the share sheet on Android, a download on the web. */
+  export = async (): Promise<void> => {
     try {
-      return await (await this.client.exportDatabase()).blob();
+      await handOnExport(await this.client.exportDatabase());
     } catch (e) {
       this.set({ errorMessage: errorText(e) });
-      return null;
     }
   };
 
@@ -290,7 +290,7 @@ export function useHubAdmin() {
     restart: store?.restart ?? idle,
     loadDevices: store?.loadDevices ?? idle,
     remove: store?.remove ?? idle,
-    export: store?.export ?? (async () => null),
+    export: store?.export ?? idle,
     showError: store?.showError ?? (() => {}),
     dismissError: store?.dismissError ?? (() => {}),
   };

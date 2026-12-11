@@ -33,7 +33,8 @@
           "recordAudioAndroid": false
         }
       ],
-      "./plugins/withLeanGradle"
+      "./plugins/withLeanGradle",
+      "expo-sharing"
     ],
     "experiments": {
       "typedRoutes": true
