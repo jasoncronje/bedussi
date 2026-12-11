@@ -51,8 +51,15 @@ struct TemperatureView: View {
             }
             .buttonStyle(.plain)
             minutesRow("Start early", "before bedtime", [0, 15, 30, 45, 60], \.leadMinutes)
-            minutesRow("Night starts", "after bedtime", [30, 60, 90, 120], \.nightAfterMinutes)
-            minutesRow("Dawn starts", "after Night", [120, 180, 240, 300, 360], \.dawnAfterMinutes)
+            Toggle(isOn: Binding(get: { profile.night.followSleep }, set: { on in store.save(profile) { $0.night.followSleep = on } })) {
+                Row(title: "Follow sleep", subtitle: "Night starts at sleep", showsLine: false)
+            }
+            .tint(Theme.cool)
+            .overlay(alignment: .top) {
+                Hairline()
+            }
+            minutesRow(profile.night.followSleep ? "Night fallback" : "Night starts", "after bedtime", [30, 60, 90, 120], \.nightAfterMinutes)
+            minutesRow("Dawn starts", profile.night.followSleep ? "after sleep" : "after Night", [120, 180, 240, 300, 360], \.dawnAfterMinutes)
             minutesRow("Turn off", "after the alarm", [0, 15, 30, 60], \.offAfterAlarmMinutes)
             }
         }
@@ -67,6 +74,8 @@ struct TemperatureView: View {
         let night = profile.night
         switch phase {
         case .bedtime: return "From \(night.bedtime.text)"
+        case .night where night.followSleep: return "When asleep"
+        case .dawn where night.followSleep: return "\(Countdown.minutesText(night.dawnAfterMinutes)) after sleep"
         case .night: return "From \(TimeOfDay(minutes: night.bedtime.minutes + night.nightAfterMinutes).text)"
         case .dawn: return "From \(TimeOfDay(minutes: night.bedtime.minutes + night.nightAfterMinutes + night.dawnAfterMinutes).text)"
         }

@@ -157,6 +157,8 @@ export interface NightPlan {
   dawnAfterMinutes: number;
   offAfterAlarmMinutes: number;
   fallbackMinutes: number;
+  /** Night starts when the sleeper falls asleep, not by the clock (docs/API.md, "Follow sleep"). Absent: false. */
+  followSleep?: boolean;
 }
 
 export type VibrationPattern = "double" | "rise";

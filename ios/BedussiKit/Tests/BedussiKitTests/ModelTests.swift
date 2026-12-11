@@ -34,6 +34,16 @@ import Testing
         }
     }
 
+    @Test func aNightPlanWithoutFollowSleepDecodesAsOff() throws {
+        // What a hub sends for a profile with follow sleep off, and any hub from before it.
+        let json = #"{"bedtime":{"minutes":1320},"bedtimeLevel":0,"nightLevel":-20,"dawnLevel":0,"leadMinutes":30,"nightAfterMinutes":60,"dawnAfterMinutes":240,"offAfterAlarmMinutes":30,"fallbackMinutes":600}"#
+        var night = try JSONDecoder().decode(NightPlan.self, from: Data(json.utf8))
+        #expect(night.followSleep == false)
+        night.followSleep = true
+        let sent = try JSONDecoder().decode(NightPlan.self, from: JSONEncoder().encode(night))
+        #expect(sent == night)
+    }
+
     @Test func scaleShowsTenLevelsPerPoint() {
         #expect(TemperatureUnit.scale.formatted(level: -50) == "−5")
         #expect(TemperatureUnit.scale.formatted(level: 40) == "+4")

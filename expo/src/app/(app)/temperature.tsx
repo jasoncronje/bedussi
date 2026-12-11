@@ -4,7 +4,7 @@ import type { NightPlan } from '@bedussi/hub-client';
 import { useState } from 'react';
 import { View } from 'react-native';
 
-import { Dropdown, GlassKey } from '@/components/Controls';
+import { Dropdown, GlassKey, ToggleRow } from '@/components/Controls';
 import { Panel } from '@/components/Glass';
 import * as Haptics from '@/components/haptics';
 import { LinkRow, Row, SectionLabel } from '@/components/Row';
@@ -37,8 +37,10 @@ export default function TemperatureScreen() {
       case 'bedtime':
         return `From ${timeText(night.bedtime.minutes)}`;
       case 'night':
+        if (night.followSleep) return 'When asleep';
         return `From ${timeText(night.bedtime.minutes + night.nightAfterMinutes)}`;
       case 'dawn':
+        if (night.followSleep) return `${minutesText(night.dawnAfterMinutes)} after sleep`;
         return `From ${timeText(night.bedtime.minutes + night.nightAfterMinutes + night.dawnAfterMinutes)}`;
     }
   };
@@ -94,8 +96,14 @@ export default function TemperatureScreen() {
       <Panel>
         <LinkRow title="Bedtime" showsLine={false} value={timeText(night.bedtime.minutes)} onPress={() => setPickingBedtime(true)} />
         {minutesRow('Start early', 'before bedtime', [0, 15, 30, 45, 60], 'leadMinutes')}
-        {minutesRow('Night starts', 'after bedtime', [30, 60, 90, 120], 'nightAfterMinutes')}
-        {minutesRow('Dawn starts', 'after Night', [120, 180, 240, 300, 360], 'dawnAfterMinutes')}
+        <ToggleRow
+          title="Follow sleep"
+          subtitle="Night starts at sleep"
+          value={night.followSleep ?? false}
+          onChange={(on) => editNight((n) => ({ ...n, followSleep: on }))}
+        />
+        {minutesRow(night.followSleep ? 'Night fallback' : 'Night starts', 'after bedtime', [30, 60, 90, 120], 'nightAfterMinutes')}
+        {minutesRow('Dawn starts', night.followSleep ? 'after sleep' : 'after Night', [120, 180, 240, 300, 360], 'dawnAfterMinutes')}
         {minutesRow('Turn off', 'after the alarm', [0, 15, 30, 60], 'offAfterAlarmMinutes')}
       </Panel>
 
