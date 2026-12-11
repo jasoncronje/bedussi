@@ -7,7 +7,8 @@ Two cases differ throughout:
 
 - **Kill** (crash, `kill -9`, update restart). Same boot. systemd starts the
   hub again 3 s later (`tools/hub/boot/bedussi-hub.service`: `Restart=always`,
-  `RestartSec=3`). `frank` keeps both sides as they were and reconnects when
+  `RestartSec=3`); after 5 starts in 2 minutes, a minute later ("A crash
+  loop" below). `frank` keeps both sides as they were and reconnects when
   the hub listens again (`captures/2026-12-08/cutover/FINDINGS.md`, result 3).
 - **Reboot** of the Pod. `frank` restarts too. What it does with the sides
   after a boot (on or off, which level) is **not known yet**. For about 25 s
@@ -111,10 +112,7 @@ does not read the status.
    level. Not new; the hub never re-checks that frank still has what it
    sent. A check of frank's reported level against the applied one would
    cover both.
-3. **Crash loop stops recovery.** The unit fails after 5 starts in 2 minutes
-   (`StartLimitBurst=5`). Unless an update is unconfirmed (then rollback),
-   the hub stays down: frank holds the bed until its durations run out, and
-   no alarm rings. HA shows it offline.
+3. ~~Crash loop stops recovery.~~ **Fixed**, see "A crash loop" below.
 4. **Clock without NTP after a kill.** Rule 4 of `clock.rs` counts 5 minutes
    from the process start, not the boot, so on a hub without internet every
    restart holds the schedule for 5 minutes. Missed alarms ring when it ends.
@@ -126,6 +124,72 @@ does not read the status.
    only).
 8. A Base move running when the hub dies: whether the Base finishes it is
    not checked.
+
+## A crash loop (gap 3)
+
+`bedussi-hub.service` fails once it has started 5 times in 2 minutes
+(`StartLimitBurst=5`), and its `OnFailure=` starts `bedussi-rollback.service`.
+
+**What it did before.** This note first said the hub then stays down. It
+did not: the rollback unit ended with `reset-failed` and `start` whether or
+not it rolled anything back, and `reset-failed` clears the start counter. So
+a crash loop ran on at one start every 3 s for good (16 starts in 50 s with
+the shipped units and a binary that exits at once, systemd 252 in a
+container). The limit limited nothing, and a retry waiting to happen could
+start the hub again under `remove.sh` or `migrate.sh`.
+
+**Now** the rollback unit runs `tools/hub/boot/bedussi-recover.sh`:
+
+1. An update is unconfirmed and there is a previous binary: that binary
+   takes the update back (`guard --now`, as before) and the hub starts at
+   once. Unchanged, and the update guard's own rollback is untouched.
+2. Otherwise it waits 60 s and then starts the hub again, if the unit is
+   still failed. The hub gets 5 more starts; if they fail too, the same
+   again, for as long as the crash loop lasts. So: bursts of 5 starts
+   (about 12 s), a minute apart, and the hub is back within about a minute
+   of the cause going away. An alarm that came due meanwhile rings late if
+   that is within its 30 minutes (table above).
+3. If the unit is no longer failed after the wait (the update guard rolled
+   back and restarted it, `install.sh` restarted it, someone started or
+   reset it by hand), it does nothing.
+
+`remove.sh` and `migrate.sh` stop `bedussi-rollback.service` before the hub,
+which cancels a waiting retry.
+
+Why this and not something else:
+
+- **Shell next to the units, not the hub binary.** The binary is what is
+  crashing, and after a rollback or on a first install there is no previous
+  one. The script needs only `sh`, `sleep` and `systemctl`.
+- **The same `OnFailure=` unit, not a timer or `RestartSec` growth.** The
+  rollback and the retry are then one sequence in one place: roll back
+  first, retry only if there was nothing to roll back. A second unit or a
+  timer would have to be kept from racing the rollback. (This systemd may
+  be too old for `RestartSteps=`; not checked.)
+- **A fixed minute, not a growing delay.** An alarm rings late only within
+  its 30 minutes, so a long back-off costs wake-ups; 5 starts every 75 s
+  cost next to nothing (`Nice=10`, `CPUQuota=20%`).
+- **No safe mode and no rollback of a confirmed update.** A start that
+  skips `schedule-runtime.json` or goes back to the previous binary after
+  several failed bursts could bring a hub back from a crash with a lasting
+  cause. Both guess at the cause, and going back restores the database
+  backup, which drops what the newer version recorded. Left for the owner
+  to decide.
+
+Not covered: a hub that crashes slower than 5 times in 2 minutes never hits
+the limit and restarts every 3 s plus its run time, as before. A start that
+cannot happen at all because `/persistent/bedussi` did not mount is not a
+failure of the unit and is not retried; `dac` then runs as stock
+(`notes/storage.md`).
+
+Checked with the shipped units and script under systemd 252 in a container,
+with a stand-in binary (2026-12-11): crash loop, 60 s wait, 5 more starts,
+60 s wait, then up once the stand-in stopped crashing; unconfirmed update
+rolled back and up in the same second; stopping the rollback unit during
+the wait leaves the hub down; a hub started by hand during the wait is left
+alone. The script's branches, with the real binary doing the rollback:
+`crates/bedussi-hub/tests/recover.rs`. Not yet run on the Pod, whose
+systemd version is not known here.
 
 ## Real-bed results (2026-12-11)
 

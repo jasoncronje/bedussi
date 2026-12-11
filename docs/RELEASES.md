@@ -128,7 +128,7 @@ Files are under `/persistent/bedussi` (on the card, see [notes/storage.md](notes
 5. **Confirm.** The new binary, after 15 s of serving with its listener answering, confirms itself: `last.json` says `installed`.
 6. **Roll back.** If no confirmation comes within 90 s, or the service restarts twice, the guard moves the new binary to `.failed`, puts the previous one back and restarts. `last.json` says `rolledBack` with the reason.
 
-The confirmation and the guard both claim `pending.json` by renaming it; only one can win. A crash loop with no guard running (a power cut mid-update) hits the unit's start limit (5 starts in 2 minutes), and `bedussi-rollback.service` does the same rollback.
+The confirmation and the guard both claim `pending.json` by renaming it; only one can win. A crash loop with no guard running (a power cut mid-update) hits the unit's start limit (5 starts in 2 minutes), and `bedussi-rollback.service` does the same rollback and starts the hub at once. With nothing to roll back it waits a minute and starts the hub again, for as long as the crash loop lasts ([notes/crash-recovery.md](notes/crash-recovery.md)).
 
 A manual rollback (`POST /v1/update/rollback`) swaps the current and previous binaries under the same guard, so going back can be undone the same way if the older one no longer starts.
 
@@ -138,7 +138,7 @@ A manual rollback (`POST /v1/update/rollback`) swaps the current and previous bi
 
 ## Limits
 
-- Only the binary updates from the phone. The boot units in `tools/hub/boot` change only through the Mac installer.
+- Only the binary updates from the phone. The boot units in `tools/hub/boot` (and `bedussi-recover.sh` beside them) change only through the Mac installer.
 - A rollback puts back the database as it was just before the update. What the newer version recorded since then (presence buckets) is not in it; it stays in the backup slot until the next update replaces it.
 - Only the version gone back to restores the database, so it needs this code: a rollback to 0.1.0 keeps the newer database. Until every hub is past 0.1.0, versions must keep reading what newer ones wrote, or say so in the notes.
 - One database backup is kept, about the size of `bedussi.db` (up to ~60 MB at 30 days of buckets), plus a second copy for a moment during a backup or restore.

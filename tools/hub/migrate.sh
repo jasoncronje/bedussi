@@ -42,6 +42,8 @@ undo() {
     r='"$RECORD"'
     [ -e "$r" ] || { echo "No migration record ($r): this hub was not moved by migrate.sh, so nothing to undo." >&2; exit 4; }
     was() { grep -F "\"$1\": " "$r" | sed -n "s/.*\"$2\": \"\([^\"]*\)\".*/\1/p"; }
+    # The rollback unit first: it may be waiting to start a failed hub again.
+    systemctl stop bedussi-rollback.service 2>/dev/null || true
     systemctl stop bedussi-hub.service 2>/dev/null || true
     systemctl disable bedussi-hub.service 2>/dev/null || true
     [ -d /persistent/bedussi ] && echo shadow > /persistent/bedussi/mode
@@ -177,6 +179,8 @@ echo "Switching the bed from free-sleep to Bedussi..."
 rc=0
 ssh_hub 'set -e
   t0=$(date "+%Y-%m-%d %H:%M:%S")
+  # The rollback unit first: it may be waiting to start a failed hub again.
+  systemctl stop bedussi-rollback.service 2>/dev/null || true
   systemctl stop bedussi-hub.service
   if ! ( '"$import_cmd"' ); then echo "The import failed; nothing imported." >&2; fi
   echo control > /persistent/bedussi/mode

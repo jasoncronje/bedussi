@@ -38,8 +38,10 @@
 //!
 //! A crash loop with no guard running (say, after a power cut mid-update)
 //! hits the unit's start limit, and `bedussi-rollback.service` does the same
-//! rollback (`tools/hub/boot`). None of this touches `frank`: while the hub
-//! restarts, the bed keeps its last setting.
+//! rollback (`tools/hub/boot/bedussi-recover.sh`). With nothing to roll back
+//! it starts the hub again a minute later, for as long as the crash loop
+//! lasts. None of this touches `frank`: while the hub restarts, the bed
+//! keeps its last setting.
 
 use std::fs;
 use std::io::{self, Read, Write};

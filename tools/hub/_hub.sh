@@ -35,13 +35,13 @@ persist_hub() {
     src=$(mktemp -d); tar -C "$src" -xf -
     put() {  # $1: a systemd/system directory
       mkdir -p "$1/dac.service.d" "$1/multi-user.target.wants"
-      cp "$src"/bedussi-hub.service "$src"/bedussi-rollback.service "$src"/bedussi-dir.service "$src"/persistent-bedussi.mount "$1/"
+      cp "$src"/bedussi-hub.service "$src"/bedussi-rollback.service "$src"/bedussi-recover.sh "$src"/bedussi-dir.service "$src"/persistent-bedussi.mount "$1/"
       cp "$src"/dac.service.d/bedussi.conf "$1/dac.service.d/"
       ln -sfn ../bedussi-hub.service "$1/multi-user.target.wants/bedussi-hub.service"
       ln -sfn ../persistent-bedussi.mount "$1/multi-user.target.wants/persistent-bedussi.mount"
     }
     same() {  # $1: a systemd/system directory
-      for f in bedussi-hub.service bedussi-rollback.service bedussi-dir.service persistent-bedussi.mount dac.service.d/bedussi.conf; do
+      for f in bedussi-hub.service bedussi-rollback.service bedussi-recover.sh bedussi-dir.service persistent-bedussi.mount dac.service.d/bedussi.conf; do
         cmp -s "$src/$f" "$1/$f" || return 1
       done
       [ -L "$1/multi-user.target.wants/bedussi-hub.service" ] && [ -L "$1/multi-user.target.wants/persistent-bedussi.mount" ]

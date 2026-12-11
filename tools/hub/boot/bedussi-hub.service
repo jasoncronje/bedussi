@@ -7,7 +7,9 @@ After=persistent-bedussi.mount nats-server.service network-online.target
 Wants=nats-server.service
 # A crash loop (5 starts in 2 minutes) fails the unit; bedussi-rollback then
 # puts the previous binary back if an update is still unconfirmed
-# (docs/RELEASES.md). Without the limit Restart=always would loop forever.
+# (docs/RELEASES.md), or else waits a minute, and starts the hub again
+# (bedussi-recover.sh). So a crash loop is retried in bursts, not every 3 s
+# forever, and the hub never stays down for good.
 StartLimitIntervalSec=120
 StartLimitBurst=5
 OnFailure=bedussi-rollback.service

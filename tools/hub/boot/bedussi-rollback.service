@@ -1,14 +1,19 @@
 [Unit]
-Description=Bedussi: put the previous hub back after a failed update
+Description=Bedussi: bring the hub back after a crash loop (roll back an unconfirmed update, else retry)
 # Started by bedussi-hub.service's OnFailure= once it hits its start limit.
-# The usual rollback is the update guard's (a transient unit); this one
-# covers a crash loop with no guard running, e.g. after a power cut during
-# an update. It rolls back only while an update is unconfirmed and a
-# previous binary exists, then starts the hub again either way.
+# bedussi-recover.sh, installed next to this unit:
+# - An update is unconfirmed and a previous binary exists: roll back and
+#   start the hub at once. The usual rollback is the update guard's (a
+#   transient unit); this covers a crash loop with no guard running, e.g.
+#   after a power cut during an update.
+# - Otherwise: wait 60 s and start the hub again if it is still failed, so
+#   a crash loop is retried in bursts of 5 starts, a minute apart, for as
+#   long as it lasts (docs/notes/crash-recovery.md).
+# Stopping this unit cancels a retry that is waiting.
 After=persistent-bedussi.mount
 
 [Service]
 Type=oneshot
-ExecStart=-/persistent/bedussi/bin/bedussi-hub.previous guard --dir /persistent/bedussi --now "the new version kept crashing (start limit)"
-ExecStart=/bin/systemctl reset-failed bedussi-hub.service
-ExecStart=/bin/systemctl start --no-block bedussi-hub.service
+ExecStart=/bin/sh /etc/systemd/system/bedussi-recover.sh
+# Stopped while it waits (remove.sh, migrate.sh): not a failure.
+SuccessExitStatus=SIGTERM
