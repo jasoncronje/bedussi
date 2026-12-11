@@ -29,6 +29,7 @@ use crate::taps::{Gesture, SideTaps, Tap, TapAction, TapSettings};
 pub mod night_start;
 pub mod presets;
 pub mod prime;
+pub mod runtime;
 pub use presets::{BaseAutomation, BaseMove, BasePreset};
 pub use prime::{Conditions, DailyPrime, Presence};
 
@@ -629,6 +630,8 @@ pub struct Scheduler {
     /// Per side: the last time the bed was turned on by hand (Unix ms),
     /// for night start (`night_start`).
     manual_on: [Option<i64>; 2],
+    /// The night's progress across a restart (`runtime`).
+    book: runtime::Book,
 }
 
 fn time_zone(name: &str) -> Result<TimeZone, String> {
@@ -638,9 +641,8 @@ fn time_zone(name: &str) -> Result<TimeZone, String> {
 }
 
 impl Scheduler {
-    /// Loads `dir/schedule.json`. The night's progress is not stored: after a
-    /// restart the hub applies the current phase again and does not replay
-    /// alarms from the gap.
+    /// Loads `dir/schedule.json`. The night's progress is in another file,
+    /// put back by [`Scheduler::restore_runtime`] (`runtime`).
     pub fn load(dir: &Path, now_ms: i64) -> io::Result<Scheduler> {
         let path = dir.join("schedule.json");
         let stored = match std::fs::read(&path) {
@@ -678,6 +680,7 @@ impl Scheduler {
             last_ms: now_ms,
             clock: None,
             manual_on: [None; 2],
+            book: runtime::Book::default(),
         }
     }
 
@@ -1297,13 +1300,16 @@ impl Scheduler {
     /// one effect per side (the last one wins). Call about once a second.
     pub fn tick(&mut self, now: i64, limits: (i32, i32)) -> (Vec<Effect>, bool) {
         let last = std::mem::replace(&mut self.last_ms, now);
+        self.book.last_trusted_ms = Some(now);
+        // After a restart, alarms due while the hub was down ring late.
+        let alarms_from = self.book.catch_up_from.take().map_or(last, |c| c.max(now - RING_MS).min(last));
         let mut out = std::mem::take(&mut self.pending);
         let mut changed = false;
         changed |= self.prune_early_starts(now);
         if let Some(tz) = self.tz.clone() {
             self.run_cool_fast(now, &tz, &mut out, &mut changed);
             self.run_nights(now, &tz, limits, &mut out);
-            changed |= self.run_alarms(last, now, &tz, limits, &mut out);
+            changed |= self.run_alarms(alarms_from, now, &tz, limits, &mut out);
             changed |= self.run_naps(now, &tz, &mut out);
             self.run_bedtimes(last, now, &tz);
         }
@@ -1335,7 +1341,8 @@ impl Scheduler {
     /// Instead of `tick` while the clock is not trusted: nothing runs, and
     /// the time that passes is not replayed later (no missed phases or
     /// alarms). frank keeps a side that is on as it is, and switches it off
-    /// when the duration it was last given runs out.
+    /// when the duration it was last given runs out. Alarms missed while the
+    /// hub was down (`runtime`) still ring at the first trusted tick.
     pub fn hold(&mut self, now: i64) {
         self.last_ms = now;
         self.pending = [None; 2];
@@ -1458,8 +1465,12 @@ impl Scheduler {
                             volume: alarm.sound_volume.map(|v| v.clamp(0, 100)),
                         };
                         let (intensity, pattern) = (alarm.vibration_intensity, alarm.vibration_pattern.clone());
+                        // Due while the hub was down: it starts now, and
+                        // rings as long as it would have.
+                        let at_ms = if now - fire > MINUTE_MS { now } else { fire };
+                        let seconds = Self::buzz_seconds(at_ms, fire + RING_MS);
                         for &side in self.stored.profiles[pi].zone.sides() {
-                            let buzz = Buzz { side, intensity, pattern: pattern.clone(), seconds: BUZZ_SECONDS, at_ms: fire };
+                            let buzz = Buzz { side, intensity, pattern: pattern.clone(), seconds, at_ms };
                             self.ring_until(ring.clone(), buzz, fire + RING_MS);
                         }
                     }

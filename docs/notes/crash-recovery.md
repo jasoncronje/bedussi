@@ -1,0 +1,164 @@
+# Crash recovery (PRD 5.10): what comes back after a kill or a reboot
+
+Checked from the code on 2026-12-11, with unit tests. Nothing here has run
+on the real bed yet; the test plan at the end is for that.
+
+Two cases differ throughout:
+
+- **Kill** (crash, `kill -9`, update restart). Same boot. systemd starts the
+  hub again 3 s later (`tools/hub/boot/bedussi-hub.service`: `Restart=always`,
+  `RestartSec=3`). `frank` keeps both sides as they were and reconnects when
+  the hub listens again (`captures/2026-12-08/cutover/FINDINGS.md`, result 3).
+- **Reboot** of the Pod. `frank` restarts too. What it does with the sides
+  after a boot (on or off, which level) is **not known yet**. For about 25 s
+  it reports `heatLevelL/R = null`.
+
+The hub tells the two apart by the Linux boot id
+(`/proc/sys/kernel/random/boot_id`), saved with the night's progress.
+
+## What is saved where
+
+| What | File in `/persistent/bedussi` | Written |
+|---|---|---|
+| Profiles, alarms, time zone, taps, presets, daily prime, night start, a nap's end | `schedule.json` | on every change |
+| **New:** levels applied tonight, Cool fast, warm-ups, alarms ringing or snoozed, effects frank missed, last trusted tick, boot id | `schedule-runtime.json` (`crates/bedussi-hub/src/schedule/runtime.rs`) | by the scheduler thread when any of it changes, after that tick's commands were sent (`main.rs:224-229`) |
+| Soundscape playing and its timer, volume | `speaker.json` | on change |
+| Hub light level | `led-brightness` | on change |
+| Clock floor | `clock` | hourly |
+
+Not saved: the Base's target (`state.rs` `set_base_target`, memory only),
+manual turn-on times for night start (`schedule.rs` `manual_on`), a preview.
+
+## Item by item
+
+| Item | Before this change | Now |
+|---|---|---|
+| Side on/off and level, kill | **Partial.** frank kept them, but the first tick re-applied the night's phase (`applied` was memory only, `schedule.rs:1417`), so a manual change made tonight was overwritten and a side switched off by hand mid-night was switched back on. Cool fast in progress ended at once. | **Restored.** Same boot and same night: the applied level comes back and the restart sends frank nothing (`runtime.rs` `restore`). A manual change holds; a side switched off by hand stays off. Test: `a_restart_mid_night_sends_nothing_and_keeps_a_manual_change`. |
+| Side on/off and level, reboot | Phase re-applied. | Same: phase re-applied, since frank's own state after a boot is unknown. Test: `after_a_reboot_the_phase_is_applied_again`. |
+| Schedule position (phase mid-night) | **Restored.** The phase is computed from the clock and the profile (`schedule.rs` `Profile::target`), so it is right after any restart. | Same, and a phase that changed while the hub was down is applied at the first tick. |
+| Cool fast | **Not restored**: ended at restart. | **Restored** until its end; one that ended while the hub was down hands back to the night at once. Test: `cool_fast_carries_on_or_hands_back`. |
+| Alarm warm-up | Re-sent (harmless). | Not sent twice. Test: `a_warm_up_is_not_sent_twice`. |
+| Alarms pending (not yet due) | **Restored** (from `schedule.json`). | Same. |
+| Alarm due while the hub was down | **Lost**: the scheduler started from the restart time, so an alarm in the gap never rang. A reboot is a 1-2 minute gap. | **Rings late**, for what is left of its 30 minutes, if the hub is back within those 30 minutes (`schedule.rs:1305`, `1470`). Test: `an_alarm_due_while_the_hub_was_down_rings_late`. |
+| Alarm ringing | **Lost**: frank finished its current 3-minute vibration and stopped; the sound stopped with the hub (systemd kills the unit's processes). | **Restored**: vibrates again at the first tick and the sound plays again (from the start, rising). Test: `a_ringing_alarm_rings_on_after_a_restart`, `a_ringing_alarms_sound_plays_again`. |
+| Alarm snoozed | **Lost: never rang again.** A missed wake-up. | **Restored**. Test: `a_snoozed_alarm_rings_again_after_a_restart`. |
+| Alarm stopped just before | n/a | Stays stopped. Test: `a_stopped_alarm_stays_stopped_after_a_restart`. |
+| Nap | **Restored** (`napEndsAt` in `schedule.json`). | Same. |
+| Base position | **Restored** in the sense that matters: the hub never moves the Base at start (moves come only from a bedtime or an alarm ending, `schedule.rs:973`, `1010`). It reads the position again from the Base's reports (`base.rs` `spawn_watch`). | Same. A bedtime move due while the hub was down is not replayed (on purpose: moving someone in bed late). |
+| Speaker, bedtime sound | **Restored**: `speaker.json` keeps the soundscape and its timer; the watcher resumes it once the Base speaker is connected (`speaker.rs:538`, `880`). | Same. **Fixed:** with an alarm still ringing after a restart, that resume would have replaced the alarm's sound; now the soundscape waits and plays after the alarm (`speaker.rs:484` `park_for_alarm`). |
+| Hub light | **Restored**: put back after frank's first status (`control.rs:326`). | Same. |
+| Home Assistant | MQTT last will marks the hub offline while it is down (`mqtt.rs:344`). | Same. |
+
+## Never switches off or changes a side at start
+
+- No code path sends frank anything at start before the scheduler's first
+  tick, 1 s after start (`main.rs:149`). The control thread only polls
+  `DEVICE_STATUS` and puts back the light level (`control.rs:307-335`).
+- At the first tick, an "off" is sent only for something that ended while the
+  hub was down and that frank was already told to end by itself: a night
+  that ended (with a restored level), a nap that ended (`schedule.rs:1501`),
+  Cool fast outside a night. Each of those had a frank duration running out
+  at the same time, so frank already switched the side off. A profile
+  outside its night, Away or paused sends nothing (`run_nights` only acts on
+  a change from the restored level, `schedule.rs:1417`). Test:
+  `a_restart_never_switches_a_side_off` (every case, kill and reboot).
+- Same boot, same night: nothing at all is sent unless a phase changed or
+  something became due during the gap.
+- After a reboot: the current phase is sent again, which can change a side
+  (a manual level from earlier tonight is replaced by the phase's).
+
+## The first seconds after start (control mode)
+
+1. `serve` checks `systemctl is-active` for `dac.service` and `free-sleep`;
+   if either runs, it stays in shadow mode (`main.rs:424`).
+2. Database, NATS reader, `Scheduler::load`, then `restore_runtime`
+   (`main.rs:481-490`; logged as `restored: ...`).
+3. The control thread replaces `dac.sock` and waits for frank
+   (`control.rs:248`). After a kill frank reconnects on its next retry,
+   every 20-30 s. Until then every command is answered "frank is not
+   connected" (`control.rs:268`).
+4. 1 s: first scheduler tick. The clock guard decides whether schedules run
+   (`clock.rs`). After a kill with NTP synced: trusted at once (the timesyncd
+   marker in `/run` survives). After a reboot: until NTP syncs, or 5 minutes
+   on the RTC alone. While not trusted, nothing scheduled runs (`hold`,
+   `schedule.rs:1346`); alarms missed in the gap still ring at the first
+   trusted tick (test `catch_up_waits_for_a_trusted_clock`).
+5. Whatever the tick wants goes to frank; if frank is not connected yet the
+   effect is kept and retried every 10 s (`schedule.rs:1326`, `main.rs:215-232`).
+   Buzzes are retried for 2 minutes.
+6. The scheduler does not wait for frank's first status, and does not need
+   to: it never reads frank's status to decide anything except a tap's
+   temperature step, which needs a status anyway.
+
+### frank's `heatLevel = null` after a reboot
+
+For about 25 s after a boot frank reports `heatLevelL/R = null`. The parser
+refused the whole status (`crates/frank-proto/src/status.rs`), so the hub
+logged "unreadable status from frank" (`control.rs:382`), showed nothing
+from frank, saw no taps and put back no light level until frank reported
+numbers. **Fixed** in this change: `null` is read as an unknown current
+level and the rest of the status is used (test
+`a_null_level_at_boot_is_unknown`). It never affected the schedule, which
+does not read the status.
+
+## Gaps left (follow-ups)
+
+1. **frank after a reboot is unknown.** Whether it boots with the sides off,
+   on at the last level, or something else decides whether re-applying the
+   phase is right. Test plan step 3.
+2. **frank restarting on its own** within one boot (its service restarting)
+   would come back in an unknown state while the hub thinks it applied the
+   level. Not new; the hub never re-checks that frank still has what it
+   sent. A check of frank's reported level against the applied one would
+   cover both.
+3. **Crash loop stops recovery.** The unit fails after 5 starts in 2 minutes
+   (`StartLimitBurst=5`). Unless an update is unconfirmed (then rollback),
+   the hub stays down: frank holds the bed until its durations run out, and
+   no alarm rings. HA shows it offline.
+4. **Clock without NTP after a kill.** Rule 4 of `clock.rs` counts 5 minutes
+   from the process start, not the boot, so on a hub without internet every
+   restart holds the schedule for 5 minutes. Missed alarms ring when it ends.
+5. A stop or snooze from the app is saved at the next tick (up to 1 s). A
+   crash inside that second rings the alarm again after the restart.
+6. After a failed send the scheduler sleeps 9 s (`main.rs:230-232`), so at start,
+   before frank reconnects, alarm sound and taps can lag by up to 9 s.
+7. Night start's record of manual turn-ons is not saved (shadow-mode logging
+   only).
+8. A Base move running when the hub dies: whether the Base finishes it is
+   not checked.
+
+## Test plan for the real bed (needs the owner's OK)
+
+Do these on a night the owner agrees to, in control mode, with the log
+followed (`journalctl -u bedussi-hub -f`) and frank's status in the app or
+`GET /v1/state`. Write results under `captures/<date>/crash-recovery/`.
+
+1. **Kill mid-night, steady phase.** At 01:00 in the Night phase: note both
+   sides' target level and `heatTime`. `kill -9` the hub. Expect: back within
+   ~5 s; `restored: ... keeps level` in the log; **no `sent 11/12/9/10`** lines;
+   levels and `heatTime` unchanged (still counting down).
+2. **Kill after a manual change.** Set one side 2 steps warmer in the app.
+   Kill. Expect the manual level to stay until the next phase. Then switch a
+   side off by hand and kill again: it must stay off.
+3. **Reboot mid-night.** `reboot` at 01:30. Record, from frank's first
+   statuses (the log and `/v1/state`), what frank does on its own after the
+   boot: sides on or off, level, `heatTime`, how long `heatLevel` is null.
+   Expect the hub back in ~1-2 min, the clock trusted after NTP, and the
+   phase's level sent once. Gap 1 is answered by this.
+4. **Kill while an alarm rings.** Set a one-off alarm 3 min ahead, with
+   vibration and a sound. When it rings, kill the hub. Expect vibration and
+   sound back within a few seconds of the restart, and Stop still working.
+5. **Kill while snoozed.** Snooze it for 2 minutes, kill. Expect it to ring
+   again on time.
+6. **Alarm during a reboot.** Set an alarm 1 min ahead and reboot at once.
+   Expect it to ring as soon as the clock is trusted, then end at its usual
+   30 minutes.
+7. **Cool fast.** Start Cool fast for 10 minutes, kill after 2: it carries
+   on and hands back at its end. Kill again during a second Cool fast and
+   keep the hub down past its end (`systemctl stop`, then start): it hands
+   back at once.
+8. **Bedtime sound.** Play a soundscape with a 30-minute timer, kill: it
+   comes back with the rest of its timer.
+9. **Base.** Kill while the Base is still; it must not move at start.
+10. **Never off.** Over all of the above, no side switches off that was on,
+    except at its scheduled end.

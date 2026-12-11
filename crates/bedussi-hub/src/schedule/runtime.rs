@@ -1,0 +1,523 @@
+//! What the schedule is doing right now, kept across a restart of the hub
+//! (PRD 5.10, `docs/notes/crash-recovery.md`).
+//!
+//! `schedule.json` holds the plan; this file holds the night's progress:
+//! the level each profile last applied (so a manual change holds), Cool
+//! fast, warm-ups, alarms ringing or snoozed, effects frank has not taken
+//! yet, and the last tick on a trusted clock. It is written by the
+//! scheduler thread whenever any of that changes, after the commands of the
+//! same tick were sent, so it never says frank has a level it was not sent.
+//!
+//! On start:
+//!
+//! - Alarms ringing or snoozed come back while their time lasts. A ringing
+//!   one vibrates again at once (frank may have stopped, or rebooted) and
+//!   its sound plays again.
+//! - An alarm due while the hub was down rings late, while it would still
+//!   be ringing ([`super::RING_MS`] after its time).
+//! - Cool fast carries on until its end. One that ended while the hub was
+//!   down hands back to the night (or nothing, outside one: frank's
+//!   duration already switched the side off).
+//! - The level a profile applied is kept only when the Pod did not reboot
+//!   (same Linux boot id) and it is still the same night. Then a restart
+//!   sends frank nothing, and a manual change made tonight holds. After a
+//!   reboot, or another night, the current phase is applied again.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use frank_proto::Side;
+use serde::{Deserialize, Serialize};
+
+use super::{Buzz, Effect, PREVIEW, RING_MS, Ring, Ringing, Scheduler, night_start, side_index};
+use crate::files;
+
+pub const FILE: &str = "schedule-runtime.json";
+
+/// Pending effects are sent again after a restart only this soon after
+/// they failed; later the phase decides.
+const PENDING_FOR_MS: i64 = 15 * 60_000;
+
+/// The Linux boot id, which changes at every boot of the Pod.
+#[must_use]
+pub fn boot_id() -> Option<String> {
+    std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Saved {
+    #[serde(default)]
+    boot_id: Option<String>,
+    /// When this was written (Unix ms).
+    #[serde(default)]
+    saved_at_ms: i64,
+    /// The last tick on a trusted clock (Unix ms). Alarms due after it and
+    /// before a restart ring late.
+    #[serde(default)]
+    last_tick_ms: Option<i64>,
+    #[serde(flatten)]
+    state: State,
+}
+
+/// The part compared to decide whether to write.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct State {
+    /// Profile id → the level its night last applied.
+    #[serde(default)]
+    applied: BTreeMap<String, i32>,
+    /// Alarm id → the ring time whose warm-up started.
+    #[serde(default)]
+    warmups: BTreeMap<String, i64>,
+    /// Left, right.
+    #[serde(default)]
+    cool_fast_until_ms: [Option<i64>; 2],
+    #[serde(default)]
+    ringing: Vec<SavedRing>,
+    #[serde(default)]
+    snoozes: Vec<SavedRing>,
+    #[serde(default)]
+    pending: Vec<SavedEffect>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SavedRing {
+    alarm: String,
+    vibrates: bool,
+    #[serde(default)]
+    sound: Option<String>,
+    #[serde(default)]
+    volume: Option<i32>,
+    right: bool,
+    intensity: i32,
+    pattern: String,
+    seconds: u32,
+    /// Ringing: when it started. Snoozed: when it rings again.
+    at_ms: i64,
+    /// Ringing only: it rings until here.
+    #[serde(default)]
+    until_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SavedEffect {
+    right: bool,
+    level: Option<i32>,
+    seconds: u32,
+}
+
+fn side(right: bool) -> Side {
+    if right { Side::Right } else { Side::Left }
+}
+
+impl SavedRing {
+    fn of(ring: &Ring, buzz: &Buzz, until: Option<i64>) -> SavedRing {
+        SavedRing {
+            alarm: ring.alarm.clone(),
+            vibrates: ring.vibrates,
+            sound: ring.sound.clone(),
+            volume: ring.volume,
+            right: buzz.side == Side::Right,
+            intensity: buzz.intensity,
+            pattern: buzz.pattern.clone(),
+            seconds: buzz.seconds,
+            at_ms: buzz.at_ms,
+            until_ms: until,
+        }
+    }
+
+    fn parts(&self) -> (Ring, Buzz) {
+        let ring = Ring { alarm: self.alarm.clone(), vibrates: self.vibrates, sound: self.sound.clone(), volume: self.volume };
+        let buzz = Buzz {
+            side: side(self.right),
+            intensity: self.intensity,
+            pattern: self.pattern.clone(),
+            seconds: self.seconds,
+            at_ms: self.at_ms,
+        };
+        (ring, buzz)
+    }
+}
+
+/// What the scheduler keeps about this file.
+#[derive(Debug, Default)]
+pub struct Book {
+    pub(super) boot_id: Option<String>,
+    /// The last tick on a trusted clock.
+    pub(super) last_trusted_ms: Option<i64>,
+    /// Alarms are checked from here (not from the last tick) at the next
+    /// trusted tick: the last tick before a restart.
+    pub(super) catch_up_from: Option<i64>,
+    written: Option<State>,
+}
+
+impl Scheduler {
+    fn runtime_state(&self) -> State {
+        let ringing = self
+            .ringing
+            .iter()
+            .flatten()
+            .filter(|r| r.ring.alarm != PREVIEW)
+            .map(|r| SavedRing::of(&r.ring, &r.buzz, Some(r.until)))
+            .collect();
+        State {
+            applied: self.applied.iter().map(|(k, v)| (k.clone(), *v)).collect(),
+            warmups: self.warmups.iter().map(|(k, v)| (k.clone(), *v)).collect(),
+            cool_fast_until_ms: self.cool_fast_until,
+            ringing,
+            snoozes: self.snoozes.iter().map(|(r, b)| SavedRing::of(r, b, None)).collect(),
+            pending: self
+                .pending
+                .iter()
+                .flatten()
+                .map(|e| SavedEffect { right: e.side == Side::Right, level: e.level, seconds: e.seconds })
+                .collect(),
+        }
+    }
+
+    /// Writes the night's progress if it changed since the last write. Call
+    /// after the tick's commands went to frank (or failed and were kept).
+    pub fn save_runtime(&mut self, now: i64) {
+        let Some(path) = self.path.as_ref().map(|p| p.with_file_name(FILE)) else { return };
+        let state = self.runtime_state();
+        if self.book.written.as_ref() == Some(&state) {
+            return;
+        }
+        let saved = Saved {
+            boot_id: self.book.boot_id.clone(),
+            saved_at_ms: now,
+            last_tick_ms: self.book.last_trusted_ms,
+            state: state.clone(),
+        };
+        match serde_json::to_vec_pretty(&saved).map_err(std::io::Error::other).and_then(|b| files::write_atomic(&path, &b)) {
+            Ok(()) => self.book.written = Some(state),
+            Err(e) => eprintln!("bedussi-hub: saving {FILE}: {e}"),
+        }
+    }
+
+    /// Puts back what `dir/schedule-runtime.json` holds (module docs).
+    /// `boot_id` is this boot's ([`boot_id`]). Returns what it restored, for
+    /// the log.
+    pub fn restore_runtime(&mut self, dir: &Path, boot_id: Option<String>, now: i64) -> Vec<String> {
+        self.book.boot_id = boot_id;
+        let saved: Option<Saved> = std::fs::read(dir.join(FILE)).ok().and_then(|b| {
+            serde_json::from_slice(&b)
+                .map_err(|e| eprintln!("bedussi-hub: {FILE} unreadable, ignored: {e}"))
+                .ok()
+        });
+        let Some(saved) = saved else { return Vec::new() };
+        let restored = self.restore(saved, now);
+        // What is restored is what the file holds now, less what ended.
+        self.book.written = None;
+        restored
+    }
+
+    fn restore(&mut self, saved: Saved, now: i64) -> Vec<String> {
+        let mut log = Vec::new();
+        let same_boot = saved.boot_id.is_some() && saved.boot_id == self.book.boot_id;
+        let st = saved.state;
+
+        if let Some(last) = saved.last_tick_ms.filter(|&t| t < now && t > now - RING_MS) {
+            self.book.catch_up_from = Some(last);
+        }
+
+        for r in &st.ringing {
+            let (ring, buzz) = r.parts();
+            let Some(until) = r.until_ms.filter(|&u| u > now) else { continue };
+            log.push(format!("alarm {} rings on until {until}", ring.alarm));
+            // `next_ms` now: the next tick vibrates again at once.
+            let i = side_index(buzz.side);
+            self.ringing[i] = Some(Ringing { ring, buzz, until, next_ms: now });
+        }
+        for r in &st.snoozes {
+            let (ring, buzz) = r.parts();
+            if buzz.at_ms + RING_MS <= now {
+                continue;
+            }
+            log.push(format!("alarm {} snoozed until {}", ring.alarm, buzz.at_ms));
+            self.snoozes.push((ring, buzz));
+        }
+        self.warmups = st.warmups.into_iter().collect();
+
+        if same_boot {
+            let tz = self.tz.clone();
+            for (id, level) in st.applied {
+                let Some(p) = self.stored.profiles.iter().find(|p| p.id == id) else { continue };
+                let early = night_start::early_for(&self.stored.night_start, p);
+                let night = |t: i64| tz.as_ref().and_then(|tz| p.night_at(t, tz, early));
+                if night(saved.saved_at_ms).is_some() && night(saved.saved_at_ms) == night(now) {
+                    log.push(format!("{:?} keeps level {level} (same night)", p.name));
+                    self.applied.insert(id, level);
+                }
+            }
+            if now - saved.saved_at_ms < PENDING_FOR_MS {
+                for e in st.pending {
+                    let s = side(e.right);
+                    log.push(format!("resends {s:?}: level {:?} for {} s", e.level, e.seconds));
+                    self.pending[side_index(s)] = Some(Effect { side: s, level: e.level, seconds: e.seconds });
+                }
+            }
+        } else if !st.applied.is_empty() {
+            log.push("the Pod rebooted: the night's phase is applied again".into());
+        }
+
+        for s in Side::BOTH {
+            let Some(until) = st.cool_fast_until_ms[side_index(s)] else { continue };
+            if until > now {
+                log.push(format!("Cool fast on {s:?} until {until}"));
+                self.cool_fast_until[side_index(s)] = Some(until);
+            } else if let Some(id) = self.owner(s).map(|p| p.id.clone()) {
+                // It ended while the hub was down: back to the night.
+                self.applied.remove(&id);
+            }
+        }
+        log
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{LIMITS, alex, at};
+    use super::*;
+    use crate::control::Zone;
+
+    const BOOT: &str = "boot-1";
+
+    /// A scheduler with `alex` on `zone`, saving to its own directory.
+    fn hub(name: &str, zone: &str, now: i64) -> (Scheduler, std::path::PathBuf) {
+        let dir = files::test_dir(name);
+        let mut s = Scheduler::load(&dir, now).unwrap();
+        s.set_time_zone("America/Los_Angeles").unwrap();
+        s.save_profile(alex(zone), LIMITS).unwrap();
+        s.book.boot_id = Some(BOOT.into());
+        (s, dir)
+    }
+
+    /// The hub restarts at `now`: a new scheduler from the same files.
+    fn restart(dir: &Path, boot: &str, now: i64) -> Scheduler {
+        let mut s = Scheduler::load(dir, now).unwrap();
+        s.restore_runtime(dir, Some(boot.into()), now);
+        s
+    }
+
+    /// Ticks like the scheduler thread: tick, then save.
+    fn step(s: &mut Scheduler, now: i64) -> Vec<Effect> {
+        let (effects, _) = s.tick(now, LIMITS);
+        s.save_runtime(now);
+        effects
+    }
+
+    #[test]
+    fn a_restart_mid_night_sends_nothing_and_keeps_a_manual_change() {
+        let (mut s, dir) = hub("rt-mid-night", "left", at(8, 0, 0));
+        assert_eq!(step(&mut s, at(8, 1, 0)).len(), 1, "Night at -20 applied");
+        // Set to -50 by hand at 01:30; the hub is killed at 02:00.
+        s.manual(Zone::Left);
+        step(&mut s, at(8, 1, 30));
+        let mut s = restart(&dir, BOOT, at(8, 2, 0));
+        for m in 0..10 {
+            assert!(step(&mut s, at(8, 2, m)).is_empty(), "nothing sent at 02:{m:02}");
+        }
+        // Dawn at 03:00 still comes.
+        assert_eq!(step(&mut s, at(8, 3, 0))[0].level, Some(0));
+    }
+
+    #[test]
+    fn a_restart_never_switches_a_side_off() {
+        // Outside a night, mid-night, Away, paused: nothing on the first ticks.
+        for (now, away, paused) in [
+            (at(8, 12, 0), false, false),
+            (at(8, 1, 0), false, false),
+            (at(8, 1, 0), true, false),
+            (at(8, 1, 0), false, true),
+        ] {
+            let (mut s, dir) = hub("rt-no-off", "both", now - 60_000);
+            let mut p = alex("both");
+            p.is_away = away;
+            p.is_paused = paused;
+            s.save_profile(p, LIMITS).unwrap();
+            step(&mut s, now - 60_000);
+            for boot in [BOOT, "boot-2"] {
+                let mut s = restart(&dir, boot, now);
+                for t in 0..5 {
+                    let effects = step(&mut s, now + t * 1000);
+                    assert!(effects.iter().all(|e| e.seconds > 0), "{boot} away={away} paused={paused}: {effects:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn after_a_reboot_the_phase_is_applied_again() {
+        let (mut s, dir) = hub("rt-reboot", "left", at(8, 0, 0));
+        step(&mut s, at(8, 1, 0));
+        let mut s = restart(&dir, "boot-2", at(8, 2, 0));
+        let effects = step(&mut s, at(8, 2, 0));
+        assert_eq!(effects.len(), 1);
+        assert_eq!((effects[0].level, effects[0].seconds > 0), (Some(-20), true));
+    }
+
+    #[test]
+    fn the_next_night_applies_its_phase_after_a_restart() {
+        // Saved on Monday night; restarted on Tuesday night in the same boot.
+        let (mut s, dir) = hub("rt-next-night", "left", at(7, 22, 59));
+        step(&mut s, at(7, 23, 0));
+        let mut s = restart(&dir, BOOT, at(8, 23, 0));
+        assert_eq!(step(&mut s, at(8, 23, 0))[0].level, Some(-20));
+    }
+
+    #[test]
+    fn a_ringing_alarm_rings_on_after_a_restart() {
+        let (mut s, dir) = hub("rt-ringing", "left", at(8, 6, 59));
+        step(&mut s, at(8, 7, 0));
+        assert_eq!(s.take_buzzes().len(), 1);
+        for boot in [BOOT, "boot-2"] {
+            let mut s = restart(&dir, boot, at(8, 7, 2));
+            assert_eq!(s.view().alarm_ringing_until_ms, [Some(at(8, 7, 30)), None]);
+            assert_eq!(s.alarm_sound(at(8, 7, 2)), None, "alex's alarm has no sound");
+            step(&mut s, at(8, 7, 2));
+            let buzzes = s.take_buzzes();
+            assert_eq!((buzzes.len(), buzzes[0].at_ms, buzzes[0].pattern.as_str()), (1, at(8, 7, 2), "double"));
+            // And it still stops.
+            assert!(s.stop_alarm("W1", at(8, 7, 3)).is_some());
+        }
+        // Rung out while the hub was down: nothing.
+        let mut s = restart(&dir, BOOT, at(8, 7, 31));
+        assert_eq!(s.view().alarms, []);
+        step(&mut s, at(8, 7, 31));
+        assert!(s.take_buzzes().is_empty());
+    }
+
+    #[test]
+    fn a_ringing_alarms_sound_plays_again() {
+        let (mut s, dir) = hub("rt-sound", "left", at(8, 6, 59));
+        let mut p = alex("left");
+        p.alarms[0].sound_id = Some("chimes".into());
+        s.save_profile(p, LIMITS).unwrap();
+        step(&mut s, at(8, 7, 0));
+        let s = restart(&dir, BOOT, at(8, 7, 5));
+        let sound = s.alarm_sound(at(8, 7, 5)).unwrap();
+        assert_eq!((sound.alarm.as_str(), sound.until_ms), ("W1", at(8, 7, 30)));
+    }
+
+    #[test]
+    fn a_snoozed_alarm_rings_again_after_a_restart() {
+        let (mut s, dir) = hub("rt-snooze", "left", at(8, 6, 59));
+        step(&mut s, at(8, 7, 0));
+        s.snooze_alarm("W1", 9, at(8, 7, 1));
+        step(&mut s, at(8, 7, 1));
+        s.take_buzzes();
+        let mut s = restart(&dir, "boot-2", at(8, 7, 5));
+        assert_eq!(s.view().alarms[0].snoozed_until_ms, Some(at(8, 7, 10)));
+        step(&mut s, at(8, 7, 9));
+        assert!(s.take_buzzes().is_empty());
+        step(&mut s, at(8, 7, 10));
+        assert_eq!(s.take_buzzes().len(), 1);
+    }
+
+    #[test]
+    fn a_stopped_alarm_stays_stopped_after_a_restart() {
+        let (mut s, dir) = hub("rt-stopped", "left", at(8, 6, 59));
+        step(&mut s, at(8, 7, 0));
+        s.stop_alarm("W1", at(8, 7, 1));
+        step(&mut s, at(8, 7, 1));
+        let mut s = restart(&dir, BOOT, at(8, 7, 3));
+        step(&mut s, at(8, 7, 3));
+        assert!(s.take_buzzes().is_empty());
+        assert_eq!(s.view().alarms, []);
+    }
+
+    #[test]
+    fn an_alarm_due_while_the_hub_was_down_rings_late() {
+        let (mut s, dir) = hub("rt-missed", "left", at(8, 6, 50));
+        step(&mut s, at(8, 6, 58));
+        // Down from 06:58 to 07:02 (a reboot).
+        let mut s = restart(&dir, "boot-2", at(8, 7, 2));
+        step(&mut s, at(8, 7, 2));
+        let buzzes = s.take_buzzes();
+        assert_eq!((buzzes.len(), buzzes[0].at_ms), (1, at(8, 7, 2)));
+        assert_eq!(s.view().alarm_ringing_until_ms, [Some(at(8, 7, 30)), None]);
+        // Down past its ringing time: not rung.
+        let (mut s, dir) = hub("rt-missed-long", "left", at(8, 6, 50));
+        step(&mut s, at(8, 6, 58));
+        let mut s = restart(&dir, BOOT, at(8, 7, 31));
+        step(&mut s, at(8, 7, 31));
+        assert!(s.take_buzzes().is_empty());
+    }
+
+    #[test]
+    fn catch_up_waits_for_a_trusted_clock() {
+        let (mut s, dir) = hub("rt-untrusted", "left", at(8, 6, 50));
+        step(&mut s, at(8, 6, 58));
+        let mut s = restart(&dir, "boot-2", at(8, 7, 1));
+        // After a reboot the clock waits for NTP a while.
+        for m in 1..4 {
+            s.hold(at(8, 7, m));
+        }
+        step(&mut s, at(8, 7, 4));
+        assert_eq!(s.take_buzzes().len(), 1);
+    }
+
+    #[test]
+    fn cool_fast_carries_on_or_hands_back() {
+        let (mut s, dir) = hub("rt-cool", "left", at(8, 0, 59));
+        step(&mut s, at(8, 1, 0));
+        s.cool_fast(Zone::Left, 30, at(8, 1, 0), LIMITS);
+        step(&mut s, at(8, 1, 0));
+        // Restarted during it: it carries on, nothing sent.
+        let mut s2 = restart(&dir, BOOT, at(8, 1, 10));
+        assert!(step(&mut s2, at(8, 1, 10)).is_empty());
+        assert_eq!(s2.view().cool_fast_until_ms, [Some(at(8, 1, 30)), None]);
+        // Ended while the hub was down: back to the night at once.
+        let mut s3 = restart(&dir, BOOT, at(8, 1, 40));
+        assert_eq!(step(&mut s3, at(8, 1, 40))[0].level, Some(-20));
+        assert_eq!(step(&mut s2, at(8, 1, 30))[0].level, Some(-20), "hands back at its end");
+    }
+
+    #[test]
+    fn a_warm_up_is_not_sent_twice() {
+        let (mut s, dir) = hub("rt-warmup", "left", at(8, 6, 39));
+        assert_eq!(step(&mut s, at(8, 6, 40))[0].level, Some(30));
+        let mut s = restart(&dir, BOOT, at(8, 6, 45));
+        assert!(step(&mut s, at(8, 6, 45)).is_empty());
+    }
+
+    #[test]
+    fn effects_frank_missed_are_sent_after_a_restart() {
+        let (mut s, dir) = hub("rt-pending", "left", at(8, 0, 59));
+        let effects = step(&mut s, at(8, 1, 0));
+        s.failed(&effects);
+        s.save_runtime(at(8, 1, 0));
+        let mut s = restart(&dir, BOOT, at(8, 1, 1));
+        assert_eq!(step(&mut s, at(8, 1, 1)), effects);
+    }
+
+    #[test]
+    fn writes_only_on_change() {
+        let (mut s, dir) = hub("rt-writes", "left", at(8, 0, 59));
+        step(&mut s, at(8, 1, 0));
+        let file = dir.join(FILE);
+        std::fs::remove_file(&file).unwrap();
+        step(&mut s, at(8, 1, 1));
+        assert!(!file.exists());
+        s.manual(Zone::Left);
+        s.cool_fast(Zone::Left, 5, at(8, 1, 2), LIMITS);
+        step(&mut s, at(8, 1, 2));
+        assert!(file.exists());
+    }
+
+    #[test]
+    fn a_missing_or_broken_file_restores_nothing() {
+        let dir = files::test_dir("rt-broken");
+        let mut s = Scheduler::load(&dir, at(8, 1, 0)).unwrap();
+        assert!(s.restore_runtime(&dir, Some(BOOT.into()), at(8, 1, 0)).is_empty());
+        std::fs::write(dir.join(FILE), b"{not json").unwrap();
+        assert!(s.restore_runtime(&dir, Some(BOOT.into()), at(8, 1, 0)).is_empty());
+    }
+}

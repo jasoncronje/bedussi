@@ -477,6 +477,18 @@ pub struct Speaker {
     inner: Mutex<Inner>,
 }
 
+/// An alarm is about to sound: the soundscape playing, or the one waiting
+/// to resume after a restart, plays again when the alarm ends. Without the
+/// second, an alarm still ringing after a restart (`schedule::runtime`)
+/// would be replaced by the soundscape's resume once the speaker connects.
+fn park_for_alarm(g: &mut Inner) {
+    if let Some(p) = g.playing.as_ref().filter(|p| !p.alarm) {
+        g.before_alarm = Some((p.id.clone(), p.stops_at_ms));
+    } else if let Some(waiting) = g.resume.take() {
+        g.before_alarm = Some(waiting);
+    }
+}
+
 fn pulse(cmd: &str) -> Command {
     let mut c = Command::new(cmd);
     c.env("PULSE_SERVER", PULSE_SERVER);
@@ -539,8 +551,9 @@ impl Speaker {
         }
     }
 
-    /// An alarm's sound is not saved: after a restart the alarm is over, and
-    /// the soundscape it interrupted plays again.
+    /// An alarm's sound is not saved here: the schedule brings back an alarm
+    /// still ringing after a restart (`schedule::runtime`), and the
+    /// soundscape it interrupted is saved to play after it.
     fn save(&self, g: &Inner) {
         let (playing_id, stops_at_ms) = match &g.playing {
             Some(p) if !p.alarm => (Some(p.id.clone()), p.stops_at_ms),
@@ -759,9 +772,7 @@ impl Speaker {
             // Stopped while the speaker connected.
             return Ok(());
         }
-        if let Some(p) = g.playing.as_ref().filter(|p| !p.alarm) {
-            g.before_alarm = Some((p.id.clone(), p.stops_at_ms));
-        }
+        park_for_alarm(&mut g);
         let volume = w.volume.map_or_else(|| "the speaker's volume".to_owned(), |v| format!("volume {v}"));
         eprintln!("bedussi-hub: alarm {} sounds {} for {seconds} s at {volume}", w.alarm, sound.id);
         let result = Self::spawn(&mut g, &sound, &sink, alarm_args(&sound, seconds, w.alarm == crate::schedule::PREVIEW), Some(seconds), true, w.volume, None, now_ms);
@@ -1030,6 +1041,31 @@ mod tests {
         assert_eq!(Speaker::new(&dir).view(None).playing_id, None);
         let saved: Saved = serde_json::from_slice(&std::fs::read(dir.join("speaker.json")).unwrap()).unwrap();
         assert_eq!(saved.playing_id, None);
+    }
+
+    #[test]
+    fn an_alarm_after_a_restart_keeps_the_soundscape_for_later() {
+        let dir = files::test_dir("speaker-alarm-restart");
+        let s = Speaker::new(&dir);
+        lock(&s.inner).playing = Some(fake("ocean", false));
+        s.save(&lock(&s.inner));
+        if let Some(p) = lock(&s.inner).playing.take() {
+            p.kill();
+        }
+        // Restarted: ocean waits for the speaker; the alarm comes first.
+        let s = Speaker::new(&dir);
+        let mut g = lock(&s.inner);
+        assert_eq!(g.resume.as_ref().map(|r| r.0.as_str()), Some("ocean"));
+        park_for_alarm(&mut g);
+        assert_eq!(g.resume, None, "the watcher's resume does not replace the alarm");
+        assert_eq!(g.before_alarm.as_ref().map(|r| r.0.as_str()), Some("ocean"), "it plays after the alarm");
+        // A soundscape playing is the one kept.
+        g.playing = Some(fake("rain", false));
+        park_for_alarm(&mut g);
+        assert_eq!(g.before_alarm.as_ref().map(|r| r.0.as_str()), Some("rain"));
+        if let Some(p) = g.playing.take() {
+            p.kill();
+        }
     }
 
     #[test]

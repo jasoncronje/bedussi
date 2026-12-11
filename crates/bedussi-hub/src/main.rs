@@ -208,17 +208,26 @@ fn spawn_scheduler(
                         .buzz_failed(buzzes, now_ms_i64());
                 }
             }
-            if effects.is_empty() {
-                continue;
+            let mut retry = false;
+            if !effects.is_empty() {
+                eprintln!("bedussi-hub: schedule: {effects:?}");
+                let cmds = control::effect_commands(&effects, limits.0, limits.1);
+                if let Err((_, e)) = api::run_frank(&control, cmds) {
+                    eprintln!("bedussi-hub: schedule could not reach frank: {e}; retrying");
+                    schedule
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .failed(&effects);
+                    retry = true;
+                }
             }
-            eprintln!("bedussi-hub: schedule: {effects:?}");
-            let cmds = control::effect_commands(&effects, limits.0, limits.1);
-            if let Err((_, e)) = api::run_frank(&control, cmds) {
-                eprintln!("bedussi-hub: schedule could not reach frank: {e}; retrying");
-                schedule
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .failed(&effects);
+            // After the sends, so the file never holds a level frank was
+            // not sent (`schedule::runtime`).
+            schedule
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .save_runtime(now_ms_i64());
+            if retry {
                 thread::sleep(Duration::from_secs(9));
             }
         }
@@ -469,8 +478,15 @@ fn serve(args: &Args, identity: &tls::Identity, name: String) {
     let raw_feed = raw::Feed::new(format!("{:x}", now_ms()));
     raw::spawn(args.nats.clone(), raw_feed.clone());
 
-    let schedule = schedule::Scheduler::load(&args.dir, now_ms_i64())
+    let mut schedule = schedule::Scheduler::load(&args.dir, now_ms_i64())
         .unwrap_or_else(|e| die(&format!("schedule in {}: {e}", args.dir.display())));
+    if mode == Mode::Control {
+        // Alarms ringing or snoozed, Cool fast, the levels applied tonight
+        // (docs/notes/crash-recovery.md).
+        for line in schedule.restore_runtime(&args.dir, schedule::runtime::boot_id(), now_ms_i64()) {
+            eprintln!("bedussi-hub: restored: {line}");
+        }
+    }
     api::publish(&shared, &schedule);
     match history::import_jsonl(&store, &args.dir, &bed_tz(schedule.view().time_zone.as_deref())) {
         Ok(0) => {}
