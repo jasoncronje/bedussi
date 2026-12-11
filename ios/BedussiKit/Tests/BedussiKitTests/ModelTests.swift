@@ -56,9 +56,66 @@ import Testing
         #expect(TemperatureUnit.scale.stepped(level: 100, by: 1, limits: limits) == 100)
     }
 
-    @Test func levelsMapToDegrees() {
-        #expect(Temperature.fahrenheit(level: 0) == 82.5)
-        #expect(Temperature.level(fahrenheit: 110) == 100)
+    /// The hub's three measured points (`crates/bedussi-hub/src/level.rs`).
+    @Test func levelsMapToTheMeasuredDegrees() {
+        #expect(Temperature.celsius(level: 0) == 27.0)
+        #expect(abs(Temperature.celsius(level: 50) - 36.2) < 1e-9)
+        #expect(abs(Temperature.celsius(level: -50) - 21.0) < 1e-9)
+        #expect(abs(Temperature.fahrenheit(level: 0) - 80.6) < 1e-9)
+        #expect(abs(Temperature.fahrenheit(level: 50) - 97.16) < 1e-9)
+        #expect(abs(Temperature.fahrenheit(level: -50) - 69.8) < 1e-9)
+        // Extrapolated ends, and the hub's clamp.
+        #expect(abs(Temperature.celsius(level: -100) - 15.0) < 1e-9)
+        #expect(abs(Temperature.celsius(level: 100) - 45.4) < 1e-9)
+        #expect(Temperature.celsius(level: 500) == Temperature.celsius(level: 100))
+    }
+
+    /// The hub's own test values: frzTherm targets and the cutover probe.
+    @Test func degreesMapToLevelsAsOnTheHub() {
+        #expect(Temperature.level(celsius: 27.0) == 0)
+        #expect(Temperature.level(celsius: 36.2) == 50)
+        #expect(Temperature.level(celsius: 21.0) == -50)
+        #expect(Temperature.level(celsius: 27.18) == 1)
+        #expect(Temperature.level(celsius: 24.6) == -20)
+        #expect(Temperature.level(celsius: 80) == 100)
+        #expect(Temperature.level(celsius: -5) == -100)
+        #expect(Temperature.level(celsius: .nan) == 0)
+        #expect(Temperature.level(fahrenheit: 80.6) == 0)
+        #expect(Temperature.level(fahrenheit: 97.16) == 50)
+        #expect(Temperature.level(fahrenheit: 69.8) == -50)
+    }
+
+    @Test func everyLevelRoundTripsThroughDegrees() {
+        for level in Temperature.levelRange {
+            #expect(Temperature.level(celsius: Temperature.celsius(level: level)) == level)
+            #expect(Temperature.level(fahrenheit: Temperature.fahrenheit(level: level)) == level)
+        }
+    }
+
+    @Test func degreesShowTheMeasuredPoints() {
+        #expect(TemperatureUnit.celsius.formatted(level: 0) == "27.0°")
+        #expect(TemperatureUnit.celsius.formatted(level: 50) == "36.0°")
+        #expect(TemperatureUnit.celsius.formatted(level: -50) == "21.0°")
+        #expect(TemperatureUnit.fahrenheit.formatted(level: 0) == "81°")
+        #expect(TemperatureUnit.fahrenheit.formatted(level: 50) == "97°")
+        #expect(TemperatureUnit.fahrenheit.formatted(level: -50) == "70°")
+    }
+
+    /// A tap always moves, by one step on the display, and comes back.
+    @Test func degreeStepsMoveOneStepEachWay() {
+        let limits = TemperatureLimits()
+        for unit in [TemperatureUnit.celsius, .fahrenheit] {
+            for level in -95...95 {
+                let up = unit.stepped(level: level, by: 1, limits: limits)
+                let down = unit.stepped(level: level, by: -1, limits: limits)
+                #expect(up > level)
+                #expect(down < level)
+                #expect(unit.value(level: up) == unit.value(level: level) + unit.step)
+                #expect(unit.value(level: down) == unit.value(level: level) - unit.step)
+            }
+            #expect(unit.stepped(level: 100, by: 1, limits: limits) == 100)
+            #expect(unit.stepped(level: -100, by: -1, limits: limits) == -100)
+        }
     }
 
     @Test func timeOfDayWrapsPastMidnight() {

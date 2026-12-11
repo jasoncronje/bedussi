@@ -21,7 +21,7 @@ struct TapRow: View {
                 Dropdown(
                     title: "By",
                     selection: Binding(get: { steps }, set: { action = Kind(action).action(steps: $0) }),
-                    options: Set([1, 2, 3, 4, 5, steps]).sorted().map { ($0, amount(steps: $0)) }
+                    options: Set([1, 2, 3, 4, 5, steps]).sorted().map { ($0, amount(steps: $0, warmer: Kind(action) == .warmer)) }
                 )
                 .padding(.leading, 16)
             case .snoozeAlarm(let minutes):
@@ -38,16 +38,19 @@ struct TapRow: View {
         .animation(.snappy(duration: 0.25), value: Kind(action))
     }
 
-    /// A step is ten levels: one point, or about that in degrees.
-    private func amount(steps: Int) -> String {
-        let levels = steps * TapAction.levelsPerStep
+    /// A step is ten levels: one point, or about that in degrees. A level is
+    /// worth more degrees warm than cool, so the two directions differ.
+    private func amount(steps: Int, warmer: Bool) -> String {
+        let levels = steps * TapAction.levelsPerStep * (warmer ? 1 : -1)
         switch unit {
         case .scale:
             return steps == 1 ? "1 point" : "\(steps) points"
-        case .celsius, .fahrenheit:
-            let degrees = unit.value(level: levels) - unit.value(level: 0)
-            let text = degrees.formatted(.number.precision(.fractionLength(unit == .celsius ? 1 : 0)))
-            return "\(text) \(unit == .celsius ? "°C" : "°F")"
+        case .celsius:
+            let degrees = abs(Temperature.celsius(level: levels) - Temperature.celsius(level: 0))
+            return "\(degrees.formatted(.number.precision(.fractionLength(1)))) °C"
+        case .fahrenheit:
+            let degrees = abs(Temperature.fahrenheit(level: levels) - Temperature.fahrenheit(level: 0))
+            return "\(degrees.formatted(.number.precision(.fractionLength(0)))) °F"
         }
     }
 }

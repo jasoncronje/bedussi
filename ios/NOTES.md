@@ -27,7 +27,6 @@ Updated 2026-12-08.
 
 - An in-app QR scanner (pairing uses the Camera app and the `bedussi://pair` link).
 - "Copy settings from" in the profile editor, saving a new Base preset.
-- BedussiKit's level-to-degrees formula differs from what the hub measured on the Pod (0 → 27.0 °C, +50 → 36.2, −50 → 21.0).
 
 ## Decisions
 
@@ -116,3 +115,13 @@ A night with movement lists "Movement" between HRV and Bed temperature, with the
 
 Not there yet: `NetworkHub.nights(for:)` still returns none of the hub's own nights (only Eight Sleep imports reach the Sleep screen), so on a real hub this screen has nothing to show until the app reads `/v1/sessions` and `/v1/sessions/<id>`.
 
+## Degrees match the hub (2026-12-11)
+
+`Temperature` (BedussiKit) now converts levels the way the hub does (`crates/bedussi-hub/src/level.rs`), from its three measured points: 0 → 27.0 °C, +50 → 36.2 °C, −50 → 21.0 °C. Two slopes: °C = 27.0 + level × 0.184 from 0 up, 27.0 + level × 0.12 below 0; °F = °C × 1.8 + 32; back, the nearest level, kept inside −100 to 100. Before, it was free-sleep's nominal °F = 82.5 + level / 100 × 27.5 (0 → 28.1 °C, +50 → 35.7, −50 → 20.4). The ends are extrapolated (−100 → 15.0 °C, +100 → 45.4 °C) and the calibration is provisional on the hub too; change both together.
+
+- Shown in °C: 0 is 27.0°, +5 is 36.0° (36.2 rounded to the half degree), −5 is 21.0°. In °F: 81°, 97°, 70°. A tap of plus or minus is still half a degree Celsius or one degree Fahrenheit, which is 2 to 5 levels depending on the side of 0.
+- Tap gestures (profile editor): "By" is ten levels a step, so it now reads 1.8 °C warmer but 1.2 °C cooler (3 °F and 2 °F).
+- The −10 to +10 scale, the default, is unchanged.
+- The Expo app (`expo/src/design/format.ts`) still has the old formula; filed in Todoist.
+
+Checked: 72 BedussiKit tests (`swift test -j 3`), with the three points, every level there and back in both units, and one display step per tap.
