@@ -1,9 +1,11 @@
 /**
- * Nights: one row per night for the shown profile, the hub's sessions (time
- * in bed, heart rate) merged with what the logger recorded (coverage, size).
- * Nights imported from Eight Sleep fill in the evenings Bedussi has no time
- * in bed for, marked as Eight Sleep's. A row opens the night. Any source
- * alone still lists its nights.
+ * Nights: the shown profile's sleep, one row per night: time in bed and
+ * heart rate from the hub's sessions, with the logger's in-bed times where
+ * the hub has none. Nights imported from Eight Sleep fill in the evenings
+ * Bedussi has no time in bed for, marked as Eight Sleep's. On desktop a
+ * trend of both sits above the table. A row opens the night. Any source
+ * alone still lists its nights. How well the logger recorded each night is
+ * on the Recording page.
  */
 
 import { router } from 'expo-router';
@@ -19,26 +21,24 @@ import { T } from '@/components/Text';
 import { useBed } from '@/components/useBed';
 import { moods, useTheme } from '@/design';
 import { clockText, zoneNames } from '@/design/format';
-import { byteText, hoursText, nightOf, nightTitle, useLogger, type NightHead } from '@/web/loggerApi';
+import { hoursText, nightOf, nightTitle, useLogger, type NightHead } from '@/web/loggerApi';
 
 import { DesktopPage } from './DesktopPage';
 import { inBedFor } from './nights';
+import { NightsTrend } from './NightsTrend';
 import { DCaps, dtext, Empty, Loading, tabular, useDesk } from './ui';
 import { useDesktop } from './useDesktop';
 
 interface Line {
   day: string;
   inBed: string | null;
+  inBedMs: number | null;
   times: string | null;
   hr: string | null;
-  recorded: string | null;
-  gaps: string | null;
-  size: string | null;
+  hrBpm: number | null;
   /** The figures are Eight Sleep's: Bedussi has no time in bed for that night. */
   eightSleep: boolean;
 }
-
-const pct = (r: number | null | undefined) => (r === null || r === undefined ? null : `${(r * 100).toFixed(r >= 0.999 && r < 1 ? 2 : 1)}%`);
 
 export function NightsPage() {
   const desktop = useDesktop();
@@ -52,7 +52,7 @@ export function NightsPage() {
   const line = (day: string) => {
     let l = byDay.get(day);
     if (!l) {
-      l = { day, inBed: null, times: null, hr: null, recorded: null, gaps: null, size: null, eightSleep: false };
+      l = { day, inBed: null, inBedMs: null, times: null, hr: null, hrBpm: null, eightSleep: false };
       byDay.set(day, l);
     }
     return l;
@@ -62,24 +62,26 @@ export function NightsPage() {
     const bed = inBedFor(n, zone);
     if (bed?.inMs && bed.outMs) {
       l.inBed = hoursText(bed.inBedMs);
+      l.inBedMs = bed.inBedMs;
       l.times = `${clockText(new Date(bed.inMs))} to ${clockText(new Date(bed.outMs))}`;
     }
-    l.recorded = n.pending ? 'Working it out…' : pct(n.coverage?.ratio);
-    l.gaps = n.gapCount ? `${n.gapCount} ${n.gapCount === 1 ? 'gap' : 'gaps'}` : n.pending ? null : 'no gaps';
-    l.size = byteText(n.rawBytes);
   }
   for (const s of sessions) {
     const l = line(nightOf(s.inMs));
-    l.inBed = hoursText(s.inBedMs || s.outMs - s.inMs);
+    l.inBedMs = s.inBedMs || s.outMs - s.inMs;
+    l.inBed = hoursText(l.inBedMs);
     l.times = `${clockText(new Date(s.inMs))} to ${clockText(new Date(s.outMs))}${s.exits ? ` · ${s.exits} ${s.exits === 1 ? 'exit' : 'exits'}` : ''}`;
     l.hr = s.summary.hr ? metricText('heartRate', s.summary.hr.avg) : null;
+    l.hrBpm = s.summary.hr?.avg ?? null;
   }
   for (const n of imports.nights) {
     const l = line(importedKey(n));
     if (l.inBed !== null) continue; // Bedussi's own night wins
-    l.inBed = hoursText(n.presenceEndMs - n.presenceStartMs);
+    l.inBedMs = n.presenceEndMs - n.presenceStartMs;
+    l.inBed = hoursText(l.inBedMs);
     l.times = `${clockText(new Date(n.presenceStartMs))} to ${clockText(new Date(n.presenceEndMs))}`;
     l.hr = n.heartRate ? metricText('heartRate', n.heartRate) : null;
+    l.hrBpm = n.heartRate || null;
     l.eightSleep = true;
   }
   const lines = [...byDay.values()].sort((a, b) => b.day.localeCompare(a.day));
@@ -99,6 +101,9 @@ export function NightsPage() {
         <T style={[dtext(13), { marginBottom: 12 }]} tone="dim">
           The logger didn&apos;t answer ({logger.error}); these are the hub&apos;s nights only.
         </T>
+      ) : null}
+      {lines.length > 1 ? (
+        <NightsTrend nights={[...lines].reverse().map((l) => ({ day: l.day, inBedMs: l.inBedMs, hr: l.hrBpm, eightSleep: l.eightSleep }))} />
       ) : null}
       {list}
     </DesktopPage>
@@ -124,14 +129,8 @@ function Table({ lines, wide }: { lines: Line[]; wide: boolean }) {
           <Cell flex={1.5}>
             <DCaps>In bed</DCaps>
           </Cell>
-          <Cell>
+          <Cell right>
             <DCaps>Heart rate</DCaps>
-          </Cell>
-          <Cell right>
-            <DCaps>Recorded</DCaps>
-          </Cell>
-          <Cell right>
-            <DCaps>Size</DCaps>
           </Cell>
         </View>
       ) : null}
@@ -165,36 +164,11 @@ function Table({ lines, wide }: { lines: Line[]; wide: boolean }) {
               </T>
             ) : null}
           </Cell>
-          {wide ? (
-            <>
-              <Cell>
-                <T style={main} tone={l.hr ? 'ink' : 'faint'}>
-                  {l.hr ?? '–'}
-                </T>
-              </Cell>
-              <Cell right>
-                <T style={main} tone={l.recorded ? 'ink' : 'faint'}>
-                  {l.recorded ?? 'Not recorded'}
-                </T>
-                {l.gaps ? (
-                  <T style={sub} tone="dim">
-                    {l.gaps}
-                  </T>
-                ) : null}
-              </Cell>
-              <Cell right>
-                <T style={main} tone={l.size ? 'ink' : 'faint'}>
-                  {l.size ?? '–'}
-                </T>
-              </Cell>
-            </>
-          ) : (
-            <Cell right>
-              <T style={main} tone="dim">
-                {l.hr ?? ''}
-              </T>
-            </Cell>
-          )}
+          <Cell right>
+            <T style={main} tone={l.hr ? (wide ? 'ink' : 'dim') : 'faint'}>
+              {l.hr ?? (wide ? '–' : '')}
+            </T>
+          </Cell>
         </Pressable>
       ))}
     </Glass>
