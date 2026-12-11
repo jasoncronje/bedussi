@@ -1,290 +1,83 @@
-/* The sky's colors animate between levels: registered so they interpolate */
-@property --sky-a { syntax: '<color>'; inherits: true; initial-value: #2f62d6; }
-@property --sky-b { syntax: '<color>'; inherits: true; initial-value: #122a7c; }
-@property --sky-c { syntax: '<color>'; inherits: true; initial-value: #0a1232; }
-@property --sky-d { syntax: '<color>'; inherits: true; initial-value: #060a1e; }
-@property --sky-accent { syntax: '<color>'; inherits: true; initial-value: #6aa2ff; }
-
-/* The page's navy is the ground: no plate. One 48px gutter for the log's top
-   and left and the phone's top and right. */
-.bh .ss-stage {
-  --gutter: 48px;
-  overflow: hidden;
+.demo { position: relative; container-type: inline-size; }
+.bed { width: 100%; display: block; overflow: visible; }
+.cool { --cover: #578dff; --fold: #3159df; --cuff: #9bc9ff; --stitch: #b8d9ff; }
+.warm { --cover: #ff8059; --fold: #e55533; --cuff: #ffb99b; --stitch: #ffccad; }
+.neutral { --cover: #beb3fc; --fold: #9688e8; --cuff: #e0dbff; --stitch: #edeaff; }
+.controls {
+  position: absolute;
+  inset: 61.5% 14% auto;
+  display: flex;
+  justify-content: space-between;
+  transform: translateY(-50%);
+}
+.control {
+  background: var(--paper);
+  border: max(2px, .55cqw) solid;
+  border-radius: 60px;
+  box-shadow: 0 .8cqw currentColor;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 32cqw;
+  padding: .6cqw;
+}
+.control button {
+  border: 0;
   background: transparent;
-}
-
-.bh .bh-term {
-  position: absolute;
-  top: var(--gutter);
-  left: var(--gutter);
-  width: 620px;
-  height: 520px;
-  --ss-term-bg: #111723;
-  --ss-term-path: #7d9ad6;
-}
-
-.bh .bh-term .ss-term {
-  font-size: 13px;
-  padding: 6px 20px 20px;
-}
-
-.bh .bh-log {
-  position: relative;
-  margin-top: 6px;
-  overflow: hidden;
-  /* Lines scroll up and away under a short fade */
-  mask-image: linear-gradient(to bottom, transparent 0, #000 22px);
-}
-
-.bh .bh-log__track {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-}
-
-.bh .bh-line {
-  display: flex;
-  gap: 14px;
-  height: 22px;
-  align-items: center;
-  white-space: pre;
-  color: #d5dbe6;
-}
-
-.bh .bh-dim { color: #6b778c; }
-.bh .bh-ok { color: #7fd1a8; }
-
-.bh .bh-phone {
-  position: absolute;
-  top: var(--gutter);
-  right: var(--gutter);
-}
-
-.bh .bh-rest {
-  position: absolute;
-  left: 760px;
-  top: 440px;
-  width: 0;
-  height: 0;
-}
-
-/* Compact: the phone pinned from the top, the log a short strip over the
-   phone's foot, both inset by one 16px gutter */
-.bh .ss-stage[data-layout="compact"] { --gutter: 16px; }
-
-.bh .ss-stage[data-layout="compact"] .bh-phone {
-  left: var(--gutter);
-  right: auto;
-}
-
-.bh .ss-stage[data-layout="compact"] .bh-term {
-  top: auto;
-  bottom: var(--gutter);
-  left: var(--gutter);
-  width: 326px;
-  height: auto;
-  z-index: 2;
-}
-
-.bh .ss-stage[data-layout="compact"] .bh-term .ss-term {
-  font-size: 11px;
-  padding: 4px 14px 14px;
-}
-
-.bh .ss-stage[data-layout="compact"] .bh-line { gap: 10px; }
-
-.bh .ss-stage[data-layout="compact"] .bh-rest { left: 300px; top: 330px; }
-
-/* The app, in true iOS points: the cool sky over navy, as Bedussi draws it */
-.bh .bh-phone {
-  transition: --sky-a 700ms ease, --sky-b 700ms ease, --sky-c 700ms ease, --sky-d 700ms ease, --sky-accent 400ms ease;
-}
-
-.bh .bh-phone .ss-phone__screen {
-  background: linear-gradient(180deg, var(--sky-a) 0%, var(--sky-b) 34%, var(--sky-c) 70%, var(--sky-d) 100%);
-}
-
-.bh .bh-app {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  padding: 4px 20px 0;
-  color: #f4f6fa;
-  font-family: var(--ss-font);
-}
-
-.bh .bh-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: 44px;
-  font-size: 24px;
-  font-weight: 700;
-}
-
-.bh .bh-head > svg { opacity: 0.7; }
-
-.bh .bh-power {
+  color: inherit;
+  border-radius: 100%;
   display: grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
-  margin-left: auto;
+  width: 8.5cqw;
+  height: 8.5cqw;
   padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.1);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
-  color: rgba(244, 246, 250, 0.5);
-  cursor: pointer;
-  transition: background 200ms ease, color 200ms ease, transform 120ms ease;
+  transition: transform 120ms ease;
 }
-.bh .bh-power[data-on] { color: var(--sky-accent); background: rgba(255, 255, 255, 0.16); }
-.bh .bh-power:hover { background: rgba(255, 255, 255, 0.2); }
-.bh .bh-power:active { transform: scale(0.94); }
-.bh .bh-power:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
-
-.bh .bh-off { color: rgba(244, 246, 250, 0.5); font-size: 0.64em; }
-
-.bh .bh-dial {
-  display: grid;
-  grid-template-columns: 68px 1fr 68px;
-  align-items: center;
-  height: 124px;
-}
-
-.bh .bh-key {
-  display: grid;
-  place-items: center;
-  width: 68px;
-  height: 68px;
-  padding: 0;
-  border: 0;
-  border-radius: 12px;
-  color: #f4f6fa;
-  background: rgba(255, 255, 255, 0.14);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18), 0 6px 18px rgba(4, 10, 24, 0.25);
-  transition: transform 120ms ease, background 120ms ease;
-}
-
-.bh .bh-key[data-pressed] {
-  transform: scale(0.94);
-  background: rgba(255, 255, 255, 0.24);
-}
-
-.bh .bh-number {
-  display: flex;
-  justify-content: center;
-  font-size: 112px;
-  font-weight: 600;
-  letter-spacing: -3px;
-  line-height: 1;
-}
-
-.bh .bh-status {
-  display: flex;
-  justify-content: center;
-  margin-top: -14px;
-  color: rgba(244, 246, 250, 0.66);
-  font-size: 16px;
-  font-weight: 500;
-}
-
-.bh .bh-panel {
-  border-radius: 22px;
-  background: rgba(255, 255, 255, 0.08);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
-}
-
-.bh .bh-panel__head {
+.control button:active { transform: scale(.9); }
+.control button:disabled { opacity: .35; cursor: default; }
+.control svg { width: 4.3cqw; height: auto; stroke-width: 2.6; }
+.control output {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 16px 20px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-  color: rgba(244, 246, 250, 0.6);
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
+  gap: .6cqw;
+  font: 800 4.9cqw/1 var(--display);
+  letter-spacing: -.05em;
 }
-
-.bh .bh-switch {
-  position: relative;
-  width: 62px;
-  height: 28px;
-  border-radius: 14px;
-  background: #3f86f0;
+@media (hover: hover) {
+  .control button:enabled:hover { background: #e6e3f8; }
 }
-
-.bh .bh-switch::after {
-  content: '';
-  position: absolute;
-  top: 2px;
-  right: 2px;
-  width: 38px;
-  height: 24px;
-  border-radius: 12px;
-  background: #fff;
+@media (prefers-reduced-motion: no-preference) {
+  .pillow { animation: settle 640ms ease-out backwards; }
+  .pillow + .pillow { animation-delay: 110ms; }
+  .quilt { animation: unfold 520ms cubic-bezier(.23, 1, .32, 1) backwards; }
+  .control { animation: appear 400ms 260ms cubic-bezier(.23, 1, .32, 1) backwards; }
+  .control + .control { animation-delay: 370ms; }
+  @keyframes settle {
+    0% { opacity: 0; transform: translateY(-48px); }
+    60% { opacity: 1; transform: translateY(6px); }
+    80% { transform: translateY(-4px); }
+  }
+  @keyframes unfold {
+    from { transform: translateY(32px); opacity: 0; }
+  }
+  @keyframes appear {
+    from { transform: scale(.94) translateY(16px); opacity: 0; }
+  }
+  .drift { animation: rise 3s ease-in-out infinite; }
+  .spark { animation: twinkle 3s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+  .bed > g:nth-child(odd) .spark { animation-delay: -1.5s; }
+  @keyframes rise {
+    0%, 100% { transform: translateY(6px); }
+    50% { transform: translateY(-14px); }
+  }
+  @keyframes twinkle {
+    50% { transform: scale(.76) rotate(15deg); }
+  }
 }
-
-.bh .bh-phases {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 12px;
-  padding: 16px 20px 18px;
+@media (max-width: 480px) {
+  .controls { inset-inline: 10%; }
+  .control { width: 37cqw; }
+  .control button { width: 10cqw; height: 10cqw; }
+  .control svg { width: 5cqw; }
+  .control output { font-size: 5.3cqw; }
 }
-
-.bh .bh-phase {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  color: rgba(244, 246, 250, 0.5);
-}
-
-.bh .bh-phase[data-on] { color: var(--sky-accent); }
-
-.bh .bh-phase__value { font-size: 26px; line-height: 1.15; }
-
-.bh .bh-phase__rule {
-  height: 3px;
-  border-radius: 2px;
-  background: rgba(255, 255, 255, 0.14);
-}
-
-.bh .bh-phase[data-on] .bh-phase__rule { background: var(--sky-accent); }
-
-.bh .bh-phase__name { font-size: 15px; color: rgba(244, 246, 250, 0.5); }
-
-.bh .bh-alarm {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 18px 20px;
-}
-
-.bh .bh-alarm__time { font-size: 40px; font-weight: 500; }
-
-/* The digits are the centered box; the minus hangs off their left */
-.bh .bh-level { position: relative; display: inline-flex; }
-.bh .bh-level__sign { position: absolute; right: 100%; opacity: 0; transition: opacity 200ms ease; }
-.bh .bh-level__sign[data-show] { opacity: 1; }
-.bh .bh-phase .bh-level__sign { position: static; }
-.bh .bh-level__sign { margin-right: 0.04em; }
-
-/* The journal: one line per command, as bedussi-hub logs it */
-.bh .bh-term .ss-term { font-size: 12px; }
-.bh .bh-line { gap: 0; }
-.bh .bh-cmd { color: #9fc0ff; }
-.bh .bh-num { color: #f0b48a; }
-
-.bh .ss-stage[data-layout="compact"] .bh-term .ss-term { font-size: 10px; padding: 4px 12px 12px; }
-.bh .ss-stage[data-layout="compact"] .bh-unit { display: none; }
-
-/* The keys are real buttons: a visitor's press takes over from the story */
-.bh .bh-key { cursor: pointer; font: inherit; }
-.bh .bh-key:hover { background: rgba(255, 255, 255, 0.2); }
-.bh .bh-key:active { transform: scale(0.94); background: rgba(255, 255, 255, 0.26); }
-.bh .bh-key:focus-visible { outline: 3px solid #6aa2ff; outline-offset: 3px; }
-.bh .bh-key:disabled { cursor: default; opacity: 0.45; }

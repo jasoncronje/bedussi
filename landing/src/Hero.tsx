@@ -1,310 +1,104 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
-import { Collapse, Count, Phone, Prompt, Stage, States, Window, type Act } from './kit'
+import { useState } from 'react'
+import { Minus, Plus, Snowflake, Sun, Thermometer } from 'lucide-react'
 import './hero.css'
 
-// Bedussi's hero, a device pair on the page's navy ground. The hub's log is
-// the hero window, pinned top-left and running off the bottom; the phone
-// straddles its right edge over the log's empty margin. On its own it plays
-// one story: a finger taps cooler twice, then warmer twice, and the hub logs
-// each command exactly as bedussi-hub writes it (api.rs: `command {cmd:?}
-// done`). The log is a conveyor: each loop appends the same four lines, so
-// the window reads the same at every seam.
-//
-// The keys are real buttons. The first press stops the story and hands the
-// phone to the visitor: each press logs the command the app would send, and
-// the bed follows the set level a step at a time.
-
-/** A command the hub logs: a level, or the side's power. */
-type Cmd = { level: number } | { power: boolean }
-type Line = Cmd & { id: number; open: boolean }
-type S = {
-  level: number
-  /** What the bed has reached; trails the set level so the status reads "Cooling". */
-  bed: number
-  /** The side's power; off, the bed stops and the keys rest. */
-  on: boolean
-}
-
-// The app's range, −10 to +10; the hub's levels are ten times that
-const MIN = -10
-const MAX = 10
-
-// One loop's lines: two taps cooler, two warmer
-const PATTERN = [-3, -4, -3, -2]
-
-const WINDOW = { wide: 14, compact: 4 }
-
-// The opening log is the tail of the pattern repeated: after a loop appends
-// the pattern again, the last lines read exactly as these do. The log lives
-// outside the scene state: it only ever grows, so the loop needs no reset
-// for it.
-const OPENING: Line[] = Array.from({ length: 5 }, () => PATTERN)
-  .flat()
-  .slice(-WINDOW.wide - 2)
-  .map((level, i) => ({ id: i, level, open: true }))
-
-const initial: S = { level: -2, bed: -2, on: true }
-
-type Logger = (cmd: Cmd) => Promise<void>
-
-// The app's sky, from ios/Bedussi/Design/SkyPalette.swift (dark) and
-// Mood.temperature: any set level reads cool or warm at once and deepens
-// toward the limit; 0 is neutral.
-const SKY = {
-  neutral: [0x0b0b0e, 0x1b1c21, 0x2c2d34, 0x101114],
-  cool: [0x060a1e, 0x122a7c, 0x2f62d6, 0x0a1232],
-  warm: [0x180506, 0x7a1410, 0xd0342a, 0x230708],
-}
-const ACCENT = { neutral: [0xc9ccd6], cool: [0x6aa2ff], warm: [0xff8a78] }
-const mixHex = (a: number, b: number, t: number) => {
-  const ch = (n: number, s: number) => (n >> s) & 0xff
-  const c = (s: number) => Math.round(ch(a, s) + (ch(b, s) - ch(a, s)) * t)
-  return `rgb(${c(16)}, ${c(8)}, ${c(0)})`
-}
-function skyFor(level: number): CSSProperties {
-  const side = level < 0 ? 'cool' : 'warm'
-  const t = level === 0 ? 0 : 0.4 + 0.6 * Math.min(Math.abs(level) / 10, 1)
-  const [d, b, a, c] = SKY.neutral.map((n, i) => mixHex(n, SKY[side][i], t))
-  return {
-    ['--sky-a' as string]: a,
-    ['--sky-b' as string]: b,
-    ['--sky-c' as string]: c,
-    ['--sky-d' as string]: d,
-    ['--sky-accent' as string]: mixHex(ACCENT.neutral[0], ACCENT[side][0], level === 0 ? 0 : 1),
-  }
-}
-
-const minus = (n: number) => (n < 0 ? `−${-n}` : `${n}`)
-
-const statusOf = ({ level, bed, on }: S) =>
-  !on ? 'Bed is off' : level === bed ? `Bed at ${minus(bed)}` : `${level < bed ? 'Cooling' : 'Warming'} · bed at ${minus(bed)}`
-
-// Every status the side can show, so the line holds one box and only crossfades
-const STATE_NODES: Record<string, string> = {}
-for (let bed = MIN; bed <= MAX; bed++)
-  for (const level of [bed - 1, bed, bed + 1]) {
-    const t = statusOf({ level, bed, on: true })
-    STATE_NODES[t] = t
-  }
-STATE_NODES['Bed is off'] = 'Bed is off'
-
-/** A level whose digits roll; the minus hangs off the left so the digits center. */
-function Level({ value, duration = 260 }: { value: number; duration?: number }) {
+function TemperatureEffect({ level, x }: { level: number; x: number }) {
+  if (!level) return null
+  const cool = level < 0
+  const lift = Math.abs(level) * 2
   return (
-    <span className="bh-level">
-      <span className="bh-level__sign" data-show={value < 0 || undefined} aria-hidden>
-        −
-      </span>
-      <Count value={Math.abs(value)} duration={duration} aria-label={minus(value)} />
-    </span>
+    <g transform={`translate(${x} ${42 - lift})`} stroke={cool ? '#2458ea' : '#e54e29'}>
+      {[-1, 0, 1].map(i => (
+        <g key={i} transform={`translate(${i * 58} ${i === 0 ? -12 : 6})`}>
+          <g className="drift" style={{ animationDelay: `${i * 0.6 - 1.2}s` }}>
+            {cool ? (
+              <Snowflake x="-20" y="-20" size={40} stroke="inherit" strokeWidth={2.2} />
+            ) : (
+              <path d="M-4 17C-19 0 16-2 2-23" strokeWidth="7" />
+            )}
+          </g>
+        </g>
+      ))}
+    </g>
   )
 }
 
-async function tap(a: Act<S>, log: Logger, key: 'cooler' | 'warmer', level: number) {
-  await a.click(key)
-  a.put({ level })
-  await a.wait(260)
-  await log({ level })
-  await a.wait(300)
-}
-
-async function play(a: Act<S>, log: Logger) {
-  await a.wait(900)
-  await tap(a, log, 'cooler', -3)
-  await a.wait(700)
-  await tap(a, log, 'cooler', -4)
-  await a.wait(900)
-  // The bed starts to follow
-  a.put({ bed: -3 })
-  await a.wait(1600)
-  a.mark('payoff')
-  await a.wait(1200)
-  await tap(a, log, 'warmer', -3)
-  await a.wait(700)
-  await tap(a, log, 'warmer', -2)
-  await a.wait(800)
-  a.put({ bed: -2 })
-  await a.move('rest')
-  await a.wait(1400)
-}
-
-/** One line of the hub's journal, as bedussi-hub logs a direct command. */
-function LogLine({ line }: { line: Line }) {
+function Pillow({ right }: { right: boolean }) {
   return (
-    <div className="bh-line">
-      <span className="bh-dim bh-unit">bedussi-hub: </span>
-      <span>
-        command{' '}
-        {'level' in line ? (
-          <>
-            <span className="bh-cmd">SetLevel</span> {'{'} zone: Left, level: <span className="bh-num">{line.level * 10}</span> {'}'}
-          </>
-        ) : (
-          <>
-            <span className="bh-cmd">SetPower</span> {'{'} zone: Left, is_on: <span className="bh-num">{String(line.power)}</span> {'}'}
-          </>
-        )}{' '}
-        <span className="bh-ok">done</span>
-      </span>
-    </div>
+    <g transform={right ? 'translate(640 0) scale(-1 1)' : undefined}>
+      <path fill="#e3e1f4" d="M110 211Q108 196 129 136L298 135L309 204Q311 226 289 227H132Q109 229 110 211Z" />
+      <path fill="#fffefa" d="M112 192Q111 185 121 174L135 136Q126 113 158 121Q221 110 278 120Q303 110 299 138L307 185Q314 209 289 201Q222 210 135 201Q103 210 112 192Z" />
+      <path d="M136 135l13 7M299 137l-10 8M132 201l13-12M288 201l-8-9" strokeWidth="3.5" />
+      <path d="M163 133Q202 125 237 129" stroke="#e2def1" strokeWidth="7" />
+    </g>
   )
 }
 
-function Log({ lines, show }: { lines: Line[]; show: number }) {
-  // Keep two lines above the window mounted so they scroll away, not vanish
-  const kept = lines.slice(-(show + 2))
+function Spark({ x, y, size = 1 }: { x: number; y: number; size?: number }) {
   return (
-    <div className="bh-log" style={{ height: show * 22 }}>
-      <div className="bh-log__track">
-        {kept.map((l) => (
-          <Collapse key={l.id} open={l.open}>
-            <LogLine line={l} />
-          </Collapse>
-        ))}
-      </div>
-    </div>
+    <g transform={`translate(${x} ${y}) scale(${size})`}>
+      <path className="spark" fill="#ffce38" strokeWidth="3.5" d="M0-22Q3-3 17 0Q3 3 0 22Q-3 3-17 0Q-3-3 0-22Z"/>
+    </g>
   )
 }
 
-function App({ s, layout, onStep, onPower }: { s: S; layout: 'wide' | 'compact'; onStep: (step: -1 | 1) => void; onPower: () => void }) {
-  const shown = s.level
-  const status = statusOf(s)
+function Quilt({ level, right }: { level: number; right: boolean }) {
+  const tone = level < 0 ? 'cool' : level > 0 ? 'warm' : 'neutral'
   return (
-    <div className="bh-app">
-      <div className="bh-head">
-        <span>Me</span>
-        <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden>
-          <path d="M3 5.5 7 9.5l4-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-        <button type="button" className="bh-power" data-target="power" data-on={s.on || undefined} aria-label={s.on ? 'Turn the bed off' : 'Turn the bed on'} aria-pressed={s.on} onClick={onPower}>
-          <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden>
-            <path d="M9 2.5v6M5.2 5a5.5 5.5 0 1 0 7.6 0" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-          </svg>
-        </button>
-      </div>
-      <div className="bh-dial">
-        <button type="button" className="bh-key" data-target="cooler" aria-label="Cooler" disabled={!s.on || shown <= MIN} onClick={() => onStep(-1)}>
-          <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden>
-            <path d="M5 11h12" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
-          </svg>
-        </button>
-        <div className="bh-number">
-          <States value={s.on ? 'on' : 'off'} states={{ on: <Level value={shown} />, off: <span className="bh-off">Off</span> }} />
-        </div>
-        <button type="button" className="bh-key" data-target="warmer" aria-label="Warmer" disabled={!s.on || shown >= MAX} onClick={() => onStep(1)}>
-          <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden>
-            <path d="M5 11h12M11 5v12" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
-          </svg>
-        </button>
-      </div>
-      <div className="bh-status">
-        <States value={status} states={STATE_NODES} />
-      </div>
-      <div className="bh-panel">
-        <div className="bh-panel__head">
-          <span>Tonight</span>
-        </div>
-        <div className="bh-phases">
-          {[
-            { name: 'Bedtime', level: 0 },
-            { name: 'Night', level: shown, on: true },
-            { name: 'Dawn', level: 0 },
-          ].map((p) => (
-            <div key={p.name} className="bh-phase" data-on={p.on || undefined}>
-              <span className="bh-phase__value">
-                <Level value={p.level} />
-              </span>
-              <span className="bh-phase__rule" />
-              <span className="bh-phase__name">{p.name}</span>
-            </div>
-          ))}
-        </div>
-      </div>
-      {layout === 'wide' && (
-        <div className="bh-panel">
-          <div className="bh-panel__head">
-            <span>Alarm</span>
-          </div>
-          <div className="bh-alarm">
-            <span className="bh-alarm__time">6:30 AM</span>
-            <span className="bh-switch" aria-hidden />
-          </div>
-        </div>
-      )}
+    <g transform={right ? 'translate(640 0) scale(-1 1)' : undefined}>
+      <g className={`quilt ${tone}`}>
+        <path fill="var(--cover)" d="M320 222Q240 212 143 221Q110 223 99 248L45 366Q32 389 39 427Q42 444 67 446Q184 455 320 448Z"/>
+        <path fill="var(--fold)" d="M320 386Q207 394 80 383Q46 380 45 407L43 435Q49 445 67 446Q184 455 320 448Z" stroke="none"/>
+        <path fill="none" strokeWidth="3" d="M44 431L46 404Q47 378 80 383Q207 394 320 386M110 382l12-26M273 388l-3-14"/>
+        <path fill="var(--cuff)" d="M320 212Q230 200 133 209Q104 210 96 227L88 248Q85 261 103 262Q212 255 320 266Z"/>
+        <path fill="none" stroke="var(--stitch)" strokeWidth="3" strokeDasharray="8 10" d="M96 250Q208 243 312 254M52 430Q189 441 310 434"/>
+        <path stroke="var(--stitch)" strokeWidth="3" d="M161 265L131 375M238 268L222 379M80 310Q185 305 312 316" />
+      </g>
+    </g>
+  )
+}
+
+function Control({ side, level, change }: { side: string; level: number; change: (value: number) => void }) {
+  const Icon = level < 0 ? Snowflake : level > 0 ? Sun : Thermometer
+  return (
+    <div className="control" role="group" aria-label={`${side} temperature demo`}>
+      <button aria-label={`Cool ${side} side`} disabled={level === -10} onClick={() => change(level - 1)}><Minus /></button>
+      <output aria-label={`${side} level`}>
+        <Icon color={level < 0 ? '#275bee' : level > 0 ? '#e54d21' : 'currentColor'} />
+        {level > 0 ? '+' : level < 0 ? '−' : ''}{Math.abs(level)}
+      </output>
+      <button aria-label={`Warm ${side} side`} disabled={level === 10} onClick={() => change(level + 1)}><Plus /></button>
     </div>
   )
 }
 
 export default function Hero() {
-  const [log, setLog] = useState(OPENING)
-  const next = useRef(OPENING.length)
-  // A new line mounts closed, then opens, so it grows in and carries the log up
-  const append = useCallback<Logger>(async (cmd) => {
-    const id = next.current++
-    setLog((l) => [...l.slice(-40), { ...cmd, id, open: false }])
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
-    setLog((l) => l.map((x) => (x.id === id ? { ...x, open: true } : x)))
-  }, [])
-  const script = useCallback((a: Act<S>) => play(a, append), [append])
-
-  // The scene the story is showing, so a visitor's first press starts from it
-  const scene = useRef<S>(initial)
-  // Null while the story plays; the visitor's side once they press a key
-  const [live, setLive] = useState<S | null>(null)
-
-  const step = useCallback(
-    (dir: -1 | 1) => {
-      const from = live ?? scene.current
-      const level = Math.max(MIN, Math.min(MAX, from.level + dir))
-      if (!from.on || level === from.level) return
-      setLive({ ...from, level })
-      void append({ level })
-    },
-    [live, append],
-  )
-
-  // The power key sends setPower, as the app's Off does
-  const power = useCallback(() => {
-    const from = live ?? scene.current
-    const on = !from.on
-    setLive({ ...from, on })
-    void append({ power: on })
-  }, [live, append])
-
-  // The bed follows the set level a step at a time
-  useEffect(() => {
-    if (!live || !live.on || live.bed === live.level) return
-    const id = window.setTimeout(() => setLive((s) => s && { ...s, bed: s.bed + Math.sign(s.level - s.bed) }), 1400)
-    return () => window.clearTimeout(id)
-  }, [live])
-
+  const [left, setLeft] = useState(-3)
+  const [right, setRight] = useState(2)
   return (
-    <Stage<S>
-      width={960}
-      height={470}
-      compact={{ below: 720, width: 358, height: 560 }}
-      theme="dark"
-      initial={initial}
-      poster={{ level: -4, bed: -3, on: true }}
-      script={live ? undefined : script}
-      cursor={live ? undefined : { at: { wide: { x: 760, y: 440 }, compact: { x: 300, y: 330 } }, style: 'touch' }}
-      className="bh"
-    >
-      {(s, _rect, layout) => {
-        if (!live) scene.current = s
-        return (
-          <>
-            <Window chrome="terminal" title="root@pod — ssh" className="bh-term">
-              <Prompt path="~">journalctl -fu bedussi-hub -o cat</Prompt>
-              <Log lines={log} show={WINDOW[layout]} />
-            </Window>
-            <Phone width={layout === 'compact' ? 326 : 340} frame="pro" dark className="bh-phone" time="10:41" style={skyFor((live ?? s).on ? (live ?? s).level : 0)}>
-              <App s={live ?? s} layout={layout} onStep={step} onPower={power} />
-            </Phone>
-            <span className="bh-rest" data-target="rest" />
-          </>
-        )
-      }}
-    </Stage>
+    <div className="demo">
+      <svg className="bed" viewBox="0 0 640 510" fill="none" stroke="currentColor" strokeWidth="5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+        <ellipse cx="320" cy="470" rx="300" ry="26" fill="#dedaf7" stroke="none"/>
+        <Spark x={63} y={137} />
+        <Spark x={569} y={67} size={0.8} />
+        <Spark x={591} y={189} size={1.2} />
+        <Spark x={37} y={255} size={0.65} />
+        <path fill="#aca1f7" d="M109 276V119Q109 79 153 79H487Q531 79 531 119V276Z"/>
+        <path fill="#d0c8ff" d="M125 252V124Q125 95 156 95H484Q515 95 515 124V252Z"/>
+        <TemperatureEffect x={212} level={left} />
+        <TemperatureEffect x={428} level={right} />
+        <g className="pillow"><Pillow right={false} /></g>
+        <g className="pillow"><Pillow right /></g>
+        <path fill="#9386df" d="M71 415L74 469Q75 479 88 479H106Q115 479 117 470L121 454H519L523 470Q525 479 534 479H552Q565 479 566 469L569 415Z"/>
+        <Quilt level={left} right={false} />
+        <Quilt level={right} right />
+        <path fill="#fffef7" d="M302 386h36v31h-36z" strokeWidth="3" />
+        <path fill="currentColor" stroke="none" fillRule="evenodd" d="M310 393h6v7h8q7 0 7 7v4h-21zM316 405v2h9q0-2-2-2z" />
+      </svg>
+      <div className="controls">
+        <Control side="left" level={left} change={setLeft} />
+        <Control side="right" level={right} change={setRight} />
+      </div>
+    </div>
   )
 }

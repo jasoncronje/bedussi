@@ -1,6 +1,6 @@
 # Bedussi landing page
 
-The one-page site at https://bedussi.app/. React and Vite, with the hero demo built on the Stageshow kit (`src/kit/`, MIT, copied in unchanged).
+The one-page site at https://bedussi.app/. React and Vite.
 
 ```sh
 npm ci

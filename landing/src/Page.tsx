@@ -1,3 +1,4 @@
+import { ArrowRight, ArrowUpRight, CloudOff, UserRoundMinus, CreditCard, CodeXml } from 'lucide-react'
 import Features from './Features'
 import Hero from './Hero'
 import Platforms from './Platforms'
@@ -17,52 +18,76 @@ function GitHubMark() {
 export default function Page() {
   return (
     <div className="pg">
-      <header className="pg-nav">
+      <header className="pg-nav wrap">
         <a href="./" className="pg-brand" aria-label="Bedussi home">
           <img src={wordmark} alt="bedussi" height={22} />
         </a>
-        <nav>
-          <a href={DOCS}>Docs</a>
-          <a href={REPO} className="pg-gh">
-            <GitHubMark /> GitHub
-          </a>
+        <nav aria-label="Main">
+          <a href="#features">Features</a>
+          <a href="#apps">Apps</a>
+          <a href="#setup">Setup</a>
+          <a href={DOCS}>Docs <ArrowUpRight size={16} /></a>
         </nav>
+        <a href={REPO} className="button outline"><GitHubMark /> GitHub</a>
       </header>
 
       <main>
-        <section className="pg-hero">
-          <h1>Sleep on your own network.</h1>
-          <p className="pg-lede">
-            Local control for the Eight Sleep Pod. Bedussi puts one small program on the Pod’s own hub and pairs it with apps
-            for iPhone, Android and the web. No cloud, no account, no subscription.
-          </p>
-          <div className="pg-ctas">
-            <a className="pg-btn pg-btn--primary" href={REPO}>
-              <GitHubMark /> View on GitHub
-            </a>
-            <a className="pg-btn" href={DOCS}>
-              Read the docs
-            </a>
+        <section className="hero wrap">
+          <div>
+            <h1>Your bed.<br /><span>Your rules.</span></h1>
+            <p>Run your Eight Sleep Pod on your own network. Set each side’s temperature, nightly routine and alarms with Bedussi.</p>
+            <div className="actions">
+              <a className="button" href="#setup">Get started <ArrowRight size={20} /></a>
+              <a className="text-link" href={DOCS}>Read the docs <ArrowUpRight size={18} /></a>
+            </div>
+          </div>
+          <Hero />
+        </section>
+        <div className="strip">
+          <ul className="wrap">
+            <li><CloudOff /> No cloud</li>
+            <li><UserRoundMinus /> No account</li>
+            <li><CreditCard /> No subscription</li>
+            <li><CodeXml /> Open source</li>
+          </ul>
+        </div>
+        <Features />
+        <Platforms />
+        <section id="setup" className="wrap setup">
+          <div>
+            <h2>Before you start</h2>
+            <p>Bedussi runs on a Pod 4 hub with a Pod 5 Base. It needs root access through the hub’s serial console. Opening the hub likely voids your warranty.</p>
+            <p>This is an independent project with no official support.</p>
+            <a className="button" href="/docs/install/">Installation guide <ArrowUpRight size={20} /></a>
+          </div>
+          <div>
+            <details>
+              <summary>How does my phone connect?</summary>
+              <p>Scan a QR code to pair your phone. The app pins the hub’s certificate and encrypts every request on your home network.</p>
+            </details>
+            <details>
+              <summary>Where does my data go?</summary>
+              <p>One small Rust program runs the bed and stores data on the hub. Bedussi sends no telemetry. An optional Docker logger saves sensor data beyond the hub’s 30-day window.</p>
+            </details>
+            <details>
+              <summary>What else can the hub do?</summary>
+              <p>Turn each side on or off, prime the Pod and install signed updates. Shadow mode lets you observe the bed before Bedussi takes control.</p>
+            </details>
+            <details>
+              <summary>Can I switch back to Eight Sleep?</summary>
+              <p>If Bedussi stops, the bed keeps its last state. To return to Eight Sleep, run the restore script, reset the firmware and set up the Pod again in the Eight Sleep app.</p>
+            </details>
           </div>
         </section>
-
-        <div className="pg-demo">
-          <Hero />
-          <p className="pg-try">Press − or + on the phone to send a command and watch the hub log it.</p>
-        </div>
-
-        <Platforms />
-
-        <Features />
       </main>
 
-      <footer className="pg-foot">
+      <footer className="pg-foot wrap">
         <p>
           Bedussi builds on the protocol work and root method of{' '}
           <a href="https://github.com/throwaway31265/free-sleep">free-sleep</a>. It is an independent project, not affiliated
           with or endorsed by Eight Sleep. Eight Sleep and Pod are trademarks of their owner. MIT licensed.
         </p>
-        <a href={REPO} className="pg-gh">
+        <a href={REPO} className="text-link">
           <GitHubMark /> Source on GitHub
         </a>
       </footer>
