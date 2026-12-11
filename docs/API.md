@@ -87,7 +87,7 @@ On iOS this means a `URLSessionDelegate` that handles `NSURLAuthenticationMethod
 | `GET /v1/mqtt` | yes | Home Assistant over MQTT: the broker settings without the password, and the link's status. See [MQTT](#mqtt) |
 | `PUT /v1/mqtt` | yes | Changes the broker settings (only the fields sent). The same reply as `GET`; 400 bad settings |
 | `GET /v1/devices` | yes | `{"devices":[{"id","name","createdMs","lastSeenMs"}],"you":"<your id>"}` |
-| `DELETE /v1/devices/<id>` | yes | `{"ok":true}`; 404 unknown id |
+| `DELETE /v1/devices/<id>` | yes | `{"ok":true}`; 404 unknown id. The device's token stops working at once, and its open `/v1/events` and `/v1/raw` streams end |
 | `POST /v1/imports/eight-sleep` | yes | `{"profileId":"<id>","nights":[...]}`, at most 60 nights. Stores each night under the profile, replacing the same day. `{"saved":n}`; 400 if the profile id or any night is bad (then none is stored). See Eight Sleep import |
 | `GET /v1/imports/eight-sleep` | yes | `{"profiles":{"<id>":{"nights","first","last"}}}`, ids lower case, days as `YYYY-MM-DD` |
 | `GET /v1/imports/eight-sleep/<profile id>` | yes | `{"nights":[...]}`, most recent first. `?limit=` (default 30, at most 400), `?before=YYYY-MM-DD` to page back |

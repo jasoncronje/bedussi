@@ -237,6 +237,12 @@ impl Devices {
         Ok(true)
     }
 
+    /// Whether a device is still paired.
+    #[must_use]
+    pub fn has(&self, id: &str) -> bool {
+        self.list.iter().any(|d| d.id == id)
+    }
+
     #[must_use]
     pub fn list(&self) -> Vec<DeviceInfo> {
         self.list

@@ -42,6 +42,11 @@ impl Shared {
     }
 
     /// Runs `f` on the state; if it returns true, wakes the SSE clients.
+    /// Wakes every SSE client, e.g. so a revoked device's stream ends now.
+    fn wake(&self) {
+        self.update(|_| true);
+    }
+
     pub fn update(&self, f: impl FnOnce(&mut HubState) -> bool) {
         let mut g = lock(&self.inner);
         if f(&mut g.0) {
@@ -242,9 +247,10 @@ pub fn read_head<R: BufRead>(r: &mut R) -> io::Result<(Request, u64)> {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Reply {
     Json(u16, String),
-    Events,
-    /// The raw-data feed, resuming after `after` from `epoch` (raw.rs).
-    Raw(Option<u64>, Option<String>),
+    /// The state stream, for this device id.
+    Events(String),
+    /// The raw-data feed, resuming after `after` from `epoch` (raw.rs), for this device id.
+    Raw(Option<u64>, Option<String>, String),
     /// A file to stream and then delete, with the name to save it as.
     TempFile(PathBuf, String),
     /// Plain text (`text/plain; charset=utf-8`), 200.
@@ -326,9 +332,9 @@ pub fn route(app: &App, req: &Request, now_ms: u64) -> Reply {
 
     match (m, req.path.as_str()) {
         ("GET", "/v1/state") => Reply::Json(200, app.shared.snapshot().0),
-        ("GET", "/v1/events") => Reply::Events,
+        ("GET", "/v1/events") => Reply::Events(device.clone()),
         ("GET", RAW) => match crate::raw::parse_query(&req.query) {
-            Ok((after, epoch)) => Reply::Raw(after, epoch),
+            Ok((after, epoch)) => Reply::Raw(after, epoch, device.clone()),
             Err(e) => err(400, &e),
         },
         ("GET", "/v1/storage") => match app.store.stats() {
@@ -379,6 +385,8 @@ pub fn route(app: &App, req: &Request, now_ms: u64) -> Reply {
             match lock(&app.devices).revoke(id) {
                 Ok(true) => {
                     eprintln!("bedussi-hub: revoked device {id}");
+                    // Its open streams check on waking and end.
+                    app.shared.wake();
                     ok(&json!({"ok": true}))
                 }
                 Ok(false) => err(404, "no such device"),
@@ -1113,10 +1121,15 @@ fn handle(tcp: TcpStream, cfg: Arc<ServerConfig>, app: &App) -> io::Result<()> {
         None => write_json(&mut tls, 400, r#"{"error":"bad request"}"#),
         Some(reply) => match reply {
             Reply::Json(code, body) => write_json(&mut tls, code, &body),
-            Reply::Events => events(&mut tls, &app.shared),
-            Reply::Raw(after, epoch) => {
-                crate::raw::stream(&mut tls, &app.raw, after, epoch.as_deref(), Duration::from_secs(15))
-            }
+            Reply::Events(device) => events(&mut tls, &app.shared, || lock(&app.devices).has(&device)),
+            Reply::Raw(after, epoch, device) => crate::raw::stream(
+                &mut tls,
+                &app.raw,
+                after,
+                epoch.as_deref(),
+                Duration::from_secs(15),
+                || lock(&app.devices).has(&device),
+            ),
             Reply::Text(body) => write_text(&mut tls, &body),
             Reply::TempFile(path, name) => {
                 let r = write_file(&mut tls, &path, &name);
@@ -1130,17 +1143,24 @@ fn handle(tcp: TcpStream, cfg: Arc<ServerConfig>, app: &App) -> io::Result<()> {
     result
 }
 
-fn events<W: Write>(w: &mut W, shared: &Shared) -> io::Result<()> {
+/// Streams state until the client goes away or its device is revoked.
+fn events<W: Write>(w: &mut W, shared: &Shared, paired: impl Fn() -> bool) -> io::Result<()> {
     w.write_all(
         b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: keep-alive\r\n\r\n",
     )?;
     let (mut body, mut seen) = shared.snapshot();
     loop {
+        if !paired() {
+            return Ok(());
+        }
         w.write_all(format!("event: state\ndata: {body}\n\n").as_bytes())?;
         w.flush()?;
         // Coalesce bursts: at most one event a second.
         thread::sleep(Duration::from_secs(1));
         while !shared.wait_change(seen, Duration::from_secs(15)) {
+            if !paired() {
+                return Ok(());
+            }
             w.write_all(b": keepalive\n\n")?;
             w.flush()?;
         }
@@ -1228,8 +1248,8 @@ pub(crate) mod tests {
         };
         match route(app, &r, 1000) {
             Reply::Json(c, b) => (c, serde_json::from_str(&b).unwrap()),
-            Reply::Events => (0, serde_json::Value::Null),
-            Reply::Raw(after, epoch) => (1, json!({"after": after, "epoch": epoch})),
+            Reply::Events(_) => (0, serde_json::Value::Null),
+            Reply::Raw(after, epoch, _) => (1, json!({"after": after, "epoch": epoch})),
             Reply::Text(t) => (200, serde_json::Value::String(t)),
             Reply::TempFile(p, _) => {
                 let ok = p.exists();
@@ -1684,6 +1704,27 @@ pub(crate) mod tests {
         assert!(!shared.wait_change(0, Duration::from_millis(10)));
         shared.update(|_| true);
         assert!(shared.wait_change(0, Duration::from_millis(10)));
+    }
+
+    #[test]
+    fn revoking_ends_the_device_stream() {
+        let a = app(None);
+        let t = paired(&a);
+        let (_, v) = call(&a, "GET", "/v1/devices", Some(&t), "");
+        let id = v["you"].as_str().unwrap().to_owned();
+        let started = std::time::Instant::now();
+        thread::scope(|s| {
+            let stream = s.spawn(|| {
+                let mut out = Vec::new();
+                events(&mut out, &a.shared, || lock(&a.devices).has(&id)).map(|()| out)
+            });
+            thread::sleep(Duration::from_millis(200));
+            assert_eq!(call(&a, "DELETE", &format!("/v1/devices/{id}"), Some(&t), "").0, 200);
+            let out = String::from_utf8(stream.join().unwrap().unwrap()).unwrap();
+            assert_eq!(out.matches("event: state").count(), 1, "{out}");
+        });
+        // Ended on the revoke's wake-up, not the 15 s keepalive.
+        assert!(started.elapsed() < Duration::from_secs(5));
     }
 
     #[test]

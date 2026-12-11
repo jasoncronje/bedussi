@@ -155,7 +155,15 @@ pub fn parse_query(query: &str) -> Result<(Option<u64>, Option<String>), String>
 
 /// Streams the feed to `w` until the client goes away. `wait` is how long to
 /// wait for data before a keepalive.
-pub fn stream<W: Write>(w: &mut W, feed: &Feed, after: Option<u64>, epoch: Option<&str>, wait: Duration) -> io::Result<()> {
+/// Ends when the client goes away or `paired` turns false (device revoked).
+pub fn stream<W: Write>(
+    w: &mut W,
+    feed: &Feed,
+    after: Option<u64>,
+    epoch: Option<&str>,
+    wait: Duration,
+    paired: impl Fn() -> bool,
+) -> io::Result<()> {
     let s = feed.start(after, epoch);
     w.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n")?;
     w.write_all(
@@ -166,6 +174,9 @@ pub fn stream<W: Write>(w: &mut W, feed: &Feed, after: Option<u64>, epoch: Optio
     let mut from = s.from;
     loop {
         let recs = feed.read(from, 512, wait);
+        if !paired() {
+            return Ok(());
+        }
         if recs.is_empty() {
             w.write_all(b": keepalive\n")?;
         } else {
@@ -296,7 +307,7 @@ mod tests {
     fn streams_head_records_and_keepalive() {
         let f = feed(3);
         let mut w = Cut { out: Vec::new(), left: 4 };
-        assert!(stream(&mut w, &f, Some(1), Some("e1"), Duration::ZERO).is_err());
+        assert!(stream(&mut w, &f, Some(1), Some("e1"), Duration::ZERO, || true).is_err());
         let text = String::from_utf8(w.out).unwrap();
         let body = text.split("\r\n\r\n").nth(1).unwrap();
         let lines: Vec<&str> = body.lines().collect();
@@ -304,5 +315,15 @@ mod tests {
         assert_eq!(lines[1], "2 101 rawmem.sens.piezo 01ab");
         assert_eq!(lines[2], "3 102 rawmem.sens.piezo 02ab");
         assert_eq!(lines[3], ": keepalive");
+    }
+
+    #[test]
+    fn ends_when_the_device_is_revoked() {
+        let f = feed(3);
+        let mut w = Cut { out: Vec::new(), left: 100 };
+        assert!(stream(&mut w, &f, Some(1), Some("e1"), Duration::ZERO, || false).is_ok());
+        let text = String::from_utf8(w.out).unwrap();
+        let body = text.split("\r\n\r\n").nth(1).unwrap();
+        assert_eq!(body.lines().count(), 1, "{body}");
     }
 }
