@@ -19,7 +19,8 @@
         "monochromeImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#254EEE"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "permissions": ["android.permission.SCHEDULE_EXACT_ALARM"]
     },
     "web": {
       "output": "single",
@@ -39,7 +40,8 @@
         }
       ],
       "./plugins/withLeanGradle",
-      "expo-sharing"
+      "expo-sharing",
+      "expo-notifications"
     ],
     "experiments": {
       "typedRoutes": true

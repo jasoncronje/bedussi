@@ -1,6 +1,7 @@
 import { TabList, TabSlot, TabTrigger, Tabs } from 'expo-router/ui';
 import { View } from 'react-native';
 
+import { AlarmNotifier } from '@/components/alarms/AlarmNotifier';
 import { AlarmOverlay } from '@/components/alarms/AlarmRinging';
 import { NoProfile } from '@/components/NoProfile';
 import { TabBarFrame, TabButton } from '@/components/TabBar';
@@ -33,6 +34,7 @@ export default function TabsLayout() {
         {desktop ? <View style={{ display: 'none' }}>{triggers}</View> : <TabBarFrame>{triggers}</TabBarFrame>}
       </TabList>
       {desktop ? null : <AlarmOverlay />}
+      <AlarmNotifier />
     </Tabs>
   );
 }

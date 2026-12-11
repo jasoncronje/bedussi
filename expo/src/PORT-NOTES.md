@@ -10,7 +10,17 @@ clean on src/app, src/components, src/design and src/dev.
 Run Metro without CI=1 (CI=1 turns off file watching). Turn off the dev
 client's floating Tools button in its dev menu: it sits on the gear key.
 
-Left: nothing known.
+Left: try three late additions on the emulator. They need a new dev build
+(expo-notifications is a native module):
+- Alarm notifications (components/alarms/notifications.ts, AlarmNotifier):
+  scheduled per weekday, once, and for a snooze, for the profile whose
+  alarms ring on this phone; Stop and Snooze buttons send to the hub;
+  cleared once the alarm stops. Exact timing on Android 12+ needs "Alarms &
+  reminders" allowed for Bedussi in system settings; without it Android may
+  deliver late. The app doesn't open that screen for you.
+- The hub's time zone: sent once when the hub has none (hub/context.tsx).
+- A bedussi://pair link opened from another app pairs (app/+native-intent.tsx);
+  a phone already paired just opens the bed.
 
 Done since: The hub sends bed temperature in °C everywhere (sessions and
 metrics too), so the app's scaling of values over 100 is gone. Export data on Android saves "Bedussi <day>.db" to the cache
