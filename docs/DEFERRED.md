@@ -5,7 +5,7 @@ Things we decided to leave out of v1. Each entry says what it is, why it waits, 
 ## Sensor-driven autopilot
 
 - **What:** the bed adjusts itself overnight from its own sensors, like Eight Sleep's Autopilot. The first version changes only when the night's phases start: Night begins when the sleeper falls asleep, and Dawn a set time after that.
-- **Why deferred:** it depends on sleep/wake detection that has not been validated yet. The helper container on the user's server has the data logger and, since 2026-12-11, the first sleep/wake detector running every night in shadow mode: it logs what it would have done and changes nothing ([logger/README.md](../logger/README.md)). Sending verdicts to the hub, and the hub acting on them, are not built.
+- **Why deferred:** it depends on sleep/wake detection that has not been validated yet. Built since 2026-12-11: the detector in the helper container ([logger/README.md](../logger/README.md)), its verdicts to the hub, and "follow sleep" on the hub, a switch per profile that is off by default ([API.md](API.md), "Follow sleep"). The owner may turn it on for a profile before the pass mark; it stays out of v1's promises until the detector passes.
 - **Unblocked by:** the detector passing its shadow nights (sleep onset within 10 minutes of Eight Sleep's on 12 of 14 nights; Eight Sleep replaced the Apple Watch as the reference on 2026-12-11), plus presence passing its validation.
 - **v1 instead:** manual per-side temperature and weekly schedules with timed temperature phases.
 - **Design notes:** [AUTOPILOT.md](AUTOPILOT.md).

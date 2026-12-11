@@ -4,7 +4,12 @@ Design notes for automatic overnight adjustments driven by the bed's own sensors
 
 Started 2026-12-09.
 
-**Status (2026-12-11):** the first sleep/wake detector (the baseline, below) runs every night in shadow mode inside the data logger: it logs when it would have switched to Night and Dawn, and changes nothing on the bed. How to read it: [logger/README.md](../logger/README.md), "Sleep detection, in shadow mode". Nothing else here is built: no verdicts reach the hub, and the hub does not act on sleep.
+**Status (2026-12-11):** the first step is built end to end.
+
+- **Detector:** the baseline (below) and three other onset rules run every night inside the data logger and are scored against Eight Sleep. How to read them: [logger/README.md](../logger/README.md), "Sleep detection".
+- **Verdicts:** the logger posts asleep or awake per side to the hub (`POST /v1/sleep/verdicts`), from the rule `still-15` unless told otherwise.
+- **Hub:** a profile with "follow sleep" on starts Night at sleep and Dawn after it, with the checks and fallbacks below ([API.md](API.md), "Follow sleep"; `schedule/follow_sleep.rs`). It is off for every profile until someone turns it on, and off means the clock's night exactly as before.
+- **Not built:** the on/off comparison, and anything past phase timing.
 
 ## What it is
 
@@ -126,13 +131,15 @@ Level nudges, elevation, alarm timing and the decision-model experiment are in [
 
 Before sleep detection may move a phase on the real bed it runs in shadow mode: it logs "would have switched to Night at" and changes nothing.
 
+**2026-12-11: the owner asked for it on the real bed before the pass mark**, with two nights recorded. So it is a switch per profile, off by default; a profile left off stays in shadow mode. The pass mark below still stands as the measure of whether the detector can be trusted, and the tally decides which onset rule posts verdicts.
+
 - **Pass mark:** over 14 shadow nights, sleep onset within 10 minutes of Eight Sleep's on at least 12.
 - The logger keeps the tally: each night's onset and wake error is in its night summary, and `/api/nights` has the last 14 scored nights (`sleepShadow`).
 - Until it passes, the bed follows the clock as in v1.
 
 ### One container with the data logger
 
-The sleep service and the data logger ("deep metrics mode", [logger/](../logger/README.md)) are one container. The logger records every night; the sleep detector (`logger/sleepdetect.py`) plugs in at `RAW_CONSUMERS` and `STATE_CONSUMERS` in `logger/bedussi_logger.py` and runs in shadow mode. Posting verdicts to the hub is not built.
+The sleep service and the data logger ("deep metrics mode", [logger/](../logger/README.md)) are one container. The logger records every night; the sleep detector (`logger/sleepdetect.py`) plugs in at `RAW_CONSUMERS` and `STATE_CONSUMERS` in `logger/bedussi_logger.py` . A third thread posts its verdicts to the hub (`run_verdicts`).
 
 - **Why:** both need the same raw stream, and the detector reads what the logger stores.
 - Autopilot stays optional inside it: the logger is useful on its own.
@@ -191,7 +198,7 @@ Why heartbeat timing is the hard part: the signal is in the piezo (Eight Sleep a
 
 ## Open questions
 
-None. Everything above is decided. Built so far: the data logger, and the baseline detector in shadow mode.
+None. Everything above is decided. Built so far: the data logger, the detector with its variants, the verdict path, and follow sleep on the hub with its switch in the apps.
 
 ## What it takes to match Eight Sleep
 
