@@ -16,7 +16,6 @@ Left:
 - Declare toqr in package.json (used by the pairing code sheet).
 - The hub sends bed temperature in the sensor's units (hundredths of a
   degree); the app scales values over 100 to °C. The hub should send °C.
-- The mock lacks exportDatabase and the update install calls.
 
 Done since: Export data on Android saves "Bedussi <day>.db" to the cache
 and opens the share sheet (expo-file-system, expo-sharing). Custom alarm

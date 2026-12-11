@@ -9,9 +9,10 @@
  * `snoozed` has Me's alarm snoozed.
  */
 
-import type { HubClient, HubCommand, HubState, Profile } from '@bedussi/hub-client';
+import type { HubClient, HubCommand, HubState, Profile, ReleaseManifest, UpdateChannel, UpdateKind, UpdateStatus } from '@bedussi/hub-client';
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
 
+import { sha256Hex } from '@/components/hub/sha256';
 import { HubProvider, type HubConnection, type HubContextValue } from '@/hub/context';
 
 import { ALARM_ID, demoSessions, demoState, partner } from './fixtures';
@@ -126,9 +127,30 @@ function apply(state: HubState, cmd: HubCommand): HubState {
 
 const pause = (ms = 250) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** How long the pretend hub takes to switch versions. */
+const switchMs = 4000;
+
 /** Answers the HubClient routes the screens call, with demo data. */
 function mockClient(): HubClient {
   const now = Date.now();
+  let update: UpdateStatus = {
+    version: '0.4.0',
+    channel: 'stable',
+    target: 'aarch64-unknown-linux-musl',
+    previous: '0.3.2',
+    package: null,
+    pending: null,
+    last: null,
+    keyIds: ['demo'],
+  };
+  /** Starts a switch that finishes `switchMs` later, as the hub's restart does (DemoHubAdmin.swift). */
+  const startSwitch = (kind: UpdateKind, to: string) => {
+    if (update.pending) throw new Error('An update is already in progress.');
+    const startedMs = Date.now();
+    const pending = { kind, from: update.version, to, startedMs, deadlineMs: startedMs + switchMs };
+    update = { ...update, pending, package: kind === 'install' ? null : update.package };
+    return { switching: true as const, kind, from: pending.from, to, deadlineMs: pending.deadlineMs };
+  };
   const labels: { id: number; side: 'left' | 'right'; state: 'in' | 'out'; atMs: number; device: string }[] = [];
   const client = {
     sessions: async (query: { side?: 'left' | 'right' | 'bed' } = {}) => {
@@ -180,9 +202,46 @@ function mockClient(): HubClient {
     },
     updateStatus: async () => {
       await pause();
-      return { version: '0.4.0', channel: 'stable', target: 'aarch64-unknown-linux-musl', previous: '0.3.2', package: null, pending: null, last: null, keyIds: ['demo'] };
+      const pending = update.pending;
+      if (pending && pending.deadlineMs <= Date.now()) {
+        update = {
+          ...update,
+          version: pending.to,
+          previous: pending.from,
+          pending: null,
+          last: { result: 'installed', kind: pending.kind, from: pending.from, to: pending.to, atMs: Date.now() },
+        };
+      }
+      return update;
     },
-    setUpdateChannel: async () => client.updateStatus(),
+    setUpdateChannel: async (channel: UpdateChannel) => {
+      update = { ...update, channel };
+      return client.updateStatus();
+    },
+    uploadUpdatePackage: async (binary: Uint8Array) => {
+      await pause(600);
+      const received = { size: binary.byteLength, sha256: await sha256Hex(binary), receivedMs: Date.now() };
+      update = { ...update, package: received };
+      return received;
+    },
+    installUpdate: async (manifest: string | ReleaseManifest) => {
+      await pause();
+      const m: ReleaseManifest = typeof manifest === 'string' ? JSON.parse(manifest) : manifest;
+      if (!update.package || update.package.sha256 !== m.sha256.toLowerCase()) throw new Error('No package matches that manifest.');
+      return startSwitch('install', m.version);
+    },
+    rollbackUpdate: async () => {
+      await pause();
+      if (!update.previous) throw new Error('No previous version to go back to.');
+      return startSwitch('rollback', update.previous);
+    },
+    /** A pretend database: SQLite's 16-byte header and nothing else worth opening. */
+    exportDatabase: async () => {
+      await pause(400);
+      const bytes = new Uint8Array(4096);
+      bytes.set(Array.from('SQLite format 3\0', (c) => c.charCodeAt(0)));
+      return new Response(bytes, { headers: { 'Content-Type': 'application/vnd.sqlite3' } });
+    },
     storage: async () => ({ retentionDays: 30, stats: { buckets: 2600, oldestMs: now - 30 * 86400000, newestMs: now, fileBytes: 48_000_000 } }),
     createPairingCode: async () => ({ code: '0123456789abcdef0123456789abcdef', shortCode: '482913', expiresMs: now + 10 * 60000, url: 'bedussi://pair?demo=1' }),
     restart: async () => ({ restarting: true, inSeconds: 3 }),
