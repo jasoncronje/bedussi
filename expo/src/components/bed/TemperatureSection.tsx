@@ -22,15 +22,7 @@ import { useSettings } from '../settings';
 import { T } from '../Text';
 import { useBed } from '../useBed';
 
-export function TemperatureSection({
-  profile,
-  side,
-  coolFastUntil,
-  limits,
-  now,
-  pending,
-  setPending,
-}: {
+export interface LevelControlProps {
   profile: Profile;
   side: SideState;
   coolFastUntil: number | null;
@@ -38,11 +30,16 @@ export function TemperatureSection({
   now: Date;
   pending: number | null;
   setPending: (level: number | null) => void;
-}) {
-  const { colors } = useTheme();
+}
+
+/**
+ * The temperature's behaviour without its look, shared by this section and
+ * the web's desktop Bed page: the level shown, minus and plus (taps gathered
+ * and sent after a pause), power, and the status line.
+ */
+export function useLevelControl({ profile, side, coolFastUntil, limits, now, pending, setPending }: LevelControlProps) {
   const { unit } = useSettings();
   const { send, save, canControl: hubCanControl, isOffline, isReadOnly } = useBed();
-  const [confirmingOff, setConfirmingOff] = useState(false);
   const isOn = side.isOn ?? false;
   const targetLevel = side.targetLevel ?? 0;
   const currentLevel = side.currentLevel ?? targetLevel;
@@ -105,6 +102,15 @@ export function TemperatureSection({
   else if (coolFastUntil) status = `Cool fast · until ${clockText(new Date(coolFastUntil))}`;
   else if (currentLevel === targetLevel) status = `Bed at ${formatLevel(unit, currentLevel)}`;
   else status = `${currentLevel > targetLevel ? 'Cooling' : 'Warming'} · bed at ${formatLevel(unit, currentLevel)}`;
+
+  return { unit, isOn, shown, activePhase, canControl, step, setPower, status };
+}
+
+export function TemperatureSection(props: LevelControlProps) {
+  const { profile } = props;
+  const { colors } = useTheme();
+  const [confirmingOff, setConfirmingOff] = useState(false);
+  const { unit, isOn, shown, activePhase, canControl, step, setPower, status } = useLevelControl(props);
 
   return (
     <View>

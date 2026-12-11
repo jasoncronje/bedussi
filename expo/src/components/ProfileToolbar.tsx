@@ -26,7 +26,6 @@ import { useBed } from './useBed';
 export function ProfileToolbar() {
   const { colors, scheme } = useTheme();
   const { state, profile } = useBed();
-  const settings = useSettings();
   const insets = useSafeAreaInsets();
   const [isOpen, setOpen] = useState(false);
   const spin = useState(() => new Animated.Value(0))[0];
@@ -39,12 +38,6 @@ export function ProfileToolbar() {
   }, [isOpen, spin, shown]);
 
   if (!state || !profile) return null;
-
-  const subtitle = (item: Profile) => {
-    if (item.isPaused) return `${zoneNames[item.zone]} · paused`;
-    const s = sideState(state, item.zone);
-    return `${zoneNames[item.zone]} · ${s.isOn ? formatLevel(settings.unit, s.targetLevel ?? 0) : 'off'}`;
-  };
 
   const close = () => setOpen(false);
 
@@ -75,61 +68,84 @@ export function ProfileToolbar() {
           ]}
         >
           <Glass radius={16} style={[styles.menu, { backgroundColor: scheme === 'dark' ? 'rgb(40,40,44)' : 'rgb(250,250,252)' }]}>
-            {state.profiles.map((item, index) => {
-              const isCurrent = item.id === profile.id;
-              return (
-                <View key={item.id}>
-                  {index > 0 && <Hairline />}
-                  <View style={styles.menuRow}>
-                    <Pressable
-                      style={styles.menuPick}
-                      onPress={() => {
-                        if (!isCurrent) Haptics.selection();
-                        settings.setProfileID(item.id);
-                        close();
-                      }}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: isCurrent }}
-                    >
-                      <Ionicons name="checkmark" size={20} color={colors.cool} style={{ width: 20, opacity: isCurrent ? 1 : 0 }} />
-                      <View style={{ flex: 1, gap: 2 }}>
-                        <T>{item.name}</T>
-                        <T variant="subheadline" tone="dim">
-                          {subtitle(item)}
-                        </T>
-                      </View>
-                    </Pressable>
-                    <Pressable
-                      style={styles.pencil}
-                      onPress={() => {
-                        close();
-                        router.push({ pathname: '/profile/[id]', params: { id: item.id } });
-                      }}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Edit ${item.name}`}
-                    >
-                      <Ionicons name="pencil" size={18} color={colors.dim} />
-                    </Pressable>
-                  </View>
-                </View>
-              );
-            })}
-            <Hairline />
-            <Pressable
-              style={styles.add}
-              onPress={() => {
-                close();
-                router.push({ pathname: '/profile/[id]', params: { id: 'new' } });
-              }}
-              accessibilityRole="button"
-            >
-              <Ionicons name="add" size={22} color={colors.ink} style={{ width: 20 }} />
-              <T>Add profile</T>
-            </Pressable>
+            <ProfileMenuList onClose={close} />
           </Glass>
         </Animated.View>
       </Modal>
     </View>
+  );
+}
+
+/**
+ * The profile menu's rows: each profile (tap to show it here, pencil to
+ * edit), then Add profile. Shared with the web's desktop profile switcher.
+ */
+export function ProfileMenuList({ onClose }: { onClose: () => void }) {
+  const { colors } = useTheme();
+  const { state, profile } = useBed();
+  const settings = useSettings();
+  if (!state || !profile) return null;
+  const subtitle = (item: Profile) => {
+    if (item.isPaused) return `${zoneNames[item.zone]} · paused`;
+    const s = sideState(state, item.zone);
+    return `${zoneNames[item.zone]} · ${s.isOn ? formatLevel(settings.unit, s.targetLevel ?? 0) : 'off'}`;
+  };
+
+  const close = onClose;
+  return (
+    <>
+      {state.profiles.map((item, index) => {
+        const isCurrent = item.id === profile.id;
+        return (
+          <View key={item.id}>
+            {index > 0 && <Hairline />}
+            <View style={styles.menuRow}>
+              <Pressable
+                style={styles.menuPick}
+                onPress={() => {
+                  if (!isCurrent) Haptics.selection();
+                  settings.setProfileID(item.id);
+                  close();
+                }}
+                accessibilityRole="button"
+                accessibilityState={{ selected: isCurrent }}
+              >
+                <Ionicons name="checkmark" size={20} color={colors.cool} style={{ width: 20, opacity: isCurrent ? 1 : 0 }} />
+                <View style={{ flex: 1, gap: 2 }}>
+                  <T>{item.name}</T>
+                  <T variant="subheadline" tone="dim">
+                    {subtitle(item)}
+                  </T>
+                </View>
+              </Pressable>
+              <Pressable
+                style={styles.pencil}
+                onPress={() => {
+                  close();
+                  router.push({ pathname: '/profile/[id]', params: { id: item.id } });
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={`Edit ${item.name}`}
+              >
+                <Ionicons name="pencil" size={18} color={colors.dim} />
+              </Pressable>
+            </View>
+          </View>
+        );
+      })}
+      <Hairline />
+      <Pressable
+        style={styles.add}
+        onPress={() => {
+          close();
+          router.push({ pathname: '/profile/[id]', params: { id: 'new' } });
+        }}
+        accessibilityRole="button"
+      >
+        <Ionicons name="add" size={22} color={colors.ink} style={{ width: 20 }} />
+        <T>Add profile</T>
+      </Pressable>
+    </>
   );
 }
 
