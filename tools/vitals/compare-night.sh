@@ -45,7 +45,7 @@ for f in $files; do
 done
 echo "$date: ${#files} raw files, $es" >&2
 
-while pgrep -f "xcodebuild|bin/cargo|rustc" >/dev/null; do sleep 10; done
+while pgrep -x "xcodebuild|cargo|rustc" >/dev/null; do sleep 10; done
 nice cargo build -q -j 2 --release -p vitals --bin vitals-replay --manifest-path "$root/Cargo.toml"
 bin="$root/target/release/vitals-replay"
 
