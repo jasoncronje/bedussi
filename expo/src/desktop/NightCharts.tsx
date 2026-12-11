@@ -11,7 +11,7 @@ import { StyleSheet, View } from 'react-native';
 import { T } from '@/components/Text';
 import { useTheme } from '@/design';
 
-import { dtext, tabular } from './ui';
+import { dtext, tabular, useDesk } from './ui';
 
 const W = 1000;
 
@@ -219,10 +219,10 @@ export function BarPlot({ series, span, marks, height = 52, floor = 0.1 }: { ser
   );
 }
 
-/** Time in bed as a lane: one rounded bar per stretch. */
-export function LanePlot({ stretches, span, height = 24 }: { stretches: [number, number][]; span: Span; height?: number }) {
+/** Time in bed as a lane: one rounded bar per stretch. `empty` says what no stretches means, when it isn't missing data. */
+export function LanePlot({ stretches, span, height = 24, empty }: { stretches: [number, number][]; span: Span; height?: number; empty?: string }) {
   const { colors } = useTheme();
-  if (!stretches.length) return <NoData height={height} />;
+  if (!stretches.length) return <NoData height={height} text={empty} />;
   return (
     <Svg height={height}>
       {stretches.map(([a, b]) => {
@@ -234,26 +234,115 @@ export function LanePlot({ stretches, span, height = 24 }: { stretches: [number,
   );
 }
 
-function NoData({ height }: { height: number }) {
+/**
+ * The Night stage on two tracks to compare: the top one from when the hub
+ * would have switched to Night and Dawn had it followed sleep (the accent violet), the
+ * bottom one from when the clock schedule did (ink). Each is a bar from
+ * Night to Dawn with an upright tick at both; a Night with no Dawn runs,
+ * fainter, to `openToMs`. The row's label says which track is which.
+ */
+export interface StageTrack {
+  nightMs: number | null;
+  dawnMs: number | null;
+}
+
+export function StagePlot({ bySleep, byClock, span, openToMs, height = 40 }: { bySleep: StageTrack; byClock: StageTrack; span: Span; openToMs: number; height?: number }) {
+  const { colors } = useTheme();
+  const tracks: [StageTrack, string, number][] = [
+    [bySleep, colors.accent, height / 2 - 8],
+    [byClock, colors.ink, height / 2 + 8],
+  ];
+  const inSpan = (t: number | null): t is number => t !== null && t >= span.fromMs && t <= span.toMs;
   return (
-    <View style={{ height, justifyContent: 'center' }}>
-      <T style={dtext(13)} tone="faint">
-        No data
+    <Svg height={height}>
+      {tracks.map(([track, color, y], i) => {
+        const from = track.nightMs;
+        const to = track.dawnMs ?? (from !== null && openToMs > from ? openToMs : null);
+        const x0 = from === null ? null : Math.min(Math.max(xOf(from, span), 0), W);
+        const x1 = to === null ? null : Math.min(Math.max(xOf(to, span), 0), W);
+        return (
+          <g key={i}>
+            {x0 !== null && x1 !== null && x1 > x0 ? (
+              <rect x={x0} y={y - 2.5} width={x1 - x0} height={5} rx={2.5} fill={color} opacity={track.dawnMs === null ? 0.55 : 1} />
+            ) : null}
+            {[track.nightMs, track.dawnMs].filter(inSpan).map((t) => (
+              <line key={t} x1={xOf(t, span)} x2={xOf(t, span)} y1={y - 6} y2={y + 6} stroke={color} strokeWidth={2} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+            ))}
+          </g>
+        );
+      })}
+    </Svg>
+  );
+}
+
+/** One line of a stage row's label: the track's colour, its name, its times. */
+export function StageKey({ color, name, value }: { color: string; name: string; value: string | null }) {
+  const desk = useDesk();
+  return (
+    <View style={styles.key}>
+      <View style={[styles.swatch, { backgroundColor: color }]} />
+      <T style={dtext(12, 'regular', 16)} color={desk.off}>
+        {name}
+      </T>
+      <T style={[dtext(12, 'semibold', 16), tabular]} color={value ? desk.colors.ink : desk.off}>
+        {value ?? 'None'}
       </T>
     </View>
   );
 }
 
-/** One chart row: the name and its figure on the left, the plot on the right. */
-export function ChartRow({ title, value, first, children }: { title: string; value: string | null; first?: boolean; children: ReactNode }) {
+function NoData({ height, text = 'No data' }: { height: number; text?: string }) {
+  const desk = useDesk();
+  return (
+    <View style={{ height, justifyContent: 'center' }}>
+      {text === 'No data' ? (
+        <T style={dtext(13)} tone="faint">
+          {text}
+        </T>
+      ) : (
+        <T style={dtext(13)} color={desk.off}>
+          {text}
+        </T>
+      )}
+    </View>
+  );
+}
+
+/**
+ * One chart row: the name and its figure on the left, the plot on the right.
+ * `note` is a second line under the figure; `legend` stands in for the figure.
+ */
+export function ChartRow({
+  title,
+  value,
+  note,
+  legend,
+  first,
+  children,
+}: {
+  title: string;
+  value: string | null;
+  note?: string | null;
+  legend?: ReactNode;
+  first?: boolean;
+  children: ReactNode;
+}) {
   const { colors } = useTheme();
+  const desk = useDesk();
   return (
     <View style={[styles.row, !first && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line }]}>
       <View style={styles.label}>
         <T style={dtext(14, 'semibold', 20)}>{title}</T>
-        <T style={[dtext(13, 'semibold', 18), tabular, { marginTop: 4 }]} tone={value ? 'ink' : 'faint'}>
-          {value ?? '–'}
-        </T>
+        {legend ?? (
+          <T style={[dtext(13, 'semibold', 18), tabular, { marginTop: 4 }]} tone={value ? 'ink' : 'faint'}>
+            {value ?? '–'}
+          </T>
+        )}
+        {note ? (
+          <T style={[dtext(12, 'regular', 16), tabular, { marginTop: 2 }]} color={desk.off}>
+            {note}
+          </T>
+        ) : null}
       </View>
       <View style={styles.plot}>{children}</View>
     </View>
@@ -295,4 +384,6 @@ const styles = StyleSheet.create({
   label: { width: 200 },
   plot: { flex: 1, minWidth: 0 },
   axisRow: { flexDirection: 'row', gap: 20, paddingTop: 8, paddingBottom: 6 },
+  key: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 },
+  swatch: { width: 10, height: 5, borderRadius: 2.5 },
 });

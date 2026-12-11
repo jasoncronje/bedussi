@@ -119,13 +119,16 @@ rollback write to the hub, and only with the admin token.
   the last gaps from `gaps.log`, uptime and revision, the hub archive and
   Eight Sleep results. The sidebar's footer shows recording and its rate.
 - **Nights** (`/api/nights`, merged with the hub's sessions): one row per
-  night for the chosen profile: in-bed time, heart rate, raw coverage and
-  gaps, sizes.
+  night for the chosen profile: in-bed time and heart rate. Above the table,
+  once a night is scored, **Sleep detection**: the detector's tally against
+  Eight Sleep (`sleepShadow`, see "Sleep detection" below).
 - **A night** (`/api/night/<day>`): figures, then calm charts from 18:00 to
   12:00 on one time axis for the chosen profile's side (a whole-bed profile
-  averages the two): in bed, heating level, bed temperature, heart rate,
-  breath rate and HRV. Marks (alarms, heating on/off, schedule edits, hub
-  mode), gaps, and the night's raw and state files to download.
+  averages the two): in bed, asleep, Night to Dawn, movement, heating level,
+  bed temperature, heart rate, breath rate and HRV. Marks (alarms, heating
+  on/off, schedule edits, hub mode, Night and Dawn), gaps, and the night's
+  raw and state files to download. Asleep and Night to Dawn are the sleep
+  detector's (below); a night from before it ran has neither row.
 - **Hub** (`/api/hub`): the app's own Hub screen plus the checks from the
   hub's live state: bed controller (`frank`) and its heartbeat, sensor
   messages, water (empty, needs priming), each side's sensors and
@@ -200,6 +203,26 @@ rule, how many verdicts went out and the last error (`sleepShadow.verdicts`).
     were within 10 minutes. Going live needs 12 of 14.
   - `/health` has `sleepShadow`: running or not, epochs so far, faults. No
     sleep data (that page is open).
+- **In the web app** (`expo/src/desktop/`, the logic in `sleepVerdict.ts`,
+  tests: `node --test src/desktop/` in `expo/`):
+  - **A night** has an **Asleep** lane under In bed: the asleep stretches of
+    the profile's side (a whole-bed profile reads the side that slept), the
+    time asleep, and the onset error in words ("4 min after Eight Sleep")
+    once Eight Sleep's night is in. A stretch still open ends at the
+    detector's last save. In bed but never asleep reads "No sleep seen".
+  - Under it, **Night to Dawn** on two tracks to compare: *By sleep* (accent),
+    from when the hub would have switched to Night to when it would have
+    switched to Dawn, and *By clock* (ink), when the clock schedule did. Each
+    end has a tick; the times are in the row's label. A Night with no Dawn
+    runs on, fainter, to the end of time in bed. The four times are also in
+    the night's Marks list ("Night by sleep, asleep since 23:31").
+  - **Nights** has the **Sleep detection** panel: "9 of 11" nights within 10
+    minutes, the 12 of 14 pass mark, one cell per scored night with its
+    onset error in minutes (+ later, − earlier) and a tick or a cross, and
+    how the other onset rules did on the same nights. A side's profile
+    counts its side's nights. A cell opens the night.
+  - Nothing is drawn for a night without `sleep`, or before any night is
+    scored.
 - **Other onset rules, scored beside it.** The same epochs also go through
   `VARIANTS` in `sleepdetect.py`: 15 and 20 still minutes for the night's
   first onset instead of 10 (`still-15`, `still-20`), and the baseline

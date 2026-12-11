@@ -1,8 +1,10 @@
 /**
  * One night for the shown profile (mockup A-night, one profile): figures,
- * calm charts on a shared time axis (in bed, movement, heating level, bed
- * temperature, heart rate, breath rate, HRV), then marks, gaps and the
- * night's files.
+ * calm charts on a shared time axis (in bed, asleep, Night to Dawn by sleep
+ * and by the clock, movement, heating level, bed temperature, heart rate,
+ * breath rate, HRV), then marks, gaps and the night's files. Asleep and
+ * Night to Dawn are the sleep detector's verdict (./sleepVerdict.ts); a
+ * night from before it ran has neither row.
  * Charts come from the logger's summary; the hub's session fills in the
  * figures when the logger has nothing for that night. A night Bedussi has
  * no time in bed for but Eight Sleep has (imported) shows Eight Sleep's
@@ -27,8 +29,9 @@ import { clockText, formatLevel, zoneNames } from '@/design/format';
 import { useSettings } from '@/components/settings';
 import { byteText, hoursText, nightOf, nightTitle, useLogger, type NightHead, type NightSummary } from '@/web/loggerApi';
 
-import { BarPlot, ChartRow, LanePlot, LevelPlot, LinePlot, thin, TimeAxis, type Span } from './NightCharts';
+import { BarPlot, ChartRow, LanePlot, LevelPlot, LinePlot, StageKey, StagePlot, thin, TimeAxis, type Span } from './NightCharts';
 import { average, cropSpan, inBedFor, markFor, markText, seriesFor, sessionFor } from './nights';
+import { errorText, hasStages, sleepFor, stageMarks, stageText } from './sleepVerdict';
 import { Act, DCaps, DPanel, dtext, Empty, Loading, tabular, useDesk } from './ui';
 import { DesktopPage } from './DesktopPage';
 import { useDesktop } from './useDesktop';
@@ -168,6 +171,11 @@ function NightBody({
   const movement = summary ? thin(seriesFor(summary, zone, 'movement'), step) : [];
   const marks = (summary?.markers ?? []).filter(([, text]) => markFor(text, zone));
   const markTimes = marks.map(([t]) => t);
+  // The sleep detector's verdict; null for a night from before it ran, which then has no Asleep or Night to Dawn row.
+  const verdict = sleepFor(summary?.sleep, zone);
+  const clock = (t: number) => clockText(new Date(t));
+  const { colors } = useTheme();
+  const listed = [...marks.map(([t, text]): [number, string] => [t, markText(text, zone)]), ...(verdict ? stageMarks(verdict, clock) : [])].sort((a, b) => a[0] - b[0]);
   const hrAvg = average(hr, span ?? undefined) ?? session?.summary.hr?.avg ?? null;
   const levelAvg = average(level, span ?? undefined);
   const limit = state ? Math.max(Math.abs(state.limits.minLevel), state.limits.maxLevel) : 100;
@@ -202,6 +210,25 @@ function NightBody({
           <ChartRow first title="In bed" value={inBedMs === null ? null : hoursText(inBedMs)}>
             <LanePlot stretches={stretches} span={span} />
           </ChartRow>
+          {verdict ? (
+            <ChartRow title="Asleep" value={verdict.asleepMs ? hoursText(verdict.asleepMs) : null} note={errorText(verdict.score?.onsetErrorMin)}>
+              <LanePlot stretches={verdict.stretches} span={span} empty="No sleep seen" />
+            </ChartRow>
+          ) : null}
+          {verdict && hasStages(verdict) ? (
+            <ChartRow
+              title="Night to Dawn"
+              value={null}
+              legend={
+                <>
+                  <StageKey color={colors.accent} name="By sleep" value={stageText(verdict.bySleep, clock)} />
+                  <StageKey color={colors.ink} name="By clock" value={stageText(verdict.byClock, clock)} />
+                </>
+              }
+            >
+              <StagePlot bySleep={verdict.bySleep} byClock={verdict.byClock} span={span} openToMs={outMs ?? span.toMs} />
+            </ChartRow>
+          ) : null}
           <ChartRow title="Movement" value={fmt(average(movement, span), shareText)}>
             <BarPlot series={movement} span={span} marks={markTimes} />
           </ChartRow>
@@ -231,7 +258,7 @@ function NightBody({
       {summary ? (
         <View style={[styles.below, !wide && { flexDirection: 'column' }]}>
           <DPanel title="Marks" style={styles.belowPanel}>
-            <Events items={marks.map(([t, text]) => [clockText(new Date(t)), markText(text, zone)])} empty="None" />
+            <Events items={listed.map(([t, text]) => [clock(t), text])} empty="None" />
           </DPanel>
           <DPanel title="Gaps" style={styles.belowPanel}>
             <Events items={gaps.map(([a, b]) => [clockText(new Date(a)), `Raw feed, ${spanText(b - a)}`])} empty="None" />

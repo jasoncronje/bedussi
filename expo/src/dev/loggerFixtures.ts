@@ -4,7 +4,7 @@
  * like logger/dashboard.py's summaries; no real data.
  */
 
-import type { HubDiagnostics, LoggerStatus, LoggerUpdateView, NightFile, NightHead, NightSummary } from '@/web/loggerApi';
+import type { HubDiagnostics, LoggerStatus, LoggerUpdateView, NightFile, NightHead, NightSleep, NightSummary, SleepTally, TallyNight } from '@/web/loggerApi';
 import { nightOf } from '@/web/loggerApi';
 
 const BIN_S = 30;
@@ -111,8 +111,69 @@ function summary(day: string, index: number): NightSummary {
     ],
     sources: { state: true, metrics: 'archive', eightSleep: false },
     gapsLog: gaps.map(([a]) => ({ ms: a, text: 'raw: stream stalled, reconnected after 110 s' })),
+    sleep: sleepOf(day, index, inMs, outMs, exit),
     series,
   };
+}
+
+/**
+ * The sleep detector's night, as logger/sleepdetect.py night_score() gives
+ * it. The two oldest nights have none (from before the detector); the newest
+ * is still asleep with no Dawn yet; one night the sleeper never slept.
+ */
+function sleepOf(day: string, index: number, inMs: number, outMs: number, exit: [number, number]): NightSleep | null {
+  if (index >= 7) return null;
+  const min = 60_000;
+  const none = { inBedMs: null, onsetMs: null, nightAtMs: null, dawnAtMs: null, wakeMs: null, asleepNow: false, stretches: [], dawnAfterMinutes: 240 };
+  const clock = { nightMs: at(day, 23, 30), dawnMs: at(day, 3, 30) };
+  if (index === 4) {
+    return { detector: 'baseline-1', updatedMs: outMs, clock: { left: clock, right: clock }, sides: { left: { ...none, inBedMs: inMs }, right: { ...none, inBedMs: inMs } }, score: [], variants: {} };
+  }
+  const onsetMs = inMs + (14 + ((index * 5) % 9)) * min;
+  const wakeMs = outMs - 9 * min;
+  const live = index === 0;
+  const errors = [3.5, -2, 14.5, 6, 0, -8.5, 1.5];
+  const left = {
+    inBedMs: inMs,
+    onsetMs,
+    nightAtMs: onsetMs + 10 * min,
+    dawnAtMs: live ? null : onsetMs + 240 * min,
+    wakeMs: live ? null : wakeMs,
+    asleepNow: live,
+    stretches: [
+      [onsetMs, exit[0] - 4 * min],
+      [exit[1] + 11 * min, live ? null : wakeMs],
+    ] as [number, number | null][],
+    dawnAfterMinutes: 240,
+  };
+  const row = (e: number) => ({ side: 'left' as const, onsetErrorMin: e, wakeErrorMin: -4, onsetWithinLimit: Math.abs(e) <= 10, limitMin: 10 });
+  return {
+    detector: 'baseline-1',
+    updatedMs: live ? at(day, 5, 10) : outMs,
+    clock: { left: live ? { ...clock, dawnMs: null } : clock, right: { nightMs: null, dawnMs: null } },
+    sides: { left, right: { ...left, inBedMs: inMs + 12 * min, onsetMs: onsetMs + 20 * min, nightAtMs: onsetMs + 30 * min, stretches: [[onsetMs + 20 * min, live ? null : wakeMs + 30 * min]] } },
+    score: live ? [] : [row(errors[index]!), { ...row(errors[index]! + 3), side: 'right' as const }],
+    variants: live ? {} : { 'still-15': { score: [row(errors[index]! + 5)] }, 'still-20': { score: [row(errors[index]! + 10)] }, 'move-only': { score: [row(errors[index]! - 4)] } },
+  };
+}
+
+/** `sleepShadow`, tallied as logger/dashboard.py sleep_tally() does. */
+function sleepShadow(heads: NightHead[]): SleepTally {
+  const nights: TallyNight[] = [];
+  const variants: Record<string, TallyNight[]> = {};
+  const row = (night: string, sc: NonNullable<NightSleep['score']>[number]): TallyNight => ({
+    night,
+    side: sc.side,
+    onsetErrorMin: sc.onsetErrorMin,
+    wakeErrorMin: sc.wakeErrorMin,
+    within: !!sc.onsetWithinLimit,
+  });
+  for (const h of heads) {
+    for (const sc of h.sleep?.score ?? []) nights.push(row(h.night, sc));
+    for (const [name, v] of Object.entries(h.sleep?.variants ?? {})) for (const sc of v.score ?? []) (variants[name] ??= []).push(row(h.night, sc));
+  }
+  const count = (ns: TallyNight[]) => ({ scored: ns.length, within: ns.filter((n) => n.within).length, nights: ns });
+  return { ...count(nights.slice(0, 14)), needed: 12, of: 14, limitMin: 10, variants: Object.fromEntries(Object.entries(variants).map(([k, ns]) => [k, count(ns.slice(0, 14))])) };
 }
 
 function head(s: NightSummary): NightHead {
@@ -214,7 +275,10 @@ const update: LoggerUpdateView = {
 
 export function loggerFixture(path: string): unknown {
   if (path === '/api/status') return status();
-  if (path === '/api/nights') return { timeZone: 'UTC', nights: nightKeys().map((d) => head(nightSummary(d)!)) };
+  if (path === '/api/nights') {
+    const nights = nightKeys().map((d) => head(nightSummary(d)!));
+    return { timeZone: 'UTC', nights, sleepShadow: sleepShadow(nights) };
+  }
   if (path.startsWith('/api/night/')) return nightSummary(path.slice('/api/night/'.length));
   if (path === '/api/hub') return hub();
   if (path.startsWith('/api/hub/update')) return update;

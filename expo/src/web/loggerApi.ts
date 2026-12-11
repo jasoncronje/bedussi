@@ -4,7 +4,7 @@
  * the web session like /v1; hub-client knows nothing of it.
  *
  *   GET  /api/status            recording state, data rates, disk, gaps
- *   GET  /api/nights            one row per night (evening's local date)
+ *   GET  /api/nights            one row per night (evening's local date), and the sleep detector's tally
  *   GET  /api/night/<day>       a night's summary with 30 s chart series
  *   GET  /api/hub               hub checks, update status, storage, devices, logs
  *   GET  /api/hub/update        the logger's update view
@@ -88,6 +88,73 @@ export interface NightHead {
   markers?: [number, string][];
   /** `movement`: where the movement series came from, the hub's points ("hub") or the raw files ("raw"). */
   sources?: { state: boolean; metrics: string | null; eightSleep: boolean; movement?: string | null };
+  /** The sleep detector's verdict for the night (logger/sleepdetect.py); null or missing before it has one. */
+  sleep?: NightSleep | null;
+}
+
+/** One side's night as the sleep detector saw it. Times are unix ms; null means it did not happen. */
+export interface SleepSide {
+  inBedMs: number | null;
+  /** When the first sleep began. */
+  onsetMs: number | null;
+  /** When the hub would have switched to Night: the moment that onset was known. */
+  nightAtMs: number | null;
+  /** When it would have switched to Dawn. */
+  dawnAtMs: number | null;
+  /** The end of the last asleep stretch; null while asleep or never asleep. */
+  wakeMs: number | null;
+  asleepNow?: boolean;
+  /** Asleep stretches; the last one's end is null while still asleep. */
+  stretches: [number, number | null][];
+  dawnAfterMinutes?: number;
+}
+
+/** The detector's onset and wake against Eight Sleep's, minutes (positive: the detector was later). */
+export interface SleepScore {
+  side: 'left' | 'right' | null;
+  refOnsetMs?: number;
+  refWakeMs?: number;
+  onsetErrorMin: number | null;
+  wakeErrorMin: number | null;
+  onsetWithinLimit: boolean | null;
+  limitMin?: number;
+}
+
+export interface NightSleep {
+  detector?: string | null;
+  updatedMs?: number | null;
+  /** When the clock schedule itself entered Night and Dawn. */
+  clock?: Partial<Record<'left' | 'right', { nightMs: number | null; dawnMs: number | null }>> | null;
+  sides?: Partial<Record<'left' | 'right', SleepSide>> | null;
+  score?: SleepScore[] | null;
+  variants?: Record<string, { score?: SleepScore[] | null }> | null;
+}
+
+export interface TallyNight {
+  night: string;
+  side: 'left' | 'right' | null;
+  onsetErrorMin: number | null;
+  wakeErrorMin: number | null;
+  within: boolean;
+}
+
+/** `sleepShadow` of /api/nights: the newest scored nights against the shadow-mode pass mark. */
+export interface SleepTally {
+  scored: number;
+  within: number;
+  /** The pass mark: `needed` of `of` nights within `limitMin` minutes. */
+  needed: number;
+  of: number;
+  limitMin: number;
+  nights: TallyNight[];
+  /** The other onset rules on the same nights, by rule name. */
+  variants?: Record<string, { scored: number; within: number; nights: TallyNight[] }>;
+}
+
+/** /api/nights. */
+export interface NightsAnswer {
+  nights: NightHead[];
+  sleepShadow?: SleepTally | null;
 }
 
 export interface NightSummary extends Required<Omit<NightHead, 'pending' | 'gapCount'>> {
