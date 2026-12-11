@@ -101,3 +101,10 @@ Settings → the hub's row (it shows the version, and an Update badge when one w
 - The demo bed uses `DemoHubAdmin` and `DemoReleases`: a made-up 0.2.0 hub with 0.3.0 waiting.
 
 Checked on the Bedussi Duo simulator with the demo bed, dark and light (`design/screens/hub-*`, `settings-hub-light`): the update offer, the confirm, the install steps through to "Now on 0.3.0", logs, paired phones. Not checked: any of it against the real hub (it runs a build without `/v1/logs` and `/v1/restart`, and installing or restarting there acts on the bed's hub), a real GitHub release (none published yet), the export share sheet, restart.
+
+## TestFlight (2026-12-11, in progress)
+
+- Done: bundle ID `io.cronje.bedussi` registered through the App Store Connect API (the key in `.env.signing`). A Release archive (0.1.0, build 1) builds with that key and `-allowProvisioningUpdates`.
+- Left: the app record in App Store Connect (the API can't create one; needs the web UI, signed in as the owner), then export with method `app-store-connect` and upload, then an internal testing group with both phones' Apple accounts.
+- Next step: owner signs in to App Store Connect in the browser; then New App → iOS, name Bedussi, bundle ID io.cronje.bedussi, SKU bedussi.
+- Note: `ASC_PRIVATE_KEY_OP_REF` in `.env.signing` points to a 1Password field that itself holds another `op://` reference; resolve it twice (phone-install.sh does).
