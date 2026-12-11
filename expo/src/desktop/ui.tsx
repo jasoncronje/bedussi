@@ -32,6 +32,14 @@ export function useDesk() {
     hover: dark ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.085)',
     good: dark ? '#30d158' : '#28a745',
     dim: dark ? 'rgba(235,235,245,0.6)' : 'rgba(60,60,67,0.62)',
+    /**
+     * A number or its label while it's off (the hero's Off, Tonight's other
+     * phases): grey enough to read as off, solid so it passes WCAG AA for
+     * small text, 4.5:1 and more on the page's ground and on a panel
+     * (light 4.6:1 on the sky's grey, 5.0:1 on a panel; dark 5.1:1 or more).
+     * The dim colour is 3.1 to 3.4:1 in light mode.
+     */
+    off: dark ? '#98989D' : '#6E6E73',
   };
 }
 

@@ -93,6 +93,7 @@ function Hero({
   setPending: (level: number | null) => void;
 }) {
   const { colors } = useTheme();
+  const desk = useDesk();
   const side = state[profileSide(profile.zone)];
   const coolFastUntil = state.coolFastUntilMs[profileSide(profile.zone) === 'left' ? 0 : 1];
   const control = useLevelControl({ profile, side, coolFastUntil, limits: state.limits, now, pending, setPending });
@@ -113,12 +114,11 @@ function Hero({
           accessibilityLabel={isOn ? `Temperature ${formatLevel(unit, shown)}` : 'Temperature off'}
           accessibilityHint={isOn ? 'Turns the bed off' : 'Turns the bed on'}
         >
-          {/* Off is ink at the dim colour's strength, faded as one piece: the
-              dim colour itself is see-through, so where Inter's two f's
-              overlap it drew a darker stroke between them. */}
+          {/* Off is the desk's solid off grey: a see-through colour drew a
+              darker stroke where Inter's two f's overlap. */}
           <T
-            style={[numeral(isOn ? 132 : 80, 'semibold'), { lineHeight: 140, letterSpacing: isOn ? -4 : -1.5 }, !isOn && { opacity: 0.45 }]}
-            color={colors.ink}
+            style={[numeral(isOn ? 132 : 80, 'semibold'), { lineHeight: 140, letterSpacing: isOn ? -4 : -1.5 }]}
+            color={isOn ? colors.ink : desk.off}
             numberOfLines={1}
           >
             {isOn ? formatLevel(unit, shown) : 'Off'}
@@ -160,6 +160,7 @@ function Tonight({
   coolFastUntil: number | null;
 }) {
   const { colors } = useTheme();
+  const desk = useDesk();
   const { send, save, canControl } = useBed();
   const { unit } = useSettings();
   const [pickingBedtime, setPickingBedtime] = useState(false);
@@ -174,11 +175,11 @@ function Tonight({
           const level = on && shownLevel !== null ? shownLevel : phaseLevel(profile.night, phase);
           return (
             <View key={phase} style={styles.phase}>
-              <T style={[dtext(24, 'medium', 28), tabular]} color={on ? colors.ink : colors.dim}>
+              <T style={[dtext(24, 'medium', 28), tabular]} color={on ? colors.ink : desk.off}>
                 {formatLevel(unit, level)}
               </T>
               <View style={[styles.phaseBar, { backgroundColor: on ? colors.ink : colors.line }]} />
-              <T style={dtext(13, 'regular', 18)} color={on ? colors.ink : colors.dim}>
+              <T style={dtext(13, 'regular', 18)} color={on ? colors.ink : desk.off}>
                 {phaseNames[phase]}
               </T>
             </View>
