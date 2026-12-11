@@ -100,12 +100,21 @@ function LiveHubProvider({ children }: { children: ReactNode }) {
     return directClient(paired.host, paired.port, paired.token);
   }, [paired]);
 
+  // The client the shown state came from. A retry with the same client keeps
+  // the state on screen: clearing it showed Waiting and unmounted the whole
+  // stack, so coming back from the file picker or share sheet while the
+  // stream had dropped closed the sheet that opened it.
+  const stateClient = useRef<HubClient | null>(null);
+
   useEffect(() => {
-    // Resetting on a new hub or attempt is the point of this effect.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setState(null);
+    if (stateClient.current !== client) {
+      stateClient.current = client;
+      // Resetting on a new hub is the point of this effect.
+      setState(null);
+    }
     if (!client) {
       // Native only: "connecting" while secure storage is read, then "unpaired".
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setConnection(paired === null ? "unpaired" : "connecting");
       return;
     }
@@ -128,11 +137,16 @@ function LiveHubProvider({ children }: { children: ReactNode }) {
     }
     void watchState(client, {
       signal: stop.signal,
+      // A stopped watcher still reports its last "disconnected"; ignore it, or
+      // leaving the hub would land on "Can't reach the hub" instead of pairing.
       onState: (s) => {
+        if (stop.signal.aborted) return;
         setState(s);
         setConnection("live");
       },
-      onConnection: (live) => setConnection(live ? "live" : "offline"),
+      onConnection: (live) => {
+        if (!stop.signal.aborted) setConnection(live ? "live" : "offline");
+      },
       onError: (error, willRetry) => {
         if (stop.signal.aborted) return;
         if (error instanceof HubUnauthorizedError && !isWeb) {
