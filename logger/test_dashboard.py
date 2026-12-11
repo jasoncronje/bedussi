@@ -88,9 +88,9 @@ def make_night(data, day=NIGHT, gap=(ms_at(NIGHT, 23, 0), ms_at(NIGHT, 23, 5)), 
         pts = []
         for ms in range(max(lo, in1[0]), min(hi, in2[1]), 10_000):
             pts.append({"side": "left", "startMs": ms, "hr": 60 + 5 * math.sin(ms / 3e6), "hrQuality": 0.7,
-                        "br": 14.0, "brQuality": 0.6, "hrv": 40.0, "hrvQuality": 0.5, "bedTemp": 3000.0})
+                        "br": 14.0, "brQuality": 0.6, "hrv": 40.0, "hrvQuality": 0.5, "bedTemp": 30.0})
             pts.append({"side": "right", "startMs": ms, "hr": None, "hrQuality": 0.0, "br": None,
-                        "brQuality": 0.0, "hrv": None, "hrvQuality": 0.0, "bedTemp": 2600.0})
+                        "brQuality": 0.0, "hrv": None, "hrvQuality": 0.0, "bedTemp": 26.0})
         with gzip.open(os.path.join(hub, f"metrics-{d.isoformat()}.json.gz"), "wt") as f:
             json.dump({"day": d.isoformat(), "fromMs": lo, "toMs": hi,
                        "metrics": {"uncalibrated": True, "windowSecs": 10, "points": pts}}, f)

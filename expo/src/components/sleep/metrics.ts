@@ -22,21 +22,11 @@ export const metricSymbols: Record<Metric, string> = {
 export function metricStat(metric: Metric, session: Session): Stat | null {
   const s = session.summary;
   if (metric !== 'bedTemperature') return metric === 'heartRate' ? s.hr : metric === 'breathingRate' ? s.br : s.hrv;
-  if (!s.bedTemp) return null;
-  return { ...s.bedTemp, avg: celsius(s.bedTemp.avg), low: celsius(s.bedTemp.low), high: celsius(s.bedTemp.high) };
+  return s.bedTemp;
 }
 
 export function pointValue(metric: Metric, p: MetricPoint): number | null {
-  return metric === 'heartRate' ? p.hr : metric === 'breathingRate' ? p.br : metric === 'hrv' ? p.hrv : p.bedTemp === null ? null : celsius(p.bedTemp);
-}
-
-/**
- * The hub passes the Pod's bed temperature on as the sensor reports it,
- * which reads as hundredths of a degree (docs/RESEARCH.md); imported nights
- * are in °C already. No bed is ever over 100 °C, so scale only those.
- */
-function celsius(value: number): number {
-  return value > 100 ? value / 100 : value;
+  return metric === 'heartRate' ? p.hr : metric === 'breathingRate' ? p.br : metric === 'hrv' ? p.hrv : p.bedTemp;
 }
 
 export function metricText(metric: Metric, value: number): string {

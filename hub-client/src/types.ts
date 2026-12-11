@@ -489,6 +489,7 @@ export interface SessionSummary {
   hr: Stat | null;
   br: Stat | null;
   hrv: Stat | null;
+  /** °C. */
   bedTemp: Stat | null;
   windows: number;
 }
@@ -523,6 +524,7 @@ export interface MetricPoint {
   brQuality: number | null;
   hrv: number | null;
   hrvQuality: number | null;
+  /** Mean over the window, °C. */
   bedTemp: number | null;
 }
 

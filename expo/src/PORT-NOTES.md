@@ -10,11 +10,10 @@ clean on src/app, src/components, src/design and src/dev.
 Run Metro without CI=1 (CI=1 turns off file watching). Turn off the dev
 client's floating Tools button in its dev menu: it sits on the gear key.
 
-Left:
-- The hub sends bed temperature in the sensor's units (hundredths of a
-  degree); the app scales values over 100 to °C. The hub should send °C.
+Left: nothing known.
 
-Done since: Export data on Android saves "Bedussi <day>.db" to the cache
+Done since: The hub sends bed temperature in °C everywhere (sessions and
+metrics too), so the app's scaling of values over 100 is gone. Export data on Android saves "Bedussi <day>.db" to the cache
 and opens the share sheet (expo-file-system, expo-sharing). Custom alarm
 tones: add from an audio file (expo-document-picker, POST /v1/sounds),
 rename and delete, on the alarm's Sound page. Android shows "Sending and
