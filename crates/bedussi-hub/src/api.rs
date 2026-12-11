@@ -870,7 +870,7 @@ pub fn command(app: &App, body: &[u8]) -> Reply {
                 ok(&json!({"ok": true}))
             }
             Err(e) if e == "no such profile" || e == "no such preset" => err(404, &e),
-            Err(e) if e.contains(crate::schedule::CONFLICT) => err(409, &e),
+            Err(e) if e.contains(crate::schedule::CONFLICT) || e.starts_with(crate::schedule::NAME_TAKEN) => err(409, &e),
             Err(e) => err(400, &e),
         };
     }
@@ -1470,6 +1470,7 @@ pub(crate) mod tests {
         assert_eq!(state["profiles"][0]["base"]["x"], 1);
         assert_eq!(state["coolFastUntilMs"], serde_json::json!([null, null]));
         assert_eq!(state["profileConflicts"], serde_json::json!([]));
+        assert_eq!(state["profileNameClashes"], serde_json::json!([]));
         // A second active profile on the left is refused with 409, naming Alex.
         let (status, body) = post(&profile.replace("\"P1\"", "\"P2\"").replace("\"zone\":\"left\"", "\"zone\":\"both\""));
         assert_eq!(status, 409);

@@ -318,6 +318,59 @@ fn conflict_message(profile: &Profile, other: &Profile) -> String {
     format!("{name} {CONFLICT} {place}. Pause {name} first, or pick another side for {}.", profile.name.trim())
 }
 
+/// Marks a refusal because another profile has the name; the API answers 409.
+pub const NAME_TAKEN: &str = "There's already a profile called";
+
+/// A profile name as the hub compares them: trimmed, any case.
+#[must_use]
+pub fn name_key(name: &str) -> String {
+    name.trim().to_lowercase()
+}
+
+/// `name`, or `name 2`, `name 3`… : the first that no name in `taken`
+/// has (compared with [`name_key`]), at most 64 characters.
+#[must_use]
+pub fn unique_name<'a>(name: &str, taken: impl IntoIterator<Item = &'a str> + Clone) -> String {
+    let name = name.trim();
+    let free = |n: &str| !taken.clone().into_iter().any(|t| name_key(t) == name_key(n));
+    if free(name) {
+        return name.to_owned();
+    }
+    (2..)
+        .map(|i| {
+            let suffix = format!(" {i}");
+            let keep = 64 - suffix.chars().count();
+            format!("{}{suffix}", name.chars().take(keep).collect::<String>().trim_end())
+        })
+        .find(|n| free(n))
+        .expect("some number is free")
+}
+
+/// Profiles sharing a name, as stored (an older hub could store them). The
+/// hub keeps and runs them; the app shows them so one can be renamed.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NameClash {
+    pub name: String,
+    pub profile_ids: Vec<String>,
+}
+
+#[must_use]
+pub fn name_clashes(profiles: &[Profile]) -> Vec<NameClash> {
+    let mut out: Vec<NameClash> = Vec::new();
+    for (i, a) in profiles.iter().enumerate() {
+        let key = name_key(&a.name);
+        if profiles[..i].iter().any(|b| name_key(&b.name) == key) {
+            continue;
+        }
+        let ids: Vec<String> = profiles[i..].iter().filter(|b| name_key(&b.name) == key).map(|b| b.id.clone()).collect();
+        if ids.len() > 1 {
+            out.push(NameClash { name: a.name.trim().to_owned(), profile_ids: ids });
+        }
+    }
+    out
+}
+
 /// Two active profiles on the same side, as stored. The hub runs them as it
 /// finds them and never pauses one by itself; the app shows them.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -515,6 +568,8 @@ pub struct View {
     pub presets: Vec<BasePreset>,
     /// Active profiles sharing a side (`conflicts`). Empty normally.
     pub profile_conflicts: Vec<Conflict>,
+    /// Profiles sharing a name (`name_clashes`). Empty normally.
+    pub profile_name_clashes: Vec<NameClash>,
     /// Night start's mode and the nights it started early.
     pub night_start: night_start::Stored,
     /// Per side, left then right: the stage the side's profile runs now
@@ -637,6 +692,7 @@ impl Scheduler {
             daily_prime: self.prime_view(),
             presets: self.stored.presets.clone(),
             profile_conflicts: conflicts(&self.stored.profiles),
+            profile_name_clashes: name_clashes(&self.stored.profiles),
             night_start: self.stored.night_start.clone(),
             profile_stages: [None, None],
         }
@@ -733,7 +789,9 @@ impl Scheduler {
     /// Adds or replaces a profile. `isPaused` is the app's. Refuses a new
     /// profile, a resume or a side change that would make it active on a side
     /// another active profile has. A conflict already stored (an older hub
-    /// could store one) doesn't block other edits.
+    /// could store one) doesn't block other edits. Refuses a new profile or
+    /// a rename onto another profile's name (trimmed, any case); a name
+    /// already shared by stored profiles can be saved unchanged.
     pub fn save_profile(&mut self, profile: Profile, limits: (i32, i32)) -> Result<(), String> {
         let mut profile = profile.checked(limits.0, limits.1)?;
         let index = self.index(&profile.id);
@@ -748,6 +806,14 @@ impl Scheduler {
             .is_some_and(|old| old.zone == profile.zone && old.is_paused == profile.is_paused);
         if !unchanged && let Some(other) = self.others_in_conflict(&profile).next() {
             return Err(conflict_message(&profile, other));
+        }
+        let same_name = index.is_some_and(|i| name_key(&self.stored.profiles[i].name) == name_key(&profile.name));
+        if !same_name
+            && let Some(other) = self.stored.profiles.iter().find(|o| {
+                !o.id.eq_ignore_ascii_case(&profile.id) && name_key(&o.name) == name_key(&profile.name)
+            })
+        {
+            return Err(format!("{NAME_TAKEN} {}. Pick another name.", other.name.trim()));
         }
         if let Some(i) = index {
             let old = &self.stored.profiles[i];
@@ -1442,7 +1508,7 @@ pub(crate) mod tests {
         ))
     }
 
-    pub(super) fn scheduler(now: i64) -> Scheduler {
+    pub(crate) fn scheduler(now: i64) -> Scheduler {
         let mut s = Scheduler::new(Stored::default(), now);
         s.set_time_zone(TZ).unwrap();
         s
@@ -1627,6 +1693,71 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn refuses_a_second_profile_with_the_same_name() {
+        let mut s = scheduler(at(8, 1, 0));
+        s.save_profile(alex("left"), LIMITS).unwrap();
+        // A new profile under another id with the same name, any case and spacing.
+        let mut twin = paused(sam("right"));
+        twin.name = "  ALEX ".into();
+        let e = s.save_profile(twin.clone(), LIMITS).unwrap_err();
+        assert_eq!(e, "There's already a profile called Alex. Pick another name.");
+        assert!(e.starts_with(NAME_TAKEN));
+        assert_eq!(s.view().profiles.len(), 1, "nothing stored");
+        // A rename onto it is refused too, and leaves the old name.
+        s.save_profile(sam("right"), LIMITS).unwrap();
+        twin.is_paused = false;
+        assert!(s.save_profile(twin, LIMITS).unwrap_err().starts_with(NAME_TAKEN));
+        assert_eq!(s.stored.profiles[1].name, "Sam");
+        // Its own name under its own id (any case) still saves, and so does a
+        // change of case of its own name.
+        let mut again = alex("left");
+        again.id = "a1".into();
+        again.name = "alex".into();
+        s.save_profile(again, LIMITS).unwrap();
+        assert_eq!(s.stored.profiles[0].name, "alex");
+        assert!(s.view().profile_name_clashes.is_empty());
+    }
+
+    #[test]
+    fn keeps_name_clashes_it_finds_and_reports_them() {
+        let mut both = paused(sam("both"));
+        both.name = "alex".into();
+        let stored = Stored { profiles: vec![alex("left"), both.clone()], ..Stored::default() };
+        let mut s = Scheduler::new(stored, at(8, 1, 0));
+        assert_eq!(
+            s.view().profile_name_clashes,
+            [NameClash { name: "Alex".into(), profile_ids: vec!["A1".into(), "B2".into()] }]
+        );
+        // Each can be saved with its name unchanged, edits and all.
+        let mut edited = alex("left");
+        edited.night.bedtime.minutes = 1350;
+        s.save_profile(edited, LIMITS).unwrap();
+        both.night.bedtime.minutes = 1290;
+        s.save_profile(both, LIMITS).unwrap();
+        assert_eq!(s.view().profiles.len(), 2);
+        // A third one may not join them.
+        let mut third = paused(alex("right"));
+        third.id = "C3".into();
+        assert!(s.save_profile(third, LIMITS).unwrap_err().starts_with(NAME_TAKEN));
+        // Renaming one ends the clash.
+        let mut renamed = paused(sam("both"));
+        renamed.name = "Sam".into();
+        s.save_profile(renamed, LIMITS).unwrap();
+        assert!(s.view().profile_name_clashes.is_empty());
+    }
+
+    #[test]
+    fn unique_names() {
+        assert_eq!(unique_name("Alex", ["Sam"]), "Alex");
+        assert_eq!(unique_name(" Alex ", ["alex"]), "Alex 2");
+        assert_eq!(unique_name("Alex", ["Alex", "ALEX 2"]), "Alex 3");
+        let long = "x".repeat(64);
+        let n = unique_name(&long, [long.as_str()]);
+        assert_eq!(n.chars().count(), 64);
+        assert!(n.ends_with(" 2"));
+    }
+
+    #[test]
     fn conflict_rule() {
         let pair = |a: Profile, b: Profile| shared_zone(&a, &b);
         assert_eq!(pair(alex("both"), sam("right")), Some(Zone::Right));
@@ -1756,6 +1887,7 @@ pub(crate) mod tests {
         s.save_profile(alex("left"), LIMITS).unwrap();
         let mut partner = alex("right");
         partner.id = "B2".into();
+        partner.name = "Sam".into();
         partner.alarms[0].id = "W2".into();
         s.save_profile(partner, LIMITS).unwrap();
         s.tick(at(8, 7, 0), LIMITS);
@@ -1937,6 +2069,7 @@ pub(crate) mod tests {
         s.save_profile(alex("left"), LIMITS).unwrap();
         let mut partner = sounding("right", "ocean");
         partner.id = "B2".into();
+        partner.name = "Sam".into();
         partner.alarms[0].id = "W2".into();
         partner.alarms[0].vibrates = false;
         s.save_profile(partner, LIMITS).unwrap();
@@ -2156,6 +2289,9 @@ pub(crate) mod tests {
     fn with_base(zone: &str, id: &str, minutes: i32, preset: Option<&str>, flat: bool) -> Profile {
         let mut p = alex(zone);
         p.id = id.into();
+        if id != "A1" {
+            p.name = format!("Alex {id}");
+        }
         p.alarms[0].id = format!("W-{id}");
         p.night.bedtime.minutes = minutes;
         p.base = Some(BaseAutomation {
@@ -2351,6 +2487,7 @@ pub(crate) mod tests {
         s.save_profile(alex("left"), LIMITS).unwrap();
         let mut partner = alex("right");
         partner.id = "B2".into();
+        partner.name = "Sam".into();
         partner.alarms[0].id = "W2".into();
         s.save_profile(partner, LIMITS).unwrap();
     }

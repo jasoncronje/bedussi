@@ -205,8 +205,14 @@ pub fn plan(settings: &Settings, schedules: &Schedules, new_id: &mut dyn FnMut()
         ("left", settings.left.as_ref(), &schedules.left),
         ("right", settings.right.as_ref(), &schedules.right),
     ] {
-        let (profile, notes) = side_profile(zone, side, week, new_id);
+        let (mut profile, notes) = side_profile(zone, side, week, new_id);
         p.notes.extend(notes);
+        // Both sides may carry the same name; the hub wants one name per profile.
+        let unique = crate::schedule::unique_name(&profile.name, p.profiles.iter().map(|o| o.name.as_str()));
+        if unique != profile.name {
+            p.notes.push(format!("Both sides were called {}: the {zone} side's profile is {unique}.", profile.name));
+            profile.name = unique;
+        }
         p.profiles.push(profile);
     }
     let (taps, notes) = taps(settings);
@@ -856,6 +862,20 @@ mod tests {
         assert!(p.profiles.iter().all(|p| p.is_paused));
         assert_eq!(p.profiles[0].name, "Left");
         assert!(p.time_zone.is_none() && p.daily_prime.is_none());
+    }
+
+    #[test]
+    fn gives_two_sides_with_one_name_two_names() {
+        let (mut s, w) = files();
+        s.right.as_mut().unwrap().name = Some(" alex ".into());
+        let p = plan(&s, &w, &mut counter());
+        assert_eq!(p.profiles[0].name, "Alex");
+        assert_eq!(p.profiles[1].name, "alex 2");
+        assert!(p.notes.iter().any(|n| n.contains("alex 2")), "{:?}", p.notes);
+        // It saves: the hub refuses two profiles with one name.
+        let mut sched = crate::schedule::tests::scheduler(0);
+        apply(&p, &mut sched, 0).unwrap();
+        assert_eq!(sched.view().profiles.len(), 2);
     }
 
     #[test]
