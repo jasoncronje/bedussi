@@ -6,8 +6,11 @@ regularity, read from the raw piezo feed. It needs no heartbeat timing. It
 runs inside the data logger on the live feed (bedussi_logger.py hands it every
 raw record and every state event) and over recorded nights (`replay` below).
 
-**Shadow mode: it only writes files and log lines.** It sends nothing to the
-hub and changes nothing on the bed; this module has no network code at all.
+**It only writes files and log lines**; this module has no network code at
+all. The logger posts its verdicts to the hub (`take_verdicts`,
+bedussi_logger.py). The hub acts on them only for a profile whose night has
+"follow sleep" turned on; for every other profile this is shadow mode, and
+nothing on the bed changes.
 
 How it decides, per side:
 
@@ -320,6 +323,8 @@ class SideDetector:
         self.stretches = []        # [[asleep from, until]], the last one open (until None) while asleep
         self.events = []           # (ms, kind, detail) since the last take_events()
         self.epochs_done = 0
+        self.in_bed = False        # as of the last finished epoch
+        self.at_ms = None          # that epoch's end
 
     # -- input --
 
@@ -404,6 +409,7 @@ class SideDetector:
         """One finished epoch: is this side asleep now?"""
         start, end = ep * EPOCH_S * 1000, (ep + 1) * EPOCH_S * 1000
         self.epochs_done += 1
+        self.in_bed, self.at_ms = in_bed, end
         self.recent.append((ep, in_bed, mobile, regular))
         if in_bed and self.in_bed_ms is None:
             self.in_bed_ms = start
@@ -483,6 +489,16 @@ class SideDetector:
             return None
         return self.stretches[-1][1]
 
+    def verdict(self):
+        """What the hub is told: asleep or awake as of the last finished epoch,
+        and since when asleep; None out of bed (the hub then hears nothing)."""
+        if self.at_ms is None or not self.in_bed:
+            return None
+        v = {"side": self.side, "state": "asleep" if self.asleep else "awake", "atMs": self.at_ms}
+        if self.asleep and self.stretches:
+            v["sinceMs"] = self.stretches[-1][0]
+        return v
+
     def brief(self):
         """The result without the per-epoch series (what a variant saves)."""
         return {k: v for k, v in self.result().items() if k != "epochs"}
@@ -533,6 +549,7 @@ class Shadow:
         self.last_error = None
         self.last_epoch_at = None
         self.quiet = False        # catching up from files: no log lines
+        self._sent = None         # the verdicts last handed out
         self._start(None)
 
     def _start(self, night):
@@ -671,6 +688,21 @@ class Shadow:
             self._fault(e)
 
     # -- output --
+
+    def take_verdicts(self, rule=DETECTOR):
+        """The verdicts of `rule` (the baseline or a variant's name) to post to
+        the hub: one per side in bed. Empty when no epoch finished since the
+        last call, so a stalled feed goes silent and the hub falls back."""
+        with self.lock:
+            by_side = self.sides if rule == DETECTOR else self.variants.get(rule)
+            if by_side is None or self.quiet:
+                return []
+            out = [v for v in (d.verdict() for d in by_side.values()) if v]
+            key = [rule] + [(v["side"], v["atMs"]) for v in out]
+            if key == self._sent:
+                return []
+            self._sent = key
+            return out
 
     def result(self):
         return {"v": VERSION, "detector": DETECTOR, "night": None if self.night is None else self.night.isoformat(),

@@ -162,15 +162,23 @@ Downloads serve only raw and state hour files under the data dir.
 | `POST /api/hub/update/install`, `.../rollback` | `X-Admin-Token` header; install takes `{"version"}` |
 | `/files/raw/<name>`, `/files/state/<name>` | one hour file, as stored |
 
-## Sleep detection, in shadow mode
+## Sleep detection
 
 `sleepdetect.py` is Autopilot's first sleep/wake detector
 ([docs/AUTOPILOT.md](../docs/AUTOPILOT.md)): asleep or awake per side from
 movement and breathing regularity in the raw piezo feed. The recorder runs it
 on the live feed (`RAW_CONSUMERS` and `STATE_CONSUMERS` in
-`bedussi_logger.py`). **It only watches:** it writes files and log lines,
-sends nothing to the hub and changes nothing on the bed. `BEDUSSI_SLEEP=0`
-turns it off.
+`bedussi_logger.py`). `BEDUSSI_SLEEP=0` turns it off.
+
+**What reaches the hub:** asleep or awake per side in bed, about every 30 s
+(`POST /v1/sleep/verdicts`, [docs/API.md](../docs/API.md) "Follow sleep").
+The hub acts on it only for a profile whose night has "follow sleep" on:
+Night then starts at sleep. For every other profile it is shadow mode: files
+and log lines, nothing on the bed changes. `BEDUSSI_SLEEP_VERDICTS` picks
+the rule whose verdicts are posted (default `still-15`; `baseline-1`,
+`still-20`, `move-only`), `off` posts nothing. A hub from before the route
+answers 404; the logger says so once and keeps trying. `/health` shows the
+rule, how many verdicts went out and the last error (`sleepShadow.verdicts`).
 
 - **What it logs:** when the sleeper got in, fell asleep, woke and slept
   again, and when the hub *would have* switched to Night (the moment the

@@ -23,10 +23,11 @@ the hub keeps the last 10 minutes, so a short drop or a restart loses nothing.
 Gaps it could not fill are logged to `<data>/gaps.log`. Archives catch up on
 missed days at start.
 
-It also runs the sleep detector in shadow mode on the live feed
-(sleepdetect.py, docs/AUTOPILOT.md): asleep or awake per side, and when the
-night's phases would have switched, into `<data>/sleep/`. That only writes
-files and log lines; nothing goes to the hub.
+It also runs the sleep detector on the live feed (sleepdetect.py,
+docs/AUTOPILOT.md): asleep or awake per side, and when the night's phases
+would have switched, into `<data>/sleep/`. Its verdicts go to the hub
+(`POST /v1/sleep/verdicts`) about every 30 s. The hub acts on them only for
+a profile with "follow sleep" on; otherwise nothing on the bed changes.
 
 Environment:
   BEDUSSI_STATE     state dir (token, pinned cert, cursor), default /state
@@ -39,7 +40,9 @@ Environment:
   EIGHT_SLEEP_USERNAME, EIGHT_SLEEP_PASSWORD   turn the Eight Sleep pull on
   EIGHT_SLEEP_TZ    zone for Eight Sleep days and the pull time, default
                     America/Los_Angeles
-  BEDUSSI_SLEEP     0 turns the sleep detector's shadow run off
+  BEDUSSI_SLEEP     0 turns the sleep detector off
+  BEDUSSI_SLEEP_VERDICTS  the rule whose verdicts go to the hub (default still-15;
+                    baseline-1, still-20, move-only), or off
 
 Health: GET http://<container>:8079/health (BEDUSSI_HEALTH_PORT) answers 200
 while a raw record and an events line (state or keepalive) arrived in the last
@@ -537,7 +540,11 @@ def health_report(now=None, free=None):
                 "freeBytes": free, "minFreeBytes": MIN_FREE_BYTES,
                 "gapsSinceStart": health["gaps"], "lastError": health["lastError"],
                 "hubArchive": health["hubArchive"], "eightSleep": health["eightSleep"],
-                "sleepShadow": shadow.health(now) if shadow else {"enabled": False},
+                "sleepShadow": ({**shadow.health(now), "verdicts": {
+                    "rule": VERDICT_RULE, "posted": verdict_status["posted"], "lastError": verdict_status["lastError"],
+                    "lastPostAgeSeconds": None if verdict_status["lastPostAt"] is None
+                    else round(now - verdict_status["lastPostAt"], 1)}}
+                                if shadow else {"enabled": False}),
                 "uptimeSeconds": round(now - health["startedAt"])}
 
 
@@ -572,6 +579,48 @@ def serve_health():
     threading.Thread(target=srv.serve_forever, daemon=True).start()
 
 
+VERDICT_RULE = os.environ.get("BEDUSSI_SLEEP_VERDICTS", "still-15")  # "off": post nothing
+VERDICT_EVERY_S = 10
+verdict_status = {"rule": VERDICT_RULE, "posted": 0, "lastPostAt": None, "lastError": None}
+
+
+def post_verdicts(hub, request=None):
+    """Posts the detector's new verdicts, if any. True when the hub took them."""
+    vs = shadow.take_verdicts(VERDICT_RULE) if shadow else []
+    if not vs:
+        return False
+    body = json.dumps({"detector": VERDICT_RULE, "verdicts": vs}).encode()
+    try:
+        status, data = (request or hub_request)(hub, "POST", "/v1/sleep/verdicts", body,
+                                                {"Content-Type": "application/json"}, 10)
+        err = None if status == 200 else f"hub answered {status}" + (
+            " (a hub from before follow sleep)" if status == 404 else f": {data[:120]!r}")
+    except (OSError, http.client.HTTPException) as e:
+        err = f"{type(e).__name__}: {e}"
+    if err != verdict_status["lastError"]:
+        log(f"sleep: verdicts ({VERDICT_RULE}): {err or 'the hub takes them'}")
+    verdict_status["lastError"] = err
+    if err is None:
+        verdict_status["posted"] += len(vs)
+        verdict_status["lastPostAt"] = time.time()
+    return err is None
+
+
+def run_verdicts(hub):
+    """Tells the hub asleep or awake per side as the detector's epochs finish."""
+    while not stop.is_set():
+        try:
+            post_verdicts(hub)
+        except Exception as e:  # noqa: BLE001 - never stop over a verdict
+            log(f"sleep: verdicts: {type(e).__name__}: {e}")
+        stop.wait(VERDICT_EVERY_S)
+
+
+def sleepdetect_rule_names():
+    import sleepdetect
+    return [sleepdetect.DETECTOR, *sleepdetect.VARIANTS]
+
+
 def start_shadow():
     """Starts the sleep detector's shadow run: tonight's files first (a restart
     in the night keeps the onset), then the live feed. It writes <data>/sleep/
@@ -591,7 +640,7 @@ def start_shadow():
         RAW_CONSUMERS.append(sh.on_raw)
         STATE_CONSUMERS.append(sh.on_state)
         shadow = sh
-        log(f"sleep: shadow run on ({sleepdetect.DETECTOR}); it changes nothing on the bed")
+        log(f"sleep: detector on ({sleepdetect.DETECTOR} and {len(sleepdetect.VARIANTS)} variants)")
     except Exception as e:  # noqa: BLE001
         log(f"sleep: shadow run not started: {type(e).__name__}: {e}")
 
@@ -614,6 +663,12 @@ def main():
     raw = threading.Thread(target=run_raw, args=(hub,), daemon=True)
     raw.start()
     threading.Thread(target=run_daily, args=(hub,), daemon=True).start()
+    if shadow and VERDICT_RULE != "off":
+        if VERDICT_RULE not in sleepdetect_rule_names():
+            log(f"sleep: BEDUSSI_SLEEP_VERDICTS={VERDICT_RULE!r} is not a rule {sleepdetect_rule_names()}; posting nothing")
+        else:
+            threading.Thread(target=run_verdicts, args=(hub,), daemon=True).start()
+            log(f"sleep: posting {VERDICT_RULE} verdicts to the hub")
     while raw.is_alive():
         raw.join(1)
     ev.join(3)

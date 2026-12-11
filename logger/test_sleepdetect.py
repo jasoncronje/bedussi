@@ -236,6 +236,19 @@ class Variants(unittest.TestCase):
         self.assertEqual(sd.score(r, ref)[0]["onsetWithinLimit"], False)
         self.assertIn("still-15 (left)", sd.report(r, sd.score(r, ref), ref))
 
+    def test_verdicts_for_the_hub(self):
+        # In bed and restless, then still: awake, then asleep since the onset.
+        sh = run([(2, "empty"), (8, "restless")], 7)
+        self.assertEqual(sh.take_verdicts(), [{"side": "left", "state": "awake", "atMs": (T0 + 7 * 60 - 30) * 1000}])
+        self.assertEqual(sh.take_verdicts(), [], "nothing new since")
+        self.assertEqual(sh.take_verdicts("no-such-rule"), [])
+        run([(2, "empty"), (8, "restless"), (40, "still")], 25, shadow=sh)
+        base, late = sh.take_verdicts(), sh.take_verdicts("still-20")
+        self.assertEqual((base[0]["state"], late[0]["state"]), ("asleep", "awake"))
+        self.assertAlmostEqual(minute(base[0]["sinceMs"]), 8, delta=1.1)
+        # Out of bed: the hub hears nothing for that side.
+        self.assertEqual([v["side"] for v in base], ["left"])
+
 
 class Rules(unittest.TestCase):
     def test_short_wake_does_not_pause_dawn(self):

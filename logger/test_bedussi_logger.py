@@ -2,6 +2,7 @@
 
     python3 -m unittest discover -s logger
 """
+import json
 import gzip, json, os, sys, tempfile, time, unittest
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
@@ -176,6 +177,28 @@ class SleepShadow(unittest.TestCase):
         # Whatever the feeds hand over, the hooks do not raise.
         bl.shadow.on_raw(1, 1796972400000, "rawmem.sens.piezo", "zz")
         bl.shadow.on_state(1796972400000, "{}")
+
+    def test_verdicts_are_posted_to_the_hub_once_each(self):
+        class Fake:
+            def take_verdicts(self, rule):
+                return [{"side": "left", "state": "asleep", "atMs": 5, "sinceMs": 1}] if rule == "still-15" else []
+        calls, answer = [], [200]
+        def request(hub, method, path, body, headers, timeout):
+            calls.append((method, path, json.loads(body)))
+            return answer[0], b"{}"
+        bl.shadow = Fake()
+        bl.verdict_status.update(posted=0, lastPostAt=None, lastError=None)
+        self.assertTrue(bl.post_verdicts({}, request))
+        self.assertEqual(calls, [("POST", "/v1/sleep/verdicts", {"detector": "still-15", "verdicts": [
+            {"side": "left", "state": "asleep", "atMs": 5, "sinceMs": 1}]})])
+        # A hub from before the route: said once, and it keeps trying.
+        answer[0] = 404
+        self.assertFalse(bl.post_verdicts({}, request))
+        self.assertIn("404", bl.verdict_status["lastError"])
+        self.assertEqual(bl.verdict_status["posted"], 1)
+        bl.shadow = None
+        self.assertFalse(bl.post_verdicts({}, request))
+        self.assertEqual(len(calls), 2)
 
 
 if __name__ == "__main__":
