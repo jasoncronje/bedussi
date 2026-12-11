@@ -44,6 +44,7 @@
   },
   "scripts": {
     "start": "expo start --dev-client",
+    "build:android": "bash scripts/build-android.sh",
     "android": "expo start --dev-client --android",
     "web": "expo start --web",
     "export:web": "expo export --platform web",

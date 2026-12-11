@@ -18,10 +18,22 @@ npm run web            # dev server (or `portless` it for a named https .localho
 npm run export:web     # static build in dist/, what the logger container will serve
 ```
 
-**Android:** the app uses native modules that Expo Go doesn't carry (certificate pinning later), so it runs in a development build.
+**Android** uses a development client for native modules such as certificate pinning.
 
-1. Build the dev client once on EAS: `npx eas-cli@latest build --profile development --platform android`, then install the APK on the phone. EAS builds in the cloud, so nothing heavy runs on the Mac.
-2. Start the bundler: `npm start`, and open the project from the dev client.
+1. From `expo/` on the Mac, run `npm run build:android`.
+2. Install `.expo/bedussi-development.apk` on an ARM64 Android phone.
+3. From `expo/`, run `npm start`.
+4. Open the project in the development client.
+
+For JavaScript or TypeScript edits, use Fast Refresh. After native code or plugin changes, repeat the build and installation.
+
+The command uses the SSH alias `homelab` and the local `ssh-agents` helper when available.
+The Linux host needs Docker, rsync, tar, flock and a user with UID 1000.
+Docker limits each build to six CPUs and 8 GiB of RAM.
+The host keeps the source copy, generated Android project and caches under `~/.cache/bedussi-android`.
+The script downloads the APK after signature verification.
+
+If Homelab is offline, run `npx eas-cli@latest build --profile development --platform android` from `expo/`.
 
 EAS profiles (`eas.json`): `development` (dev client, APK), `preview` (release APK for testing), `production` (release APK; no Play Store listing, like no App Store listing on iOS).
 
