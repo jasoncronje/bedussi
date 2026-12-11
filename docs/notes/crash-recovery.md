@@ -127,6 +127,30 @@ does not read the status.
 8. A Base move running when the hub dies: whether the Base finishes it is
    not checked.
 
+## Real-bed results (2026-12-11)
+
+Hub `0.2.0-dev.g27b4405`, control mode, Pod 4. Daytime (09:18-09:27 local), nobody in bed, so no night phase was running. Kill = `systemctl kill -s KILL bedussi-hub`; systemd restarts it 3 s later.
+
+| # | Test | Result |
+|---|---|---|
+| 1 | Left side on by hand at -10, kill | **Pass.** Still on at -10 with frank's duration counting down; the hub sent frank nothing after the restart. |
+| 7 | Cool fast 3 min on the left, kill after 4 s | **Pass.** `restored: Cool fast on Left`; still at -100 with the same end time. At its end (outside a night) the side went off, as designed. |
+| 8 | Brown noise with a 30 min timer, kill | **Pass.** `speaker resumed brown-noise` within a few seconds, same stop time. |
+| 4 | Test alarm (vibration + chimes) ringing, kill | **Pass.** `restored: alarm ... rings on`; vibration re-sent on both sides as soon as frank reconnected (two "could not reach frank; retrying" lines first) and chimes played again. Stop worked. |
+| 5 | Snooze 2 min, kill | **Pass.** Rang again on time (2 s after `snoozedUntilMs`). |
+| 6 | Pod reboot 70 s before an alarm | **Pass.** API back 42 s after `reboot`; frank connected 7 s and the clock trusted (NTP) 35 s after the hub started; the alarm rang at its time. |
+| 3 | Pod reboot with the left side on by hand | **Finding.** After the boot frank reports **both sides off**, `targetLevel` 27 on both. The hub doesn't restore a manual "on" outside a night (by design it re-applies only a running night's phase), so the side stayed off. |
+| 9 | Base, every kill | **Pass** for kills: no move. After the **reboot** the Base reported head 0.4, feet 0.3 and `isMoving` for ~20 s with no move command in the hub's log: the Base or Capybara doing that on reconnect, not the hub. |
+| 10 | Never off | **Pass.** No side went off except Cool fast at its end and frank itself after the reboot. |
+
+Not run: 2 (manual change mid-night), and kills during a real night phase. Unit tests cover them (`a_restart_mid_night_sends_nothing_and_keeps_a_manual_change`, `after_a_reboot_the_phase_is_applied_again`).
+
+Cosmetic: `restored: alarm ... rings on` is logged twice (once per side).
+
+Cleanup: the test alarm was removed from the profile (restored as it was), volume back to 55, both sides off, the test device revoked (its token returned 401 at once).
+
+In short: kills, Cool fast, bedtime sound, a ringing and a snoozed alarm, and an alarm across a reboot all passed. After a Pod reboot frank comes back with **both sides off** (gap 1): a running night gets its phase again; a side switched on by hand outside a night stays off. Still to run: steps 1-2 during a real night.
+
 ## Test plan for the real bed (needs the owner's OK)
 
 Do these on a night the owner agrees to, in control mode, with the log
