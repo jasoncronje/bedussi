@@ -3,7 +3,7 @@
 import type { Profile } from '@bedussi/hub-client';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 
 import { Dropdown, ToggleRow } from '@/components/Controls';
 import { useHubAdmin } from '@/components/hub/useHubAdmin';
@@ -100,6 +100,8 @@ export default function SettingsScreen() {
         />
         <LinkRow title="In-bed labels" subtitle="For testing how well the hub sees you" href="/labels" />
         {!isDemo ? <LinkRow title="Pair another phone" href="/pairing" /> : null}
+        {/* Browsers refuse Eight Sleep's API (CORS), so the web build can't import. */}
+        {!isDemo && Platform.OS !== 'web' ? <LinkRow title="Eight Sleep history" href="/eight-sleep" /> : null}
         <Row
           title="Prime the water"
           subtitle={state.water.hasWater === false ? 'The tank is empty' : null}
