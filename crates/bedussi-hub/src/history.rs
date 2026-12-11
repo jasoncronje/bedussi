@@ -128,7 +128,7 @@ pub struct Summary {
     pub br: Option<Stat>,
     /// HRV (RMSSD over 300 s; SDNN before 2026-12-10), ms. Experimental.
     pub hrv: Option<Stat>,
-    /// Bed temperature as the sensor reports it.
+    /// Bed temperature, °C.
     pub bed_temp: Option<Stat>,
     /// In-bed 10 s windows the summary looked at.
     pub windows: u32,

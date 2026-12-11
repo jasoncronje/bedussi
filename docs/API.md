@@ -456,7 +456,7 @@ Calibrated in-bed detection ([PRESENCE.md](PRESENCE.md)), updated every 10 s. Me
 | `why` | `both` (in), `neither`, `capOnly` (load without pulse), `piezoOnly` (pulse without load), `noBaseline`, `noCap`, `noPiezo` (too few readings in the window) |
 | `atMs` | Start of the 10 s window the reading is for. `null` before the first |
 | `capZ`, `piezoRange` | The numbers behind it: summed capacitance z-score (threshold 50) and the range of per-second piezo means (threshold 10,000) |
-| `calibration` | The side's empty-bed baseline: when (`takenAtMs`), `manual`, `stale` (over 7 days old, still used), bed temperature then. `null` until the first |
+| `calibration` | The side's empty-bed baseline: when (`takenAtMs`), `manual`, `stale` (over 7 days old, still used), bed temperature then (`bedC`, °C). `null` until the first |
 | `lastRejected` | The last automatic baseline the sanity guard refused since the hub started: `{"atMs","channel","movedStd"}`, `channel` `out`, `cen` or `in` |
 | `sessions` | Open sessions ([SESSIONS.md](SESSIONS.md)): `left`, `right` (two sleepers or one side) or `bed` (one sleeper), each `null` or `{"inAt","inBedMs","exits","inBedNow"}` |
 
@@ -569,7 +569,9 @@ side per 10-second window, holding presence's summaries:
 
 - capacitance count, sums and sums of squares per channel (`out`, `cen`, `in`),
 - the count, min and max of the per-second piezo means,
-- the bed temperature count and sum,
+- the bed temperature count and sum (°C; files from before 2026-12-10 held
+  the sensor's hundredths of a degree and are converted once when the hub
+  opens them, session summaries included),
 - whether the bed was priming.
 
 That is about 2 MB a day. Rows older than 30 days are pruned daily, and
@@ -616,8 +618,8 @@ worked out is in the crate's docs. It costs about 0.05 % of one hub core.
 
 Every window the hub has a bucket for is a point. `hr` to `hrvQuality` are
 null where nothing was computed (no pulse); `bedTemp` is the bucket's mean bed
-temperature as the sensor reports it (units unverified), null without
-readings.
+temperature in °C (the mean of the side's `out`, `cen` and `in` sensors, as
+`/v1/state` `bedC`), null without readings.
 
 **A session** ([SESSIONS.md](SESSIONS.md)):
 
@@ -650,7 +652,8 @@ readings.
   values, `low` and `high` their 10th and 90th percentiles, `coverage` the
   share of in-bed windows that had a value. A measure with no values is null.
   For `bed`, each window takes the side with the better quality. Worked out
-  once when the session closes.
+  once when the session closes. Units: `hr` beats a minute, `br` breaths a
+  minute, `hrv` ms, `bedTemp` °C.
 
 Before this table, closed sessions went to `sessions.jsonl` in the hub's
 folder. The hub moves that file into the table once at start and renames it

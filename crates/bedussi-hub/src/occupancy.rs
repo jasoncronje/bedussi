@@ -224,13 +224,20 @@ impl Occupancy {
     /// empty (no baseline: presence is unknown until calibration).
     pub fn load(dir: &Path, cfg: Config) -> Occupancy {
         let path = dir.join("presence.json");
-        let stored = match fs::read(&path) {
+        let mut stored: Stored = match fs::read(&path) {
             Ok(b) => serde_json::from_slice(&b).unwrap_or_else(|e| {
                 eprintln!("bedussi-hub: {}: {e}; starting without presence baselines", path.display());
                 Stored::default()
             }),
             Err(_) => Stored::default(),
         };
+        // Baselines from before 2026-12-10 kept the sensor's hundredths of a
+        // degree; no bed is over 100 °C.
+        for b in stored.baselines.iter_mut().flatten() {
+            if let Some(t) = b.bed_temp.filter(|t| *t > 100.0) {
+                b.bed_temp = Some(t / 100.0);
+            }
+        }
         Occupancy {
             cfg,
             settings: Settings::default(),
@@ -638,6 +645,15 @@ mod tests {
         o.save_if_due(9600 * 1000, true);
         let back = Occupancy::load(&dir, Config::default());
         assert_eq!(back.baseline(Side::Left), o.baseline(Side::Left));
+
+        // A baseline saved in the sensor's hundredths loads as °C.
+        let file = dir.join("presence.json");
+        let mut v: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        v["baselines"][0]["bedTemp"] = serde_json::json!(2612.0);
+        fs::write(&file, v.to_string()).unwrap();
+        let back = Occupancy::load(&dir, Config::default());
+        assert_eq!(back.baseline(Side::Left).unwrap().bed_temp, Some(26.12));
+        assert_eq!(back.view(9600 * 1000).left.calibration.unwrap().bed_c, Some(26.12));
     }
 
     #[test]

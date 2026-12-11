@@ -89,6 +89,7 @@ impl Store {
         crate::labels::init(&conn)?;
         crate::metrics::init(&conn)?;
         crate::history::init(&conn)?;
+        migrate_celsius(&conn)?;
         Ok(Store { path, conn: Mutex::new(conn) })
     }
 
@@ -187,6 +188,39 @@ impl Store {
         lock(&self.conn).execute("VACUUM INTO ?1", params![to])?;
         Ok(())
     }
+}
+
+/// Files from before 0.2.0-dev of 2026-12-10 hold bed temperature in the
+/// sensor's hundredths of a degree: bucket `temp_sum`s and the `bedTemp` of
+/// the hub's own session summaries. Rewrites them in °C, once per file
+/// (`user_version` 1). Only values over 100 are touched (no bed is that hot
+/// in °C), so running it on a file that is already °C changes nothing.
+fn migrate_celsius(conn: &Connection) -> rusqlite::Result<()> {
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if version >= 1 {
+        return Ok(());
+    }
+    let tx = conn.unchecked_transaction()?;
+    tx.execute("UPDATE buckets SET temp_sum = temp_sum / 100.0 WHERE temp_n > 0 AND temp_sum / temp_n > 100", [])?;
+    let rows: Vec<(i64, String)> = tx
+        .prepare("SELECT id, summary FROM sessions WHERE summary LIKE '%\"bedTemp\":{%'")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (id, text) in rows {
+        let Ok(mut v) = serde_json::from_str::<serde_json::Value>(&text) else { continue };
+        let Some(t) = v.get_mut("bedTemp").and_then(|t| t.as_object_mut()) else { continue };
+        if !t.get("avg").and_then(serde_json::Value::as_f64).is_some_and(|a| a > 100.0) {
+            continue;
+        }
+        for k in ["avg", "low", "high"] {
+            if let Some(x) = t.get(k).and_then(serde_json::Value::as_f64) {
+                t.insert(k.into(), serde_json::json!((x / 10.0).round() / 10.0));
+            }
+        }
+        tx.execute("UPDATE sessions SET summary = ?1 WHERE id = ?2", params![v.to_string(), id])?;
+    }
+    tx.execute_batch("PRAGMA user_version = 1")?;
+    tx.commit()
 }
 
 /// A consistent copy of the database file `from` (with what its WAL holds)
@@ -376,6 +410,52 @@ mod tests {
         let out = dir.join("export.db");
         s.export(&out).unwrap();
         assert_eq!(Store::open_copy(&out).buckets(0, i64::MAX).unwrap().len(), 2);
+    }
+
+    /// A file from before °C: raw bucket temperatures and session summaries
+    /// are rewritten once; °C values and later writes are left alone.
+    #[test]
+    fn old_files_are_moved_to_celsius() {
+        let dir = files::test_dir("store-celsius");
+        let s = Store::open(&dir).unwrap();
+        let mut raw = Bucket::new(Side::Left, 0, false);
+        (raw.temp_n, raw.temp_sum) = (2, 5_200.6);
+        let mut c = Bucket::new(Side::Right, 0, false);
+        (c.temp_n, c.temp_sum) = (2, 52.0);
+        s.insert(&[raw, c]).unwrap();
+        {
+            let conn = s.conn();
+            let ins = "INSERT INTO sessions (who, kind, date, in_ms, out_ms, in_bed_ms, exits, exit_ms, unknown_ms, data_gap, stretches, summary)
+                       VALUES ('left', 'night', '2026-12-09', ?1, 2, 1, 0, 0, 0, 0, '[]', ?2)";
+            let raw_sum = r#"{"hr":{"avg":58.0,"low":55.0,"high":61.0,"coverage":0.9},"br":null,"hrv":null,"bedTemp":{"avg":2600.3,"low":2581.0,"high":2634.9,"coverage":1.0},"windows":3}"#;
+            conn.execute(ins, params![1, raw_sum]).unwrap();
+            conn.execute(ins, params![10, r#"{"bedTemp":{"avg":26.1,"low":25.9,"high":26.4,"coverage":1.0},"windows":3}"#]).unwrap();
+            conn.execute_batch("PRAGMA user_version = 0").unwrap();
+        }
+        drop(s);
+        let s = Store::open(&dir).unwrap();
+        let temps: Vec<f64> = s.buckets(0, i64::MAX).unwrap().iter().map(|b| b.bed_temp().unwrap()).collect();
+        assert!((temps[0] - 26.003).abs() < 1e-9 && temps[1] == 26.0, "{temps:?}");
+        let got: Vec<crate::history::Summary> = s
+            .conn()
+            .prepare("SELECT summary FROM sessions ORDER BY in_ms")
+            .unwrap()
+            .query_map([], |r| r.get::<_, String>(0))
+            .unwrap()
+            .map(|t| serde_json::from_str(&t.unwrap()).unwrap())
+            .collect();
+        let t = got[0].bed_temp.unwrap();
+        assert_eq!((t.avg, t.low, t.high, t.coverage), (26.0, 25.8, 26.3, 1.0));
+        assert_eq!(got[0].hr.unwrap().avg, 58.0, "other measures untouched");
+        assert_eq!(got[1].bed_temp.unwrap().avg, 26.1, "°C summaries untouched");
+
+        // Once only: a bucket stored later is not scaled again.
+        let mut later = Bucket::new(Side::Left, 10_000, false);
+        (later.temp_n, later.temp_sum) = (1, 260.0);
+        s.insert(&[later]).unwrap();
+        drop(s);
+        let s = Store::open(&dir).unwrap();
+        assert_eq!(s.buckets(10_000, 20_000).unwrap()[0].temp_sum, 260.0);
     }
 
     #[test]

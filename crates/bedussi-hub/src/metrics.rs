@@ -39,8 +39,7 @@ pub struct Point {
     pub br_quality: Option<f64>,
     pub hrv: Option<f64>,
     pub hrv_quality: Option<f64>,
-    /// Mean bed temperature over the window, as the sensor reports it
-    /// (units unverified, RESEARCH.md §6).
+    /// Mean bed temperature over the window, °C.
     pub bed_temp: Option<f64>,
 }
 

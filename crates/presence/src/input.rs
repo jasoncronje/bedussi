@@ -13,8 +13,9 @@ pub enum Sample {
     /// first channel (free-sleep's `{side}1_avg`), fill values left out (see
     /// [`is_fill`]).
     Piezo { at: i64, side: Side, mean: f64 },
-    /// Bed temperature on a side: the mean of its `out`, `cen` and `in`
-    /// (units unverified, see RESEARCH.md).
+    /// Bed temperature on a side, °C: the mean of its `out`, `cen` and `in`.
+    /// The sensor reports hundredths of a degree (2600 is 26.00 °C), the
+    /// same scale the hub's `/v1/state` `bedC` uses.
     BedTemp { at: i64, side: Side, value: f64 },
     /// `frzWater.isPriming`, for the whole bed.
     Priming { at: i64, on: bool },
@@ -80,7 +81,7 @@ pub fn samples(rec: &Record) -> Vec<Sample> {
                 let vals: Vec<f64> =
                     [s.out, s.cen, s.in_].into_iter().flatten().map(|n| n.as_f64()).filter(|v| v.is_finite()).collect();
                 if !vals.is_empty() {
-                    out.push(Sample::BedTemp { at, side, value: vals.iter().sum::<f64>() / vals.len() as f64 });
+                    out.push(Sample::BedTemp { at, side, value: vals.iter().sum::<f64>() / vals.len() as f64 / 100.0 });
                 }
             }
         }
@@ -97,7 +98,7 @@ pub fn samples(rec: &Record) -> Vec<Sample> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use raw_sensor::{CapSense, CapSenseSide, Number, PiezoDual};
+    use raw_sensor::{BedTemp, BedTempSide, CapSense, CapSenseSide, Number, PiezoDual};
 
     fn rec(kind: RecordKind) -> Record {
         Record { ts: Some(Number::from(100_i64)), seq: None, kind, extra: Vec::new() }
@@ -118,6 +119,15 @@ mod tests {
         let p = PiezoDual { right1: Some(vec![10, 20, 30]), ..Default::default() };
         let got = samples(&rec(RecordKind::PiezoDual(p)));
         assert_eq!(got, vec![Sample::Piezo { at: 100_000, side: Side::Right, mean: 20.0 }]);
+    }
+
+    #[test]
+    fn bed_temp_is_celsius() {
+        let side = BedTempSide { out: Some(2600_i64.into()), cen: Some(2620_i64.into()), in_: Some(2640_i64.into()), ..Default::default() };
+        let b = BedTemp { amb: None, mcu: None, hu: None, left: Some(side), right: None };
+        let got = samples(&rec(RecordKind::BedTemp(b)));
+        let [Sample::BedTemp { side: Side::Left, value, .. }] = got[..] else { panic!("{got:?}") };
+        assert!((value - 26.2).abs() < 1e-9, "{value}");
     }
 
     #[test]
