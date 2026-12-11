@@ -8,7 +8,7 @@
 #   tools/sleep/score-night.sh 2026-12-10            the night that began that evening
 #   tools/sleep/score-night.sh 2026-12-10 --write    also save it as <data>/sleep/<night>.json
 #   tools/sleep/score-night.sh 2026-12-10 --json
-#   HOST=homelab CONTAINER=bedussi-logger tools/sleep/score-night.sh ...
+#   BEDUSSI_DEPLOY_HOST=homelab CONTAINER=bedussi-logger tools/sleep/score-night.sh ...
 #
 # Note the date: the evening the night began (as the logger's Nights page),
 # not the morning it ended (as tools/vitals/compare-night.sh).
@@ -21,6 +21,6 @@ shift
 for a in "$@"; do
   [[ "$a" == --write || "$a" == --json ]] || { echo "unknown option: $a" >&2; exit 2; }
 done
-host="${HOST:-homelab}"
+host="${BEDUSSI_DEPLOY_HOST:-homelab}"  # not $HOST: zsh sets that to this machine
 container="${CONTAINER:-bedussi-logger}"
 ssh "$host" "docker exec $container nice python3 /app/sleepdetect.py replay $night $*"
