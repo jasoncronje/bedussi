@@ -1,5 +1,6 @@
 import Features from './Features'
 import Hero from './Hero'
+import Platforms from './Platforms'
 import wordmark from './assets/wordmark.svg'
 
 const REPO = 'https://github.com/jasoncronje/bedussi'
@@ -32,8 +33,8 @@ export default function Page() {
         <section className="pg-hero">
           <h1>Sleep on your own network.</h1>
           <p className="pg-lede">
-            Local control for the Eight Sleep Pod. Bedussi puts one small program on the Pod’s own hub and pairs it with a
-            native iPhone app. No cloud, no account, no subscription.
+            Local control for the Eight Sleep Pod. Bedussi puts one small program on the Pod’s own hub and pairs it with apps
+            for iPhone, Android and the web. No cloud, no account, no subscription.
           </p>
           <div className="pg-ctas">
             <a className="pg-btn pg-btn--primary" href={REPO}>
@@ -49,6 +50,8 @@ export default function Page() {
           <Hero />
           <p className="pg-try">Press − or + on the phone to send a command and watch the hub log it.</p>
         </div>
+
+        <Platforms />
 
         <Features />
       </main>

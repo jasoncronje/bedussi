@@ -31,9 +31,13 @@ It's built for one bed (a Pod 4 hub with a Pod 5 Base), it needs root through th
 |---|---|
 | No cloud, no account, no subscription | Works with any Pod |
 | Bedussi sends no telemetry | Sleep tracking or sleep scores |
-| Encrypted and paired by QR code | Controls the Base and speaker (not built yet) |
-| One Rust program on the hub | Accurate heart rate or HRV (uncalibrated, and not built yet) |
+| Encrypted and paired by QR code | |
+| One Rust program on the hub | Accurate heart rate or HRV (uncalibrated) |
 | Eight Sleep's software can be put back | Safe or supported (it needs root and has no support) |
+| Apps for iPhone (SwiftUI), Android and the web | On the App Store or Play Store |
+| Controls the Base and speaker | |
+| HTTPS API, MQTT, Home Assistant, MCP server | |
+| Docker logger records every night's sensor data | |
 
 Always name Eight Sleep as the maker of the hardware, never as a partner, and keep the "not affiliated" line wherever the name appears.
 

@@ -22,7 +22,7 @@ const STEP = 110
 
 const REPO = 'https://github.com/jasoncronje/bedussi'
 
-function useSeen<T extends Element>() {
+export function useSeen<T extends Element>() {
   const ref = useRef<T>(null)
   const reduced = useReducedMotion()
   const [seen, setSeen] = useState(false)
@@ -161,8 +161,7 @@ function Small({ seen }: { seen: boolean }) {
 
 /* ---------- Works: the list ---------- */
 
-const DONE = ['Temperature per side', 'On, off and priming', 'Profiles on the hub', 'Vibration alarms', 'iPhone app, live', 'Shadow mode']
-const NEXT = ['Base', 'Speaker', 'Nightly metrics', 'Signed releases', 'Home Assistant']
+const DONE = ['Temperature per side', 'On, off and priming', 'Profiles on the hub', 'Vibration alarms', 'Base and presets', 'Speaker and soundscapes', 'Nightly metrics', 'Signed updates', 'Home Assistant', 'Shadow mode']
 
 function Works() {
   return (
@@ -173,14 +172,6 @@ function Works() {
             <span className="ft-chip__tick">
               <Check size={12} strokeWidth={3} />
             </span>
-            {d}
-          </li>
-        ))}
-      </ul>
-      <ul className="ft-chips ft-chips--next" aria-label="Coming in v1">
-        <li className="ft-next">v1</li>
-        {NEXT.map((d) => (
-          <li key={d} className="ft-chip ft-chip--next">
             {d}
           </li>
         ))}
@@ -218,7 +209,7 @@ export default function Features() {
         <Tile area="small" i={2} title="Small." body="One Rust program, instead of several runtimes.">
           <Small seen={seen} />
         </Tile>
-        <Tile area="works" i={3} title="What works today." body="On a real bed now, with more coming in v1.">
+        <Tile area="works" i={3} title="What works today." body="On a real bed, every night.">
           <Works />
         </Tile>
         <Tile area="stop" i={4} title="Safe to stop." body="If Bedussi stops, the bed keeps its state. One script gives it back.">
