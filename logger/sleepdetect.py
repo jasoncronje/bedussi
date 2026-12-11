@@ -100,6 +100,18 @@ PARAMS = {"epochSeconds": EPOCH_S, "moveRatio": MOVE_RATIO, "baselineSeconds": B
           "regMin": REG_MIN, "regShare": REG_SHARE, "wakeEpochs": WAKE_EPOCHS, "wakeMobile": WAKE_MOBILE,
           "dawnPauseMinutes": DAWN_PAUSE_MIN, "dawnPauseCapMinutes": DAWN_PAUSE_CAP_MIN}
 
+# Other onset rules, run beside the baseline on the same epochs and scored the
+# same way, so that recorded nights and not a guess decide between them
+# (docs/AUTOPILOT.md, "Two detectors, shadow nights pick the winner"). Each
+# changes one thing about the night's first onset; waking is the baseline's.
+# A longer still stretch is a later verdict: Night would start that much
+# after the onset.
+VARIANTS = {
+    "still-15": {"onsetMinutes": 15},   # 15 still minutes, as stricter actigraphy scoring asks
+    "still-20": {"onsetMinutes": 20},   # 20 still minutes
+    "move-only": {"regShare": 0.0},     # no breathing condition: what does it add?
+}
+
 
 # --- Raw records: just enough CBOR ----------------------------------------------
 
@@ -278,9 +290,13 @@ def regularity(y):
 class SideDetector:
     """Seconds in, epochs and sleep/wake events out. Times are Unix ms."""
 
-    def __init__(self, side, dawn_after_min=DAWN_AFTER_MIN):
+    def __init__(self, side, dawn_after_min=DAWN_AFTER_MIN, rules=None):
         self.side = side
         self.dawn_after_min = dawn_after_min
+        rules = rules or {}
+        self.onset_min = rules.get("onsetMinutes", ONSET_MIN)
+        self.reg_share = rules.get("regShare", REG_SHARE)
+        self.followers = []        # detectors with other rules, fed this one's epochs
         self.sig = Signal()
         self.acts = deque(maxlen=BASELINE_S)
         self.resp = deque(maxlen=60 * 5)
@@ -295,7 +311,7 @@ class SideDetector:
         self.first_epoch = None
         self.labels = []           # one of "o", "w", "s", "-" per epoch from first_epoch
         self.moved = {}            # epoch -> share of its seconds that were movement seconds, in bed only
-        self.recent = deque(maxlen=max(ONSET_MIN * 60 // EPOCH_S, WAKE_EPOCHS))  # (epoch, in bed, mobile, regular)
+        self.recent = deque(maxlen=max(self.onset_min * 60 // EPOCH_S, WAKE_EPOCHS))  # (epoch, in bed, mobile, regular)
         self.asleep = False
         self.in_bed_ms = None      # first epoch in bed
         self.onset_ms = None       # first sleep onset
@@ -372,13 +388,22 @@ class SideDetector:
         start, end = ep * EPOCH_S * 1000, (ep + 1) * EPOCH_S * 1000
         if self.ep_seconds < EPOCH_S // 2:
             self._label(ep, "-")  # too little data to say anything; the state holds
+            for f in self.followers:
+                f._label(ep, "-")
             return
-        self.epochs_done += 1
         in_bed = self._in_bed(end)
         mobile = self.ep_moves >= MOBILE_SECONDS
         regular = regularity(list(self.resp)) >= REG_MIN if in_bed else False
         if in_bed:
             self.moved[ep] = round(self.ep_moves / self.ep_seconds, 3)
+        self.decide(ep, in_bed, mobile, regular)
+        for f in self.followers:
+            f.decide(ep, in_bed, mobile, regular)
+
+    def decide(self, ep, in_bed, mobile, regular):
+        """One finished epoch: is this side asleep now?"""
+        start, end = ep * EPOCH_S * 1000, (ep + 1) * EPOCH_S * 1000
+        self.epochs_done += 1
         self.recent.append((ep, in_bed, mobile, regular))
         if in_bed and self.in_bed_ms is None:
             self.in_bed_ms = start
@@ -397,13 +422,14 @@ class SideDetector:
                 self._label(ep, "s")
         else:
             self._label(ep, "w")
-            need = ONSET_MIN * 60 // EPOCH_S
+            # A variant's longer stretch is for the night's first onset only.
+            need = (self.onset_min if self.onset_ms is None else ONSET_MIN) * 60 // EPOCH_S
             run = list(self.recent)[-need:]
             if (len(run) == need and run[-1][0] - run[0][0] == need - 1
                     and all(b for _, b, _, _ in run)
                     and sum(1 for _, _, m, _ in run if m) <= ONSET_MAX_MOBILE
                     and (self.onset_ms is not None
-                         or sum(1 for _, _, _, r in run if r) >= REG_SHARE * need)):
+                         or sum(1 for _, _, _, r in run if r) >= self.reg_share * need)):
                 first = next(e for e, _, m, _ in run if not m)
                 self._sleep(first * EPOCH_S * 1000, end)
         self._dawn(end)
@@ -456,6 +482,10 @@ class SideDetector:
         if not self.stretches or self.stretches[-1][1] is None:
             return None
         return self.stretches[-1][1]
+
+    def brief(self):
+        """The result without the per-epoch series (what a variant saves)."""
+        return {k: v for k, v in self.result().items() if k != "epochs"}
 
     def result(self):
         return {"inBedMs": self.in_bed_ms, "onsetMs": self.onset_ms, "nightAtMs": self.night_at_ms,
@@ -511,6 +541,12 @@ class Shadow:
         self.sides["left"].rival, self.sides["right"].rival = self.sides["right"], self.sides["left"]
         for d in self.sides.values():
             d.one_sleeper = self.one_sleeper
+        # The variants see the baseline's epochs; only their verdicts differ.
+        self.variants = {name: {s: SideDetector(s, self.dawn_after.get(s, DAWN_AFTER_MIN), rules) for s in SIDES}
+                         for name, rules in VARIANTS.items()}
+        for by_side in self.variants.values():
+            for s, d in by_side.items():
+                self.sides[s].followers.append(d)
         self.clock = {s: {"nightMs": None, "dawnMs": None} for s in SIDES}
 
     def _roll(self, ms):
@@ -575,6 +611,8 @@ class Shadow:
                 if isinstance(after, (int, float)) and not isinstance(after, bool) and 0 < after <= 720:
                     self.dawn_after[side] = after
                     self.sides[side].dawn_after_min = after
+                    for by_side in self.variants.values():
+                        by_side[side].dawn_after_min = after
             if stage != self.stage.get(side):
                 # The first event after a start only tells where the schedule is, not when it got there.
                 seen = side in self.stage
@@ -594,6 +632,8 @@ class Shadow:
                 self.last_epoch_at = time.time()
             for at, kind, detail in d.take_events():
                 self._event(side, at, kind, detail)
+            for f in d.followers:
+                f.events.clear()  # the variants are scored, not narrated
         if self.write and not self.quiet and time.time() - self.last_save > SAVE_EVERY_S:
             self.save()
 
@@ -636,7 +676,9 @@ class Shadow:
         return {"v": VERSION, "detector": DETECTOR, "night": None if self.night is None else self.night.isoformat(),
                 "updatedMs": int(time.time() * 1000), "timeZone": os.environ.get("TZ", "UTC"),
                 "params": PARAMS, "clock": self.clock,
-                "sides": {s: d.result() for s, d in self.sides.items()}}
+                "sides": {s: d.result() for s, d in self.sides.items()},
+                "variants": {name: {"rules": VARIANTS[name], "sides": {s: d.brief() for s, d in by_side.items()}}
+                             for name, by_side in self.variants.items()}}
 
     def save(self):
         """Writes <data>/sleep/<night>.json (nothing for a night with no epochs)."""
@@ -834,12 +876,17 @@ def night_score(data, night):
     if not r:
         return None
     sides = {s: {k: v for k, v in d.items() if k != "epochs"} for s, d in r["sides"].items()}
+    refs = eightsleep_reference(data, night)
+    variants = {name: {"rules": v.get("rules"), "sides": v["sides"], "score": score(v, refs)}
+                for name, v in (r.get("variants") or {}).items()
+                if isinstance(v, dict) and isinstance(v.get("sides"), dict)}
     return {"detector": r.get("detector"), "updatedMs": r.get("updatedMs"), "clock": r.get("clock"),
-            "sides": sides, "score": score(r, eightsleep_reference(data, night))}
+            "sides": sides, "score": score(r, refs), "variants": variants}
 
 
-def report(result, rows):
-    """A replayed night as text."""
+def report(result, rows, refs=None):
+    """A replayed night as text; with Eight Sleep's `refs`, the variants too."""
+    fmt = lambda v: "-" if v is None else f"{v:+.1f} min"
     out = [f"Night of {result['night']} ({result['timeZone']}), detector {result['detector']}"]
     for side in SIDES:
         d, c = result["sides"][side], result["clock"][side]
@@ -854,10 +901,21 @@ def report(result, rows):
         out.append("  no Eight Sleep reference for this night")
     for r in rows:
         ok = {True: "within", False: "OUTSIDE", None: "?"}[r["onsetWithinLimit"]]
-        fmt = lambda v: "-" if v is None else f"{v:+.1f} min"
         out.append(f"  Eight Sleep ({r['side']}): asleep {hhmm(r['refOnsetMs'])}, awake {hhmm(r['refWakeMs'])}; "
                    f"onset error {fmt(r['onsetErrorMin'])} ({ok} {r['limitMin']} min), "
                    f"wake error {fmt(r['wakeErrorMin'])}")
+    for name, v in (result.get("variants") or {}).items():
+        if not refs:
+            for side, d in v["sides"].items():
+                if d.get("inBedMs"):
+                    out.append(f"  {name} ({side}): asleep {hhmm(d['onsetMs'])}, Night at {hhmm(d['nightAtMs'])}, "
+                               f"final wake {hhmm(d['wakeMs'])}")
+        for r in score(v, refs or []):
+            d = v["sides"].get(r["side"]) or {}
+            ok = {True: "within", False: "OUTSIDE", None: "?"}[r["onsetWithinLimit"]]
+            out.append(f"  {name} ({r['side']}): asleep {hhmm(r['onsetMs'])}, Night at {hhmm(d.get('nightAtMs'))}, "
+                       f"final wake {hhmm(r['wakeMs'])}; onset error {fmt(r['onsetErrorMin'])} ({ok}), "
+                       f"wake error {fmt(r['wakeErrorMin'])}")
     return "\n".join(out)
 
 
@@ -881,11 +939,13 @@ def main(argv=None):
     if a.write:
         sh.save()
     result = sh.result()
-    rows = score(result, eightsleep_reference(a.data, night))
+    refs = eightsleep_reference(a.data, night)
+    rows = score(result, refs)
     if a.json:
-        print(json.dumps({"result": result, "score": rows}))
+        print(json.dumps({"result": result, "score": rows,
+                          "variants": {n: score(v, refs) for n, v in result["variants"].items()}}))
     else:
-        print(report(result, rows))
+        print(report(result, rows, refs))
     return 0
 
 

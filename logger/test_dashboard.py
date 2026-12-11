@@ -380,7 +380,18 @@ class Sleep(unittest.TestCase):
         self.assertEqual((tally["scored"], tally["within"]), (14, 11))
         self.assertEqual(tally["nights"][0]["night"], "2026-11-30")
         self.assertEqual(db.sleep_tally([]), {"scored": 0, "within": 0, "needed": 12, "of": 14, "limitMin": 10,
-                                              "nights": []})
+                                              "nights": [], "variants": {}})
+
+    def test_tally_counts_each_onset_rule_on_the_same_nights(self):
+        row = lambda night, base, other: {"night": night, "sleep": {
+            "score": [{"side": "left", "onsetErrorMin": base, "onsetWithinLimit": abs(base) <= 10}],
+            "variants": {"still-15": {"score": [{"side": "left", "onsetErrorMin": other,
+                                                 "onsetWithinLimit": abs(other) <= 10}]}}}}
+        tally = db.sleep_tally([row("2026-12-10", -25.0, 5.0), row("2026-12-09", -6.5, 2.0),
+                                {"night": "2026-12-08", "sleep": {"score": []}}])
+        self.assertEqual((tally["scored"], tally["within"]), (2, 1))
+        v = tally["variants"]["still-15"]
+        self.assertEqual((v["scored"], v["within"], v["nights"][0]["onsetErrorMin"]), (2, 2, 5.0))
 
 
 class Routes(unittest.TestCase):

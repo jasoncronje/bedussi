@@ -215,6 +215,28 @@ class Night(unittest.TestCase):
         self.assertFalse({"onsetMs", "wakeMs", "sides"} & set(h))
 
 
+class Variants(unittest.TestCase):
+    def test_a_longer_still_stretch_skips_a_short_doze(self):
+        # Still 12 min, restless 4, then still: the baseline's 10 minutes take the
+        # first stretch, the 15- and 20-minute rules wait for the second.
+        sh = run([(2, "empty"), (8, "restless"), (20, "still"), (24, "restless"), (60, "still")], 62)
+        r = sh.result()
+        self.assertAlmostEqual(minute(r["sides"]["left"]["onsetMs"]), 8, delta=1.1)
+        self.assertEqual(set(r["variants"]), set(sd.VARIANTS))
+        for name, known_after in (("still-15", 15), ("still-20", 20)):
+            v = r["variants"][name]["sides"]["left"]
+            self.assertAlmostEqual(minute(v["onsetMs"]), 24, delta=1.1, msg=name)
+            self.assertAlmostEqual(minute(v["nightAtMs"]), 24 + known_after, delta=1.1, msg=name)
+            self.assertNotIn("epochs", v)
+        self.assertEqual(r["variants"]["move-only"]["sides"]["left"]["onsetMs"], r["sides"]["left"]["onsetMs"])
+        self.assertEqual(sh.sides["left"].followers[0].events, [])
+        # Scored like the baseline.
+        ref = [{"side": "left", "onsetMs": (T0 + 26 * 60) * 1000, "wakeMs": (T0 + 60 * 60) * 1000}]
+        self.assertEqual(sd.score(r["variants"]["still-15"], ref)[0]["onsetWithinLimit"], True)
+        self.assertEqual(sd.score(r, ref)[0]["onsetWithinLimit"], False)
+        self.assertIn("still-15 (left)", sd.report(r, sd.score(r, ref), ref))
+
+
 class Rules(unittest.TestCase):
     def test_short_wake_does_not_pause_dawn(self):
         sh = run([(2, "restless"), (40, "still"), (46, "restless"), (120, "still")], 70, stages=((0, "bedtime"),))

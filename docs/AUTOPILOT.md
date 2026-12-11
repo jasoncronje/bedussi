@@ -168,6 +168,7 @@ The sleep service and the data logger ("deep metrics mode", [logger/](../logger/
   - Sleep onset is the start of the first 10 minutes in bed with at most one mobile epoch, the immobility rule of wrist actigraphy. The night's first onset also needs regular breathing in at least half of those epochs.
   - Awake again is 5 mobile epochs in 5 minutes, or out of bed. The final wake is the end of the last asleep stretch.
   - The numbers come from the actigraphy literature and from `crates/vitals`, not from fitting recorded nights. Eight Sleep only scores them.
+  - **Variants on the same nights.** Three other onset rules run beside it and are scored the same way: 15 or 20 still minutes for the night's first onset (`still-15`, `still-20`), and the baseline without its breathing condition (`move-only`). On the first two recorded nights the baseline's onset was 6.5 and 25 minutes early (it took a quiet stretch before sleep for sleep), `still-15` 2 and 5 minutes late. Two nights decide nothing; the tally per rule is in `/api/nights`. A longer stretch also delays the verdict: Night would start 15 or 20 minutes after the onset.
 - **Challenger:** a heartbeat model (SleepECG-style). More accurate when it has the exact moment of each beat.
 - Both run on the same shadow nights. Whichever passes the 14-night pass mark goes live; if both pass, the more accurate one.
 

@@ -192,6 +192,15 @@ turns it off.
     were within 10 minutes. Going live needs 12 of 14.
   - `/health` has `sleepShadow`: running or not, epochs so far, faults. No
     sleep data (that page is open).
+- **Other onset rules, scored beside it.** The same epochs also go through
+  `VARIANTS` in `sleepdetect.py`: 15 and 20 still minutes for the night's
+  first onset instead of 10 (`still-15`, `still-20`), and the baseline
+  without its breathing condition (`move-only`). They log nothing; each
+  night's file has them under `variants`, `/api/night/<day>` scores them
+  (`sleep.variants.<name>.score`) and `/api/nights` tallies them
+  (`sleepShadow.variants`). The nights decide which rule goes live. A longer
+  stretch is also a later verdict: Night would start 15 or 20 minutes after
+  the onset, not 10.
 - **After a restart** the recorder first replays tonight's files, so the
   night's onset survives a deploy.
 - **Replay any recorded night** (the evening's date) and score it:

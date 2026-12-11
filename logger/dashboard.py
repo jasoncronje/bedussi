@@ -764,8 +764,21 @@ def sleep_tally(rows, limit=14):
             nights.append({"night": row["night"], "side": sc.get("side"), "onsetErrorMin": sc.get("onsetErrorMin"),
                            "wakeErrorMin": sc.get("wakeErrorMin"), "within": sc["onsetWithinLimit"]})
     nights = nights[:limit]
+    # The other onset rules on the same nights (sleepdetect.VARIANTS), so the
+    # nights can pick between them: {"<name>": {"scored", "within", "nights"}}.
+    variants = {}
+    for row in rows:
+        for name, v in ((row.get("sleep") or {}).get("variants") or {}).items():
+            for sc in v.get("score") or []:
+                if sc.get("onsetWithinLimit") is None:
+                    continue
+                variants.setdefault(name, []).append(
+                    {"night": row["night"], "side": sc.get("side"), "onsetErrorMin": sc.get("onsetErrorMin"),
+                     "wakeErrorMin": sc.get("wakeErrorMin"), "within": sc["onsetWithinLimit"]})
+    variants = {name: {"scored": len(ns[:limit]), "within": sum(1 for n in ns[:limit] if n["within"]),
+                       "nights": ns[:limit]} for name, ns in variants.items()}
     return {"scored": len(nights), "within": sum(1 for n in nights if n["within"]),
-            "needed": 12, "of": 14, "limitMin": 10, "nights": nights}
+            "needed": 12, "of": 14, "limitMin": 10, "nights": nights, "variants": variants}
 
 
 def _expired(head, now):
