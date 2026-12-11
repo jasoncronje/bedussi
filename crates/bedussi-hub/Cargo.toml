@@ -1,6 +1,6 @@
 [package]
 name = "bedussi-hub"
-version = "0.2.0"
+version = "0.3.0"
 description = "The Bedussi hub program: reads the Pod's live state from NATS, drives frank over dac.sock in control mode, and serves the app over a paired, TLS-encrypted local API."
 edition.workspace = true
 license.workspace = true
