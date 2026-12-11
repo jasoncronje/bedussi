@@ -189,7 +189,7 @@ struct SideState {
     /// Beat times, Unix ms (fractional), oldest first.
     beats: VecDeque<f64>,
     /// Recent breathing rates (window end, per minute), for the octave check.
-    br_recent: VecDeque<(i64, f64)>,
+    br_recent: BrMemory,
     cardiac_cap: usize,
     resp_cap: usize,
 }
@@ -214,7 +214,7 @@ impl SideState {
             resp_end_ms: 0,
             last_ts_ms: None,
             beats: VecDeque::new(),
-            br_recent: VecDeque::new(),
+            br_recent: BrMemory::default(),
             cardiac_cap,
             resp_cap,
         }
@@ -509,12 +509,65 @@ fn refine(x: &[f32], beats: &mut [f64], lag: f64, fs: f64) -> Vec<f64> {
     score
 }
 
+/// The last ten minutes of breathing rates, kept twice: as reported (after
+/// the octave check) and as the harmonic score alone read them.
+///
+/// The octave check needs a recent rate to lean on. Fed only its own
+/// corrected answers it can lock in a mistake: on 2026-12-10 a few doubled
+/// readings after a gap seeded the memory at 24, and for an hour and a half
+/// every correct 12 was moved up to 24 and stored as 24. The uncorrected
+/// readings can't be bent that way, so when the two disagree the lower one
+/// is the reference: a doubled rate has to keep winning on the score alone.
+#[derive(Debug, Clone, Default)]
+struct BrMemory {
+    reported: VecDeque<(i64, f64)>,
+    scored: VecDeque<(i64, f64)>,
+}
+
+impl BrMemory {
+    /// The recent rate at `now_ms`, once there are six readings.
+    fn prior(&mut self, now_ms: i64) -> Option<f64> {
+        let mid = |q: &mut VecDeque<(i64, f64)>| {
+            while q.front().is_some_and(|&(t, _)| t < now_ms - BR_MEMORY_MS) {
+                q.pop_front();
+            }
+            if q.len() >= 6 {
+                median(&mut q.iter().map(|&(_, v)| v).collect::<Vec<_>>())
+            } else {
+                None
+            }
+        };
+        match (mid(&mut self.reported), mid(&mut self.scored)) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
+    fn push(&mut self, now_ms: i64, reported: f64, scored: f64) {
+        self.reported.push_back((now_ms, reported));
+        self.scored.push_back((now_ms, scored));
+    }
+}
+
 /// Breathing rate from a respiration-band slice sampled at `fs`: (breaths a
 /// minute, quality). `prior` is the recent rate, if any (see below).
 pub fn breathing(y: &[f32], fs: f64, cfg: &Config, prior: Option<f64>) -> (Option<f64>, f64) {
+    let (br, quality, _) = breathing_scored(y, fs, cfg, prior);
+    (br, quality)
+}
+
+/// [`breathing`], plus the rate the harmonic score picked before the octave
+/// check (set whenever the rate is).
+fn breathing_scored(
+    y: &[f32],
+    fs: f64,
+    cfg: &Config,
+    prior: Option<f64>,
+) -> (Option<f64>, f64, Option<f64>) {
+    let none = |q: f64| (None, q, None);
     let n = y.len();
     if n < 16 {
-        return (None, 0.0);
+        return none(0.0);
     }
     // Remove the straight-line trend, then a Hann window.
     let nf = n as f64;
@@ -558,7 +611,7 @@ pub fn breathing(y: &[f32], fs: f64, cfg: &Config, prior: Option<f64>) -> (Optio
         .collect();
     let total: f64 = power.iter().sum();
     if total <= 0.0 {
-        return (None, 0.0);
+        return none(0.0);
     }
     // Breathing on a ballistocardiogram is not a sine: its second and third
     // harmonics are often stronger than the fundamental (2026-12-09 night:
@@ -593,7 +646,7 @@ pub fn breathing(y: &[f32], fs: f64, cfg: &Config, prior: Option<f64>) -> (Optio
         })
         .collect();
     let Some(top) = peaks.iter().map(|&(k, _)| power[k]).reduce(f64::max) else {
-        return (None, 0.0);
+        return none(0.0);
     };
     let mut best: Option<(usize, f64)> = None;
     for &(k, sc) in &peaks {
@@ -602,8 +655,9 @@ pub fn breathing(y: &[f32], fs: f64, cfg: &Config, prior: Option<f64>) -> (Optio
         }
     }
     let Some((mut k, _)) = best else {
-        return (None, 0.0);
+        return none(0.0);
     };
+    let scored = k;
     // The harmonic score still picks the wrong octave now and then (a tenth
     // of the windows on 2026-12-09). Breathing doesn't halve or double from
     // one window to the next, so a peak at half, a third, twice or three
@@ -634,9 +688,9 @@ pub fn breathing(y: &[f32], fs: f64, cfg: &Config, prior: Option<f64>) -> (Optio
     let quality = (around / total).clamp(0.0, 1.0);
     let f = bins[k] + STEP * vertex(power[k - 1], power[k], power[k + 1]);
     if quality < cfg.min_br_quality {
-        (None, quality)
+        none(quality)
     } else {
-        (Some(f * 60.0), quality)
+        (Some(f * 60.0), quality, Some(bins[scored] * 60.0))
     }
 }
 
@@ -762,28 +816,18 @@ impl Engine {
         }
         (out.hrv, out.hrv_quality) = rmssd(&st.beats, span, cfg);
         let resp_end = st.resp_end_ms;
+        let mut scored = None;
         if let Some(y) = tail(&mut st.resp, RESP_HZ, resp_end, end_ms, cfg.br_window_secs) {
-            while st
-                .br_recent
-                .front()
-                .is_some_and(|&(t, _)| t < end_ms - BR_MEMORY_MS)
-            {
-                st.br_recent.pop_front();
-            }
-            let prior = if st.br_recent.len() >= 6 {
-                median(&mut st.br_recent.iter().map(|&(_, v)| v).collect::<Vec<_>>())
-            } else {
-                None
-            };
-            (out.br, out.br_quality) = breathing(y, RESP_HZ, cfg, prior);
+            let prior = st.br_recent.prior(end_ms);
+            (out.br, out.br_quality, scored) = breathing_scored(y, RESP_HZ, cfg, prior);
         }
         // Without a heartbeat the slow swing is the water pump, not a
         // breath (the empty-bed sweep found 6 and 21 a minute that way).
         if out.hr.is_none() {
             out.br = None;
         }
-        if let Some(br) = out.br {
-            st.br_recent.push_back((end_ms, br));
+        if let (Some(br), Some(scored)) = (out.br, scored) {
+            st.br_recent.push(end_ms, br, scored);
         }
         out
     }
@@ -906,6 +950,38 @@ mod tests {
         // No recent rate: the score alone, which reads double here.
         let (br, _) = breathing(&y, RESP_HZ, &cfg, None);
         assert!((br.unwrap() - 24.0).abs() < 0.5, "{br:?}");
+    }
+
+    #[test]
+    fn a_doubled_start_does_not_lock_in() {
+        // A few windows read double (the fundamental is too weak to count),
+        // then the fundamental is back and the score alone reads it right.
+        // The memory of doubled readings must not hold the rate at 24.
+        let slice = |a12: f64| -> Vec<f32> {
+            (0..300)
+                .map(|i| {
+                    let t = i as f64 / RESP_HZ;
+                    (a12 * (2.0 * PI * 0.2 * t).sin() + (2.0 * PI * 0.4 * t).sin()) as f32
+                })
+                .collect()
+        };
+        let cfg = Config::default();
+        let mut mem = BrMemory::default();
+        let mut read = |a12: f64, s: i64| {
+            let now = s * 10_000;
+            let prior = mem.prior(now);
+            let (br, _, scored) = breathing_scored(&slice(a12), RESP_HZ, &cfg, prior);
+            mem.push(now, br.unwrap(), scored.unwrap());
+            br.unwrap()
+        };
+        for s in 0..8 {
+            let br = read(0.15, s);
+            assert!((br - 24.0).abs() < 0.5, "{br}");
+        }
+        let later: Vec<f64> = (8..40).map(|s| read(1.5, s)).collect();
+        // Held at 24 only until the uncorrected readings outnumber the seed.
+        assert!((later[0] - 24.0).abs() < 0.5, "{later:?}");
+        assert!(later[10..].iter().all(|br| (br - 12.0).abs() < 0.5), "{later:?}");
     }
 
     #[test]
