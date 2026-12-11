@@ -10,3 +10,7 @@ tools/hub/.hub-address
 # Python (Home Assistant integration and its tests)
 __pycache__/
 .pytest_cache/
+
+# The Expo web export, built by logger/deploy.sh into the image (logger/README.md).
+/logger/webapp/*
+!/logger/webapp/.keep

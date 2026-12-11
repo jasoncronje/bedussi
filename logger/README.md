@@ -82,21 +82,32 @@ never reaches the browser.
   `Cache-Control`, `ETag`, `Last-Modified`, `Retry-After`,
   `Content-Disposition`, `Location`. Without a session: 401. Hub down or the
   wrong certificate: 502. Not paired yet: 503.
-- **The app's files:** `BEDUSSI_WEB_ROOT` points at the Expo web export
-  (`npx expo export -p web`, the `dist/` folder), e.g. mounted read-only at
-  `/webapp` (compose.yaml). Paths are served from it (`/x` also tries
+- **The app's files:** the image carries the Expo web export at
+  `/app/webapp`. `deploy.sh` builds it on the deploying machine
+  (`npx expo export -p web` in `expo/`) and ships it with the logger, so a
+  deploy always matches the commit: it refuses when `expo/` or `hub-client/`
+  has uncommitted or untracked changes, or when the ref isn't `HEAD`
+  (`BEDUSSI_DEPLOY_NO_WEB=1` deploys without the web app). In git,
+  `logger/webapp/` holds only `.keep`; a hand build (`docker compose build`)
+  without a copied export has no web app. `BEDUSSI_WEB_ROOT`, if set, wins
+  over the built-in export (a mounted folder, for trying a build without
+  rebuilding the image); empty counts as unset. Paths are served from it (`/x` also tries
   `x.html` and `x/index.html`); an unknown path without a file extension gets
   `index.html` so the app's router takes it; a missing file with an
   extension is 404. `/_expo/static/` is cached for a year (hashed names),
   everything else revalidates. Without a root (or one with no `index.html`)
   the dashboard keeps `/`.
+- **In the browser:** the app asks `/auth/session` first. Without
+  `BEDUSSI_WEB_PASSWORD` it says web control is off; signed out, it shows
+  its sign-in; a 401 from `/v1` (the session ran out, or the container
+  restarted) brings the sign-in back. Settings has Sign out.
 
 ## Dashboard
 
 The plain-JS logging dashboard (`dashboard.py`, `hubadmin.py`, `web/`) is
 served by the web server with no login, as before, so publish port 8080 only
 on the home network. Its page is at **`/dashboard`**, and also at `/` while
-no web app is installed; once `BEDUSSI_WEB_ROOT` is set, `/` is the web app
+no web app is installed; once the image has one (or `BEDUSSI_WEB_ROOT` is set), `/` is the web app
 and the dashboard is only at `/dashboard`. Its `/static/`, `/api/` and
 `/files/` paths are unchanged. The web app's logging section replaces it
 later (task 7 in the proposal). Only the Hub tab's install and rollback
@@ -226,11 +237,14 @@ address changes, set `BEDUSSI_HUB`.
 ## Deploy to a Docker host
 
 ```sh
-logger/deploy.sh            # or: logger/deploy.sh <commit>
+logger/deploy.sh            # or: BEDUSSI_DEPLOY_NO_WEB=1 logger/deploy.sh <commit>
 ```
 
 Ships the committed `logger/Dockerfile*`, `logger/run.py`,
-`logger/bedussi_logger.py`, `logger/webserver.py`, `logger/dashboard.py`, `logger/hubadmin.py`, `logger/web/` and `tools/eightsleep/pull.py` (with a `REVISION` file) into the host's build
+`logger/bedussi_logger.py`, `logger/webserver.py`, `logger/dashboard.py`, `logger/hubadmin.py`, `logger/web/` and `tools/eightsleep/pull.py` (with a `REVISION` file), plus the
+Expo web export it builds locally into `logger/webapp/` (Web app, above;
+needs `expo/node_modules`, and HEAD with `expo/` and `hub-client/` clean),
+into the host's build
 folder, builds the image there, runs `docker compose up -d bedussi-logger` and waits for `/health`. Host, folder and compose file:
 `BEDUSSI_DEPLOY_HOST`, `BEDUSSI_DEPLOY_DIR`, `BEDUSSI_COMPOSE_FILE` (the
 project's main compose file); `BEDUSSI_DEPLOY_WRAP` prefixes the restart,

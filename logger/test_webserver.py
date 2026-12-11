@@ -342,6 +342,21 @@ class Web(unittest.TestCase):
         ws.configure(PASSWORD, os.path.join(self.app, "_expo"), [], None)
         self.assertIsNone(ws.cfg["web_root"])
 
+    def test_web_root_falls_back_to_the_built_in_export(self):
+        with tempfile.TemporaryDirectory() as built_in:
+            # No export in the image yet: nothing, so the dashboard keeps /.
+            for value in (None, "", "  "):
+                self.assertIsNone(ws.pick_web_root(value, built_in), repr(value))
+            with open(os.path.join(built_in, "index.html"), "w") as f:
+                f.write("<!doctype html>")
+            # Unset or empty (the host's compose passes it empty): the image's export.
+            for value in (None, "", "  "):
+                self.assertEqual(ws.pick_web_root(value, built_in), built_in, repr(value))
+            # Set: that folder wins, even over a built-in export.
+            self.assertEqual(ws.pick_web_root(self.app, built_in), self.app)
+            ws.configure(PASSWORD, ws.pick_web_root("", built_in), [], None)
+            self.assertEqual(ws.cfg["web_root"], os.path.realpath(built_in))
+
     # --- /health --------------------------------------------------------------------------------------
 
     def test_health_passes_through(self):

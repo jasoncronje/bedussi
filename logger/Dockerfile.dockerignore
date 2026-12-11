@@ -6,5 +6,6 @@
 !logger/dashboard.py
 !logger/hubadmin.py
 !logger/web
+!logger/webapp
 !tools/eightsleep/pull.py
 !REVISION

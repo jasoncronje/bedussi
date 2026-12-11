@@ -19,7 +19,8 @@ crash here never stops a night's recording. It serves port 8080
                           at / when no web app is installed
   /static/, /api/, /files/  the dashboard's files and JSON, as before
   anything else           the web app (the Expo web export in
-                          BEDUSSI_WEB_ROOT); unknown routes get index.html
+                          BEDUSSI_WEB_ROOT, else the one built into the
+                          image at /app/webapp); unknown routes get index.html
 
 Login: one password, BEDUSSI_WEB_PASSWORD. Without it the web app's control
 (/v1 and login) is off, not open. Sessions live in this process's memory
@@ -59,6 +60,7 @@ REQUEST_HEADERS = ("Content-Type", "Accept", "Last-Event-ID", "If-None-Match", "
 RESPONSE_HEADERS = ("Content-Type", "Cache-Control", "ETag", "Last-Modified", "Retry-After",
                     "Content-Disposition", "Location")
 UNSAFE = ("POST", "PUT", "PATCH", "DELETE")
+BUILT_IN_WEB_ROOT = "/app/webapp"  # deploy.sh puts the Expo web export here (Dockerfile)
 
 
 def load_hub():
@@ -163,6 +165,17 @@ class Limiter:
 
 sessions = Sessions()
 limiter = Limiter()
+
+
+def pick_web_root(value, built_in=BUILT_IN_WEB_ROOT):
+    """BEDUSSI_WEB_ROOT if set; else the image's own export when it has one.
+
+    The host's compose passes the variable through empty when it's unset, so
+    an empty value means "not set", not "no web app".
+    """
+    if value and value.strip():
+        return value.strip()
+    return built_in if os.path.isfile(os.path.join(built_in, "index.html")) else None
 
 
 def configure(password=None, web_root=None, origins=(), health_url=None):
@@ -451,7 +464,7 @@ def main():
             f.write("1000")  # if the container runs out of memory, the kernel takes this, not the recorder
     except OSError:
         pass
-    configure(os.environ.get("BEDUSSI_WEB_PASSWORD"), os.environ.get("BEDUSSI_WEB_ROOT"),
+    configure(os.environ.get("BEDUSSI_WEB_PASSWORD"), pick_web_root(os.environ.get("BEDUSSI_WEB_ROOT")),
               os.environ.get("BEDUSSI_WEB_ORIGINS", "").split(","),
               f"http://127.0.0.1:{bl.HEALTH_PORT}/health")
     def paired():

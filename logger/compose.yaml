@@ -26,7 +26,8 @@ services:
       - BEDUSSI_ADMIN_TOKEN=${BEDUSSI_ADMIN_TOKEN:-}
       # The web app's login. Empty: the web app can't control the bed (/v1 is off).
       - BEDUSSI_WEB_PASSWORD=${BEDUSSI_WEB_PASSWORD:-}
-      # The Expo web export, if mounted or built in; empty: the dashboard keeps /.
+      # The web app is built into the image (/app/webapp, by deploy.sh). Set
+      # this only to serve another export (a mounted folder); empty: the built-in.
       - BEDUSSI_WEB_ROOT=${BEDUSSI_WEB_ROOT:-}
       # Extra allowed origins for POSTs, if the proxy rewrites Host (e.g. https://bedussi.lan).
       - BEDUSSI_WEB_ORIGINS=${BEDUSSI_WEB_ORIGINS:-}
@@ -37,8 +38,7 @@ services:
     volumes:
       - ${BEDUSSI_LOGGER_STATE:-./state}:/state
       - ${BEDUSSI_LOGGER_DATA:-./data}:/data
-      # The web app: mount the Expo web export and set BEDUSSI_WEB_ROOT=/webapp.
-      # - ./webapp:/webapp:ro
+      # No mount needed for the web app: deploy.sh bakes the export into the image.
     deploy:
       resources:
         limits:
