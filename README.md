@@ -1,6 +1,8 @@
-<p align="center"><img src="docs/brand/banner.png" alt="Bedussi: sleep on your own network. Local control for the Eight Sleep Pod." width="100%"></p>
+<p align="center"><a href="https://bedussi.app/"><img src="docs/brand/banner.png" alt="Bedussi. Your bed. Your rules. Local control for the Eight Sleep Pod." width="100%"></a></p>
 
-Bedussi replaces the Eight Sleep Pod software with a program on the Pod's own hub and a native iPhone app. The bed runs at home: no cloud, no account, no subscription, no telemetry.
+<p align="center"><a href="https://bedussi.app/">Try the demo</a> · <a href="https://bedussi.app/docs/">Documentation</a> · <a href="https://bedussi.app/docs/install/">Installation guide</a></p>
+
+Bedussi runs your Eight Sleep Pod on its own hub. Control each side’s temperature, nightly routine and alarms from iPhone, Android or the web. The bed runs at home without a cloud service, account or subscription. Bedussi sends no telemetry.
 
 > [!WARNING]
 > Bedussi needs root on the hub, which means opening it and using its serial console. That likely voids your warranty. It is built for one bed (a Pod 4 hub with a Pod 5 Base) and comes with no support. To undo it, reset the firmware and set the Pod up again in the Eight Sleep app.

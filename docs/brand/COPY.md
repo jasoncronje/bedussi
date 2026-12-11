@@ -8,9 +8,9 @@ The approved words and marks for Bedussi. Everything here has to stay true to wh
 
 ## Lines
 
-- **Tagline:** Sleep on your own network. Local control for the Eight Sleep Pod.
-- **One-liner:** Local software for the Eight Sleep Pod: a program on the hub and a native iPhone app, with no cloud.
-- **GitHub description (under 120 characters):** Run your Eight Sleep Pod from its own hub. Local, paired, no cloud, no subscription. Rust hub + SwiftUI app.
+- **Tagline:** Your bed. Your rules.
+- **One-liner:** Local control for the Eight Sleep Pod.
+- **GitHub description (under 120 characters):** Your bed. Your rules. Local control for the Eight Sleep Pod. No cloud, account or subscription.
 - **GitHub topics:** `eight-sleep`, `pod`, `smart-bed`, `local-first`, `self-hosted`, `home-automation`, `rust`, `swiftui`, `ios`, `reverse-engineering`
 
 ## Short pitch (about 50 words)
@@ -49,7 +49,17 @@ Plain and specific, short sentences, no hype. Say what the bed does, not how it 
 
 - Mark: `docs/brand/mark.svg`, a lowercase b drawn as a bed (a headboard stem and a flat mattress). Sources and the app icon are in `ios/design/logo/final/`.
 - Wordmark: `docs/brand/wordmark.svg`, "bedussi" with the mark as its b and the rest in lowercase Goldman Bold (SIL Open Font License), converted to outlines. The letters' x-height matches the b's mattress. Never set the mark beside a word that starts with b. In running text the name is still "Bedussi".
-- Banner: `docs/brand/banner.svg`, rendered to `banner.png` (2560×800).
-- Ground: navy `#22324F` fading to `#0B0F18`. The mark is `#F4F6FA`.
-- Accents, used only for temperature: cool `#4580E0`, warm `#E68042`.
-- Type: Goldman for the wordmark only. Everything else, including taglines and the app, uses SF Pro.
+
+## Website and repository
+
+Use the [design prompt](DESIGN.md) for the landing page and GitHub banner. The banner and social preview use the same hero illustration.
+
+1. From `landing/`, run `npm ci`.
+2. Start the landing page with `npm run dev`.
+3. With Chrome installed, run `node og/render.mjs <preview-url>` from `landing/` in another terminal.
+
+The renderer writes `docs/brand/banner.png` (2560 × 800) and `landing/public/og.png` (1200 × 630).
+
+## Native apps
+
+Use SF Pro for app text. The dark palette uses navy `#22324F` and `#0B0F18` with a `#F4F6FA` mark. Use `#4580E0` for cool temperatures and `#E68042` for warm temperatures.
