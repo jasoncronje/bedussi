@@ -3,6 +3,37 @@ import Testing
 @testable import BedussiKit
 
 @Suite struct ModelTests {
+    @Test func movementIsAveragedOverTheSamplesThatHaveIt() {
+        let at = Date(timeIntervalSince1970: 1_796_800_000)
+        let sample = { (offset: Double, movement: Double?) in
+            VitalSample(time: at.addingTimeInterval(offset), heartRate: 60, breathingRate: 14, hrv: 40, bedTemperature: 30, movement: movement)
+        }
+        var night = NightSummary(id: "n", side: .left, bedIn: at, bedOut: at.addingTimeInterval(900), samples: [sample(0, nil), sample(300, nil)])
+        #expect(night.averageMovement == nil)
+        night.samples = [sample(0, 0.3), sample(300, nil), sample(600, 0.1)]
+        #expect(abs((night.averageMovement ?? 0) - 0.2) < 1e-9)
+    }
+
+    @Test func aSampleSavedBeforeMovementStillDecodes() throws {
+        let old = #"{"time":0,"heartRate":60,"breathingRate":14,"hrv":40,"bedTemperature":30}"#
+        let sample = try JSONDecoder().decode(VitalSample.self, from: Data(old.utf8))
+        #expect(sample.movement == nil && sample.heartRate == 60)
+    }
+
+    @Test func simulatedNightsHaveMovementAsAShare() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC") ?? .gmt
+        let nights = SimulatedNights.make(side: .left, endingOn: Date(timeIntervalSince1970: 1_796_800_000), count: 3, calendar: calendar)
+        for night in nights {
+            let shares = night.samples.compactMap(\.movement)
+            #expect(shares.count == night.samples.count)
+            #expect(shares.allSatisfy { (0...1).contains($0) })
+            // Mostly still, with some movement.
+            #expect(shares.filter { $0 == 0 }.count > shares.count / 2)
+            #expect((night.averageMovement ?? 0) > 0)
+        }
+    }
+
     @Test func scaleShowsTenLevelsPerPoint() {
         #expect(TemperatureUnit.scale.formatted(level: -50) == "−5")
         #expect(TemperatureUnit.scale.formatted(level: 40) == "+4")

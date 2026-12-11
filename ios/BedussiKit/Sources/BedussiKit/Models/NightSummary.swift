@@ -41,6 +41,11 @@ public struct NightSummary: Codable, Equatable, Sendable, Identifiable {
     public var averageBreathingRate: Double? { reportedBreathingRate ?? average(\.breathingRate) }
     public var averageHRV: Double? { reportedHRV ?? average(\.hrv) }
     public var averageBedTemperature: Double? { average(\.bedTemperature) }
+    /// The share of the measured time spent moving, 0 to 1. Nil when no sample has movement.
+    public var averageMovement: Double? {
+        let shares = samples.compactMap(\.movement)
+        return shares.isEmpty ? nil : shares.reduce(0, +) / Double(shares.count)
+    }
 
     private func average(_ value: KeyPath<VitalSample, Double>) -> Double? {
         guard !samples.isEmpty else { return nil }

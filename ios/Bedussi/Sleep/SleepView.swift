@@ -64,9 +64,11 @@ struct SleepView: View {
                     .padding(.bottom, 28)
 
                 Panel {
-                ForEach(Metric.allCases) { metric in
+                // Movement only where it was measured: not on imported nights or older hubs.
+                let shown = Metric.allCases.filter { $0 != .movement || night.averageMovement != nil }
+                ForEach(shown) { metric in
                     NavigationLink(value: Route.metric(metric, nightID: night.id)) {
-                        Row(title: metric.name, icon: metric.symbol, showsLine: metric != Metric.allCases.first) {
+                        Row(title: metric.name, icon: metric.symbol, showsLine: metric != shown.first) {
                             RowValue(metric.average(night).map(metric.text))
                         }
                     }

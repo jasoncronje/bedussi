@@ -9,7 +9,9 @@ struct MetricView: View {
 
     var body: some View {
         Screen(title: metric.name, mood: .night) {
-            if let night {
+            if let night, metric == .movement {
+                MovementFigures(night: night)
+            } else if let night {
                 let average = metric.average(night)
                 Caps("Average")
                     .padding(.top, 32)

@@ -109,3 +109,10 @@ Checked on the Bedussi Duo simulator with the demo bed, dark and light (`design/
 - New build: bump `CURRENT_PROJECT_VERSION` in project.yml, then archive (Release, `generic/platform=iOS`) and `xcodebuild -exportArchive` with `method app-store-connect`, `destination upload`, both signed with the API key from `.env.signing` and `-allowProvisioningUpdates`. Builds expire after 90 days.
 - Internal testers must be App Store Connect users on the team (Users and Access). An external group would need Apple's beta review.
 - `ASC_PRIVATE_KEY_OP_REF` in `.env.signing` points to a 1Password field that itself holds another `op://` reference; resolve it twice (phone-install.sh does).
+
+## Movement on the Sleep screen (2026-12-11)
+
+A night with movement lists "Movement" between HRV and Bed temperature, with the share of the time in bed spent moving; its screen (`MovementChart.swift`) shows that share and thin bars through the night, one per 5 to 30 minutes, in the metric chart's frame. `VitalSample.movement` is the hub's `movement` (docs/API.md): the share of the time spent moving, 0 to 1, nil where it wasn't measured. The row hides on nights without it (Eight Sleep imports). The demo bed makes some up. Checked on the Bedussi Duo simulator, demo bed, dark and light (`design/screens/movement-*`); 67 BedussiKit tests.
+
+Not there yet: `NetworkHub.nights(for:)` still returns none of the hub's own nights (only Eight Sleep imports reach the Sleep screen), so on a real hub this screen has nothing to show until the app reads `/v1/sessions` and `/v1/sessions/<id>`.
+

@@ -24,12 +24,16 @@ enum SimulatedNights {
             // Heart rate settles through the first half of the night and climbs before waking.
             let progress = offset / length
             let dip = sin(progress * .pi)
+            // Restless while falling asleep and before getting up; a turn now and then between.
+            let settling = progress < 0.06 ? 0.35 * (1 - progress / 0.06) : progress > 0.96 ? 0.3 * (progress - 0.96) / 0.04 : 0
+            let turning = Double.random(in: 0...1, using: &random) < 0.1 ? Double.random(in: 0.03...0.15, using: &random) : 0
             return VitalSample(
                 time: bedIn.addingTimeInterval(offset),
                 heartRate: restingRate + 9 * (1 - dip) + .random(in: -2...2, using: &random),
                 breathingRate: breathing - 1.2 * dip + .random(in: -0.5...0.5, using: &random),
                 hrv: hrv + 14 * dip + .random(in: -6...6, using: &random),
-                bedTemperature: 29.5 + 2.5 * min(progress * 6, 1) + .random(in: -0.2...0.2, using: &random)
+                bedTemperature: 29.5 + 2.5 * min(progress * 6, 1) + .random(in: -0.2...0.2, using: &random),
+                movement: ((settling + turning) * 100).rounded() / 100
             )
         }
 
