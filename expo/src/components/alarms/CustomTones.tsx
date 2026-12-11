@@ -114,28 +114,38 @@ export function CustomTonesPanel({
     <View style={{ gap: 8 }}>
       <Panel>
         {tones.map((tone, index) => (
-          <Pressable
-            key={tone.id}
-            onPress={() => {
-              if (soundID !== tone.id) Haptics.selection();
-              onSelect(tone.id);
-            }}
-            accessibilityRole="button"
-            accessibilityState={{ selected: soundID === tone.id }}
-          >
-            <Row
-              title={tone.name}
-              showsLine={index > 0}
-              trailing={
-                <View style={styles.trailing}>
-                  {soundID === tone.id ? <Ionicons name="checkmark" size={20} color={colors.cool} /> : null}
-                  <Pressable onPress={() => onOptions(tone)} hitSlop={8} style={styles.small} accessibilityRole="button" accessibilityLabel={`Options for ${tone.name}`}>
-                    <Ionicons name="ellipsis-horizontal" size={20} color={colors.dim} />
-                  </Pressable>
-                </View>
-              }
-            />
-          </Pressable>
+          // The row and its "…" key are siblings, not one inside the other:
+          // on the web a Pressable is a <button>, and a button can't hold one.
+          <View key={tone.id}>
+            <Pressable
+              onPress={() => {
+                if (soundID !== tone.id) Haptics.selection();
+                onSelect(tone.id);
+              }}
+              accessibilityRole="button"
+              accessibilityState={{ selected: soundID === tone.id }}
+            >
+              <Row
+                title={tone.name}
+                showsLine={index > 0}
+                trailing={
+                  <View style={styles.trailing}>
+                    {soundID === tone.id ? <Ionicons name="checkmark" size={20} color={colors.cool} /> : null}
+                    <View style={styles.small} />
+                  </View>
+                }
+              />
+            </Pressable>
+            <Pressable
+              onPress={() => onOptions(tone)}
+              hitSlop={8}
+              style={[styles.small, styles.optionsKey]}
+              accessibilityRole="button"
+              accessibilityLabel={`Options for ${tone.name}`}
+            >
+              <Ionicons name="ellipsis-horizontal" size={20} color={colors.dim} />
+            </Pressable>
+          </View>
         ))}
         {upload ? (
           <Row
@@ -285,6 +295,8 @@ export function ToneOptionsPage({
 const styles = StyleSheet.create({
   trailing: { flexDirection: 'row', alignItems: 'center', gap: 16 },
   small: { width: 32, height: 44, alignItems: 'center', justifyContent: 'center' },
+  /** Over the room the row keeps for it at its right end, centred on the row. */
+  optionsKey: { position: 'absolute', right: 0, top: 0, bottom: 0, height: 'auto' },
   note: { paddingHorizontal: 20 },
   input: { flex: 1, textAlign: 'right', paddingVertical: 8, marginLeft: 16 },
 });
