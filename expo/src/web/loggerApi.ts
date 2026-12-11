@@ -19,6 +19,7 @@
 import { useEffect, useSyncExternalStore } from 'react';
 
 import { isMockHub } from '@/dev/MockHub';
+import { reportSessionEnded } from '@/hub/webAuth';
 
 // MARK: Shapes
 
@@ -139,6 +140,16 @@ export class LoggerError extends Error {
 
 const useMock = __DEV__ && isMockHub;
 
+/**
+ * The error for a refused request. The container's "login required" 401
+ * means the session ended, so the app goes back to sign-in; a wrong admin
+ * token is also a 401, but not that one.
+ */
+function refused(status: number, error: string | undefined, path: string): LoggerError {
+  if (status === 401 && error === 'login required') reportSessionEnded();
+  return new LoggerError(status, error ?? `${path} answered ${status}`);
+}
+
 async function mock<T>(path: string): Promise<T> {
   // eslint-disable-next-line @typescript-eslint/no-require-imports -- development only
   const fixtures = require('@/dev/loggerFixtures') as { loggerFixture(path: string): unknown };
@@ -152,7 +163,7 @@ export async function loggerGet<T>(path: string): Promise<T> {
   if (useMock) return mock<T>(path);
   const res = await fetch(path, { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' } });
   const body = (await res.json().catch(() => ({}))) as { error?: string };
-  if (!res.ok) throw new LoggerError(res.status, body.error ?? `${path} answered ${res.status}`);
+  if (!res.ok) throw refused(res.status, body.error, path);
   return body as T;
 }
 
@@ -187,7 +198,7 @@ export async function loggerPost<T>(path: string, body: object = {}): Promise<T>
     body: JSON.stringify(body),
   });
   const reply = (await res.json().catch(() => ({}))) as { error?: string };
-  if (!res.ok) throw new LoggerError(res.status, reply.error ?? `${path} answered ${res.status}`);
+  if (!res.ok) throw refused(res.status, reply.error, path);
   return reply as T;
 }
 

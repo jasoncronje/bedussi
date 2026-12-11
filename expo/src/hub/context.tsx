@@ -12,6 +12,8 @@
 //   unpair()    forget the hub on this device (Android)
 //   signIn(pw)  web: sign in to the container; rejects with a SignInError
 //   signOut()   web: end this browser's session
+//   sessionEnded  web: true when the container ended a session this tab
+//               had (a 401 from /v1 or /api), until the next sign-in
 //
 // Android: the paired hub ({host, port, fp, token, name}) is kept in secure
 // storage. On launch the provider pins its certificate (hub-tls) and follows
@@ -40,7 +42,7 @@ import type { HubClient, HubCommand, HubState } from "@bedussi/hub-client";
 import { clearPairedHub, loadPairedHub, subscribePairedHub } from "./session";
 import type { StoredHub } from "./storage";
 import { directClient, isWeb, requirePinning, webClient } from "./transport";
-import { webSession, webSignIn, webSignOut, type WebSession } from "./webAuth";
+import { onSessionEnded, webSession, webSignIn, webSignOut, type WebSession } from "./webAuth";
 
 export type HubConnection = "unpaired" | "connecting" | "live" | "offline" | "signedOut" | "webOff";
 
@@ -58,6 +60,8 @@ export interface HubContextValue {
   unpair(): Promise<void>;
   signIn(password: string): Promise<void>;
   signOut(): Promise<void>;
+  /** Web: the session ran out while signed in (not a sign-out of one's own). */
+  sessionEnded?: boolean;
 }
 
 const HubContext = createContext<HubContextValue | null>(null);
@@ -103,6 +107,8 @@ function LiveHubProvider({ children }: { children: ReactNode }) {
   // Web: the container's answer about this browser's session.
   const [webAuth, setWebAuth] = useState<WebSession | "checking" | "unreachable">("checking");
   const [sessionCheck, setSessionCheck] = useState(0);
+  // Web: the container ended a session this tab had, so sign-in says so.
+  const [sessionEnded, setSessionEnded] = useState(false);
   // Bumped to restart the watcher (app back in the foreground while offline).
   const [attempt, setAttempt] = useState(0);
   // The connection as shown (web sign-in states included), for the retry on resume.
@@ -118,11 +124,21 @@ function LiveHubProvider({ children }: { children: ReactNode }) {
   }, [sessionCheck]);
 
   const signedIn = webAuth === "signedIn";
+
+  // A 401 from /v1 (webClient) or /api (loggerApi) while signed in.
+  // Only a signed-in tab makes these requests (the client and the data pages
+  // exist only then), so this is always a session that was there.
+  const endSession = useCallback(() => {
+    setSessionEnded(true);
+    setWebAuth("signedOut");
+  }, []);
+  useEffect(() => (isWeb ? onSessionEnded(endSession) : undefined), [endSession]);
+
   const client = useMemo<HubClient | null>(() => {
-    if (isWeb) return signedIn ? webClient(() => setWebAuth("signedOut")) : null;
+    if (isWeb) return signedIn ? webClient(endSession) : null;
     if (!paired) return null;
     return directClient(paired.host, paired.port, paired.token);
-  }, [paired, signedIn]);
+  }, [paired, signedIn, endSession]);
 
   // The client the shown state came from. A retry with the same client keeps
   // the state on screen: clearing it showed Waiting and unmounted the whole
@@ -210,11 +226,13 @@ function LiveHubProvider({ children }: { children: ReactNode }) {
 
   const signIn = useCallback(async (password: string): Promise<void> => {
     await webSignIn(password);
+    setSessionEnded(false);
     setWebAuth("signedIn");
   }, []);
 
   const signOut = useCallback(async (): Promise<void> => {
     await webSignOut();
+    setSessionEnded(false);
     setWebAuth("signedOut");
   }, []);
 
@@ -238,8 +256,8 @@ function LiveHubProvider({ children }: { children: ReactNode }) {
   }, [shown]);
 
   const value = useMemo<HubContextValue>(
-    () => ({ state: shownState, connection: shown, hubName, send, client, unpair, signIn, signOut }),
-    [shownState, shown, hubName, send, client, unpair, signIn, signOut],
+    () => ({ state: shownState, connection: shown, hubName, send, client, unpair, signIn, signOut, sessionEnded }),
+    [shownState, shown, hubName, send, client, unpair, signIn, signOut, sessionEnded],
   );
   return <HubContext.Provider value={value}>{children}</HubContext.Provider>;
 }

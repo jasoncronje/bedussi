@@ -47,7 +47,7 @@ export default function SignIn() {
 
 function PasswordForm() {
   const { colors } = useTheme();
-  const { signIn } = useHub();
+  const { signIn, sessionEnded } = useHub();
   const [password, setPassword] = useState('');
   const [isSigningIn, setSigningIn] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -97,7 +97,7 @@ function PasswordForm() {
         />
       </Panel>
       <T variant="subheadline" tone={problem ? 'warm' : 'dim'} style={styles.note} accessibilityLiveRegion="polite">
-        {problem ?? 'The password set on this Bedussi server.'}
+        {problem ?? (sessionEnded ? 'Your session ended. Sign in again.' : 'The password set on this Bedussi server.')}
       </T>
       <View style={{ paddingTop: 20 }}>
         <PairButton

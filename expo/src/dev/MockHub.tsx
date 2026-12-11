@@ -11,7 +11,7 @@
  */
 
 import type { HubClient, HubCommand, HubState, Profile, ReleaseManifest, UpdateChannel, UpdateKind, UpdateStatus } from '@bedussi/hub-client';
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 
 import { sha256Hex } from '@/components/hub/sha256';
 import { HubProvider, type HubConnection, type HubContextValue } from '@/hub/context';
@@ -268,6 +268,21 @@ export function MockHubProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<HubState | null>(mockHub === 'unpaired' || gate ? null : initialState);
   const connection: HubConnection = gate ?? (state ? 'live' : 'unpaired');
   const client = useMemo(() => mockClient(), []);
+  const [sessionEnded, setSessionEnded] = useState(false);
+
+  // Web: `bedussiEndSession()` in the console acts out the container ending
+  // the session (a 401 from /v1 or /api), for the sign-in screen's note.
+  useEffect(() => {
+    const g = globalThis as { bedussiEndSession?: () => void };
+    g.bedussiEndSession = () => {
+      setState(null);
+      setGate('signedOut');
+      setSessionEnded(true);
+    };
+    return () => {
+      delete g.bedussiEndSession;
+    };
+  }, []);
 
   const send = useCallback(async (cmd: HubCommand) => {
     await pause(120);
@@ -287,15 +302,18 @@ export function MockHubProvider({ children }: { children: ReactNode }) {
       async signIn(password: string) {
         await pause(400);
         if (password === 'wrong') throw new SignInError('wrong', "That's not the password. Try again.");
+        setSessionEnded(false);
         setGate(null);
         setState(initialState());
       },
       async signOut() {
         setState(null);
+        setSessionEnded(false);
         setGate('signedOut');
       },
+      sessionEnded,
     }),
-    [state, connection, send, client],
+    [state, connection, send, client, sessionEnded],
   );
 
   const startDemo = useCallback(() => setState(initialState()), []);

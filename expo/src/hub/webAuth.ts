@@ -64,6 +64,22 @@ export async function webSignIn(password: string): Promise<void> {
   throw new SignInError("unreachable", `Bedussi couldn't sign you in (error ${res.status}). Try again.`);
 }
 
+// A 401 "login required" from /api (the logger's data) ends the session as
+// one from /v1 does; the data client reports it here and the hub context listens.
+const endedListeners = new Set<() => void>();
+
+/** Tells the app the container refused this browser's session (it expired or was ended elsewhere). */
+export function reportSessionEnded(): void {
+  endedListeners.forEach((l) => l());
+}
+
+export function onSessionEnded(listener: () => void): () => void {
+  endedListeners.add(listener);
+  return () => {
+    endedListeners.delete(listener);
+  };
+}
+
 /** Ends this browser's session. Best effort: the app signs out locally either way. */
 export async function webSignOut(): Promise<void> {
   try {

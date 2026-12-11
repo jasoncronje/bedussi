@@ -6,9 +6,10 @@ import {
   Inter_700Bold,
   useFonts,
 } from '@expo-google-fonts/inter';
-import { Stack } from 'expo-router';
+import { router, Stack, useGlobalSearchParams, usePathname } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import type { ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
+import { Platform } from 'react-native';
 
 import { SettingsProvider } from '@/components/settings';
 import { useTheme } from '@/design';
@@ -21,12 +22,47 @@ function Hub({ children }: { children: ReactNode }) {
   return <HubProvider>{children}</HubProvider>;
 }
 
+/** Where this page load asked to go: a deep link (/nights/2026-12-09) the sign-in screen stands in front of. */
+const requestedPath = Platform.OS === 'web' && typeof window !== 'undefined' ? window.location.pathname + window.location.search : null;
+
+const isDoor = (path: string) => path === '/sign-in' || path === '/onboarding';
+
+/**
+ * Web: the page to go back to once signed in. Sign-in takes the place of
+ * whatever was asked for (a deep link, or the page open when the session
+ * ran out); after it the app returns there rather than to Bed.
+ */
+function useReturnAfterSignIn(signingIn: boolean) {
+  const path = usePathname();
+  const params = useGlobalSearchParams();
+  const target = useRef<string | null>(requestedPath && !isDoor(requestedPath) ? requestedPath : null);
+
+  // Follow the page while the app shows; the browser's URL keeps the query too.
+  useEffect(() => {
+    if (Platform.OS !== 'web' || signingIn || isDoor(path)) return;
+    target.current = window.location.pathname + window.location.search;
+  }, [path, params, signingIn]);
+
+  const wasSigningIn = useRef(signingIn);
+  useEffect(() => {
+    const was = wasSigningIn.current;
+    wasSigningIn.current = signingIn;
+    if (Platform.OS !== 'web' || !was || signingIn) return;
+    const to = target.current;
+    if (!to || to === '/') return;
+    // After the guard has moved off sign-in, which lands on Bed.
+    const t = setTimeout(() => router.replace(to as Parameters<typeof router.replace>[0]), 0);
+    return () => clearTimeout(t);
+  }, [signingIn]);
+}
+
 /** Onboarding until a hub is chosen (web: sign-in until signed in), then the bed (RootView.swift). */
 function Root() {
   const { colors } = useTheme();
   const { connection } = useHub();
   const paired = hasHub(connection);
   const signingIn = connection === 'signedOut' || connection === 'webOff';
+  useReturnAfterSignIn(signingIn);
   return (
     <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background }, animation: 'fade' }}>
       <Stack.Protected guard={paired}>
