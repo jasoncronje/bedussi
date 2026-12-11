@@ -1,0 +1,270 @@
+/**
+ * A night's calm charts on one shared time axis (mockup A-night): a label
+ * column with the night's average, then an inline SVG plot stretched to the
+ * row. Lines are 1.6 px whatever the width; marks are dashed rules. Web only
+ * (DOM <svg>); the phone keeps its own Skia chart.
+ */
+
+import type { ReactNode } from 'react';
+import { StyleSheet, View } from 'react-native';
+
+import { T } from '@/components/Text';
+import { useTheme } from '@/design';
+
+import { dtext, tabular } from './ui';
+
+const W = 1000;
+
+export interface Span {
+  fromMs: number;
+  toMs: number;
+}
+
+export type Point = [number, number | null];
+
+const xOf = (t: number, span: Span) => ((t - span.fromMs) / (span.toMs - span.fromMs)) * W;
+
+/** Smooth path through the points, broken where a value is missing (Catmull-Rom as cubic Béziers). */
+function smoothPath(points: [number, number][][]): string {
+  let d = '';
+  for (const run of points) {
+    if (run.length === 0) continue;
+    d += `M${run[0]![0].toFixed(1)},${run[0]![1].toFixed(1)}`;
+    if (run.length === 1) {
+      d += `h0.5`;
+      continue;
+    }
+    for (let i = 0; i < run.length - 1; i++) {
+      const p0 = run[i - 1] ?? run[i]!;
+      const p1 = run[i]!;
+      const p2 = run[i + 1]!;
+      const p3 = run[i + 2] ?? p2;
+      const c1 = [p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6];
+      const c2 = [p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6];
+      d += ` C${c1[0]!.toFixed(1)},${c1[1]!.toFixed(1)} ${c2[0]!.toFixed(1)},${c2[1]!.toFixed(1)} ${p2[0].toFixed(1)},${p2[1].toFixed(1)}`;
+    }
+  }
+  return d;
+}
+
+/** Runs of present values in plot coordinates; a gap longer than `breakMs` splits a run. */
+function runs(series: Point[], span: Span, y: (v: number) => number, breakMs: number): [number, number][][] {
+  const out: [number, number][][] = [];
+  let run: [number, number][] = [];
+  let last = -Infinity;
+  for (const [t, v] of series) {
+    if (t < span.fromMs || t > span.toMs) continue;
+    if (v === null) continue;
+    if (t - last > breakMs && run.length) {
+      out.push(run);
+      run = [];
+    }
+    run.push([xOf(t, span), y(v)]);
+    last = t;
+  }
+  if (run.length) out.push(run);
+  return out;
+}
+
+/** Thins a 30 s series to about one point per `stepMs`, averaging, so the line stays calm. */
+export function thin(series: Point[], stepMs: number): Point[] {
+  const out: Point[] = [];
+  let bucket = -1;
+  let sum = 0;
+  let n = 0;
+  let t0 = 0;
+  const flush = () => {
+    if (bucket >= 0) out.push([t0, n ? sum / n : null]);
+  };
+  for (const [t, v] of series) {
+    const b = Math.floor(t / stepMs);
+    if (b !== bucket) {
+      flush();
+      bucket = b;
+      sum = 0;
+      n = 0;
+      t0 = b * stepMs + stepMs / 2;
+    }
+    if (v !== null) {
+      sum += v;
+      n += 1;
+    }
+  }
+  flush();
+  return out;
+}
+
+function Marks({ marks, span, height, color }: { marks: number[]; span: Span; height: number; color: string }) {
+  return (
+    <>
+      {marks
+        .filter((m) => m >= span.fromMs && m <= span.toMs)
+        .map((m) => (
+          <line key={m} x1={xOf(m, span)} x2={xOf(m, span)} y1={0} y2={height} stroke={color} strokeDasharray="3 3" vectorEffect="non-scaling-stroke" />
+        ))}
+    </>
+  );
+}
+
+function Svg({ height, children }: { height: number; children: ReactNode }) {
+  return (
+    <svg viewBox={`0 0 ${W} ${height}`} height={height} width="100%" preserveAspectRatio="none" style={{ display: 'block', overflow: 'visible' }}>
+      {children}
+    </svg>
+  );
+}
+
+/** A smooth line, scaled to its own range with a little room. */
+export function LinePlot({ series, span, marks, height = 64 }: { series: Point[]; span: Span; marks: number[]; height?: number }) {
+  const { colors } = useTheme();
+  const values = series.map(([, v]) => v).filter((v): v is number => v !== null);
+  if (!values.length) return <NoData height={height} />;
+  let lo = Math.min(...values);
+  let hi = Math.max(...values);
+  const pad = Math.max((hi - lo) * 0.25, 0.5);
+  lo -= pad;
+  hi += pad;
+  const y = (v: number) => height - ((v - lo) / (hi - lo)) * height;
+  const d = smoothPath(runs(series, span, y, 10 * 60_000));
+  return (
+    <Svg height={height}>
+      <Marks marks={marks} span={span} height={height} color={colors.line} />
+      <path d={d} fill="none" stroke={colors.ink} strokeWidth={1.6} strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+    </Svg>
+  );
+}
+
+/** The heating level as steps around zero: cool below in blue, warm above in red, each over a faint fill. */
+export function LevelPlot({ series, span, marks, limit, height = 64 }: { series: Point[]; span: Span; marks: number[]; limit: number; height?: number }) {
+  const { colors } = useTheme();
+  if (!series.some(([, v]) => v !== null)) return <NoData height={height} />;
+  const max = Math.max(limit, ...series.map(([, v]) => Math.abs(v ?? 0)), 1);
+  const y = (v: number) => height / 2 - (v / max) * (height / 2 - 2);
+  const zero = y(0);
+  let line = '';
+  let area = '';
+  let prev: number | null = null;
+  let start = 0;
+  for (const [t, v] of series) {
+    if (t < span.fromMs || t > span.toMs) continue;
+    const x = xOf(t, span);
+    if (v === null) {
+      if (prev !== null) {
+        line += ` H${x.toFixed(1)}`;
+        area += ` H${x.toFixed(1)} V${zero.toFixed(1)} H${start.toFixed(1)} Z`;
+      }
+      prev = null;
+      continue;
+    }
+    if (prev === null) {
+      line += ` M${x.toFixed(1)},${y(v).toFixed(1)}`;
+      area += ` M${x.toFixed(1)},${zero.toFixed(1)} V${y(v).toFixed(1)}`;
+      start = x;
+    } else if (v !== prev) {
+      line += ` H${x.toFixed(1)} V${y(v).toFixed(1)}`;
+      area += ` H${x.toFixed(1)} V${y(v).toFixed(1)}`;
+    }
+    prev = v;
+  }
+  if (prev !== null) {
+    const x = xOf(Math.min(series[series.length - 1]![0], span.toMs), span);
+    line += ` H${x.toFixed(1)}`;
+    area += ` H${x.toFixed(1)} V${zero.toFixed(1)} H${start.toFixed(1)} Z`;
+  }
+  return (
+    <Svg height={height}>
+      <defs>
+        <clipPath id="warm-half">
+          <rect x={0} y={-4} width={W} height={zero + 4} />
+        </clipPath>
+        <clipPath id="cool-half">
+          <rect x={0} y={zero} width={W} height={height - zero + 4} />
+        </clipPath>
+      </defs>
+      <Marks marks={marks} span={span} height={height} color={colors.line} />
+      <line x1={0} x2={W} y1={zero} y2={zero} stroke={colors.line} vectorEffect="non-scaling-stroke" />
+      <path d={area} fill={colors.warm} opacity={0.16} clipPath="url(#warm-half)" />
+      <path d={area} fill={colors.cool} opacity={0.16} clipPath="url(#cool-half)" />
+      <path d={line} fill="none" stroke={colors.warm} strokeWidth={1.6} vectorEffect="non-scaling-stroke" clipPath="url(#warm-half)" />
+      <path d={line} fill="none" stroke={colors.cool} strokeWidth={1.6} vectorEffect="non-scaling-stroke" clipPath="url(#cool-half)" />
+    </Svg>
+  );
+}
+
+/** Time in bed as a lane: one rounded bar per stretch. */
+export function LanePlot({ stretches, span, height = 24 }: { stretches: [number, number][]; span: Span; height?: number }) {
+  const { colors } = useTheme();
+  if (!stretches.length) return <NoData height={height} />;
+  return (
+    <Svg height={height}>
+      {stretches.map(([a, b]) => {
+        const x0 = Math.max(xOf(a, span), 0);
+        const x1 = Math.min(xOf(b, span), W);
+        return <rect key={a} x={x0} y={height / 2 - 2.5} width={Math.max(x1 - x0, 1)} height={5} rx={2.5} fill={colors.ink} />;
+      })}
+    </Svg>
+  );
+}
+
+function NoData({ height }: { height: number }) {
+  return (
+    <View style={{ height, justifyContent: 'center' }}>
+      <T style={dtext(13)} tone="faint">
+        No data
+      </T>
+    </View>
+  );
+}
+
+/** One chart row: the name and its figure on the left, the plot on the right. */
+export function ChartRow({ title, value, first, children }: { title: string; value: string | null; first?: boolean; children: ReactNode }) {
+  const { colors } = useTheme();
+  return (
+    <View style={[styles.row, !first && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line }]}>
+      <View style={styles.label}>
+        <T style={dtext(14, 'semibold', 20)}>{title}</T>
+        <T style={[dtext(13, 'semibold', 18), tabular, { marginTop: 4 }]} tone={value ? 'ink' : 'faint'}>
+          {value ?? '–'}
+        </T>
+      </View>
+      <View style={styles.plot}>{children}</View>
+    </View>
+  );
+}
+
+/** Hours along the bottom, every two, under the plots. */
+export function TimeAxis({ span }: { span: Span }) {
+  const ticks: number[] = [];
+  const d = new Date(span.fromMs);
+  d.setMinutes(0, 0, 0);
+  if (d.getTime() < span.fromMs) d.setHours(d.getHours() + 1);
+  if (d.getHours() % 2) d.setHours(d.getHours() + 1);
+  for (; d.getTime() <= span.toMs; d.setHours(d.getHours() + 2)) ticks.push(d.getTime());
+  return (
+    <View style={styles.axisRow}>
+      <View style={styles.label} />
+      <View style={[styles.plot, { height: 16 }]}>
+        {ticks.map((t) => {
+          const share = (t - span.fromMs) / (span.toMs - span.fromMs);
+          const shift = share < 0.03 ? '0%' : share > 0.97 ? '-100%' : '-50%';
+          return (
+            <T
+              key={t}
+              style={[dtext(12, 'regular', 16), tabular, { position: 'absolute', left: `${share * 100}%`, transform: [{ translateX: shift as unknown as number }] }]}
+              tone="dim"
+            >
+              {new Date(t).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}
+            </T>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  row: { flexDirection: 'row', alignItems: 'center', gap: 20, paddingVertical: 14 },
+  label: { width: 200 },
+  plot: { flex: 1, minWidth: 0 },
+  axisRow: { flexDirection: 'row', gap: 20, paddingTop: 8, paddingBottom: 6 },
+});

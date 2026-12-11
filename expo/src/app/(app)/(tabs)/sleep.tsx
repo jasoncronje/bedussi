@@ -1,5 +1,6 @@
 /** One profile's nights: a week of days, time in bed, then what was measured (SleepView.swift). */
 
+import { Redirect } from 'expo-router';
 import { useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 
@@ -12,12 +13,18 @@ import { metricNames, metrics, metricStat, metricSymbols, metricText } from '@/c
 import { useNights } from '@/components/sleep/useNights';
 import { Caps, T } from '@/components/Text';
 import { useBed } from '@/components/useBed';
+import { useDesktop } from '@/desktop/useDesktop';
 import { moods, numeral, useTheme } from '@/design';
 import { clockText } from '@/design/format';
 
 const narrowDays = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 
 export default function SleepScreen() {
+  // The web's desktop layout has Nights in the sidebar instead (always false on native).
+  return useDesktop() ? <Redirect href="/nights" /> : <PhoneSleep />;
+}
+
+function PhoneSleep() {
   const { colors } = useTheme();
   const { profile } = useBed();
   const { nights: all, loading } = useNights(profile?.zone ?? 'left');
