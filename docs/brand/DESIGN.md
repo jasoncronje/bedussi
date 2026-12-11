@@ -16,7 +16,7 @@ Use flat fills, rounded ink outlines and bold type. Leave generous space around 
 | Cool quilt | `#578DFF` |
 | Warm quilt | `#FF8059` |
 
-Set headings in Bricolage Grotesque at weight 800. Use DM Sans for body text and controls. Keep Goldman inside the original wordmark.
+Set headings in Bricolage Grotesque at weight 800. Use DM Sans for body text and controls. Use the [Soft Frame wordmark](wordmark.svg) with its custom rounded letters and bed-shaped “b”.
 
 ## Hero
 

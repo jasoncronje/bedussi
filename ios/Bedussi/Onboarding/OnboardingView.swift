@@ -26,7 +26,7 @@ struct OnboardingView: View {
                         .accessibilityLabel("Bedussi")
                         .accessibilityAddTraits(.isHeader)
                         .padding(.top, 84)
-                    Text("Sleep on your own network.")
+                    Text("Your bed. Your rules.")
                         .font(.title3)
                         .foregroundStyle(Theme.dim)
                         .padding(.top, 16)

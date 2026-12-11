@@ -24,21 +24,6 @@
   width: auto;
 }
 
-/* Splash hero: the brand's navy ground behind the mark. */
-.hero {
-  position: relative;
-  isolation: isolate;
-}
-.hero::before {
-  content: '';
-  position: absolute;
-  inset: -2rem -50vw;
-  z-index: -1;
-  background: radial-gradient(60% 80% at 75% 50%, #22324f 0%, transparent 70%);
-}
-:root[data-theme='light'] .hero::before {
-  background: radial-gradient(60% 80% at 75% 50%, #dbe4f3 0%, transparent 70%);
-}
 .hero > img {
   width: min(55%, 14rem);
   justify-self: center;

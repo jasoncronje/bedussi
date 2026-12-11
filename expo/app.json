@@ -14,6 +14,11 @@
     "backgroundColor": "#000000",
     "android": {
       "package": "io.bedussi.app",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "monochromeImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#254EEE"
+      },
       "predictiveBackGestureEnabled": false
     },
     "web": {

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Minus, Plus, Snowflake, Sun, Thermometer } from 'lucide-react'
+import mark from '../../docs/brand/mark.svg'
 import './hero.css'
 
 function TemperatureEffect({ level, x }: { level: number; x: number }) {
@@ -93,7 +94,7 @@ export default function Hero() {
         <Quilt level={left} right={false} />
         <Quilt level={right} right />
         <path fill="#fffef7" d="M302 386h36v31h-36z" strokeWidth="3" />
-        <path fill="currentColor" stroke="none" fillRule="evenodd" d="M310 393h6v7h8q7 0 7 7v4h-21zM316 405v2h9q0-2-2-2z" />
+        <image href={mark} x="310" y="392" width="20" height="20" />
       </svg>
       <div className="controls">
         <Control side="left" level={left} change={setLeft} />

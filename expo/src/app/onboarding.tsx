@@ -51,7 +51,7 @@ export default function Onboarding() {
             <Wordmark width={208} />
           </View>
           <T variant="title3" tone="dim" style={{ paddingTop: 16 }}>
-            Sleep on your own network.
+            Your bed. Your rules.
           </T>
           <View style={{ flex: 1, minHeight: 48 }} />
           <PairButton
