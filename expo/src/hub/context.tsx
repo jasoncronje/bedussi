@@ -170,6 +170,9 @@ function LiveHubProvider({ children }: { children: ReactNode }) {
     }
     setConnection("connecting");
     const stop = new AbortController();
+    // A hub with no time zone runs its schedules in UTC. Tell it this
+    // device's, once per connection, as the iOS app does (NetworkHub.receive).
+    let sentTimeZone = false;
     if (isWeb) {
       client
         .health(stop.signal)
@@ -182,6 +185,11 @@ function LiveHubProvider({ children }: { children: ReactNode }) {
       // leaving the hub would land on "Can't reach the hub" instead of pairing.
       onState: (s) => {
         if (stop.signal.aborted) return;
+        if (s.timeZone == null && !sentTimeZone) {
+          sentTimeZone = true;
+          const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+          if (timeZone) void client.command({ type: "setTimeZone", timeZone }).catch(() => {});
+        }
         setState(s);
         setConnection("live");
       },

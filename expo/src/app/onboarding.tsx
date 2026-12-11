@@ -1,6 +1,7 @@
 /** Pairs with a hub from its QR code, or by hand (OnboardingView.swift). */
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { router, useLocalSearchParams } from 'expo-router';
 import { Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -41,6 +42,18 @@ export default function Onboarding() {
       setPairing(false);
     }
   };
+
+  // A pairing link opened from another app (+native-intent.tsx). Once per link.
+  const { link } = useLocalSearchParams<{ link?: string }>();
+  const usedLink = useRef<string | null>(null);
+  useEffect(() => {
+    if (!link || usedLink.current === link) return;
+    usedLink.current = link;
+    router.setParams({ link: undefined });
+    void pair(link);
+    // pair only reads state setters and pairing; run once per link.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [link]);
 
   return (
     <View style={styles.fill}>
