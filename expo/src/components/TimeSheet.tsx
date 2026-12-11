@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { ScrollView, StyleSheet, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 
+import { useDesktopScale } from '@/desktop/useDesktop';
 import { useTheme } from '@/design';
 
 import * as Haptics from './haptics';
@@ -76,9 +77,11 @@ export function TimeWheel({ minutes, onChange }: { minutes: number; onChange: (m
   const mins = Array.from({ length: 60 }, (_, i) => String(i).padStart(2, '0'));
   const hourIndex = twelve ? hour % 12 : hour;
   const pm = hour >= 12;
+  // The desktop layout: the wheels keep to their own width in the page's column, not across it.
+  const desk = useDesktopScale();
   const set = (h: number, m: number) => onChange(((h % 24) + 24) % 24 * 60 + m);
   return (
-    <View style={styles.wheels}>
+    <View style={[styles.wheels, desk && styles.deskWheels]}>
       <View pointerEvents="none" style={[styles.band, { backgroundColor: colors.key }]} />
       <Wheel width={64} items={hours} index={hourIndex} onChange={(i) => set(twelve ? i + (pm ? 12 : 0) : i, minute)} />
       <Wheel width={64} items={mins} index={minute} onChange={(i) => set(hour, i)} />
@@ -116,6 +119,7 @@ export function TimeSheet({
 
 const styles = StyleSheet.create({
   wheels: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8, marginTop: 20 },
+  deskWheels: { width: 300, alignSelf: 'center' },
   band: { position: 'absolute', left: 8, right: 8, height: itemHeight, top: itemHeight * 2, borderRadius: 10 },
   item: { height: itemHeight, alignItems: 'center', justifyContent: 'center' },
 });

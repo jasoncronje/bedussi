@@ -19,8 +19,19 @@ export const sections: Section[] = [
   { label: 'Settings', href: '/settings', group: 'System' },
 ];
 
-/** The section a path is in: its own page, or one under it (/nights/2026-12-09). */
+/** Pages that live under a section without sharing its path: an alarm under Alarms, a profile under Profiles. */
+const homes: [prefix: string, href: Section['href']][] = [
+  ['/alarm/', '/alarms'],
+  ['/profile/', '/profiles'],
+  ['/metric/', '/nights'],
+  ['/labels', '/settings'],
+  ['/pairing', '/settings'],
+];
+
+/** The section a path is in: its own page, or one under it (/nights/2026-12-09, /alarm/<id>). */
 export function sectionOf(path: string): Section | null {
   if (path === '/' || path === '/sleep') return sections[0]!;
+  const home = homes.find(([prefix]) => path.startsWith(prefix))?.[1];
+  if (home) return sections.find((s) => s.href === home) ?? null;
   return sections.find((s) => s.href !== '/' && (path === s.href || path.startsWith(`${s.href}/`))) ?? null;
 }

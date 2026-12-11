@@ -24,6 +24,8 @@ import { soundName } from '@/components/model';
 import { useBed } from '@/components/useBed';
 import { useSettings } from '@/components/settings';
 import { newID } from '@/components/uuid';
+import { Act } from '@/desktop/ui';
+import { useDesktopScale } from '@/desktop/useDesktop';
 import { numeral, useTheme } from '@/design';
 import { formatLevel, orderedWeekdays, stepped, weekdayName, type TemperatureUnit } from '@/design/format';
 
@@ -71,6 +73,7 @@ export default function AlarmEditor() {
       },
   );
   const [page, setPage] = useState<Page>('alarm');
+  const desk = useDesktopScale();
   /** The custom tone whose options are open. */
   const [toneOptions, setToneOptions] = useState<SoundInfo | null>(null);
   const [isConfirmingDelete, setConfirmingDelete] = useState(false);
@@ -113,7 +116,7 @@ export default function AlarmEditor() {
   if (page === 'tone' && toneOptions) {
     const tones = state.speaker.alarmTones.filter((t) => t.custom);
     return (
-      <PageScreen title={tones.find((t) => t.id === toneOptions.id)?.name ?? toneOptions.name} onBack={() => setPage('sound')} trailing={null}>
+      <PageScreen title={tones.find((t) => t.id === toneOptions.id)?.name ?? toneOptions.name} onBack={() => setPage('sound')} backLabel="Sound" trailing={null}>
         <ToneOptionsPage
           key={toneOptions.id}
           tone={toneOptions}
@@ -155,7 +158,7 @@ export default function AlarmEditor() {
     <SheetScreen title={isNew ? 'New alarm' : 'Alarm'} onCancel={dismiss} confirm={{ title: 'Done', onPress: done }}>
       <TimeWheel minutes={alarm.time.minutes} onChange={(minutes) => edit({ time: { minutes } })} />
 
-      <View style={styles.weekdays}>
+      <View style={[styles.weekdays, desk && styles.deskWeekdays]}>
         {orderedWeekdays.map((day) => {
           const isOn = alarm.weekdays.includes(day);
           return (
@@ -214,9 +217,21 @@ export default function AlarmEditor() {
 }
 
 /** A page pushed inside the sheet: a back key, its title, and a key on the right. */
-function PageScreen({ title, onBack, trailing, children }: { title: string; onBack: () => void; trailing: ReactNode; children: ReactNode }) {
+function PageScreen({
+  title,
+  onBack,
+  backLabel = 'Alarm',
+  trailing,
+  children,
+}: {
+  title: string;
+  onBack: () => void;
+  backLabel?: string;
+  trailing: ReactNode;
+  children: ReactNode;
+}) {
   return (
-    <SheetScreen title={title} onCancel={onBack} back trailing={trailing}>
+    <SheetScreen title={title} onCancel={onBack} back backLabel={backLabel} trailing={trailing}>
       {children}
     </SheetScreen>
   );
@@ -373,6 +388,7 @@ const previewSeconds = 180;
 function PreviewKey({ alarm, zone }: { alarm: Alarm; zone: Zone }) {
   const { hub, canControl } = useBed();
   const { colors } = useTheme();
+  const desk = useDesktopScale();
   const [isPlaying, setPlaying] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const sent = useRef(false);
@@ -435,23 +451,23 @@ function PreviewKey({ alarm, zone }: { alarm: Alarm; zone: Zone }) {
     [hub],
   );
 
+  const toggle = () => {
+    setProblem(null);
+    Haptics.lightImpact();
+    setPlaying(!isPlaying);
+  };
   return (
     <>
-      <KeyPress
-        onPress={() => {
-          setProblem(null);
-          Haptics.lightImpact();
-          setPlaying(!isPlaying);
-        }}
-        disabled={!canPlay && !isPlaying}
-        radius={22}
-        accessibilityRole="button"
-        accessibilityLabel={isPlaying ? 'Pause' : 'Play'}
-      >
-        <Glass radius={22} style={styles.round}>
-          <Ionicons name={isPlaying ? 'pause' : 'play'} size={20} color={colors.ink} />
-        </Glass>
-      </KeyPress>
+      {desk ? (
+        // The desktop layout: an action word beside the page's title.
+        <Act title={isPlaying ? 'Stop' : 'Play'} onPress={toggle} disabled={!canPlay && !isPlaying} />
+      ) : (
+        <KeyPress onPress={toggle} disabled={!canPlay && !isPlaying} radius={22} accessibilityRole="button" accessibilityLabel={isPlaying ? 'Pause' : 'Play'}>
+          <Glass radius={22} style={styles.round}>
+            <Ionicons name={isPlaying ? 'pause' : 'play'} size={20} color={colors.ink} />
+          </Glass>
+        </KeyPress>
+      )}
       {problem ? (
         <View style={styles.problemWrap} pointerEvents="none">
           <Glass radius={22} style={styles.problem}>
@@ -467,6 +483,7 @@ function PreviewKey({ alarm, zone }: { alarm: Alarm; zone: Zone }) {
 
 const styles = StyleSheet.create({
   weekdays: { flexDirection: 'row', paddingTop: 8, paddingBottom: 24 },
+  deskWeekdays: { width: 420, alignSelf: 'center' },
   weekday: { flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', gap: 6 },
   dot: { width: 4, height: 4, borderRadius: 2 },
   destructive: { minHeight: 56, lineHeight: 56 },

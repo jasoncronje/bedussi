@@ -16,6 +16,8 @@ import { useHubAdmin } from '@/components/hub/useHubAdmin';
 import { BarKey, TitleBar } from '@/components/Screen';
 import { Ground } from '@/components/Sky';
 import { T } from '@/components/Text';
+import { DesktopPage } from '@/desktop/DesktopPage';
+import { useDesktopScale } from '@/desktop/useDesktop';
 import { iconForSymbol, moods, spacing, text, useTheme } from '@/design';
 
 /** One journal line, `journalctl -o short-iso`: time, host, unit, message. */
@@ -59,6 +61,7 @@ export default function HubLogsScreen() {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const isFocused = useIsFocused();
+  const desk = useDesktopScale();
   const model = useHubAdmin();
   const [onlyProblems, setOnlyProblems] = useState(false);
   const [isRefreshing, setRefreshing] = useState(false);
@@ -78,17 +81,85 @@ export default function HubLogsScreen() {
   /** The whole log as text, with the journal's error first (HubLogs.text). */
   const shareText = logs ? [...(logs.journalError ? [`journal: ${logs.journalError}`] : []), ...logs.lines].join('\n') : null;
 
+  const shareKey =
+    shareText !== null ? (
+      <BarKey symbol={iconForSymbol('square.and.arrow.up')} label="Share the log" onPress={() => void Share.share({ message: shareText, title: 'Bedussi hub log' })} />
+    ) : null;
+  const body = (
+    <>
+      <View style={styles.segments}>
+        <Segments
+          options={[
+            { value: 'all', name: 'All' },
+            { value: 'problems', name: 'Problems' },
+          ]}
+          selection={onlyProblems ? 'problems' : 'all'}
+          onSelect={(v) => setOnlyProblems(v === 'problems')}
+        />
+      </View>
+      {logs?.journalError ? (
+        <T variant="subheadline" tone="warm" style={{ paddingBottom: 12 }}>
+          The hub couldn&apos;t read its log: {logs.journalError}
+        </T>
+      ) : null}
+      {!logs ? (
+        <ActivityIndicator color={colors.dim} style={{ marginTop: 80 }} />
+      ) : lines.length === 0 ? (
+        <T variant="subheadline" tone="dim" style={{ marginTop: 80, textAlign: 'center' }}>
+          {onlyProblems ? `No errors or warnings in the last ${logs.lines.length} lines.` : 'The log is empty.'}
+        </T>
+      ) : (
+        <Glass radius={12} style={styles.log}>
+          {lines.map((line) => {
+            const parts = lineParts(line.raw);
+            const problem = isProblem(line.raw);
+            return (
+              <View key={line.index} style={styles.line}>
+                {parts.time ? (
+                  <T selectable style={[styles.mono, { color: colors.dim }]}>
+                    {parts.time}
+                  </T>
+                ) : null}
+                <T selectable style={[styles.mono, styles.message, { color: problem ? colors.warm : colors.ink }]}>
+                  {parts.message}
+                </T>
+              </View>
+            );
+          })}
+        </Glass>
+      )}
+    </>
+  );
+  const dialog = (
+    <Dialog
+      visible={isFocused && model.errorMessage !== null}
+      title="That didn't work"
+      message={model.errorMessage}
+      onDismiss={model.dismissError}
+      actions={[{ title: 'OK', cancel: true, onPress: () => {} }]}
+    />
+  );
+  const follow = () => scroll.current?.scrollToEnd({ animated: false });
+
+  // The desktop layout: a page beside the sidebar, the log as wide as its lines.
+  if (desk) {
+    return (
+      <>
+        <DesktopPage title="Logs" trailing={shareKey} maxWidth={1080} scrollRef={scroll} onContentSizeChange={follow}>
+          {body}
+        </DesktopPage>
+        {dialog}
+      </>
+    );
+  }
+
   return (
     <View style={styles.fill}>
       <Ground mood={moods.neutral} />
       <View style={{ paddingTop: insets.top }}>
         <TitleBar
           title="Logs"
-          trailing={
-            shareText !== null ? (
-              <BarKey symbol={iconForSymbol('square.and.arrow.up')} label="Share the log" onPress={() => void Share.share({ message: shareText, title: 'Bedussi hub log' })} />
-            ) : null
-          }
+          trailing={shareKey}
         />
       </View>
       <ScrollView
@@ -97,7 +168,7 @@ export default function HubLogsScreen() {
         contentContainerStyle={[styles.content, { paddingBottom: spacing.screenBottom + insets.bottom }]}
         showsVerticalScrollIndicator={false}
         // Newest at the bottom: follow it when lines arrive or the filter changes.
-        onContentSizeChange={() => scroll.current?.scrollToEnd({ animated: false })}
+        onContentSizeChange={follow}
         refreshControl={
           <RefreshControl
             refreshing={isRefreshing}
@@ -110,56 +181,10 @@ export default function HubLogsScreen() {
         }
       >
         <View style={styles.column}>
-          <View style={styles.segments}>
-            <Segments
-              options={[
-                { value: 'all', name: 'All' },
-                { value: 'problems', name: 'Problems' },
-              ]}
-              selection={onlyProblems ? 'problems' : 'all'}
-              onSelect={(v) => setOnlyProblems(v === 'problems')}
-            />
-          </View>
-          {logs?.journalError ? (
-            <T variant="subheadline" tone="warm" style={{ paddingBottom: 12 }}>
-              The hub couldn&apos;t read its log: {logs.journalError}
-            </T>
-          ) : null}
-          {!logs ? (
-            <ActivityIndicator color={colors.dim} style={{ marginTop: 80 }} />
-          ) : lines.length === 0 ? (
-            <T variant="subheadline" tone="dim" style={{ marginTop: 80, textAlign: 'center' }}>
-              {onlyProblems ? `No errors or warnings in the last ${logs.lines.length} lines.` : 'The log is empty.'}
-            </T>
-          ) : (
-            <Glass radius={12} style={styles.log}>
-              {lines.map((line) => {
-                const parts = lineParts(line.raw);
-                const problem = isProblem(line.raw);
-                return (
-                  <View key={line.index} style={styles.line}>
-                    {parts.time ? (
-                      <T selectable style={[styles.mono, { color: colors.dim }]}>
-                        {parts.time}
-                      </T>
-                    ) : null}
-                    <T selectable style={[styles.mono, styles.message, { color: problem ? colors.warm : colors.ink }]}>
-                      {parts.message}
-                    </T>
-                  </View>
-                );
-              })}
-            </Glass>
-          )}
+          {body}
         </View>
       </ScrollView>
-      <Dialog
-        visible={isFocused && model.errorMessage !== null}
-        title="That didn't work"
-        message={model.errorMessage}
-        onDismiss={model.dismissError}
-        actions={[{ title: 'OK', cancel: true, onPress: () => {} }]}
-      />
+      {dialog}
     </View>
   );
 }

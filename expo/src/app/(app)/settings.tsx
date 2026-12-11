@@ -14,6 +14,7 @@ import { Screen } from '@/components/Screen';
 import { T } from '@/components/Text';
 import { useBed } from '@/components/useBed';
 import { useSettings } from '@/components/settings';
+import { useDesktopScale } from '@/desktop/useDesktop';
 import { isMockHub } from '@/dev/MockHub';
 import { useTheme } from '@/design';
 import { unitNames, zoneNames, type TemperatureUnit } from '@/design/format';
@@ -26,6 +27,8 @@ export default function SettingsScreen() {
   const settings = useSettings();
   const { colors } = useTheme();
   const [isConfirmingLeave, setConfirmingLeave] = useState(false);
+  // The desktop layout has Profiles in its sidebar, so Settings starts with this browser.
+  const desk = useDesktopScale();
   const admin = useHubAdmin();
   const { checkIfDue } = admin;
   useEffect(() => {
@@ -53,21 +56,25 @@ export default function SettingsScreen() {
 
   return (
     <Screen title="Settings">
-      <SectionLabel>Profiles</SectionLabel>
-      <Panel>
-        {state.profiles.map((profile, index) => (
-          <LinkRow
-            key={profile.id}
-            title={profile.name}
-            subtitle={subtitle(profile)}
-            showsLine={index > 0}
-            onPress={() => router.push({ pathname: '/profile/[id]', params: { id: profile.id } })}
-          />
-        ))}
-        <LinkRow title="Add profile" trailing={<View />} onPress={() => router.push({ pathname: '/profile/[id]', params: { id: 'new' } })} />
-      </Panel>
+      {desk ? null : (
+        <>
+          <SectionLabel>Profiles</SectionLabel>
+          <Panel>
+            {state.profiles.map((profile, index) => (
+              <LinkRow
+                key={profile.id}
+                title={profile.name}
+                subtitle={subtitle(profile)}
+                showsLine={index > 0}
+                onPress={() => router.push({ pathname: '/profile/[id]', params: { id: profile.id } })}
+              />
+            ))}
+            <LinkRow title="Add profile" trailing={<View />} onPress={() => router.push({ pathname: '/profile/[id]', params: { id: 'new' } })} />
+          </Panel>
+        </>
+      )}
 
-      <SectionLabel>{isWeb ? 'This browser' : 'This phone'}</SectionLabel>
+      <SectionLabel first={desk}>{isWeb ? 'This browser' : 'This phone'}</SectionLabel>
       <Panel>
         <Dropdown
           title="Temperature"
@@ -89,7 +96,7 @@ export default function SettingsScreen() {
           trailing={
             <View style={styles.hubValue}>
               {admin.availableRelease ? (
-                <View style={[styles.badge, { backgroundColor: colors.cool }]}>
+                <View style={[styles.badge, { backgroundColor: colors.cool }, desk && { borderRadius: 6 }]}>
                   <T variant="caption" weight="bold" color="#FFFFFF">
                     Update
                   </T>
@@ -114,7 +121,7 @@ export default function SettingsScreen() {
           <Hairline />
           {/* The web build holds no pairing: the container does. It signs out instead. */}
           {isWeb ? (
-            <T color={colors.red} style={styles.destructive} onPress={() => void hub.signOut()} accessibilityRole="button">
+            <T color={colors.red} style={[styles.destructive, desk && styles.deskDestructive]} onPress={() => void hub.signOut()} accessibilityRole="button">
               Sign out
             </T>
           ) : (
@@ -156,6 +163,7 @@ export default function SettingsScreen() {
 
 const styles = StyleSheet.create({
   destructive: { minHeight: 56, lineHeight: 56 },
+  deskDestructive: { minHeight: 48, lineHeight: 48 },
   hubValue: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   badge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999 },
 });

@@ -8,6 +8,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, LayoutAnimation, PanResponder, Pressable, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
 
+import { useDesktopScale } from '@/desktop/useDesktop';
 import { iconForSymbol, radii, sizes, useTheme } from '@/design';
 
 import { Glass } from './Glass';
@@ -186,6 +187,7 @@ export function Dropdown<V extends string | number>({
   subtitle?: string;
 }) {
   const { colors } = useTheme();
+  const desk = useDesktopScale();
   const [isOpen, setOpen] = useState(false);
   const spin = useState(() => new Animated.Value(0))[0];
   const toggle = (open: boolean) => {
@@ -224,14 +226,14 @@ export function Dropdown<V extends string | number>({
                     onSelect(option.value);
                     toggle(false);
                   }}
-                  style={styles.choice}
+                  style={[styles.choice, desk && { minHeight: 38 }]}
                   accessibilityRole="button"
                   accessibilityState={{ selected: isOn }}
                 >
                   <T tone={isOn ? 'ink' : 'dim'} style={{ flex: 1 }}>
                     {option.name}
                   </T>
-                  {isOn ? <Ionicons name="checkmark" size={20} color={colors.cool} /> : null}
+                  {isOn ? <Ionicons name="checkmark" size={desk ? 16 : 20} color={colors.cool} /> : null}
                 </Pressable>
               </View>
             );

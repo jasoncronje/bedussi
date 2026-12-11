@@ -17,10 +17,10 @@ import { blockers as blockersOf, sharedZone } from '@/components/model';
 import { useSettings } from '@/components/settings';
 import { TapRow, gestures } from '@/components/settings/TapRow';
 import { SheetScreen } from '@/components/Sheet';
-import { T } from '@/components/Text';
+import { T, useBodyText } from '@/components/Text';
 import { useBed } from '@/components/useBed';
 import { newID } from '@/components/uuid';
-import { text, useTheme } from '@/design';
+import { useTheme } from '@/design';
 import { namesList, zoneNames, zonePhrase } from '@/design/format';
 
 const zones: Zone[] = ['left', 'right', 'both'];
@@ -56,6 +56,7 @@ export default function ProfileEditor() {
   const { state, claim, send, isReadOnly } = useBed();
   const settings = useSettings();
   const { colors } = useTheme();
+  const bodyText = useBodyText();
   const isNew = id === 'new';
   const original = state?.profiles.find((p) => p.id === id) ?? null;
   const [profile, setProfile] = useState<Profile>(() => original ?? blankProfile());
@@ -163,7 +164,7 @@ export default function ProfileEditor() {
               placeholder="Name"
               placeholderTextColor={colors.faint}
               returnKeyType="done"
-              style={[text('body'), styles.input, { color: colors.ink }]}
+              style={[bodyText, styles.input, { color: colors.ink }]}
               accessibilityLabel="Name"
             />
           }

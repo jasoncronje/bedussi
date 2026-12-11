@@ -10,7 +10,7 @@ import { KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, View, u
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { DesktopPage } from '@/desktop/DesktopPage';
-import { Act } from '@/desktop/ui';
+import { Act, dtext } from '@/desktop/ui';
 import { useDesktop } from '@/desktop/useDesktop';
 import { moods, useTheme, type Mood } from '@/design';
 
@@ -52,15 +52,21 @@ export function Sheet({
       <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel}>
         <Pressable style={[StyleSheet.absoluteFill, styles.scrim]} onPress={onCancel} accessibilityLabel="Close" />
         <View style={styles.center} pointerEvents="box-none">
-          <View style={[styles.dialog, { backgroundColor: colors.background, borderColor: colors.line, height: height ? height + 24 : undefined, maxHeight: window.height * 0.86 }]}>
+          <View style={[styles.dialog, { backgroundColor: colors.background, borderColor: colors.line, maxHeight: window.height * 0.86 }]}>
             <Ground mood={mood} />
-            <SheetBar title={title} onCancel={onCancel} confirm={confirm} />
+            <View style={[styles.deskBar, { borderBottomColor: colors.line }]}>
+              <T style={[dtext(17, 'semibold', 22), { flex: 1 }]} numberOfLines={1} accessibilityRole="header">
+                {title}
+              </T>
+              <Act title="Cancel" onPress={onCancel} />
+              {confirm ? <Act title={confirm.title} onPress={confirm.onPress} disabled={confirm.disabled} primary /> : null}
+            </View>
             {scroll ? (
-              <ScrollView contentContainerStyle={[styles.content, { paddingBottom: 24 }]} keyboardShouldPersistTaps="handled">
+              <ScrollView contentContainerStyle={[styles.content, styles.deskContent, { paddingBottom: 24 }]} keyboardShouldPersistTaps="handled">
                 {children}
               </ScrollView>
             ) : (
-              <View style={[styles.content, { flex: 1, paddingBottom: 16 }]}>{children}</View>
+              <View style={[styles.content, styles.deskContent, { flex: 1, paddingBottom: 16 }]}>{children}</View>
             )}
           </View>
         </View>
@@ -145,6 +151,7 @@ export function SheetScreen({
   onCancel,
   confirm,
   back,
+  backLabel = 'Back',
   trailing,
   children,
   mood = moods.neutral,
@@ -153,6 +160,8 @@ export function SheetScreen({
   onCancel: () => void;
   confirm?: { title: string; onPress: () => void; disabled?: boolean };
   back?: boolean;
+  /** The desktop breadcrumb's word for the page `back` returns to. */
+  backLabel?: string;
   trailing?: ReactNode;
   children: ReactNode;
   mood?: Mood;
@@ -165,7 +174,7 @@ export function SheetScreen({
     return (
       <DesktopPage
         title={title}
-        crumb={back ? { label: 'Back' } : undefined}
+        crumb={back ? { label: backLabel, onPress: onCancel } : undefined}
         mood={mood}
         maxWidth={640}
         trailing={
@@ -209,4 +218,6 @@ const styles = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 40 },
   dialog: { width: '100%', maxWidth: 520, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden', boxShadow: '0px 24px 60px rgba(0, 0, 0, 0.25)' },
   paneActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  deskBar: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 20, height: 56, borderBottomWidth: StyleSheet.hairlineWidth },
+  deskContent: { paddingHorizontal: 20, paddingTop: 16 },
 });

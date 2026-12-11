@@ -8,6 +8,8 @@ import { router, type Href } from 'expo-router';
 import type { ReactNode } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 
+import { Act } from '@/desktop/ui';
+import { useDesktopScale } from '@/desktop/useDesktop';
 import { iconForSymbol, radii, sizes, spacing, useTheme } from '@/design';
 
 import { Tap } from './Press';
@@ -26,7 +28,7 @@ export function Row({
   icon,
   showsLine = true,
   trailing,
-  minHeight = sizes.row,
+  minHeight,
   titleColor,
   fitsOneLine = false,
 }: {
@@ -42,13 +44,15 @@ export function Row({
   fitsOneLine?: boolean;
 }) {
   const { colors } = useTheme();
+  // The desktop layout's rows are the mockup's: 48 tall, 14 pt (Text scales the words).
+  const desk = useDesktopScale();
   const fit = fitsOneLine ? ({ numberOfLines: 1, ellipsizeMode: 'middle', adjustsFontSizeToFit: true, minimumFontScale: 0.8 } as const) : {};
   return (
     <View>
       {showsLine && <Hairline />}
-      <View style={[styles.row, { minHeight }]}>
-        {icon ? <Ionicons name={iconForSymbol(icon)} size={19} color={colors.dim} style={styles.icon} /> : null}
-        <View style={styles.titles}>
+      <View style={[styles.row, { minHeight: minHeight ?? (desk ? 48 : sizes.row) }]}>
+        {icon ? <Ionicons name={iconForSymbol(icon)} size={desk ? 16 : 19} color={colors.dim} style={[styles.icon, desk && { width: 20 }]} /> : null}
+        <View style={[styles.titles, desk && { gap: 1 }]}>
           <T color={titleColor} {...fit}>
             {title}
           </T>
@@ -76,6 +80,7 @@ export function LinkRow({ href, onPress, value, ...row }: Parameters<typeof Row>
 /** The right side of a row that opens something: a value and a chevron. */
 export function RowValue({ text: value, chevron = 'chevron.right' }: { text?: string | null; chevron?: 'chevron.right' | 'chevron.down' }) {
   const { colors } = useTheme();
+  const desk = useDesktopScale();
   return (
     <View style={styles.value}>
       {value ? (
@@ -83,15 +88,16 @@ export function RowValue({ text: value, chevron = 'chevron.right' }: { text?: st
           {value}
         </T>
       ) : null}
-      <Ionicons name={iconForSymbol(chevron)} size={15} color={colors.faint} />
+      <Ionicons name={iconForSymbol(chevron)} size={desk ? 13 : 15} color={colors.faint} />
     </View>
   );
 }
 
-/** The label that starts a group of rows. */
-export function SectionLabel({ children }: { children: string }) {
+/** The label that starts a group of rows. `first` when it opens a desktop page, right under the title. */
+export function SectionLabel({ children, first }: { children: string; first?: boolean }) {
+  const desk = useDesktopScale();
   return (
-    <View style={styles.sectionLabel} accessibilityRole="header">
+    <View style={[styles.sectionLabel, desk && styles.deskSectionLabel, desk && first && { paddingTop: 0 }]} accessibilityRole="header">
       <Caps>{children}</Caps>
     </View>
   );
@@ -124,6 +130,8 @@ export function Action({
   tone?: 'warm';
 }) {
   const { colors } = useTheme();
+  // The desktop layout's action word: the flat 30-tall key beside its other pages' rows.
+  if (useDesktopScale()) return <Act title={title} onPress={onPress} disabled={disabled} busy={busy} tone={tone} />;
   return (
     <Tap onPress={onPress} disabled={disabled} style={styles.actionHit} accessibilityRole="button" accessibilityLabel={title}>
       <View style={[styles.action, { backgroundColor: colors.key }]}>
@@ -142,6 +150,7 @@ const styles = StyleSheet.create({
   titles: { flex: 1, gap: spacing.rowLines, paddingVertical: 6 },
   value: { flexDirection: 'row', alignItems: 'center', gap: spacing.valueGap, flexShrink: 1 },
   sectionLabel: { paddingTop: spacing.sectionTop, paddingBottom: spacing.sectionBottom, paddingLeft: spacing.sectionLeading },
+  deskSectionLabel: { paddingTop: 26, paddingBottom: 8 },
   header: { flexDirection: 'row', alignItems: 'center', minHeight: sizes.sectionHeader },
   actionHit: { minHeight: sizes.tap, justifyContent: 'center' },
   action: {

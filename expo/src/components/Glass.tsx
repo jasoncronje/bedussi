@@ -9,6 +9,7 @@
 import type { ReactNode } from 'react';
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 
+import { useDesktopScale } from '@/desktop/useDesktop';
 import { radii, useTheme } from '@/design';
 
 export interface GlassProps {
@@ -64,8 +65,9 @@ export function Glass({ children, radius = radii.panel, tint, style, flat }: Gla
 
 /** A sheet of glass that groups one feature's controls (Panel.swift). */
 export function Panel({ children, style, tint }: { children?: ReactNode; style?: StyleProp<ViewStyle>; tint?: string }) {
+  const desk = useDesktopScale();
   return (
-    <Glass tint={tint} style={[{ paddingHorizontal: 20, paddingVertical: 8 }, style]}>
+    <Glass tint={tint} style={[{ paddingHorizontal: 20, paddingVertical: desk ? 4 : 8 }, style]}>
       {children}
     </Glass>
   );

@@ -15,9 +15,9 @@ import { Panel } from '@/components/Glass';
 import * as Haptics from '@/components/haptics';
 import { errorText } from '@/components/hub/format';
 import { Row } from '@/components/Row';
-import { T } from '@/components/Text';
+import { T, useBodyText } from '@/components/Text';
 import { useHub } from '@/hub/context';
-import { text, useTheme } from '@/design';
+import { useTheme } from '@/design';
 
 import { pickAudio } from './pickAudio';
 
@@ -196,6 +196,7 @@ export function ToneOptionsPage({
   onDeleted: () => void;
 }) {
   const { colors } = useTheme();
+  const bodyText = useBodyText();
   const { client } = useHub();
   const current = tones.find((t) => t.id === tone.id) ?? tone;
   const [name, setName] = useState(current.name);
@@ -248,7 +249,7 @@ export function ToneOptionsPage({
               placeholder="Name"
               placeholderTextColor={colors.faint}
               returnKeyType="done"
-              style={[text('body'), styles.input, { color: colors.ink }]}
+              style={[bodyText, styles.input, { color: colors.ink }]}
               accessibilityLabel="Name"
             />
           }

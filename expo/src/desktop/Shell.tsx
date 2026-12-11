@@ -15,6 +15,7 @@ import { useLogger, type HubDiagnostics, type LoggerStatus } from '@/web/loggerA
 
 import { sectionOf, sections, type Section } from './sections';
 import { DCaps, Dot, dtext, useDesk } from './ui';
+import { DesktopScale } from './useDesktop';
 
 /** The Bedussi mark, as on the landing page. */
 function Mark({ color }: { color: string }) {
@@ -69,38 +70,40 @@ export function Shell({ children }: { children: ReactNode }) {
   const recording = useRecording();
   const hub = useHubChecks();
   return (
-    <View style={[styles.app, { backgroundColor: colors.background }]}>
-      <View style={[styles.sidebar, { borderRightColor: colors.line, backgroundColor: colors.background }]} accessibilityRole="navigation">
-        <View style={styles.brand}>
-          <Mark color={colors.ink} />
-          <T style={dtext(16, 'bold', 20)}>Bedussi</T>
+    <DesktopScale.Provider value>
+      <View style={[styles.app, { backgroundColor: colors.background }]}>
+        <View style={[styles.sidebar, { borderRightColor: colors.line, backgroundColor: colors.background }]} accessibilityRole="navigation">
+          <View style={styles.brand}>
+            <Mark color={colors.ink} />
+            <T style={dtext(16, 'bold', 20)}>Bedussi</T>
+          </View>
+          {sections.map((s, i) => {
+            const heading = s.group !== (sections[i - 1]?.group ?? null) ? s.group : null;
+            return (
+              <View key={s.href}>
+                {heading ? <DCaps style={styles.group}>{heading}</DCaps> : null}
+                <Item section={s} on={current?.href === s.href} dot={s.href === '/recording' && recording.ok !== null ? <Dot ok={recording.ok} /> : null} />
+              </View>
+            );
+          })}
+          <View style={{ flex: 1 }} />
+          <View style={[styles.foot, { borderTopColor: colors.line }]}>
+            {[recording, hub].map((line) => (
+              <View key={line.text} style={styles.footLine}>
+                <Dot ok={line.ok} />
+                <T style={[dtext(12, 'regular', 22), { fontVariant: ['tabular-nums'] }]} tone="dim" numberOfLines={1}>
+                  {line.text}
+                </T>
+              </View>
+            ))}
+          </View>
         </View>
-        {sections.map((s, i) => {
-          const heading = s.group !== (sections[i - 1]?.group ?? null) ? s.group : null;
-          return (
-            <View key={s.href}>
-              {heading ? <DCaps style={styles.group}>{heading}</DCaps> : null}
-              <Item section={s} on={current?.href === s.href} dot={s.href === '/recording' && recording.ok !== null ? <Dot ok={recording.ok} /> : null} />
-            </View>
-          );
-        })}
-        <View style={{ flex: 1 }} />
-        <View style={[styles.foot, { borderTopColor: colors.line }]}>
-          {[recording, hub].map((line) => (
-            <View key={line.text} style={styles.footLine}>
-              <Dot ok={line.ok} />
-              <T style={[dtext(12, 'regular', 22), { fontVariant: ['tabular-nums'] }]} tone="dim" numberOfLines={1}>
-                {line.text}
-              </T>
-            </View>
-          ))}
+        <View style={styles.main}>
+          {children}
+          <AlarmOverlay />
         </View>
       </View>
-      <View style={styles.main}>
-        {children}
-        <AlarmOverlay />
-      </View>
-    </View>
+    </DesktopScale.Provider>
   );
 }
 

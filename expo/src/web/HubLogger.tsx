@@ -13,8 +13,8 @@ import { Dialog } from '@/components/Dialog';
 import { Panel } from '@/components/Glass';
 import { systemGreen } from '@/components/hub/UpdatePanel';
 import { Action, Row, SectionLabel } from '@/components/Row';
-import { T } from '@/components/Text';
-import { text, useTheme } from '@/design';
+import { T, useBodyText } from '@/components/Text';
+import { useTheme } from '@/design';
 
 import { adminToken, LoggerError, loggerPost, setLogger, useLogger, type HubDiagnostics, type LoggerUpdateView } from './loggerApi';
 
@@ -74,6 +74,7 @@ export function useLoggerUpdates(): boolean {
 
 export function LoggerUpdates() {
   const { colors } = useTheme();
+  const bodyText = useBodyText();
   const [running, setRunning] = useState(false);
   const { data: u } = useLogger<LoggerUpdateView>(UPDATE, running ? 2000 : 30_000);
   const [hasToken, setHasToken] = useState(() => adminToken.get() !== '');
@@ -176,7 +177,7 @@ export function LoggerUpdates() {
                   autoComplete="current-password"
                   placeholder="Token"
                   placeholderTextColor={colors.faint}
-                  style={[text('body'), styles.field, { color: colors.ink, backgroundColor: colors.key }]}
+                  style={[bodyText, styles.field, { color: colors.ink, backgroundColor: colors.key }]}
                 />
                 <Action title="Unlock" onPress={unlock} disabled={!draft.trim()} />
               </View>

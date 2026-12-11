@@ -37,9 +37,23 @@ export const textStyles = {
 
 export type TextStyleName = keyof typeof textStyles;
 
-/** A text style, optionally in another weight: `text('body', 'semibold')`. */
-export function text(style: TextStyleName, weight?: Weight): TextStyle {
-  const s = textStyles[style];
+/**
+ * The web's desktop layout reads at desktop sizes (the mockup's 14 pt rows,
+ * 12 pt second lines), not the phone's Dynamic Type defaults.
+ */
+const deskTextStyles: Partial<Record<TextStyleName, { fontSize: number; lineHeight: number }>> = {
+  title2: { fontSize: 20, lineHeight: 26 },
+  title3: { fontSize: 17, lineHeight: 22 },
+  headline: { fontSize: 15, lineHeight: 20 },
+  body: { fontSize: 14, lineHeight: 20 },
+  callout: { fontSize: 14, lineHeight: 20 },
+  subheadline: { fontSize: 12, lineHeight: 16 },
+  footnote: { fontSize: 12, lineHeight: 16 },
+};
+
+/** A text style, optionally in another weight: `text('body', 'semibold')`; `desk` for the desktop layout's size. */
+export function text(style: TextStyleName, weight?: Weight, desk = false): TextStyle {
+  const s = { ...textStyles[style], ...(desk ? deskTextStyles[style] : null) };
   return { fontFamily: fontFamilies[weight ?? s.weight], fontSize: s.fontSize, lineHeight: s.lineHeight };
 }
 

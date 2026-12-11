@@ -5,26 +5,28 @@
  */
 
 import { router, usePathname, type Href } from 'expo-router';
-import type { ReactNode } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import type { ReactNode, RefObject } from 'react';
+import { Pressable, ScrollView, StyleSheet, View, type ScrollViewInstance } from 'react-native';
 
 import { T } from '@/components/Text';
 import { moods, type Mood } from '@/design';
 
-import { sections } from './sections';
+import { sectionOf, sections } from './sections';
 import { DGround, dtext } from './ui';
 
 export interface Crumb {
   label: string;
   href?: Href;
+  /** In place of following `href`: a page inside a sheet going back to the sheet's own. */
+  onPress?: () => void;
 }
 
 /** The section a path belongs to, when it is not that section's own page. */
 export function crumbFor(path: string): Crumb | null {
   const own = sections.find((s) => s.href === path);
   if (own) return null;
-  const parent = sections.find((s) => s.href !== '/' && path.startsWith(`${s.href}/`));
-  return parent ? { label: parent.label, href: parent.href } : { label: 'Back' };
+  const parent = sectionOf(path);
+  return parent && parent.href !== '/' ? { label: parent.label, href: parent.href } : { label: 'Back' };
 }
 
 export function DesktopPage({
@@ -37,6 +39,8 @@ export function DesktopPage({
   groundAt,
   groundSpread,
   maxWidth = 760,
+  scrollRef,
+  onContentSizeChange,
   children,
 }: {
   title?: ReactNode;
@@ -50,12 +54,15 @@ export function DesktopPage({
   groundAt?: string;
   groundSpread?: string;
   maxWidth?: number;
+  /** For a page that scrolls itself, like the log that follows its newest line. */
+  scrollRef?: RefObject<ScrollViewInstance | null>;
+  onContentSizeChange?: () => void;
   children: ReactNode;
 }) {
   const path = usePathname();
   const back = crumb === undefined ? crumbFor(path) : crumb;
   return (
-    <ScrollView style={styles.fill} contentContainerStyle={styles.content}>
+    <ScrollView ref={scrollRef} style={styles.fill} contentContainerStyle={styles.content} onContentSizeChange={onContentSizeChange}>
       <DGround mood={mood} height={groundHeight} at={groundAt} spread={groundSpread} />
       <View style={[styles.column, { maxWidth }]}>
         {title !== undefined || trailing || meta ? (
@@ -63,7 +70,7 @@ export function DesktopPage({
             {back ? (
               <>
                 <Pressable
-                  onPress={() => (back.href ? router.navigate(back.href) : router.canGoBack() ? router.back() : router.navigate('/'))}
+                  onPress={() => (back.onPress ? back.onPress() : back.href ? router.navigate(back.href) : router.canGoBack() ? router.back() : router.navigate('/'))}
                   accessibilityRole="link"
                 >
                   {({ hovered }: { hovered?: boolean }) => (

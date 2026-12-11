@@ -7,17 +7,21 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router } from 'expo-router';
 import type { ComponentProps, ReactElement, ReactNode } from 'react';
-import { ScrollView, StyleSheet, View, type RefreshControlProps } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View, type RefreshControlProps } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { DesktopPage } from '@/desktop/DesktopPage';
-import { useDesktop } from '@/desktop/useDesktop';
+import { useDesk } from '@/desktop/ui';
+import { useDesktop, useDesktopScale } from '@/desktop/useDesktop';
 import { moods, sizes, spacing, useTheme, type Mood } from '@/design';
 
 import { Glass } from './Glass';
 import { KeyPress } from './Press';
 import { Ground } from './Sky';
 import { T } from './Text';
+
+/** How wide a phone screen's column grows in the desktop layout: rows a reader can follow across, as the Bed page's Tonight panel. */
+const desktopColumn = 680;
 
 /** Room the floating tab bar takes at the bottom of a tab's screen. */
 export const tabBarSpace = 88;
@@ -55,7 +59,7 @@ export function Screen({
   const desktop = useDesktop();
   if (desktop && !header) {
     return (
-      <DesktopPage title={title} trailing={trailing} mood={clear ? moods.off : mood}>
+      <DesktopPage title={title} trailing={trailing} mood={clear ? moods.off : mood} maxWidth={desktopColumn}>
         {children}
       </DesktopPage>
     );
@@ -87,6 +91,20 @@ export function Screen({
 /** A round glass key with a symbol, for the bars. */
 export function BarKey({ symbol, label, onPress }: { symbol: ComponentProps<typeof Ionicons>['name']; label: string; onPress: () => void }) {
   const { colors } = useTheme();
+  const desk = useDesk();
+  // The desktop layout: a flat square key beside the page's title, as its night steps.
+  if (useDesktopScale()) {
+    return (
+      <Pressable
+        onPress={onPress}
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        style={({ hovered }: { hovered?: boolean }) => [styles.deskKey, { backgroundColor: hovered ? desk.hover : desk.key }]}
+      >
+        <Ionicons name={symbol} size={17} color={colors.ink} />
+      </Pressable>
+    );
+  }
   return (
     <KeyPress onPress={onPress} radius={22} accessibilityRole="button" accessibilityLabel={label} hitSlop={6}>
       <Glass radius={22} style={styles.barKey}>
@@ -115,5 +133,6 @@ const styles = StyleSheet.create({
   column: { width: '100%' },
   bar: { height: 60, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, gap: 12 },
   barKey: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  deskKey: { width: 32, height: 32, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
   title: { flex: 1, textAlign: 'center' },
 });
