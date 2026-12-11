@@ -211,7 +211,7 @@ class Summary(unittest.TestCase):
 
     def test_vitals_and_eight_sleep(self):
         s = self.s
-        self.assertEqual(s["sources"], {"state": True, "metrics": "archive", "eightSleep": True})
+        self.assertEqual(s["sources"], {"state": True, "metrics": "archive", "eightSleep": True, "movement": None})
         i = (ms_at(NIGHT, 23) - s["window"]["fromMs"]) // 30_000
         self.assertIsNotNone(s["series"]["left.hr"][i])
         self.assertIsNone(s["series"]["right.hr"][i])
@@ -333,6 +333,41 @@ class Sleep(unittest.TestCase):
             tally = db.sleep_tally(db.nights_list(d, now=now))
             self.assertEqual((tally["scored"], tally["within"], tally["needed"], tally["of"]), (1, 1, 12, 14))
             self.assertEqual(tally["nights"][0]["night"], NIGHT.isoformat())
+
+    def test_movement_comes_from_the_raw_files_until_the_hub_has_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            t = make_night(d)
+            now = ms_at(NIGHT + timedelta(days=3), 12) / 1000
+            s = db.get_summary(d, NIGHT, now=now)
+            self.assertIsNone(s["sources"]["movement"])
+            self.assertEqual(set(s["series"]["left.movement"]), {None})
+            # The detector's saved night: 4 epochs in bed, one of them 9 s of movement.
+            start = t["in1"][0] - t["in1"][0] % 30_000 + 30_000
+            side = {"inBedMs": start, "onsetMs": None, "nightAtMs": None, "dawnAtMs": None, "wakeMs": None,
+                    "asleepNow": False, "stretches": [], "dawnAfterMinutes": 240,
+                    "epochs": {"startMs": start, "seconds": 30, "labels": "wwwwo", "movement": [0, 0.3, 0, 0.033, None]}}
+            os.makedirs(os.path.join(d, "sleep"))
+            with open(os.path.join(d, "sleep", f"{NIGHT.isoformat()}.json"), "w") as f:
+                json.dump({"v": 1, "detector": "baseline-1", "night": NIGHT.isoformat(), "updatedMs": 5, "clock": {},
+                           "sides": {"left": side}}, f)
+            s = db.get_summary(d, NIGHT, now=now)
+            self.assertEqual(s["sources"]["movement"], "raw")
+            i = (start - s["window"]["fromMs"]) // 30_000
+            self.assertEqual(s["series"]["left.movement"][i - 1:i + 5], [None, 0, 0.3, 0, 0.033, None])
+            self.assertEqual(set(s["series"]["right.movement"]), {None})
+            # A hub that reports movement wins: its 10 s points are averaged per 30 s bin.
+            for day in (NIGHT, NIGHT + timedelta(days=1)):
+                path = os.path.join(d, "hub", f"metrics-{day.isoformat()}.json.gz")
+                with gzip.open(path, "rt") as f:
+                    m = json.load(f)
+                for p in m["metrics"]["points"]:
+                    if p["side"] == "left":
+                        p["movement"] = 0.6 if start + 30_000 <= p["startMs"] < start + 40_000 else 0.0
+                with gzip.open(path, "wt") as f:
+                    json.dump(m, f)
+            s = db.get_summary(d, NIGHT, now=now)
+            self.assertEqual(s["sources"]["movement"], "hub")
+            self.assertEqual(s["series"]["left.movement"][i:i + 3], [0.0, 0.2, 0.0])
 
     def test_tally_counts_the_newest_fourteen_scored_nights(self):
         rows = [{"night": f"2026-11-{30 - i:02d}", "sleep": {"score": [

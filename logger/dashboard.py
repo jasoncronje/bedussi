@@ -571,6 +571,31 @@ def build_summary(data, day, now=None, hub_get=None):
                     col[i] = round(a[0] / a[1], 1)
             series[f"{side}.{k}"] = col
 
+    # Movement: the share of each bin's seconds the sleeper was moving
+    # (0 to 1). From the hub's points when it has any for the night (hubs
+    # from 2026-12-11); else from the raw files, which the sleep detector
+    # reads with the same definition (sleepdetect.py).
+    mov = {}
+    for p in pts:
+        v = _num(p.get("movement"))
+        if v is not None and p.get("side") in SIDES:
+            mov.setdefault(p["side"], []).append((p["startMs"], v))
+    movement_src = "hub" if mov else None
+    if not mov:
+        mov = sleepdetect.night_movement(data, day)
+        movement_src = "raw" if mov else None
+    for side in SIDES:
+        col, acc = [None] * n_bins, {}
+        for ms, v in mov.get(side, []):
+            i = (ms - lo) // (BIN_S * 1000)
+            if 0 <= i < n_bins:
+                a = acc.setdefault(i, [0.0, 0])
+                a[0] += v
+                a[1] += 1
+        for i, (s, n) in acc.items():
+            col[i] = round(s / n, 3)
+        series[f"{side}.movement"] = col
+
     # Eight Sleep: sparse samples placed in their bins.
     es = load_eightsleep(data, day)
     for key, name in (("heartRate", "es.hr"), ("nemeanRespiratoryRate", "es.br"), ("rmssd", "es.hrv")):
@@ -640,7 +665,8 @@ def build_summary(data, day, now=None, hub_get=None):
         "gapsLog": gaps_log_lines(data, own_lo, own_hi),
         "inBed": {"source": source, "sides": in_bed},
         "markers": markers,
-        "sources": {"state": bool(state_files), "metrics": metrics_src, "eightSleep": bool(es)},
+        "sources": {"state": bool(state_files), "metrics": metrics_src, "eightSleep": bool(es),
+                    "movement": movement_src},
         "eightSleep": [{k: e.get(k) for k in ("side", "score", "sleepSeconds", "presenceStartMs", "presenceEndMs")}
                        for e in es],
         # The sleep detector's shadow verdict for the night and its score

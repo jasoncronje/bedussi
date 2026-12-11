@@ -184,6 +184,19 @@ class Night(unittest.TestCase):
         self.assertEqual([at(2), at(15), at(40), at(70), at(105), at(122), at(135)],
                          ["o", "w", "s", "w", "s", "w", "o"])
 
+    def test_movement_per_epoch_in_the_hubs_unit(self):
+        ep = self.left["epochs"]
+        mv = ep["movement"]
+        self.assertEqual(len(mv), len(ep["labels"]))
+        at = lambda m: mv[int((T0 * 1000 + m * 60_000 - ep["startMs"]) // 30_000)]
+        self.assertIsNone(at(2))                       # out of bed
+        self.assertIsNone(at(135))
+        still = [at(m) for m in range(35, 60)]
+        self.assertLessEqual(max(still), 0.1, still)   # asleep: next to nothing
+        restless = [at(m) for m in range(68, 76)]
+        self.assertTrue(all(0 <= v <= 1 for v in restless))
+        self.assertGreater(sum(restless) / len(restless), 2 * max(still) + 0.03, restless)
+
     def test_the_clock_schedules_own_switches_are_kept(self):
         c = self.sh.result()["clock"]["left"]
         self.assertAlmostEqual(minute(c["nightMs"]), 40, delta=0.3)

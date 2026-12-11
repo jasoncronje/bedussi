@@ -294,6 +294,7 @@ class SideDetector:
         # The night so far.
         self.first_epoch = None
         self.labels = []           # one of "o", "w", "s", "-" per epoch from first_epoch
+        self.moved = {}            # epoch -> share of its seconds that were movement seconds, in bed only
         self.recent = deque(maxlen=max(ONSET_MIN * 60 // EPOCH_S, WAKE_EPOCHS))  # (epoch, in bed, mobile, regular)
         self.asleep = False
         self.in_bed_ms = None      # first epoch in bed
@@ -376,6 +377,8 @@ class SideDetector:
         in_bed = self._in_bed(end)
         mobile = self.ep_moves >= MOBILE_SECONDS
         regular = regularity(list(self.resp)) >= REG_MIN if in_bed else False
+        if in_bed:
+            self.moved[ep] = round(self.ep_moves / self.ep_seconds, 3)
         self.recent.append((ep, in_bed, mobile, regular))
         if in_bed and self.in_bed_ms is None:
             self.in_bed_ms = start
@@ -460,7 +463,11 @@ class SideDetector:
                 "stretches": [list(s) for s in self.stretches],
                 "dawnAfterMinutes": self.dawn_after_min,
                 "epochs": {"startMs": None if self.first_epoch is None else self.first_epoch * EPOCH_S * 1000,
-                           "seconds": EPOCH_S, "labels": "".join(self.labels)}}
+                           "seconds": EPOCH_S, "labels": "".join(self.labels),
+                           # Movement per epoch, the hub's unit (crates/vitals): the share
+                           # of seconds that were movement seconds; None out of bed.
+                           "movement": [self.moved.get((self.first_epoch or 0) + i)
+                                        for i in range(len(self.labels))]}}
 
 
 # --- Nights ------------------------------------------------------------------------
@@ -802,6 +809,22 @@ def load_result(data, night):
         return r if isinstance(r, dict) and r.get("v") == VERSION else None
     except (FileNotFoundError, ValueError):
         return None
+
+
+def night_movement(data, night):
+    """{side: [(epoch start ms, share of movement seconds)]} from the saved
+    result, for a night the hub has no movement for; {} without one."""
+    r = load_result(data, night)
+    out = {}
+    for side, d in ((r or {}).get("sides") or {}).items():
+        ep = d.get("epochs") or {}
+        start, step, vals = ep.get("startMs"), (ep.get("seconds") or EPOCH_S) * 1000, ep.get("movement")
+        if start is None or not isinstance(vals, list):
+            continue
+        pts = [(start + i * step, v) for i, v in enumerate(vals) if isinstance(v, (int, float))]
+        if pts:
+            out[side] = pts
+    return out
 
 
 def night_score(data, night):

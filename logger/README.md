@@ -204,6 +204,13 @@ turns it off.
   `--write` saves the result as `<data>/sleep/<night>.json`, which is how a
   night from before the detector gets its score. About 10 s of one core a
   night.
+- **Movement.** A night's summary has `series["left.movement"]` and
+  `["right.movement"]`: the share of each 30 s the sleeper was moving, 0 to
+  1, the hub's `movement` metric (docs/API.md). From the hub's points when
+  it reports them (hubs from 2026-12-11); otherwise from the detector's
+  saved night, which counts the same movement seconds in the raw files.
+  `sources.movement` says which (`hub`, `raw` or null). A night from before
+  the detector gets its movement from `replay --write` too.
 
 ## Raw files
 
