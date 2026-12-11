@@ -44,7 +44,18 @@ struct ProfileEditor: View {
 
     private var displayName: String {
         let name = profile.name.trimmingCharacters(in: .whitespaces)
-        return name.isEmpty ? "this profile" : name
+        guard !name.isEmpty else { return "this profile" }
+        // A taken name can't be saved: nothing to tell apart yet.
+        guard nameTaken == nil else { return name }
+        var edited = snapshot
+        edited.profiles.removeAll { $0.id == profile.id }
+        edited.profiles.append(profile)
+        return edited.sentenceName(profile)
+    }
+
+    /// Another profile already called this: Done waits for a new name.
+    private var nameTaken: Profile? {
+        snapshot.profileWithSameName(as: profile)
     }
 
     var body: some View {
@@ -57,6 +68,15 @@ struct ProfileEditor: View {
                         .foregroundStyle(Theme.ink)
                         .submitLabel(.done)
                 }
+                }
+                if let nameTaken {
+                    Text(HubSnapshot.duplicateNameMessage(nameTaken.name))
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(Theme.warm)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 12)
+                        .padding(.horizontal, 20)
+                        .transition(.opacity)
                 }
 
                 SectionLabel("Sleeps on")
@@ -87,7 +107,7 @@ struct ProfileEditor: View {
                             .contentShape(.rect)
                             .overlay(alignment: .top) { Hairline() }
                     }
-                    .confirmationDialog("Delete \(profile.name)?", isPresented: $isConfirmingDelete, titleVisibility: .visible) {
+                    .confirmationDialog("Delete \(snapshot.sentenceName(profile))?", isPresented: $isConfirmingDelete, titleVisibility: .visible) {
                         Button("Delete", role: .destructive) {
                             store.send(.deleteProfile(id: profile.id))
                             if profileID == profile.id.uuidString { profileID = "" }
@@ -102,6 +122,7 @@ struct ProfileEditor: View {
             }
             .animation(.smooth(duration: 0.3), value: blockers.map(\.id))
             .animation(.smooth(duration: 0.3), value: hasChosenToPause)
+            .animation(.smooth(duration: 0.2), value: nameTaken?.id)
             .navigationTitle(isNew ? "New profile" : "Profile")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -114,7 +135,7 @@ struct ProfileEditor: View {
                     Button("Done") {
                         save()
                     }
-                    .disabled(profile.name.trimmingCharacters(in: .whitespaces).isEmpty || isUnsettled || isSaving)
+                    .disabled(profile.name.trimmingCharacters(in: .whitespaces).isEmpty || nameTaken != nil || isUnsettled || isSaving)
                 }
             }
         }
@@ -159,7 +180,7 @@ struct ProfileEditor: View {
     private var claim: some View {
         let others = blockers
         if !others.isEmpty {
-            let names = SideClaimCard.names(others)
+            let names = SideClaimCard.names(others, in: snapshot)
             let place = SideClaimCard.place(others.count == 1 ? profile.sharedZone(with: others[0]) : .both)
             Group {
                 if !hasChosenToPause {

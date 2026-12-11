@@ -91,9 +91,9 @@ struct SideClaimCard: View {
         }
     }
 
-    /// "Sam", "Sam and Kim".
-    static func names(_ profiles: [Profile]) -> String {
-        profiles.map(\.name).formatted(.list(type: .and))
+    /// "Sam", "Sam and Kim"; "Alex (both sides)" when two profiles share a name.
+    static func names(_ profiles: [Profile], in snapshot: HubSnapshot) -> String {
+        profiles.map(snapshot.sentenceName).formatted(.list(type: .and))
     }
 }
 
@@ -130,11 +130,11 @@ struct ProfileClaimSection: View {
                 paused
             } else if let other = snapshot.profileConflicts.lazy.compactMap({ $0.other(than: profile) }).first {
                 SideClaimCard(
-                    title: "\(other.name) also runs on \(SideClaimCard.place(profile.sharedZone(with: other)))",
+                    title: "\(snapshot.sentenceName(other)) also runs on \(SideClaimCard.place(profile.sharedZone(with: other)))",
                     message: "Two profiles set the same side, so whichever changes last wins. Pause one of them.",
                     error: error,
-                    primary: "Pause \(other.name)",
-                    secondary: "Pause \(profile.name)",
+                    primary: "Pause \(snapshot.sentenceName(other))",
+                    secondary: "Pause \(name)",
                     isWorking: isWorking,
                     onPrimary: { pause(other) },
                     onSecondary: { pause(profile) }
@@ -148,11 +148,11 @@ struct ProfileClaimSection: View {
     @ViewBuilder
     private var paused: some View {
         let others = snapshot.blockers(for: profile)
-        let names = SideClaimCard.names(others)
+        let names = SideClaimCard.names(others, in: snapshot)
         if others.isEmpty {
             SideClaimCard(
-                title: "\(profile.name) is paused",
-                message: "The bed does nothing for \(profile.name) until you turn it back on.",
+                title: "\(name) is paused",
+                message: "The bed does nothing for \(name) until you turn it back on.",
                 error: error,
                 primary: "Turn on",
                 isWorking: isWorking,
@@ -161,8 +161,8 @@ struct ProfileClaimSection: View {
         } else {
             let place = SideClaimCard.place(others.count == 1 ? profile.sharedZone(with: others[0]) : .both)
             SideClaimCard(
-                title: "\(profile.name) is paused",
-                message: "\(names) \(others.count == 1 ? "has" : "have") \(place). Turning \(profile.name) on pauses \(names); their settings stay as they are.",
+                title: "\(name) is paused",
+                message: "\(names) \(others.count == 1 ? "has" : "have") \(place). Turning \(name) on pauses \(names); their settings stay as they are.",
                 error: error,
                 primary: "Pause \(names) and turn on",
                 isWorking: isWorking,
@@ -170,6 +170,9 @@ struct ProfileClaimSection: View {
             )
         }
     }
+
+    /// The profile's name, told apart from another of the same name.
+    private var name: String { snapshot.sentenceName(profile) }
 
     private func turnOn(pausing others: [Profile]) {
         var resumed = profile

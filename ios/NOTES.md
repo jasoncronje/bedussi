@@ -101,3 +101,13 @@ Settings → the hub's row (it shows the version, and an Update badge when one w
 - The demo bed uses `DemoHubAdmin` and `DemoReleases`: a made-up 0.2.0 hub with 0.3.0 waiting.
 
 Checked on the Bedussi Duo simulator with the demo bed, dark and light (`design/screens/hub-*`, `settings-hub-light`): the update offer, the confirm, the install steps through to "Now on 0.3.0", logs, paired phones. Not checked: any of it against the real hub (it runs a build without `/v1/logs` and `/v1/restart`, and installing or restarting there acts on the bed's hub), a real GitHub release (none published yet), the export share sheet, restart.
+
+## Profile names differ (2026-12-10)
+
+No two profiles share a name, compared trimmed and ignoring case; the hub answers 409 `There's already a profile called Alex. Pick another name.` (docs/API.md, saveProfile). BedussiKit: `HubSnapshot.profileWithSameName(as:)` (a profile keeping the name it is stored under passes, so an older hub's duplicates can still be saved), `duplicateNameMessage`, `sentenceName`. `SimulatedHub` refuses the same way.
+
+- **Profile editor:** a taken name shows the message under the Name field and Done stays off. A 409 from the hub shows in the sheet like the other refusals.
+- **Old duplicates:** where the app names a profile in a sentence (side-claim cards, Settings "clashes with", the profile menu's VoiceOver labels, Delete, alarm notifications, the Eight Sleep import sheet), two profiles of one name read "Alex (left side)" and "Alex (both sides)"; same side adds "on"/"paused", else a number.
+- Debug launch argument: `-demo -demo-same-names` gives the demo's second profile the first one's name, on both sides and paused.
+
+Checked on the Bedussi Duo simulator, demo bed, dark and light: the Bed screen's paused card with two "Me" profiles, the menu labels, the editor refusing "ME ". Not checked: the hub's own 409 (its build with the rule isn't on the Pod yet).

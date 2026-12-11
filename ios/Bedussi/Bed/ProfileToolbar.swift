@@ -39,7 +39,7 @@ struct ProfileToolbar: ViewModifier {
                         .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Profile, \(profile.name)")
+                    .accessibilityLabel("Profile, \(snapshot.sentenceName(profile))")
                     .accessibilityHint(isOpen ? "Closes the profile menu" : "Switch, edit or add a profile")
                 }
                 .sharedBackgroundVisibility(.hidden)
@@ -146,7 +146,7 @@ struct ProfileToolbar: ViewModifier {
                     .frame(width: 44, height: 44)
                     .contentShape(.rect)
             }
-            .accessibilityLabel("Edit \(item.name)")
+            .accessibilityLabel("Edit \(snapshot.sentenceName(item))")
         }
     }
 
