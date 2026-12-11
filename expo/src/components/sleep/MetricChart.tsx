@@ -55,7 +55,7 @@ function valueTicks(min: number, max: number): { lo: number; hi: number; ticks: 
 }
 
 /** Every second whole hour between `from` and `to` (`.stride(by: .hour, count: 2)`). */
-function hourTicks(from: number, to: number): number[] {
+export function hourTicks(from: number, to: number): number[] {
   const start = new Date(from);
   start.setMinutes(0, 0, 0);
   if (start.getHours() % 2 === 1) start.setHours(start.getHours() + 1);

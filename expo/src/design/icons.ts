@@ -32,6 +32,7 @@ export const sfSymbolToIonicon = {
   'speaker.wave.2': 'volume-medium-outline',
   'speaker.wave.3.fill': 'volume-high',
   waveform: 'pulse',
+  'arrow.left.and.right': 'swap-horizontal',
   'waveform.path.ecg': 'pulse',
   'thermometer.medium': 'thermometer-outline',
   'bed.double.fill': 'bed',

@@ -75,6 +75,7 @@ export function mergeNights(sessions: Session[], imported: ImportedNight[]): Sle
 /** An imported night's series for a metric, inside its time in bed. */
 export function importedSeries(n: ImportedNight, metric: Metric): [number, number][] {
   const s = n.series ?? {};
+  if (metric === 'movement') return []; // Eight Sleep's import has none
   const points = metric === 'heartRate' ? s.heartRate : metric === 'breathingRate' ? s.breathingRate : metric === 'hrv' ? s.hrv : s.bedTempC;
   return (points ?? []).filter(([t]) => t >= n.presenceStartMs && t <= n.presenceEndMs);
 }
@@ -84,6 +85,7 @@ export function importedAverage(n: ImportedNight, metric: Metric): number | null
   if (metric === 'heartRate') return n.heartRate ?? null;
   if (metric === 'breathingRate') return n.breathingRate ?? null;
   if (metric === 'hrv') return n.hrv ?? null;
+  if (metric === 'movement') return null;
   const temps = importedSeries(n, 'bedTemperature');
   return temps.length ? temps.reduce((a, [, v]) => a + v, 0) / temps.length : null;
 }

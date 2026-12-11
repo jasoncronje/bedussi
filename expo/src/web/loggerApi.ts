@@ -86,7 +86,8 @@ export interface NightHead {
   coverage?: { minutes: number; covered: number; ratio: number | null; gaps: [number, number][] };
   inBed?: { source: string | null; sides: Partial<Record<'left' | 'right' | 'bed', InBed>> };
   markers?: [number, string][];
-  sources?: { state: boolean; metrics: string | null; eightSleep: boolean };
+  /** `movement`: where the movement series came from, the hub's points ("hub") or the raw files ("raw"). */
+  sources?: { state: boolean; metrics: string | null; eightSleep: boolean; movement?: string | null };
 }
 
 export interface NightSummary extends Required<Omit<NightHead, 'pending' | 'gapCount'>> {

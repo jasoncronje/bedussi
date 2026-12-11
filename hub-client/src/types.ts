@@ -524,6 +524,11 @@ export interface MetricPoint {
   brQuality: number | null;
   hrv: number | null;
   hrvQuality: number | null;
+  /**
+   * How much the sleeper moved in the window: the share of its seconds that
+   * were movement seconds, 0 to 1. Absent on hubs before 2026-12-11.
+   */
+  movement?: number | null;
   /** Mean over the window, °C. */
   bedTemp: number | null;
 }

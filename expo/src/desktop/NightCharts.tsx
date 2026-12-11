@@ -192,6 +192,33 @@ export function LevelPlot({ series, span, marks, limit, height = 64 }: { series:
   );
 }
 
+/**
+ * Movement: one thin bar per point, as tall as the share of that time the
+ * sleeper was moving (0 to 1). Still time draws nothing, so a quiet night is
+ * a baseline with a few marks. The scale's top is the tallest bar, at least
+ * `floor`, so a still night stays low.
+ */
+export function BarPlot({ series, span, marks, height = 52, floor = 0.1 }: { series: Point[]; span: Span; marks: number[]; height?: number; floor?: number }) {
+  const { colors } = useTheme();
+  const shown = series.filter((p): p is [number, number] => p[1] !== null && p[0] >= span.fromMs && p[0] <= span.toMs);
+  if (!shown.length) return <NoData height={height} />;
+  const top = Math.max(floor, ...shown.map(([, v]) => v));
+  const step = shown.length > 1 ? Math.min(...shown.slice(1).map(([t], i) => t - shown[i]![0])) : 5 * 60_000;
+  const w = Math.max((step / (span.toMs - span.fromMs)) * W * 0.55, 1.2);
+  return (
+    <Svg height={height}>
+      <Marks marks={marks} span={span} height={height} color={colors.line} />
+      <line x1={0} x2={W} y1={height - 0.5} y2={height - 0.5} stroke={colors.line} vectorEffect="non-scaling-stroke" />
+      {shown
+        .filter(([, v]) => v > 0)
+        .map(([t, v]) => {
+          const h = Math.max((v / top) * (height - 2), 1.5);
+          return <rect key={t} x={xOf(t, span) - w / 2} y={height - h} width={w} height={h} rx={Math.min(w / 2, 1.5)} fill={colors.ink} opacity={0.35 + 0.65 * Math.min(v / top, 1)} />;
+        })}
+    </Svg>
+  );
+}
+
 /** Time in bed as a lane: one rounded bar per stretch. */
 export function LanePlot({ stretches, span, height = 24 }: { stretches: [number, number][]; span: Span; height?: number }) {
   const { colors } = useTheme();

@@ -95,7 +95,7 @@ export const session = {
   },
   windowSecs: 10,
   points: [
-    { side: "left", startMs: 1796800000000, hr: 58.0, hrQuality: 0.71, br: 14.2, brQuality: 0.66, hrv: 48.0, hrvQuality: 0.82, bedTemp: 30.5 },
+    { side: "left", startMs: 1796800000000, hr: 58.0, hrQuality: 0.71, br: 14.2, brQuality: 0.66, hrv: 48.0, hrvQuality: 0.82, movement: 0.1, bedTemp: 30.5 },
   ],
 } satisfies SessionReply;
 

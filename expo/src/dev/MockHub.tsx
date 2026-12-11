@@ -165,6 +165,10 @@ function mockClient(): HubClient {
       const points = [];
       for (let t = session.inMs; t < session.outMs; t += 10 * 60000) {
         const x = (t - session.inMs) / (session.outMs - session.inMs);
+        // Restless while falling asleep and before getting up, a turn now and then between.
+        const k = Math.round((t - session.inMs) / 600000);
+        const turn = (k * 7919 + session.id * 31) % 11 === 0 ? 0.04 + ((k * 13) % 5) * 0.02 : 0;
+        const edge = x < 0.06 ? 0.3 * (1 - x / 0.06) : x > 0.96 ? 0.25 * ((x - 0.96) / 0.04) : 0;
         points.push({
           side: 'left' as const,
           startMs: t,
@@ -174,6 +178,7 @@ function mockClient(): HubClient {
           brQuality: 1,
           hrv: 60 + 15 * Math.sin(x * 5),
           hrvQuality: 1,
+          movement: Math.round((turn + edge) * 100) / 100,
           bedTemp: 30 + 2 * Math.sin(x * 3),
         });
       }

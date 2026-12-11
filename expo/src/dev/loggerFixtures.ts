@@ -56,7 +56,7 @@ function summary(day: string, index: number): NightSummary {
   const exit: [number, number] = [at(day, 3, 12), at(day, 3, 18)];
   const x: number[] = [];
   const series: Record<string, (number | null)[]> = { x };
-  const keys = ['bedC', 'targetLevel', 'currentLevel', 'hr', 'br', 'hrv'];
+  const keys = ['bedC', 'targetLevel', 'currentLevel', 'hr', 'br', 'hrv', 'movement'];
   for (const side of ['left', 'right']) for (const k of keys) series[`${side}.${k}`] = [];
   const bedtime = at(day, 22, 30);
   const night = at(day, 23, 30);
@@ -80,6 +80,10 @@ function summary(day: string, index: number): NightSummary {
       series[`${side}.hr`]!.push(inBed ? Math.round((58 + s * 2 - 6 * Math.sin(share * Math.PI) + wander(`${side}h`, 2.4)) * 10) / 10 : null);
       series[`${side}.br`]!.push(inBed ? Math.round((14.2 + s * 0.6 - 1.1 * Math.sin(share * Math.PI) + wander(`${side}r`, 0.5)) * 10) / 10 : null);
       series[`${side}.hrv`]!.push(inBed ? Math.round((48 + 16 * Math.sin(share * Math.PI) + wander(`${side}v`, 8)) * 10) / 10 : null);
+      // Restless while falling asleep and before getting up; a turn (a 30 s bin or two) every so often between.
+      const settling = share < 0.05 ? 0.5 * (1 - share / 0.05) : share > 0.97 ? 0.4 : 0;
+      const turning = random() < 0.012 ? 0.2 + random() * 0.5 : 0;
+      series[`${side}.movement`]!.push(inBed ? Math.round(Math.min(settling * random() + turning, 1) * 1000) / 1000 : null);
     }
   }
   const stretches: [number, number][] = [

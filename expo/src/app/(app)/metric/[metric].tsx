@@ -12,7 +12,8 @@ import { Panel } from '@/components/Glass';
 import { Screen } from '@/components/Screen';
 import { importedAverage, importedSeries, useImportedNights } from '@/components/sleep/imported';
 import { MetricChart, type ChartPoint } from '@/components/sleep/MetricChart';
-import { metricNames, metrics, metricStat, metricText, pointValue, type Metric } from '@/components/sleep/metrics';
+import { metricNames, metrics, metricStat, metricText, pointValue, shareText, type Metric } from '@/components/sleep/metrics';
+import { MovementChart } from '@/components/sleep/MovementChart';
 import { Caps, T } from '@/components/Text';
 import { useBed } from '@/components/useBed';
 import { moods, numeral, useTheme } from '@/design';
@@ -96,7 +97,30 @@ function Night({ metric, reply }: { metric: Metric; reply: SessionReply }) {
   }
   const points: ChartPoint[] = [...windows].map(([t, w]) => ({ t, v: w.sum / w.n }));
   points.sort((a, b) => a.t - b.t);
+  if (metric === 'movement') return <Movement points={points} />;
   return <Figures metric={metric} average={average} points={points} note={metric === 'hrv' ? 'Experimental' : null} />;
+}
+
+/** The share of the time in bed spent moving, and where in the night it was. */
+function Movement({ points }: { points: ChartPoint[] }) {
+  const share = points.length ? points.reduce((a, p) => a + p.v, 0) / points.length : null;
+  return (
+    <>
+      <Caps style={{ marginTop: 32, textAlign: 'center' }}>Moving</Caps>
+      <T style={[numeral(56), { textAlign: 'center' }]}>{share === null ? '–' : shareText(share)}</T>
+      <T variant="subheadline" tone="dim" style={{ textAlign: 'center', marginBottom: 32 }}>
+        {share === null ? ' ' : 'of the time in bed'}
+      </T>
+      <Panel style={{ paddingVertical: 8 + 12 }}>
+        <MovementChart points={points} />
+      </Panel>
+      <T variant="subheadline" tone="dim" style={{ marginTop: 24 }}>
+        {share === null
+          ? 'No movement for this night. The hub measures it from version 2026-12-11 on.'
+          : 'Each bar is a few minutes: the taller, the more of them you spent moving.'}
+      </T>
+    </>
+  );
 }
 
 function Figures({ metric, average, points, note }: { metric: Metric; average: number | null; points: ChartPoint[]; note: string | null }) {

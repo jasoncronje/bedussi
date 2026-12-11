@@ -81,7 +81,8 @@ function PhoneSleep() {
             {night.source === 'eightSleep' ? ' · Eight Sleep' : night.session.source === 'free-sleep' ? ' · imported' : ''}
           </T>
           <Panel>
-            {metrics.map((metric, index) => {
+            {/* Imported nights have no movement. */}
+            {metrics.filter((metric) => metric !== 'movement' || night.source === 'bedussi').map((metric, index) => {
               const avg = night.source === 'bedussi' ? (metricStat(metric, night.session)?.avg ?? null) : importedAverage(night.imported, metric);
               return (
                 <LinkRow

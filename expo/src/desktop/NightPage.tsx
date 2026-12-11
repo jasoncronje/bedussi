@@ -1,7 +1,8 @@
 /**
  * One night for the shown profile (mockup A-night, one profile): figures,
- * calm charts on a shared time axis (in bed, heating level, bed temperature,
- * heart rate, breath rate, HRV), then marks, gaps and the night's files.
+ * calm charts on a shared time axis (in bed, movement, heating level, bed
+ * temperature, heart rate, breath rate, HRV), then marks, gaps and the
+ * night's files.
  * Charts come from the logger's summary; the hub's session fills in the
  * figures when the logger has nothing for that night. A night Bedussi has
  * no time in bed for but Eight Sleep has (imported) shows Eight Sleep's
@@ -17,7 +18,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { Glass } from '@/components/Glass';
 import { Screen } from '@/components/Screen';
 import { asleepStretches, importedKey, importedSeries, useImportedNights } from '@/components/sleep/imported';
-import { metricText } from '@/components/sleep/metrics';
+import { metricText, shareText } from '@/components/sleep/metrics';
 import { useNights } from '@/components/sleep/useNights';
 import { T } from '@/components/Text';
 import { useBed } from '@/components/useBed';
@@ -26,7 +27,7 @@ import { clockText, formatLevel, zoneNames } from '@/design/format';
 import { useSettings } from '@/components/settings';
 import { byteText, hoursText, nightOf, nightTitle, useLogger, type NightHead, type NightSummary } from '@/web/loggerApi';
 
-import { ChartRow, LanePlot, LevelPlot, LinePlot, thin, TimeAxis, type Span } from './NightCharts';
+import { BarPlot, ChartRow, LanePlot, LevelPlot, LinePlot, thin, TimeAxis, type Span } from './NightCharts';
 import { average, cropSpan, inBedFor, markFor, markText, seriesFor, sessionFor } from './nights';
 import { Act, DCaps, DPanel, dtext, Empty, Loading, tabular, useDesk } from './ui';
 import { DesktopPage } from './DesktopPage';
@@ -164,6 +165,8 @@ function NightBody({
   const hr = summary ? thin(seriesFor(summary, zone, 'hr'), step) : [];
   const br = summary ? thin(seriesFor(summary, zone, 'br'), step) : [];
   const hrv = summary ? thin(seriesFor(summary, zone, 'hrv'), step) : [];
+  // The share of each 5 minutes spent moving (the logger's `movement` series, 0 to 1).
+  const movement = summary ? thin(seriesFor(summary, zone, 'movement'), step) : [];
   const marks = (summary?.markers ?? []).filter(([, text]) => markFor(text, zone));
   const markTimes = marks.map(([t]) => t);
   const hrAvg = average(hr, span ?? undefined) ?? session?.summary.hr?.avg ?? null;
@@ -199,6 +202,9 @@ function NightBody({
         <Glass style={styles.charts}>
           <ChartRow first title="In bed" value={inBedMs === null ? null : hoursText(inBedMs)}>
             <LanePlot stretches={stretches} span={span} />
+          </ChartRow>
+          <ChartRow title="Movement" value={fmt(average(movement, span), shareText)}>
+            <BarPlot series={movement} span={span} marks={markTimes} />
           </ChartRow>
           <ChartRow title="Heating level" value={fmt(levelAvg, (v) => formatLevel(unit, Math.round(v)))}>
             <LevelPlot series={level} span={span} marks={markTimes} limit={limit} />
