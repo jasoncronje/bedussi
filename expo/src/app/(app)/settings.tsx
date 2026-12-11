@@ -21,12 +21,15 @@ import { unitNames, zoneNames, type TemperatureUnit } from '@/design/format';
 
 const isWeb = Platform.OS === 'web';
 const units: TemperatureUnit[] = ['scale', 'celsius', 'fahrenheit'];
+/** The scale's choices in words, so the row reads as a choice of scale and not a setting of the bed. */
+const scaleNames: Record<TemperatureUnit, string> = { scale: 'Levels, −10 to +10', celsius: 'Celsius, °C', fahrenheit: 'Fahrenheit, °F' };
 
 export default function SettingsScreen() {
   const { hub, state, send, canControl, isOffline, isReadOnly } = useBed();
   const settings = useSettings();
   const { colors } = useTheme();
   const [isConfirmingLeave, setConfirmingLeave] = useState(false);
+  const [isConfirmingPrime, setConfirmingPrime] = useState(false);
   // The desktop layout has Profiles in its sidebar, so Settings starts with this browser.
   const desk = useDesktopScale();
   const admin = useHubAdmin();
@@ -37,7 +40,9 @@ export default function SettingsScreen() {
   if (!state) return null;
 
   const isDemo = isMockHub;
-  const hubStatus = isDemo ? 'Demo bed' : isOffline ? 'Offline' : isReadOnly ? 'Read-only · Eight Sleep runs the bed' : 'In control';
+  const hubStatus = isDemo ? 'Demo' : isOffline ? 'Offline' : isReadOnly ? 'Read-only · Eight Sleep runs the bed' : 'In control';
+  /** The bed row's second line: the hub's version and how it runs the bed (its name is the title). */
+  const hubLine = [state.hub.version === '' ? null : `Hub ${state.hub.version}`, hubStatus].filter(Boolean).join(' · ');
 
   const subtitle = (profile: Profile) => {
     const parts = [zoneNames[profile.zone]];
@@ -74,12 +79,14 @@ export default function SettingsScreen() {
         </>
       )}
 
-      <SectionLabel first={desk}>{isWeb ? 'This browser' : 'This phone'}</SectionLabel>
+      <SectionLabel first={desk}>{isWeb ? 'Display' : 'This phone'}</SectionLabel>
       <Panel>
         <Dropdown
-          title="Temperature"
+          title="Temperature scale"
+          subtitle={isWeb ? 'Shown in this browser' : 'Shown on this phone'}
+          valueText={unitNames[settings.unit]}
           selection={settings.unit}
-          options={units.map((u) => ({ value: u, name: unitNames[u] }))}
+          options={units.map((u) => ({ value: u, name: scaleNames[u] }))}
           onSelect={settings.setUnit}
           showsLine={false}
         />
@@ -89,7 +96,7 @@ export default function SettingsScreen() {
       <Panel>
         <LinkRow
           title={state.hub.name}
-          subtitle={hubStatus}
+          subtitle={hubLine}
           icon="server.rack"
           showsLine={false}
           href="/hub"
@@ -102,7 +109,7 @@ export default function SettingsScreen() {
                   </T>
                 </View>
               ) : null}
-              <RowValue text={state.hub.version === '' ? null : state.hub.version} />
+              <RowValue />
             </View>
           }
         />
@@ -114,22 +121,17 @@ export default function SettingsScreen() {
           title="Prime the water"
           subtitle={state.water.hasWater === false ? 'The tank is empty' : null}
           trailing={
-            <Action title={state.water.isPriming ? 'Priming' : 'Start'} onPress={() => send({ type: 'prime' })} disabled={!!state.water.isPriming || !canControl} />
+            <Action title={state.water.isPriming ? 'Priming' : 'Start'} onPress={() => setConfirmingPrime(true)} disabled={!!state.water.isPriming || !canControl} />
           }
         />
-        <View>
-          <Hairline />
-          {/* The web build holds no pairing: the container does. It signs out instead. */}
-          {isWeb ? (
-            <T color={colors.red} style={[styles.destructive, desk && styles.deskDestructive]} onPress={() => void hub.signOut()} accessibilityRole="button">
-              Sign out
-            </T>
-          ) : (
+        {isWeb ? null : (
+          <View>
+            <Hairline />
             <T color={colors.red} style={styles.destructive} onPress={() => setConfirmingLeave(true)} accessibilityRole="button">
               Leave this hub
             </T>
-          )}
-        </View>
+          </View>
+        )}
       </Panel>
 
       {typeof endel === 'boolean' ? (
@@ -147,6 +149,28 @@ export default function SettingsScreen() {
         </>
       ) : null}
 
+      {/* The web build holds no pairing: the container does. It signs out instead, at the end, apart from the bed's settings. */}
+      {isWeb ? (
+        <>
+          <SectionLabel>This browser</SectionLabel>
+          <Panel>
+            <T color={colors.red} style={[styles.destructive, desk && styles.deskDestructive]} onPress={() => void hub.signOut()} accessibilityRole="button">
+              Sign out
+            </T>
+          </Panel>
+        </>
+      ) : null}
+
+      <Dialog
+        visible={isConfirmingPrime}
+        title="Prime the water?"
+        message="The pumps run water through the bed's lines to push out air, for a few minutes. You'll hear them. Do it with no one in bed and the water tank full."
+        onDismiss={() => setConfirmingPrime(false)}
+        actions={[
+          { title: 'Prime', onPress: () => send({ type: 'prime' }) },
+          { title: 'Cancel', cancel: true, onPress: () => {} },
+        ]}
+      />
       <Dialog
         visible={isConfirmingLeave}
         title="Leave this hub?"
