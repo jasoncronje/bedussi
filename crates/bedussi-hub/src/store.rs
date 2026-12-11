@@ -251,11 +251,15 @@ struct Pending {
 impl Pending {
     fn closed(&mut self, done: Vec<Bucket>) {
         // Vitals only where the side shows a pulse: every in-bed window
-        // does, and an empty bed (almost) never.
+        // does, and an empty bed (almost) never. The engine pairs the two
+        // sides' windows to pick the clearer sensor (vitals crate docs).
+        let mut out = Vec::new();
         for b in &done {
-            if b.piezo_range().is_some_and(|r| r >= self.pulse) {
-                let vitals = self.engine.compute(b.side, b.start + self.window_ms);
-                self.vitals.push(metrics::Row { side: b.side, start: b.start, vitals });
+            self.engine.close(b.side, b.start, b.start + self.window_ms, b.piezo_range(), self.pulse, &mut out);
+        }
+        for w in out {
+            if let Some(vitals) = w.vitals {
+                self.vitals.push(metrics::Row { side: w.side, start: w.start, vitals });
             }
         }
         self.presence.extend(done.iter().cloned());

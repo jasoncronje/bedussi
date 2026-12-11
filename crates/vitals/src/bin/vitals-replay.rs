@@ -26,7 +26,7 @@ use presence::bucket::{Bucket, Bucketer};
 use presence::input::samples;
 use presence::{Config as PresenceConfig, Side};
 use raw_sensor::{Body, RawReader, Record, decode_record};
-use vitals::{Config, Engine, Vitals};
+use vitals::{Config, Engine, Window};
 
 struct Args {
     files: Vec<String>,
@@ -60,6 +60,9 @@ fn parse_args() -> Result<Args, String> {
                     "minHrvCoverage" => a.cfg.min_hrv_coverage = v,
                     "minBeatMatch" => a.cfg.min_beat_match = v,
                     "movementRatio" => a.cfg.movement_ratio = v,
+                    "leakRatio" => a.cfg.leak_ratio = v,
+                    "sameHeartBpm" => a.cfg.same_heart_bpm = v,
+                    "twoHeartsQuality" => a.cfg.two_hearts_quality = v,
                     _ => return Err(format!("unknown setting {k}")),
                 }
             }
@@ -167,37 +170,47 @@ fn main() -> ExitCode {
         println!("side,start_ms,piezo_range,hr,hr_q,br,br_q,hrv,hrv_q,movement");
     }
     let window = pcfg.window_ms();
-    let mut on_closed = |b: Bucket, engine: &mut Engine, busy: &mut Duration| {
-        let st = &mut stats[b.side.index()];
-        st.windows += 1;
-        let pulse = b
-            .piezo_range()
-            .is_some_and(|r| r >= pcfg.piezo_range_threshold);
-        if !(pulse || args.all) {
-            return;
+    let pulse = if args.all {
+        f64::MIN
+    } else {
+        pcfg.piezo_range_threshold
+    };
+    let mut report = |out: &mut Vec<Window>| {
+        for w in out.drain(..) {
+            let st = &mut stats[w.side.index()];
+            st.windows += 1;
+            let Some(v) = w.vitals else {
+                if args.all && args.csv {
+                    println!("{},{},{},-,0.00,-,0.00,-,0.00,-", w.side.name(), w.start, opt(w.range, 0));
+                }
+                continue;
+            };
+            st.gated += 1;
+            st.hr.extend(v.hr);
+            st.br.extend(v.br);
+            st.hrv.extend(v.hrv);
+            if args.csv {
+                println!(
+                    "{},{},{},{},{:.2},{},{:.2},{},{:.2},{}",
+                    w.side.name(),
+                    w.start,
+                    opt(w.range, 0),
+                    opt(v.hr, 1),
+                    v.hr_quality,
+                    opt(v.br, 1),
+                    v.br_quality,
+                    opt(v.hrv, 0),
+                    v.hrv_quality,
+                    opt(v.movement, 2)
+                );
+            }
         }
-        st.gated += 1;
+    };
+    let mut out = Vec::new();
+    let on_closed = |b: Bucket, engine: &mut Engine, busy: &mut Duration, out: &mut Vec<Window>| {
         let t = Instant::now();
-        let v: Vitals = engine.compute(b.side, b.start + window);
+        engine.close(b.side, b.start, b.start + window, b.piezo_range(), pulse, out);
         *busy += t.elapsed();
-        st.hr.extend(v.hr);
-        st.br.extend(v.br);
-        st.hrv.extend(v.hrv);
-        if args.csv {
-            println!(
-                "{},{},{},{},{:.2},{},{:.2},{},{:.2},{}",
-                b.side.name(),
-                b.start,
-                opt(b.piezo_range(), 0),
-                opt(v.hr, 1),
-                v.hr_quality,
-                opt(v.br, 1),
-                v.br_quality,
-                opt(v.hrv, 0),
-                v.hrv_quality,
-                opt(v.movement, 2)
-            );
-        }
     };
     for path in &args.files {
         let res = read_records(path, &mut |r: Record| {
@@ -210,8 +223,9 @@ fn main() -> ExitCode {
             // Windows close before the record that closed them is fed, as
             // in the hub.
             for b in done {
-                on_closed(b, &mut engine, &mut busy);
+                on_closed(b, &mut engine, &mut busy, &mut out);
             }
+            report(&mut out);
             let t = Instant::now();
             engine.push(&r);
             busy += t.elapsed();
@@ -224,8 +238,10 @@ fn main() -> ExitCode {
     let mut done = Vec::new();
     bucketer.tick(i64::MAX, &mut done);
     for b in done {
-        on_closed(b, &mut engine, &mut busy);
+        on_closed(b, &mut engine, &mut busy, &mut out);
     }
+    engine.flush(pulse, &mut out);
+    report(&mut out);
     let span_s = ((last - first).max(0) as f64) / 1000.0;
     eprintln!("data: {span_s:.0} s");
     for side in Side::BOTH {

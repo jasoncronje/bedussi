@@ -59,8 +59,20 @@
 //! A value below its minimum quality is `None`; the quality is still
 //! reported. Breathing is also `None` in a window with no heart rate: on the
 //! empty bed the water pump's slow swing looks like 6 or 21 breaths a
-//! minute (2026-12-09 sweep). The caller decides when to compute (the hub: when the side is
-//! in bed or shows a pulse) and calls [`Engine::compute`] once per window.
+//! minute (2026-12-09 sweep).
+//!
+//! **Which sensor:** one sleeper's heartbeat reaches both sides' piezos,
+//! and their own side's can be the worse one: on 2026-12-11 the sleeper's
+//! (left) channel swung ten times wider but found the pulse far less often
+//! (heart rate 5.2 bpm off Eight Sleep against 1.2 from the right). So
+//! when a side's piezo range is [`Config::leak_ratio`] times the other's or
+//! more, the other side only hears this one: the side gets whichever of the
+//! two channels has the better heart-rate quality, and the other side gets
+//! nothing. Unless both channels found a confident heart rate
+//! ([`Config::two_hearts_quality`]) and they differ by more than
+//! [`Config::same_heart_bpm`]: then those are two hearts, and each side
+//! keeps its own. [`Engine::close`] does this per pair of windows; the hub
+//! and the replay tool both call it.
 
 use std::collections::VecDeque;
 use std::f64::consts::PI;
@@ -91,6 +103,8 @@ const MOVEMENT_BASELINE_SECS: usize = 300;
 const MOVEMENT_MIN_BASELINE_SECS: usize = 30;
 /// Movement is reported over this many seconds before the window's end.
 pub const MOVEMENT_WINDOW_SECS: i64 = 10;
+/// By index.
+const SIDES: [Side; 2] = [Side::Left, Side::Right];
 
 /// Every tunable number. Change them here or with the replay tool's
 /// `--set`, not in code.
@@ -117,6 +131,19 @@ pub struct Config {
     /// A second whose cardiac RMS is above this many times the window's
     /// median is movement. Over 30 % movement makes heart rate `None`.
     pub movement_ratio: f64,
+    /// A side whose piezo range is this many times the other's has the bed
+    /// to itself: the other side's channel only carries its heartbeat.
+    /// 2026-12-09 and 2026-12-11, one sleeper: median 6 and 11 times; 3 to 6
+    /// all did as well.
+    pub leak_ratio: f64,
+    /// Two channels whose heart rates differ by more than this (bpm), both
+    /// at [`Config::two_hearts_quality`] or better, are two people, whatever
+    /// their ranges.
+    pub same_heart_bpm: f64,
+    /// See [`Config::same_heart_bpm`]. A weak channel's rate is often a
+    /// wrong lock, not a second heart: on 2026-12-11 the windows that
+    /// disagreed had median quality 0.32 against 0.78.
+    pub two_hearts_quality: f64,
 }
 
 impl Default for Config {
@@ -130,6 +157,9 @@ impl Default for Config {
             min_hrv_coverage: 0.3,
             min_beat_match: 0.9,
             movement_ratio: 4.0,
+            leak_ratio: 4.0,
+            same_heart_bpm: 5.0,
+            two_hearts_quality: 0.5,
         }
     }
 }
@@ -788,17 +818,126 @@ pub fn rmssd(beats: &VecDeque<f64>, span_ms: f64, cfg: &Config) -> (Option<f64>,
     }
 }
 
+/// One closed window's vitals, from [`Engine::close`]. `vitals` is `None`
+/// when the side shows no pulse or only hears the other side.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Window {
+    pub side: Side,
+    pub start: i64,
+    pub range: Option<f64>,
+    pub vitals: Option<Vitals>,
+}
+
+/// A closed window waiting for the other side's.
+#[derive(Debug, Clone, Copy)]
+struct Held {
+    start: i64,
+    end: i64,
+    range: Option<f64>,
+}
+
 /// Both sides' running state.
 #[derive(Debug, Clone)]
 pub struct Engine {
     cfg: Config,
     sides: [SideState; 2],
+    held: [Option<Held>; 2],
 }
 
 impl Engine {
     pub fn new(cfg: Config) -> Engine {
         let sides = [SideState::new(&cfg), SideState::new(&cfg)];
-        Engine { cfg, sides }
+        Engine { cfg, sides, held: [None, None] }
+    }
+
+    /// A side's window from `start` to `end_ms` has closed, with this piezo
+    /// range. Computes once the other side's window with the same start
+    /// closes too (or the other side moves past it), and appends the
+    /// results to `out`, in time order per side. Only a side whose range is
+    /// `pulse` or more is computed. Call [`Engine::flush`] at the end.
+    pub fn close(
+        &mut self,
+        side: Side,
+        start: i64,
+        end_ms: i64,
+        range: Option<f64>,
+        pulse: f64,
+        out: &mut Vec<Window>,
+    ) {
+        let me = side.index();
+        let other = 1 - me;
+        if let Some(h) = self.held[me].take() {
+            self.alone(me, h, pulse, out);
+        }
+        let w = Held { start, end: end_ms, range };
+        match self.held[other] {
+            Some(h) if h.start == start => {
+                self.held[other] = None;
+                let mut pair = [w, w];
+                pair[other] = h;
+                self.pair(pair, pulse, out);
+            }
+            Some(h) if h.start < start => {
+                self.held[other] = None;
+                self.alone(other, h, pulse, out);
+                self.held[me] = Some(w);
+            }
+            Some(_) => self.alone(me, w, pulse, out),
+            None => self.held[me] = Some(w),
+        }
+    }
+
+    /// Computes the windows still waiting for their other side.
+    pub fn flush(&mut self, pulse: f64, out: &mut Vec<Window>) {
+        let mut held: Vec<(usize, Held)> =
+            (0..2).filter_map(|i| self.held[i].take().map(|h| (i, h))).collect();
+        held.sort_by_key(|&(_, h)| h.start);
+        for (i, h) in held {
+            self.alone(i, h, pulse, out);
+        }
+    }
+
+    fn alone(&mut self, i: usize, h: Held, pulse: f64, out: &mut Vec<Window>) {
+        let side = SIDES[i];
+        let vitals = h
+            .range
+            .is_some_and(|r| r >= pulse)
+            .then(|| self.compute(side, h.end));
+        out.push(Window { side, start: h.start, range: h.range, vitals });
+    }
+
+    /// Both sides' windows with the same start.
+    fn pair(&mut self, w: [Held; 2], pulse: f64, out: &mut Vec<Window>) {
+        let mut v = [None, None];
+        for i in 0..2 {
+            if w[i].range.is_some_and(|r| r >= pulse) {
+                v[i] = Some(self.compute(SIDES[i], w[i].end));
+            }
+        }
+        if let [Some(a), Some(b)] = v {
+            let r = w.map(|h| h.range.unwrap_or(0.0));
+            let q = self.cfg.two_hearts_quality;
+            let two_hearts = matches!((a.hr, b.hr), (Some(x), Some(y)) if (x - y).abs() > self.cfg.same_heart_bpm)
+                && a.hr_quality >= q
+                && b.hr_quality >= q;
+            for i in 0..2 {
+                let o = 1 - i;
+                if !two_hearts && r[i] >= self.cfg.leak_ratio * r[o] {
+                    let (mine, theirs) = (v[i].unwrap(), v[o].unwrap());
+                    if theirs.hr_quality > mine.hr_quality {
+                        v[i] = Some(Vitals {
+                            movement: mine.movement,
+                            ..theirs
+                        });
+                    }
+                    v[o] = None;
+                    break;
+                }
+            }
+        }
+        for i in 0..2 {
+            out.push(Window { side: SIDES[i], start: w[i].start, range: w[i].range, vitals: v[i] });
+        }
     }
 
     pub fn config(&self) -> &Config {
@@ -1136,6 +1275,56 @@ mod tests {
             .map(|i| ((i * 7 % 5) as f32 - 2.0) * (1.0 + (i % 3) as f32))
             .collect();
         assert_eq!(heart(&x, 2.0, &Config::default()).bpm, None);
+    }
+
+    /// Feeds both sides for `secs` and closes 10 s windows with the given
+    /// ranges; returns each side's last window.
+    fn pair(left: &[i32], right: &[i32], ranges: [f64; 2], cfg: Config) -> [Window; 2] {
+        let mut e = Engine::new(cfg);
+        let t0 = 1_765_000_000_000_i64;
+        let mut out = Vec::new();
+        for (s, (l, r)) in left.chunks(500).zip(right.chunks(500)).enumerate() {
+            let at = t0 + s as i64 * 1000;
+            if s > 0 && s % 10 == 0 {
+                let start = at - 10_000;
+                // Left closes first; right a record later, as can happen.
+                e.close(Side::Left, start, at, Some(ranges[0]), 10_000.0, &mut out);
+                e.push_side(Side::Left, at, l);
+                e.close(Side::Right, start, at, Some(ranges[1]), 10_000.0, &mut out);
+                e.push_side(Side::Right, at, r);
+            } else {
+                e.push_side(Side::Left, at, l);
+                e.push_side(Side::Right, at, r);
+            }
+        }
+        e.flush(10_000.0, &mut out);
+        let last = |side| *out.iter().rev().find(|w| w.side == side).unwrap();
+        [last(Side::Left), last(Side::Right)]
+    }
+
+    #[test]
+    fn one_sleeper_gets_the_clearer_channel() {
+        // The sleeper's own (left) channel swings wide but shows no beat;
+        // the right one hears their heart cleanly.
+        let left = synth(120, |_| 1_000.0, 15.0, 3);
+        let right = synth(120, |_| 1.0, 15.0, 4);
+        let [l, r] = pair(&left, &right, [3_000_000.0, 300_000.0], Config::default());
+        let hr = l.vitals.and_then(|v| v.hr).expect("left gets the right channel's rate");
+        assert!((hr - 60.0).abs() < 2.0, "{hr}");
+        assert_eq!(r.vitals, None, "the empty side reports nothing");
+        // Without the gap in range, each side keeps its own channel.
+        let [l, r] = pair(&left, &right, [3_000_000.0, 1_000_000.0], Config::default());
+        assert_eq!(l.vitals.and_then(|v| v.hr), None);
+        assert!(r.vitals.and_then(|v| v.hr).is_some());
+    }
+
+    #[test]
+    fn two_confident_hearts_keep_their_own_sides() {
+        let left = synth(120, |_| 1.0, 15.0, 5);
+        let right = synth(120, |_| 0.75, 15.0, 6);
+        let [l, r] = pair(&left, &right, [3_000_000.0, 300_000.0], Config::default());
+        let (lh, rh) = (l.vitals.and_then(|v| v.hr).unwrap(), r.vitals.and_then(|v| v.hr).unwrap());
+        assert!((lh - 60.0).abs() < 2.0 && (rh - 80.0).abs() < 2.0, "{lh} {rh}");
     }
 
     #[test]
