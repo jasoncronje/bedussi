@@ -76,6 +76,14 @@ export default function ProfileEditor() {
   const hasChosenToPause = blockers.length > 0 && ids(blockers) === ids(pausing);
   const trimmed = profile.name.trim();
   const displayName = trimmed === '' ? 'this profile' : trimmed;
+  /** Another profile already called this (trimmed, any case). A name kept
+   *  unchanged from before the hub refused duplicates still saves. */
+  const keepsOldName = original !== null && original.name.trim() === trimmed;
+  const nameTakenBy = keepsOldName
+    ? undefined
+    : state.profiles.find(
+        (p) => p.id.toLowerCase() !== profile.id.toLowerCase() && p.name.trim().toLowerCase() === trimmed.toLowerCase(),
+      );
 
   const save = async () => {
     const others = blockers.filter((b) => pausing.some((p) => p.id === b.id));
@@ -142,7 +150,7 @@ export default function ProfileEditor() {
     <SheetScreen
       title={isNew ? 'New profile' : 'Profile'}
       onCancel={dismiss}
-      confirm={{ title: 'Done', onPress: save, disabled: trimmed === '' || isUnsettled || isSaving }}
+      confirm={{ title: 'Done', onPress: save, disabled: trimmed === '' || !!nameTakenBy || isUnsettled || isSaving }}
     >
       <Panel>
         <Row
@@ -161,6 +169,11 @@ export default function ProfileEditor() {
           }
         />
       </Panel>
+      {nameTakenBy ? (
+        <T variant="subheadline" weight="medium" tone="warm" style={styles.note}>
+          {`There's already a profile called ${nameTakenBy.name.trim()}. Pick another name.`}
+        </T>
+      ) : null}
 
       <SectionLabel>Sleeps on</SectionLabel>
       <Panel>
