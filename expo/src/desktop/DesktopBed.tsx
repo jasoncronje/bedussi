@@ -10,7 +10,7 @@
 import type { HubState, Profile } from '@bedussi/hub-client';
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
 
 import { ProfileClaimSection } from '@/components/bed/SideClaimCard';
 import { useLevelControl } from '@/components/bed/TemperatureSection';
@@ -26,12 +26,23 @@ import { useSettings } from '@/components/settings';
 import { useBed } from '@/components/useBed';
 import { useNow } from '@/components/useNow';
 import { moodForTemperature, moods, numeral, useTheme } from '@/design';
-import { clockText, countdown, formatLevel, timeText } from '@/design/format';
+import { clockText, countdown, formatLevel, timeText, type TemperatureUnit } from '@/design/format';
 import { hoursText, nightOf } from '@/web/loggerApi';
 
 import { DesktopPage } from './DesktopPage';
 import { ProfileSwitcher } from './ProfileSwitcher';
 import { Act, DPanel, DRow, dtext, tabular, useDesk } from './ui';
+
+/** The widest the page gets; the hero, Tonight and the cards share its edges. */
+const pageWidth = 1120;
+/** Below this content width the three cards don't fit in one row: Elevation takes its own. */
+const threeAcross = 900;
+
+/**
+ * Room for the hero's number, so the keys stay put while it changes (9 to
+ * 10, on to off). Tabular digits at 132 pt are about 80 wide.
+ */
+const numberWidth = (unit: TemperatureUnit) => (unit === 'celsius' ? 340 : unit === 'fahrenheit' ? 280 : 232);
 
 const dateLine = (now: Date) =>
   `${now.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })} · ${clockText(now)}`;
@@ -39,19 +50,33 @@ const dateLine = (now: Date) =>
 export function DesktopBed() {
   const { state, profile } = useBed();
   const now = useNow();
+  const { width } = useWindowDimensions();
   const [pending, setPending] = useState<number | null>(null);
   if (!state || !profile) return null;
   const side = state[profileSide(profile.zone)];
   const mood = side.isOn ? moodForTemperature(pending ?? side.targetLevel ?? 0, state.limits) : moods.off;
+  // The content column's width: the window less the sidebar and the page's gutters (Shell, DesktopPage).
+  const wide = Math.min(width - 224 - 72, pageWidth) >= threeAcross;
+  const elevation = state.presets.length > 0 ? <Elevation state={state} /> : null;
   return (
-    <DesktopPage title="Bed" crumb={null} meta={dateLine(now)} mood={mood} groundHeight={700} groundSpread="58% 78%" maxWidth={1180}>
+    <DesktopPage title="Bed" crumb={null} meta={dateLine(now)} mood={mood} groundHeight={640} groundSpread="58% 78%" maxWidth={pageWidth}>
       <ProfileSwitcher />
       <Hero key={profile.id} state={state} profile={profile} now={now} pending={pending} setPending={setPending} />
-      <View style={styles.row3}>
-        {state.presets.length > 0 ? <Elevation state={state} /> : null}
-        <LastNight profile={profile} />
-        <Audio state={state} profile={profile} />
-      </View>
+      {wide ? (
+        <View style={styles.row}>
+          {elevation}
+          <LastNight profile={profile} />
+          <Audio state={state} profile={profile} />
+        </View>
+      ) : (
+        <>
+          {elevation ? <View style={styles.row}>{elevation}</View> : null}
+          <View style={styles.row}>
+            <LastNight profile={profile} />
+            <Audio state={state} profile={profile} />
+          </View>
+        </>
+      )}
     </DesktopPage>
   );
 }
@@ -77,30 +102,37 @@ function Hero({
   const [confirmingOff, setConfirmingOff] = useState(false);
 
   return (
-    <View style={styles.hero}>
+    <View>
       <View style={styles.dial}>
-        <GlassKey symbol="minus" label="Cooler" size={64} onPress={() => step(-1)} disabled={!canControl} />
+        <View style={styles.key}>
+          <GlassKey symbol="minus" label="Cooler" size={56} onPress={() => step(-1)} disabled={!canControl} />
+        </View>
         <Pressable
-          style={styles.number}
+          style={[styles.number, { width: numberWidth(unit) }]}
           disabled={!canControl}
           onPress={() => (isOn ? setConfirmingOff(true) : setPower(true))}
           accessibilityRole="button"
           accessibilityLabel={isOn ? `Temperature ${formatLevel(unit, shown)}` : 'Temperature off'}
           accessibilityHint={isOn ? 'Turns the bed off' : 'Turns the bed on'}
         >
+          {/* Off is ink at the dim colour's strength, faded as one piece: the
+              dim colour itself is see-through, so where Inter's two f's
+              overlap it drew a darker stroke between them. */}
           <T
-            style={[numeral(isOn ? 148 : 96, 'semibold'), { lineHeight: 170, letterSpacing: isOn ? -5 : -3 }]}
-            color={isOn ? colors.ink : colors.dim}
+            style={[numeral(isOn ? 132 : 80, 'semibold'), { lineHeight: 140, letterSpacing: isOn ? -4 : -1.5 }, !isOn && { opacity: 0.45 }]}
+            color={colors.ink}
             numberOfLines={1}
           >
             {isOn ? formatLevel(unit, shown) : 'Off'}
           </T>
+          <T style={[dtext(14, 'medium', 20), styles.status]} tone="dim" numberOfLines={1}>
+            {status}
+          </T>
         </Pressable>
-        <GlassKey symbol="plus" label="Warmer" size={64} onPress={() => step(1)} disabled={!canControl} />
+        <View style={styles.key}>
+          <GlassKey symbol="plus" label="Warmer" size={56} onPress={() => step(1)} disabled={!canControl} />
+        </View>
       </View>
-      <T style={[dtext(15, 'medium', 20), styles.status]} tone="dim">
-        {status}
-      </T>
       <ProfileClaimSection state={state} profile={profile} />
       <Tonight profile={profile} now={now} activePhase={activePhase} shownLevel={isOn ? shown : null} coolFastUntil={coolFastUntil} />
       <Dialog
@@ -137,7 +169,7 @@ function Tonight({
   const next = nextAlarm(profile, now);
 
   return (
-    <DPanel title="Tonight" href="/temperature" style={{ marginTop: 40 }}>
+    <DPanel title="Tonight" href="/temperature" style={{ marginTop: 28 }}>
       <Pressable onPress={() => router.push('/temperature')} style={styles.phases} accessibilityHint="Opens temperature settings">
         {nightPhases.map((phase) => {
           const on = phase === activePhase;
@@ -317,15 +349,18 @@ function Audio({ state, profile }: { state: HubState; profile: Profile }) {
 }
 
 const styles = StyleSheet.create({
-  hero: { width: '100%', maxWidth: 720, alignSelf: 'center' },
-  dial: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: 40, paddingBottom: 14, paddingHorizontal: 6 },
-  number: { flex: 1, alignItems: 'center', justifyContent: 'center', height: 170 },
-  status: { textAlign: 'center', marginTop: 2 },
+  // The keys sit on the number's line (not on the hint's), close enough to read as one control.
+  dial: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'center', gap: 16, paddingTop: 20 },
+  number: { alignItems: 'center' },
+  // Centred on the number's 140 pt line.
+  key: { marginTop: (140 - 56) / 2 },
+  status: { textAlign: 'center', marginTop: -4 },
   phases: { flexDirection: 'row', gap: 12, paddingTop: 14, paddingBottom: 16 },
   phase: { flex: 1, alignItems: 'center', gap: 8 },
   phaseBar: { height: 3, alignSelf: 'stretch' },
   foot: { flexDirection: 'row', alignItems: 'center', gap: 16, paddingTop: 12, paddingBottom: 4, borderTopWidth: StyleSheet.hairlineWidth },
-  row3: { flexDirection: 'row', gap: 20, marginTop: 28, alignItems: 'flex-start' },
+  // Cards in a row stretch to the tallest; the row spans Tonight's edges.
+  row: { flexDirection: 'row', gap: 20, marginTop: 20, alignItems: 'stretch' },
   presets: { flexDirection: 'row', gap: 8, paddingTop: 12, paddingBottom: 10 },
   preset: { flex: 1, height: 58, borderRadius: 12, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },
 });

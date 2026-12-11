@@ -1,7 +1,8 @@
 /**
  * A page in the desktop layout's content column (mockup A): the sky at the
  * top, a breadcrumb back to its section, a large title, whatever goes on the
- * right, then the page, left-aligned and no wider than it needs to be.
+ * right, then the page: a column no wider than it needs to be, centred in
+ * the content area so its gutters match.
  */
 
 import { router, usePathname, type Href } from 'expo-router';
@@ -109,6 +110,6 @@ export function DesktopPage({
 const styles = StyleSheet.create({
   fill: { flex: 1 },
   content: { paddingHorizontal: 36, paddingTop: 26, paddingBottom: 48, minHeight: '100%' },
-  column: { width: '100%' },
+  column: { width: '100%', alignSelf: 'center' },
   head: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 40, marginBottom: 18 },
 });
