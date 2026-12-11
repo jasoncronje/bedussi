@@ -13,6 +13,8 @@ public enum HubCommand: Equatable, Sendable {
     /// Runs the zone at its coldest for a while, then hands back to the night.
     case coolFast(Zone, minutes: Int)
     case prime
+    /// Primes once a day at `time`, in the bed's time zone, or stops doing so.
+    case setDailyPrime(enabled: Bool, time: TimeOfDay)
 
     /// Adds the profile, or replaces the one with the same id. A profile that takes
     /// a side pauses any other profile on it.

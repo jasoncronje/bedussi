@@ -25,6 +25,8 @@ public struct HubSnapshot: Codable, Equatable, Sendable {
     public var runsBaseSchedule: Bool?
     /// What tap gestures do on each side. Nil from a hub that doesn't serve them.
     public var taps: TapSettings?
+    /// Priming once a day. Nil from a hub that doesn't do it.
+    public var dailyPrime: DailyPrime?
 
     public init(
         hubName: String,

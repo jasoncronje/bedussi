@@ -48,6 +48,15 @@ extension HubSnapshot {
             ]
         )
         demo.taps = TapSettings()
+        // Made up: on, and the last day skipped because a side was on.
+        let time = TimeOfDay(hour: 14)
+        let today = time.date(on: .now)
+        let lastDue = today <= .now ? today : time.date(on: today.addingTimeInterval(-86_400))
+        demo.dailyPrime = DailyPrime(
+            enabled: true,
+            time: time,
+            last: DailyPrime.Result(at: lastDue, outcome: .skipped, reason: "the left side is on")
+        )
         return demo
     }
 }

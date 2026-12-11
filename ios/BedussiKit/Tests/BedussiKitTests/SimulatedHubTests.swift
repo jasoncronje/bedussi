@@ -24,6 +24,15 @@ import Testing
         #expect(taps.left == SideTaps())
     }
 
+    @Test func dailyPrimeIsStored() async throws {
+        let (hub, _) = try await makeHub()
+        let before = try #require(await hub.snapshot.dailyPrime)
+        try await hub.apply(.setDailyPrime(enabled: false, time: TimeOfDay(hour: 11, minute: 30)), now: date(7, 12))
+        // The setting changes; the last result stays.
+        #expect(await hub.snapshot.dailyPrime == DailyPrime(enabled: false, time: TimeOfDay(hour: 11, minute: 30), last: before.last))
+        #expect(await hub.snapshot.isPriming == false)
+    }
+
     @Test func profileTapsSaveWithTheProfile() async throws {
         var (hub, profile) = try await makeHub()
         #expect(profile.taps == SideTaps())

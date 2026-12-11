@@ -46,6 +46,8 @@ public actor SimulatedHub: HubClient {
             stored = saved
             // Time passed while the hub was down. Do not replay alarms from the gap.
             stored.lastTick = now
+            // Saved before the demo bed had the setting.
+            stored.snapshot.dailyPrime = stored.snapshot.dailyPrime ?? DailyPrime()
         } else {
             stored = Stored(snapshot: initial, lastTick: now)
         }
@@ -148,6 +150,10 @@ public actor SimulatedHub: HubClient {
             }
             stored.snapshot.isPriming = true
             stored.primingEndsAt = now.addingTimeInterval(Self.primingDuration)
+
+        case .setDailyPrime(let enabled, let time):
+            // Stored only: the demo bed primes when asked, never by itself.
+            stored.snapshot.dailyPrime = DailyPrime(enabled: enabled, time: time, last: stored.snapshot.dailyPrime?.last)
 
         case .saveProfile(var profile):
             profile.taps = profile.taps.map(\.checked)

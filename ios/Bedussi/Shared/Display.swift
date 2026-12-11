@@ -8,6 +8,28 @@ extension TimeOfDay {
     }
 }
 
+extension DailyPrime.Result {
+    /// "Primed today at 14:00", "Skipped yesterday: the left side is on",
+    /// "Failed on 9 Dec: the bed didn't answer".
+    func text(now: Date = .now, calendar: Calendar = .current) -> String {
+        let day = if calendar.isDate(at, inSameDayAs: now) {
+            "today"
+        } else if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(at, inSameDayAs: yesterday) {
+            "yesterday"
+        } else {
+            "on \(at.formatted(.dateTime.day().month(.abbreviated)))"
+        }
+        switch outcome {
+        case .ran:
+            return "Primed \(day) at \(at.formatted(date: .omitted, time: .shortened))"
+        case .skipped:
+            return reason.map { "Skipped \(day): \($0)" } ?? "Skipped \(day)"
+        case .failed:
+            return reason.map { "Failed \(day): \($0)" } ?? "Failed \(day)"
+        }
+    }
+}
+
 extension Alarm {
     var daysText: String {
         let weekdays5: Set<Weekday> = [.monday, .tuesday, .wednesday, .thursday, .friday]

@@ -125,3 +125,12 @@ Not there yet: `NetworkHub.nights(for:)` still returns none of the hub's own nig
 - The Expo app (`expo/src/design/format.ts`) still has the old formula; filed in Todoist.
 
 Checked: 72 BedussiKit tests (`swift test -j 3`), with the three points, every level there and back in both units, and one display step per tap.
+
+## Daily prime (2026-12-11)
+
+Settings → The bed, under "Prime the water" (`Bedussi/Settings/DailyPrimeRows.swift`): a "Prime every day" switch; while it is on, "Prime at" opens the time wheel, and the last day's result sits under it on its own line ("Primed today at 14:00", "Skipped today: the left side is on", "Failed yesterday: …", with the hub's reason as it sends it). Each change sends `setDailyPrime` with both fields ([API.md](../docs/API.md#daily-prime), [daily-prime.md](../docs/notes/daily-prime.md)). The rows hide on a hub that doesn't serve `dailyPrime`. Offline they are disabled; in shadow mode they work (the hub stores the setting) and the switch reads "Eight Sleep primes for now".
+
+BedussiKit: `DailyPrime` (enabled, time, last result), `HubSnapshot.dailyPrime`, `HubCommand.setDailyPrime`. The demo bed stores the setting and never primes by itself; it starts on at 14:00 with a made-up skipped day.
+
+Checked: 74 BedussiKit tests (the command's JSON, the state from docs/API.md, an unknown outcome, the demo bed). On the Bedussi Duo simulator, demo bed, dark and light (`design/screens/settings-daily-prime-*`): the rows, a new time from the wheel, switching it off. The same run looked at degrees after the formula change: °C on the Bed screen (27.0° / 21.0° / 27.0° tonight, half-degree steps both ways), °F (81° / 70° / 81°), and the tap gesture amounts (1.8 °C warmer, 1.2 °C cooler). Not checked: against the real hub (it would change the bed's setting), the shadow-mode and offline wording, a result from another day.
+

@@ -65,6 +65,7 @@ public actor NetworkHub: HubClient {
         var base = base
         base.presets = []
         base.runsBaseSchedule = false
+        base.dailyPrime = nil
         base.hubName = credentials.hubName
         snapshot = base
     }

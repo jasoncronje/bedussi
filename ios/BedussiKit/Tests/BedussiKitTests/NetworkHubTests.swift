@@ -258,6 +258,40 @@ import Testing
         #expect(old.taps == nil)
     }
 
+    @Test func dailyPrimeGoesToTheHubAndComesBack() throws {
+        let wire = try #require(WireCommand(.setDailyPrime(enabled: true, time: TimeOfDay(hour: 14))))
+        let sent = try JSONSerialization.jsonObject(with: JSONEncoder().encode(wire)) as? [String: AnyHashable]
+        #expect(sent == ["type": "setDailyPrime", "enabled": true, "time": ["minutes": 840] as [String: AnyHashable]])
+
+        func applied(_ json: String) throws -> HubSnapshot {
+            var snapshot = HubSnapshot.demo
+            snapshot.dailyPrime = nil
+            try HubJSON.decoder.decode(WireState.self, from: Data(json.utf8)).apply(to: &snapshot)
+            return snapshot
+        }
+        // An older hub serves none, which hides the setting.
+        #expect(try applied("{}").dailyPrime == nil)
+        // The hub's default, before the first day.
+        #expect(try applied(#"{"dailyPrime":{"enabled":false,"time":{"minutes":840},"last":null}}"#).dailyPrime == DailyPrime())
+        // docs/API.md's example.
+        let skipped = try applied(#"""
+            {"dailyPrime":{"enabled":true,"time":{"minutes":840},
+             "last":{"atMs":1796853600000,"date":"2026-12-09","outcome":"skipped","reason":"the left side is on"}}}
+            """#).dailyPrime
+        #expect(skipped == DailyPrime(
+            enabled: true,
+            time: TimeOfDay(hour: 14),
+            last: .init(at: Date(timeIntervalSince1970: 1_796_853_600), outcome: .skipped, reason: "the left side is on")
+        ))
+        let ran = try applied(#"{"dailyPrime":{"enabled":true,"time":{"minutes":90},"last":{"atMs":1796853600000,"date":"2026-12-09","outcome":"ran"}}}"#).dailyPrime
+        #expect(ran?.time == TimeOfDay(hour: 1, minute: 30))
+        #expect(ran?.last?.outcome == .ran)
+        #expect(ran?.last?.reason == nil)
+        // An outcome this app doesn't know keeps the setting and drops the result.
+        let unknown = try applied(#"{"dailyPrime":{"enabled":true,"time":{"minutes":840},"last":{"atMs":1,"date":"x","outcome":"postponed"}}}"#).dailyPrime
+        #expect(unknown == DailyPrime(enabled: true))
+    }
+
     @Test func profilesComeBackFromTheHub() throws {
         var profile = try #require(HubSnapshot.demo.profiles.first)
         profile.napEndsAt = Date(timeIntervalSince1970: 1_796_786_728.488)

@@ -79,6 +79,32 @@ struct WireState: Decodable, Equatable {
     var alarms: [Lossy<Alarm>]?
     /// Tap actions per side. Nil from a hub older than tap gestures.
     var taps: TapSettings?
+    /// Priming once a day. Nil from a hub older than it.
+    var dailyPrime: Prime?
+
+    /// The daily prime setting and how the last day went.
+    struct Prime: Decodable, Equatable {
+        struct Last: Decodable, Equatable {
+            var atMs: Double
+            var outcome: DailyPrime.Outcome
+            var reason: String?
+        }
+
+        var enabled: Bool?
+        var time: TimeOfDay?
+        /// Left out when this app cannot read it, such as a new outcome.
+        var last: Lossy<Last>?
+
+        var value: DailyPrime {
+            var setting = DailyPrime()
+            if let enabled { setting.enabled = enabled }
+            if let time { setting.time = time }
+            setting.last = last?.value.map {
+                .init(at: Date(timeIntervalSince1970: $0.atMs / 1000), outcome: $0.outcome, reason: $0.reason)
+            }
+            return setting
+        }
+    }
 
     /// An alarm ringing or snoozed on the hub.
     struct Alarm: Decodable, Equatable {
@@ -111,6 +137,7 @@ struct WireState: Decodable, Equatable {
         if let speaker { speaker.apply(to: &snapshot) }
         if let alarms { snapshot.activeAlarms = Self.activeAlarms(alarms.compactMap(\.value), in: snapshot.profiles) }
         if let taps { snapshot.taps = taps }
+        if let dailyPrime { snapshot.dailyPrime = dailyPrime.value }
         snapshot.isPriming = water?.isPriming ?? false
         if let hasWater = water?.hasWater { snapshot.hasWater = hasWater }
     }
@@ -195,6 +222,7 @@ struct WireCommand: Encodable, Equatable {
     var enabled: Bool?
     var gesture: String?
     var action: TapAction?
+    var time: TimeOfDay?
 
     /// Nil for commands the hub does not run yet.
     init?(_ command: HubCommand) {
@@ -207,6 +235,10 @@ struct WireCommand: Encodable, Equatable {
             self.init(type: "coolFast", zone: zone.rawValue, minutes: minutes)
         case .prime:
             self.init(type: "prime")
+        case .setDailyPrime(let enabled, let time):
+            self.init(type: "setDailyPrime")
+            self.enabled = enabled
+            self.time = time
         case .saveProfile(let profile):
             self.init(type: "saveProfile", profile: profile)
         case .deleteProfile(let id):

@@ -98,6 +98,9 @@ struct SettingsView: View {
                 .disabled(snapshot.isPriming || !store.canControl)
                 .buttonStyle(ActionStyle())
             }
+            if let dailyPrime = snapshot.dailyPrime {
+                DailyPrimeRows(setting: dailyPrime)
+            }
             Button(role: .destructive) {
                 isConfirmingLeave = true
             } label: {
