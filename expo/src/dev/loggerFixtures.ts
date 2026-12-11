@@ -1,0 +1,199 @@
+/**
+ * Development only: the logger's /api answers for the web build while
+ * EXPO_PUBLIC_MOCK_HUB is on (src/web/loggerApi.ts). Made-up nights shaped
+ * like logger/dashboard.py's summaries; no real data.
+ */
+
+import type { HubDiagnostics, LoggerStatus, LoggerUpdateView, NightFile, NightHead, NightSummary } from '@/web/loggerApi';
+import { nightOf } from '@/web/loggerApi';
+
+const BIN_S = 30;
+
+const dayKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+/** Local `hour`:`minute` on the night's evening (hour < 12 is the next morning). */
+function at(day: string, hour: number, minute = 0): number {
+  const [y, m, d] = day.split('-').map(Number);
+  const date = new Date(y!, m! - 1, d!, hour, minute);
+  if (hour <= 12) date.setDate(date.getDate() + 1);
+  return date.getTime();
+}
+
+function rng(seed: number) {
+  let s = seed;
+  return () => {
+    s = (s * 16807) % 2147483647;
+    return s / 2147483647;
+  };
+}
+
+function nightKeys(): string[] {
+  const out: string[] = [];
+  const last = nightOf(Date.now());
+  const [y, m, d] = last.split('-').map(Number);
+  for (let i = 0; i < 9; i++) out.push(dayKey(new Date(y!, m! - 1, d! - i)));
+  return out;
+}
+
+function files(day: string, index: number): NightFile[] {
+  const out: NightFile[] = [];
+  for (let h = 0; h < 18; h++) {
+    const startMs = at(day, (18 + h) % 24);
+    const stamp = new Date(startMs).toISOString().slice(0, 13).replace(/[-T]/g, '');
+    out.push({ kind: 'raw', name: `night-${stamp.slice(0, 8)}T${stamp.slice(8)}Z.txt.gz`, bytes: 22e6 + ((h * 7 + index) % 5) * 1.3e6, url: '#', startMs });
+    out.push({ kind: 'state', name: `state-${stamp.slice(0, 8)}T${stamp.slice(8)}Z.jsonl.gz`, bytes: 2.1e6, url: '#', startMs });
+  }
+  return out;
+}
+
+function summary(day: string, index: number): NightSummary {
+  const random = rng(97 + index * 13);
+  const fromMs = at(day, 18);
+  const toMs = at(day, 12);
+  const n = (toMs - fromMs) / (BIN_S * 1000);
+  const inMs = at(day, 23, (index * 11) % 40);
+  const outMs = at(day, 6, 40 + ((index * 7) % 25));
+  const exit: [number, number] = [at(day, 3, 12), at(day, 3, 18)];
+  const x: number[] = [];
+  const series: Record<string, (number | null)[]> = { x };
+  const keys = ['bedC', 'targetLevel', 'currentLevel', 'hr', 'br', 'hrv'];
+  for (const side of ['left', 'right']) for (const k of keys) series[`${side}.${k}`] = [];
+  const bedtime = at(day, 22, 30);
+  const night = at(day, 23, 30);
+  const dawn = at(day, 3, 30);
+  const off = at(day, 7, 0);
+  const walk: Record<string, number> = {};
+  const wander = (key: string, scale: number) => {
+    walk[key] = (walk[key] ?? 0) * 0.92 + (random() - 0.5) * scale;
+    return walk[key]!;
+  };
+  for (let i = 0; i < n; i++) {
+    const t = fromMs + i * BIN_S * 1000;
+    x.push(t / 1000);
+    const inBed = t >= inMs && t < outMs && !(t >= exit[0] && t < exit[1]);
+    const share = Math.min(Math.max((t - inMs) / (outMs - inMs), 0), 1);
+    for (const [s, side] of ['left', 'right'].entries()) {
+      const target = t < bedtime - 30 * 60000 || t >= off ? null : t < night ? -10 : t < dawn ? -50 : 0;
+      series[`${side}.targetLevel`]!.push(target);
+      series[`${side}.currentLevel`]!.push(target === null ? null : target + wander(`${side}c`, 2));
+      series[`${side}.bedC`]!.push(Math.round((inBed ? 31.2 - 1.2 * Math.sin(share * Math.PI) : 24.6) * 10 + wander(`${side}b`, 1.2)) / 10);
+      series[`${side}.hr`]!.push(inBed ? Math.round((58 + s * 2 - 6 * Math.sin(share * Math.PI) + wander(`${side}h`, 2.4)) * 10) / 10 : null);
+      series[`${side}.br`]!.push(inBed ? Math.round((14.2 + s * 0.6 - 1.1 * Math.sin(share * Math.PI) + wander(`${side}r`, 0.5)) * 10) / 10 : null);
+      series[`${side}.hrv`]!.push(inBed ? Math.round((48 + 16 * Math.sin(share * Math.PI) + wander(`${side}v`, 8)) * 10) / 10 : null);
+    }
+  }
+  const stretches: [number, number][] = [
+    [inMs, exit[0]],
+    [exit[1], outMs],
+  ];
+  const inBedMs = outMs - inMs - (exit[1] - exit[0]);
+  const bed = { inBedMs, exits: 1, stretches, inMs, outMs };
+  const fileList = files(day, index);
+  const gaps: [number, number][] = index % 3 === 0 ? [[at(day, 3, 41), at(day, 3, 43)]] : [];
+  return {
+    night: day,
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    rawBytes: fileList.filter((f) => f.kind === 'raw').reduce((a, f) => a + f.bytes, 0),
+    stateBytes: fileList.filter((f) => f.kind === 'state').reduce((a, f) => a + f.bytes, 0),
+    files: fileList,
+    records: 2_140_000 + index * 3100,
+    window: { fromMs, toMs, binSeconds: BIN_S },
+    coverage: { minutes: 1080, covered: 1080 - gaps.length * 2, ratio: gaps.length ? 0.998 : 1, gaps },
+    inBed: { source: 'sessions', sides: { left: bed, right: { ...bed, inMs: inMs + 12 * 60000, stretches: [[inMs + 12 * 60000, outMs + 35 * 60000]], outMs: outMs + 35 * 60000, inBedMs: outMs - inMs + 23 * 60000, exits: 0 }, bed } },
+    markers: [
+      [at(day, 22, 0), 'Heating left on'],
+      [at(day, 6, 30), 'Alarm left'],
+      [at(day, 7, 0), 'Heating left off'],
+    ],
+    sources: { state: true, metrics: 'archive', eightSleep: false },
+    gapsLog: gaps.map(([a]) => ({ ms: a, text: 'raw: stream stalled, reconnected after 110 s' })),
+    series,
+  };
+}
+
+function head(s: NightSummary): NightHead {
+  const { series: _series, gapsLog: _gapsLog, ...rest } = s;
+  return { ...rest, gapCount: s.coverage.gaps.length };
+}
+
+const cache = new Map<string, NightSummary>();
+function nightSummary(day: string): NightSummary | undefined {
+  const index = nightKeys().indexOf(day);
+  if (index < 0) return undefined;
+  if (!cache.has(day)) cache.set(day, summary(day, index));
+  return cache.get(day);
+}
+
+function status(): LoggerStatus {
+  const now = Date.now();
+  return {
+    nowMs: now,
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    revision: 'cfeb8be',
+    recording: true,
+    health: {
+      ok: true,
+      problems: [],
+      lastRecordAgeSeconds: 1.2,
+      rawConnected: true,
+      eventsConnected: true,
+      eventsLineAgeSeconds: 6,
+      staleAfterSeconds: 120,
+      freeBytes: 112e9,
+      minFreeBytes: 5e9,
+      uptimeSeconds: 3.2 * 86400,
+      gapsSinceStart: 2,
+      lastError: null,
+      hubArchive: { lastError: null, sessions: now / 1000 - 400 },
+      eightSleep: { enabled: false },
+    },
+    rawMBLastHour: 41.2,
+    rawMBToday: 512.4,
+    rawMBPerHourToday: 41.0,
+    rawFiles: 412,
+    rawBytesTotal: 9.6e9,
+    recentGaps: [
+      { ms: now - 26 * 3600000, text: 'raw: stream stalled, reconnected after 110 s' },
+      { ms: now - 5 * 3600000, text: 'events: hub restarted (update), resumed' },
+    ],
+    lastMetricsDay: nightKeys()[2]!,
+    lastEightSleepDay: null,
+  };
+}
+
+function hub(): HubDiagnostics {
+  return {
+    loggerNowMs: Date.now(),
+    adminEnabled: true,
+    errors: {},
+    clockOffsetMs: 180,
+    checks: [
+      { name: 'Hub', ok: true, value: '0.4.0, control mode', detail: null },
+      { name: 'Bed controller (frank)', ok: true, value: 'Up', detail: 'heartbeat 2 s ago, connected' },
+      { name: 'Sensor messages (NATS)', ok: true, value: 'Connected', detail: 'last 1 s ago' },
+      { name: 'Water', ok: true, value: 'OK', detail: '82 %' },
+      { name: 'Left sensors', ok: true, value: 'Good', detail: 'bed 30.8 °C, water 27.9 °C' },
+      { name: 'Right sensors', ok: true, value: 'Good', detail: 'bed 25.1 °C, water 27.8 °C' },
+      { name: 'Hub clock', ok: true, value: 'Trusted', detail: 'NTP synced' },
+      { name: 'Base', ok: true, value: 'Connected', detail: null },
+      { name: 'Speaker', ok: true, value: 'Connected', detail: null },
+      { name: 'Room', ok: null, value: '21.4 °C', detail: '48 % humidity' },
+    ],
+  };
+}
+
+const update: LoggerUpdateView = {
+  adminEnabled: true,
+  status: { version: '0.4.0', channel: 'stable', previous: '0.3.2', last: { result: 'installed', to: '0.4.0', atMs: Date.now() - 6 * 86400000 } },
+  offer: { checkedMs: Date.now() - 3600000, channel: 'stable', release: { version: '0.4.0', newer: false }, error: null },
+  job: { kind: null, step: null, running: false, error: null, result: null },
+};
+
+export function loggerFixture(path: string): unknown {
+  if (path === '/api/status') return status();
+  if (path === '/api/nights') return { timeZone: 'UTC', nights: nightKeys().map((d) => head(nightSummary(d)!)) };
+  if (path.startsWith('/api/night/')) return nightSummary(path.slice('/api/night/'.length));
+  if (path === '/api/hub') return hub();
+  if (path.startsWith('/api/hub/update')) return update;
+  return undefined;
+}
