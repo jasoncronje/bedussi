@@ -19,6 +19,7 @@ import { Screen } from '@/components/Screen';
 import { Caps, T } from '@/components/Text';
 import { useBed } from '@/components/useBed';
 import { useNow } from '@/components/useNow';
+import { useDesktopScale } from '@/desktop/useDesktop';
 import { numeral, useTheme } from '@/design';
 import { LoggerChecks, LoggerUpdates, useLoggerUpdates } from '@/web/HubLogger';
 
@@ -35,6 +36,8 @@ export default function HubScreen() {
   const now = useNow();
   /** On the web the logger updates the hub (the browser can't fetch GitHub releases itself). */
   const viaLogger = useLoggerUpdates();
+  /** The desktop layout: the version and its updates on the left; status, checks and tools on the right. */
+  const desk = useDesktopScale();
 
   const { refresh, loadDevices } = model;
   const hasDevices = model.devices !== null;
@@ -113,9 +116,91 @@ export default function HubScreen() {
 
   const tabular = { fontVariant: ['tabular-nums' as const] };
 
+  // MARK: Parts
+
+  const versionAndUpdates = (
+    <>
+        <View style={styles.header}>
+          <Caps>{hub.hubName ?? state?.hub.name ?? ''}</Caps>
+          <View style={styles.versionLine}>
+            <T style={[numeral(44, 'semibold'), { flexShrink: 1 }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>
+              {version ? versionCore(version) : versionString === '' ? '–' : versionString}
+            </T>
+            <T variant="subheadline" weight="semibold" tone="dim" numberOfLines={1}>
+              {versionDetail}
+            </T>
+          </View>
+          <View style={styles.health}>
+            <View style={[styles.dot, { backgroundColor: health.color }]} accessibilityElementsHidden importantForAccessibility="no" />
+            <T variant="subheadline" tone="dim">
+              {health.text}
+            </T>
+          </View>
+        </View>
+
+        {viaLogger ? (
+          <LoggerUpdates />
+        ) : model.hasUpdates ? (
+          <>
+            <SectionLabel>Updates</SectionLabel>
+            <UpdatePanel confirmInstall={setConfirmingInstall} confirmRollback={() => setConfirmingRollback(true)} />
+          </>
+        ) : null}
+    </>
+  );
+
+  const statusAndTools = (
+    <>
+        <SectionLabel first={desk}>Status</SectionLabel>
+        <Panel>
+          <Row title="Bed controller" subtitle={frankDetail} showsLine={false} trailing={<T>{frankStatus}</T>} />
+          <Row title="Clock" subtitle={clockDetail} trailing={<T style={tabular}>{clockStatus}</T>} />
+          {storage ? <Row title="Storage" subtitle={storageDetail} trailing={<T style={tabular}>{byteCount(storage.stats.fileBytes)}</T>} /> : null}
+          {model.logs ? <Row title="Running since" trailing={<T style={tabular}>{dayMonthTime(new Date(model.logs.startedMs))}</T>} /> : null}
+        </Panel>
+
+        <LoggerChecks />
+
+        <SectionLabel>Tools</SectionLabel>
+        <Panel>
+          {model.hasLogs ? <LinkRow title="Logs" icon="text.alignleft" showsLine={false} href="/hub/logs" /> : null}
+          <LinkRow
+            title="Paired phones"
+            icon="iphone"
+            showsLine={model.hasLogs}
+            href="/hub/devices"
+            value={model.devices ? String(model.devices.devices.length) : null}
+          />
+          <Tap onPress={() => void exportData()} disabled={isExporting} accessibilityRole="button">
+            <Row
+              title="Export data"
+              subtitle="One SQLite file"
+              icon="square.and.arrow.up"
+              trailing={isExporting ? <ActivityIndicator color={colors.dim} /> : null}
+            />
+          </Tap>
+          <Row
+            title="Restart the hub"
+            icon="arrow.clockwise"
+            trailing={
+              <Action
+                title={model.isRestarting ? 'Restarting' : 'Restart'}
+                onPress={() => setConfirmingRestart(true)}
+                disabled={model.isRestarting || model.isInstalling || isOffline}
+              />
+            }
+          />
+        </Panel>
+        <T variant="footnote" tone="dim" style={styles.footer}>
+          Restarting or updating never switches the bed off. It keeps its setting until the hub is back.
+        </T>
+    </>
+  );
+
   return (
     <Screen
       title="Hub"
+      desktopWide
       refreshControl={
         <RefreshControl
           refreshing={isRefreshing}
@@ -127,76 +212,17 @@ export default function HubScreen() {
         />
       }
     >
-      <View style={styles.header}>
-        <Caps>{hub.hubName ?? state?.hub.name ?? ''}</Caps>
-        <View style={styles.versionLine}>
-          <T style={[numeral(44, 'semibold'), { flexShrink: 1 }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>
-            {version ? versionCore(version) : versionString === '' ? '–' : versionString}
-          </T>
-          <T variant="subheadline" weight="semibold" tone="dim" numberOfLines={1}>
-            {versionDetail}
-          </T>
+      {desk ? (
+        <View style={styles.columns}>
+          <View style={styles.column}>{versionAndUpdates}</View>
+          <View style={styles.column}>{statusAndTools}</View>
         </View>
-        <View style={styles.health}>
-          <View style={[styles.dot, { backgroundColor: health.color }]} accessibilityElementsHidden importantForAccessibility="no" />
-          <T variant="subheadline" tone="dim">
-            {health.text}
-          </T>
-        </View>
-      </View>
-
-      {viaLogger ? (
-        <LoggerUpdates />
-      ) : model.hasUpdates ? (
+      ) : (
         <>
-          <SectionLabel>Updates</SectionLabel>
-          <UpdatePanel confirmInstall={setConfirmingInstall} confirmRollback={() => setConfirmingRollback(true)} />
+          {versionAndUpdates}
+          {statusAndTools}
         </>
-      ) : null}
-
-      <SectionLabel>Status</SectionLabel>
-      <Panel>
-        <Row title="Bed controller" subtitle={frankDetail} showsLine={false} trailing={<T>{frankStatus}</T>} />
-        <Row title="Clock" subtitle={clockDetail} trailing={<T style={tabular}>{clockStatus}</T>} />
-        {storage ? <Row title="Storage" subtitle={storageDetail} trailing={<T style={tabular}>{byteCount(storage.stats.fileBytes)}</T>} /> : null}
-        {model.logs ? <Row title="Running since" trailing={<T style={tabular}>{dayMonthTime(new Date(model.logs.startedMs))}</T>} /> : null}
-      </Panel>
-
-      <LoggerChecks />
-
-      <SectionLabel>Tools</SectionLabel>
-      <Panel>
-        {model.hasLogs ? <LinkRow title="Logs" icon="text.alignleft" showsLine={false} href="/hub/logs" /> : null}
-        <LinkRow
-          title="Paired phones"
-          icon="iphone"
-          showsLine={model.hasLogs}
-          href="/hub/devices"
-          value={model.devices ? String(model.devices.devices.length) : null}
-        />
-        <Tap onPress={() => void exportData()} disabled={isExporting} accessibilityRole="button">
-          <Row
-            title="Export data"
-            subtitle="One SQLite file"
-            icon="square.and.arrow.up"
-            trailing={isExporting ? <ActivityIndicator color={colors.dim} /> : null}
-          />
-        </Tap>
-        <Row
-          title="Restart the hub"
-          icon="arrow.clockwise"
-          trailing={
-            <Action
-              title={model.isRestarting ? 'Restarting' : 'Restart'}
-              onPress={() => setConfirmingRestart(true)}
-              disabled={model.isRestarting || model.isInstalling || isOffline}
-            />
-          }
-        />
-      </Panel>
-      <T variant="footnote" tone="dim" style={styles.footer}>
-        Restarting or updating never switches the bed off. It keeps its setting until the hub is back.
-      </T>
+      )}
 
       <Dialog
         visible={confirmingInstall !== null}
@@ -253,4 +279,6 @@ const styles = StyleSheet.create({
   health: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   dot: { width: 8, height: 8, borderRadius: 4 },
   footer: { paddingTop: 14, paddingHorizontal: 20 },
+  columns: { flexDirection: 'row', gap: 32, alignItems: 'flex-start' },
+  column: { flex: 1, minWidth: 0 },
 });
