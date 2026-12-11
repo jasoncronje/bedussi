@@ -285,7 +285,7 @@ Each second the hub decides whether to trust the clock (`crates/bedussi-hub/src/
 | Before 2026-12-01 UTC (a build floor) | `beforeBuild` | no |
 | timesyncd has synced since boot | `ntp` | yes |
 | Before the time saved in `DIR/clock` (saved hourly while synced) | `beforeLastSeen` | no |
-| Less than 5 minutes since the hub started | `waitingForNtp` | no |
+| Less than 5 minutes since the Pod booted (not since the hub program started) | `waitingForNtp` | no |
 | Otherwise: the RTC's time, unconfirmed | `unsynced` | yes |
 
 While the clock is not trusted, nothing scheduled runs: no phases, warm-ups, alarms, nap or Cool fast endings, or snoozes. The hub sends frank nothing, so a side that is on stays as it is and frank switches it off when the duration it last got runs out. Commands from the app still work. The time that passes is not replayed once the clock is trusted: the hub applies the current phase. The one exception is an alarm due while the program was down or restarting (a reboot waits for NTP): it rings late at the first trusted tick, within its 30 minutes.

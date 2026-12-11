@@ -16,8 +16,11 @@
 //!    `DIR/clock`.
 //! 3. Before the time last saved in `DIR/clock`: not trusted
 //!    (`beforeLastSeen`).
-//! 4. Less than [`NTP_WAIT_MS`] since the hub started: not trusted
-//!    (`waitingForNtp`), in case NTP is about to correct it.
+//! 4. Less than [`NTP_WAIT_MS`] since the Pod booted (`/proc/uptime`): not
+//!    trusted (`waitingForNtp`), in case NTP is about to correct it. Counted
+//!    from the boot, not from the start of this program: NTP had its chance
+//!    since then, so a restart of the hub on a Pod without internet does
+//!    not hold the schedules again.
 //! 5. Otherwise trusted on the RTC's word (`unsynced`): the internet may be
 //!    down, and the clock has passed both checks above.
 //!
@@ -36,7 +39,7 @@ use crate::files;
 pub const SYNCED_MARKER: &str = "/run/systemd/timesync/synchronized";
 /// 2026-12-01T00:00:00Z. Raise it now and then; never lower it.
 pub const BUILT_AFTER_MS: i64 = 1_796_083_200_000;
-/// How long after start an unsynced clock waits for NTP before it is used.
+/// How long after the boot an unsynced clock waits for NTP before it is used.
 pub const NTP_WAIT_MS: i64 = 5 * 60_000;
 /// Wall time that moves this much more or less than real time is a jump.
 pub const JUMP_MS: i64 = 2_000;
@@ -84,6 +87,9 @@ pub struct Guard {
     last_seen_ms: i64,
     /// Monotonic ms of the first check.
     started: Option<i64>,
+    /// How long the Pod had been up by then (ms; 0 when not known, which
+    /// waits the full time).
+    up_before_ms: i64,
     /// (monotonic, wall) of the last check.
     prev: Option<(i64, i64)>,
     view: ClockView,
@@ -100,7 +106,15 @@ impl Guard {
                 .and_then(|s| s.trim().parse().ok())
                 .unwrap_or(0);
         }
-        g
+        g.up_for(uptime_ms().unwrap_or(0))
+    }
+
+    /// The Pod had been up for `ms` when this guard began, so that much of
+    /// the wait for NTP is over.
+    #[must_use]
+    pub fn up_for(mut self, ms: i64) -> Guard {
+        self.up_before_ms = ms.max(0);
+        self
     }
 
     /// No stamp file; `synced_path` absent means never NTP-synced.
@@ -111,6 +125,7 @@ impl Guard {
             ntp_wait_ms,
             last_seen_ms: 0,
             started: None,
+            up_before_ms: 0,
             prev: None,
             view: ClockView {
                 trusted: false,
@@ -160,7 +175,7 @@ impl Guard {
             Reason::Ntp
         } else if wall < self.last_seen_ms {
             Reason::BeforeLastSeen
-        } else if mono - started < self.ntp_wait_ms {
+        } else if self.up_before_ms.saturating_add(mono - started) < self.ntp_wait_ms {
             Reason::WaitingForNtp
         } else {
             Reason::Unsynced
@@ -174,6 +189,19 @@ impl Guard {
         self.view.ntp_synced = synced;
         Check { trusted, jump_ms }
     }
+}
+
+/// How long ago the Pod booted (ms), from `/proc/uptime`. `None` where
+/// there is none (not Linux).
+fn uptime_ms() -> Option<i64> {
+    parse_uptime(&std::fs::read_to_string("/proc/uptime").ok()?)
+}
+
+/// `/proc/uptime` is "seconds-up seconds-idle", each with two decimals.
+fn parse_uptime(s: &str) -> Option<i64> {
+    let (secs, frac) = s.split_whitespace().next()?.split_once('.')?;
+    let (secs, frac): (i64, i64) = (secs.parse().ok()?, frac.get(..2)?.parse().ok()?);
+    (secs >= 0 && frac >= 0).then(|| secs.saturating_mul(1000).saturating_add(frac * 10))
 }
 
 #[cfg(test)]
@@ -220,6 +248,42 @@ mod tests {
         assert!(!g.evaluate(NOW + NTP_WAIT_MS - 1, NTP_WAIT_MS - 1, false).trusted);
         assert!(g.evaluate(NOW + NTP_WAIT_MS, NTP_WAIT_MS, false).trusted);
         assert_eq!(g.view().reason, Reason::Unsynced);
+    }
+
+    #[test]
+    fn a_restart_long_after_the_boot_does_not_wait_again() {
+        // No internet, the hub killed an hour after the boot: NTP had its
+        // five minutes long ago.
+        let mut g = guard().up_for(60 * 60_000);
+        assert!(g.evaluate(NOW, 0, false).trusted);
+        assert_eq!(g.view().reason, Reason::Unsynced);
+    }
+
+    #[test]
+    fn a_restart_soon_after_the_boot_waits_out_the_rest() {
+        // Killed two minutes after the boot: three minutes are left.
+        let mut g = guard().up_for(2 * 60_000);
+        let left = NTP_WAIT_MS - 2 * 60_000;
+        assert!(!g.evaluate(NOW, 0, false).trusted);
+        assert_eq!(g.view().reason, Reason::WaitingForNtp);
+        assert!(!g.evaluate(NOW + left - 1, left - 1, false).trusted);
+        assert!(g.evaluate(NOW + left, left, false).trusted);
+        // The time since the boot does not make a clock that is behind
+        // the last saved time any better.
+        let mut g = guard().up_for(60 * 60_000);
+        g.last_seen_ms = NOW + DAY;
+        assert!(!g.evaluate(NOW, 0, false).trusted);
+        assert_eq!(g.view().reason, Reason::BeforeLastSeen);
+    }
+
+    #[test]
+    fn uptime_is_read_from_proc() {
+        assert_eq!(parse_uptime("350735.47 234388.90\n"), Some(350_735_470));
+        assert_eq!(parse_uptime("0.00 0.00\n"), Some(0));
+        assert_eq!(parse_uptime(""), None);
+        assert_eq!(parse_uptime("soon 1.0"), None);
+        assert_eq!(parse_uptime("-1.00 1.00"), None);
+        assert_eq!(parse_uptime("12 1.00"), None);
     }
 
     #[test]

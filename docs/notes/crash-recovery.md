@@ -80,8 +80,10 @@ manual turn-on times for night start (`schedule.rs` `manual_on`), a preview.
    connected" (`control.rs:268`).
 4. 1 s: first scheduler tick. The clock guard decides whether schedules run
    (`clock.rs`). After a kill with NTP synced: trusted at once (the timesyncd
-   marker in `/run` survives). After a reboot: until NTP syncs, or 5 minutes
-   on the RTC alone. While not trusted, nothing scheduled runs (`hold`,
+   marker in `/run` survives). After a kill without NTP (no internet):
+   trusted at once on the RTC, if the boot was 5 minutes ago or more.
+   After a reboot: until NTP syncs, or 5 minutes after the boot on the RTC
+   alone. While not trusted, nothing scheduled runs (`hold`,
    `schedule.rs:1346`); alarms missed in the gap still ring at the first
    trusted tick (test `catch_up_waits_for_a_trusted_clock`).
 5. Whatever the tick wants goes to frank; if frank is not connected yet the
@@ -113,9 +115,13 @@ does not read the status.
    sent. A check of frank's reported level against the applied one would
    cover both.
 3. ~~Crash loop stops recovery.~~ **Fixed**, see "A crash loop" below.
-4. **Clock without NTP after a kill.** Rule 4 of `clock.rs` counts 5 minutes
-   from the process start, not the boot, so on a hub without internet every
-   restart holds the schedule for 5 minutes. Missed alarms ring when it ends.
+4. ~~Clock without NTP after a kill.~~ **Fixed.** Rule 4 of `clock.rs`
+   counted its 5 minutes from the process start, so on a hub without
+   internet every restart held the schedule for 5 minutes. It now counts
+   from the boot (`/proc/uptime`): a restart more than 5 minutes after the
+   boot trusts the RTC at once. Tests:
+   `a_restart_long_after_the_boot_does_not_wait_again`,
+   `a_restart_soon_after_the_boot_waits_out_the_rest`.
 5. A stop or snooze from the app is saved at the next tick (up to 1 s). A
    crash inside that second rings the alarm again after the restart.
 6. After a failed send the scheduler sleeps 9 s (`main.rs:230-232`), so at start,
