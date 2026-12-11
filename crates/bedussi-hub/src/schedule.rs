@@ -417,9 +417,13 @@ pub struct Buzz {
     pub at_ms: i64,
 }
 
-/// How long an alarm rings: frank vibrates this long unless told to stop
-/// (`stopAlarm`), and the speaker sounds this long.
+/// How long one vibration command lasts. An alarm rings longer: the hub
+/// sends another before this runs out, until the alarm is stopped or
+/// [`RING_MS`] passes.
 pub const BUZZ_SECONDS: u32 = 180;
+/// An alarm rings (vibrates and sounds) until stopped, snoozed or this
+/// long after it started, so a bed nobody stops does not vibrate all day.
+const RING_MS: i64 = 30 * MINUTE_MS;
 /// A buzz frank missed is retried for this long after the alarm rang.
 const BUZZ_RETRY_MS: i64 = 2 * MINUTE_MS;
 
@@ -505,6 +509,8 @@ struct Ringing {
     ring: Ring,
     buzz: Buzz,
     until: i64,
+    /// When frank's last vibration command runs out; the next is sent then.
+    next_ms: i64,
 }
 
 /// What survives a restart: the profiles, the time zone, tap actions and
@@ -1008,9 +1014,21 @@ impl Scheduler {
         }
     }
 
-    /// Vibrations that rang out by `now` end their alarms.
+    /// Vibrations that rang out by `now` end their alarms. One still ringing
+    /// whose vibration ran out vibrates again. A rising pattern rose once
+    /// already, so it carries on as `double` rather than starting low again.
     fn run_ringing(&mut self, now: i64) {
         let mut over: Vec<String> = Vec::new();
+        for r in self.ringing.iter_mut().flatten() {
+            if now < r.until && now >= r.next_ms {
+                let seconds = Self::buzz_seconds(now, r.until);
+                r.next_ms = now + i64::from(seconds) * 1000;
+                if r.ring.vibrates {
+                    let pattern = if r.buzz.pattern == "rise" { "double".to_owned() } else { r.buzz.pattern.clone() };
+                    self.buzzes.push(Buzz { pattern, seconds, at_ms: now, ..r.buzz.clone() });
+                }
+            }
+        }
         for slot in &mut self.ringing {
             if slot.as_ref().is_some_and(|r| now >= r.until)
                 && let Some(r) = slot.take()
@@ -1026,13 +1044,26 @@ impl Scheduler {
 
     // MARK: Alarms and taps
 
+    /// Rings for the buzz's own length (a preview).
     fn ring(&mut self, ring: Ring, buzz: Buzz) {
         let until = buzz.at_ms + i64::from(buzz.seconds) * 1000;
+        self.ring_until(ring, buzz, until);
+    }
+
+    /// Rings until `until`, sending vibrations again as each runs out.
+    fn ring_until(&mut self, ring: Ring, buzz: Buzz, until: i64) {
+        let next_ms = buzz.at_ms + i64::from(buzz.seconds) * 1000;
         let side = side_index(buzz.side);
         if ring.vibrates {
             self.buzzes.push(buzz.clone());
         }
-        self.ringing[side] = Some(Ringing { ring, buzz, until });
+        self.ringing[side] = Some(Ringing { ring, buzz, until, next_ms });
+    }
+
+    /// A buzz from `now` for at most [`BUZZ_SECONDS`], ending by `until`.
+    fn buzz_seconds(now: i64, until: i64) -> u32 {
+        let left = (until - now + 999).div_euclid(1000);
+        u32::try_from(left.clamp(1, i64::from(BUZZ_SECONDS))).unwrap_or(BUZZ_SECONDS)
     }
 
     /// The alarm the speaker should sound now: of those ringing with a
@@ -1088,9 +1119,9 @@ impl Scheduler {
                 }
             } else if r.ring.vibrates {
                 // Someone else's alarm: frank's stop has no side, so ring it again.
-                let seconds = u32::try_from((r.until - now).div_euclid(1000)).unwrap_or(1).max(1);
+                let seconds = Self::buzz_seconds(now, r.until);
                 let buzz = Buzz { seconds, at_ms: now, ..r.buzz.clone() };
-                self.ring(r.ring, buzz);
+                self.ring_until(r.ring, buzz, r.until);
             } else {
                 // Sound only: nothing to ring again, it carries on.
                 self.ringing[side_index(side)] = Some(r);
@@ -1255,7 +1286,8 @@ impl Scheduler {
         self.snoozes = later;
         for (ring, buzz) in due {
             eprintln!("bedussi-hub: snoozed alarm {} rings again", ring.alarm);
-            self.ring(ring, buzz);
+            let until = buzz.at_ms + RING_MS;
+            self.ring_until(ring, buzz, until);
         }
     }
 
@@ -1323,6 +1355,7 @@ impl Scheduler {
         }
         for r in self.ringing.iter_mut().flatten() {
             r.until += by_ms;
+            r.next_ms += by_ms;
             r.buzz.at_ms += by_ms;
         }
         for (_, b) in &mut self.snoozes {
@@ -1427,7 +1460,7 @@ impl Scheduler {
                         let (intensity, pattern) = (alarm.vibration_intensity, alarm.vibration_pattern.clone());
                         for &side in self.stored.profiles[pi].zone.sides() {
                             let buzz = Buzz { side, intensity, pattern: pattern.clone(), seconds: BUZZ_SECONDS, at_ms: fire };
-                            self.ring(ring.clone(), buzz);
+                            self.ring_until(ring.clone(), buzz, fire + RING_MS);
                         }
                     }
                     let alarm = &self.stored.profiles[pi].alarms[ai];
@@ -1868,7 +1901,7 @@ pub(crate) mod tests {
         assert_eq!(s.tap(double, Some(0), at(8, 6, 59), LIMITS), None);
         s.tick(at(8, 7, 0), LIMITS);
         assert_eq!(s.take_buzzes().len(), 1);
-        assert_eq!(s.view().alarm_ringing_until_ms, [Some(at(8, 7, 3)), None]);
+        assert_eq!(s.view().alarm_ringing_until_ms, [Some(at(8, 7, 30)), None]);
         // The other side's tap does not stop it.
         assert_eq!(s.tap(tap(Side::Right, Gesture::Double), Some(0), at(8, 7, 1), LIMITS), None);
         assert_eq!(s.tap(double, Some(0), at(8, 7, 1), LIMITS), Some(TapEffect::StopAlarm));
@@ -1878,7 +1911,42 @@ pub(crate) mod tests {
         let mut s = scheduler(at(8, 6, 58));
         s.save_profile(alex("left"), LIMITS).unwrap();
         s.tick(at(8, 7, 0), LIMITS);
-        assert_eq!(s.tap(double, Some(0), at(8, 7, 3), LIMITS), None);
+        assert_eq!(s.tap(double, Some(0), at(8, 7, 30), LIMITS), None);
+    }
+
+    #[test]
+    fn an_alarm_vibrates_until_stopped_or_the_limit() {
+        let mut s = scheduler(at(8, 6, 58));
+        s.save_profile(alex("left"), LIMITS).unwrap();
+        s.tick(at(8, 7, 0), LIMITS);
+        let first = s.take_buzzes();
+        assert_eq!((first.len(), first[0].seconds), (1, BUZZ_SECONDS));
+        let rise = first[0].pattern == "rise";
+        // Each vibration runs out after 3 minutes; the next follows at once.
+        run(&mut s, at(8, 7, 1), at(8, 7, 2));
+        assert!(s.take_buzzes().is_empty());
+        s.tick(at(8, 7, 3), LIMITS);
+        let again = s.take_buzzes();
+        assert_eq!((again.len(), again[0].at_ms, again[0].seconds), (1, at(8, 7, 3), BUZZ_SECONDS));
+        if rise {
+            assert_eq!(again[0].pattern, "double", "a rise rises once");
+        }
+        // Left alone it stops after 30 minutes: 10 vibrations in all.
+        let mut n = 1 + again.len();
+        for m in 4..=40 {
+            s.tick(at(8, 7, m), LIMITS);
+            n += s.take_buzzes().len();
+        }
+        assert_eq!(n, 10);
+        assert_eq!(s.view().alarm_ringing_until_ms, [None, None]);
+        // A double tap stops it for good.
+        let mut s = scheduler(at(8, 6, 58));
+        s.save_profile(alex("left"), LIMITS).unwrap();
+        s.tick(at(8, 7, 0), LIMITS);
+        s.take_buzzes();
+        assert_eq!(s.tap(tap(Side::Left, Gesture::Double), Some(0), at(8, 7, 5), LIMITS), Some(TapEffect::StopAlarm));
+        run(&mut s, at(8, 7, 6), at(8, 7, 40));
+        assert!(s.take_buzzes().is_empty());
     }
 
     #[test]
@@ -1896,8 +1964,8 @@ pub(crate) mod tests {
         assert_eq!(s.tap(tap(Side::Left, Gesture::Double), Some(0), now, LIMITS), Some(TapEffect::StopAlarm));
         let again = s.take_buzzes();
         assert_eq!(again.len(), 1);
-        assert_eq!((again[0].side, again[0].seconds, again[0].at_ms), (Side::Right, 120, now));
-        assert_eq!(s.view().alarm_ringing_until_ms, [None, Some(at(8, 7, 3))]);
+        assert_eq!((again[0].side, again[0].seconds, again[0].at_ms), (Side::Right, 180, now));
+        assert_eq!(s.view().alarm_ringing_until_ms, [None, Some(at(8, 7, 30))]);
     }
 
     #[test]
@@ -2009,7 +2077,7 @@ pub(crate) mod tests {
         assert_eq!(s.alarm_sound(at(8, 6, 59)), None);
         s.tick(at(8, 7, 0), LIMITS);
         assert_eq!(s.take_buzzes().len(), 2);
-        let sound = Some(("W1".to_owned(), "chimes".to_owned(), at(8, 7, 3)));
+        let sound = Some(("W1".to_owned(), "chimes".to_owned(), at(8, 7, 30)));
         assert_eq!(sound_of(&s, at(8, 7, 1)), sound);
         // The app's stop ends it.
         s.alarm_stopped();
@@ -2025,8 +2093,8 @@ pub(crate) mod tests {
         let mut s = scheduler(at(8, 6, 58));
         s.save_profile(sounding("left", "ocean"), LIMITS).unwrap();
         s.tick(at(8, 7, 0), LIMITS);
-        assert!(s.alarm_sound(at(8, 7, 2)).is_some());
-        assert_eq!(s.alarm_sound(at(8, 7, 3)), None);
+        assert!(s.alarm_sound(at(8, 7, 29)).is_some());
+        assert_eq!(s.alarm_sound(at(8, 7, 30)), None);
         // Without a sound it only vibrates.
         let mut s = scheduler(at(8, 6, 58));
         s.save_profile(alex("left"), LIMITS).unwrap();
@@ -2042,7 +2110,7 @@ pub(crate) mod tests {
         s.save_profile(p, LIMITS).unwrap();
         s.tick(at(8, 7, 0), LIMITS);
         assert!(s.take_buzzes().is_empty());
-        assert_eq!(s.view().alarm_ringing_until_ms, [Some(at(8, 7, 3)), None]);
+        assert_eq!(s.view().alarm_ringing_until_ms, [Some(at(8, 7, 30)), None]);
         assert!(s.alarm_sound(at(8, 7, 1)).is_some());
         assert_eq!(s.tap(tap(Side::Left, Gesture::Double), Some(0), at(8, 7, 1), LIMITS), Some(TapEffect::StopAlarm));
         assert_eq!(s.alarm_sound(at(8, 7, 1)), None);
@@ -2059,7 +2127,7 @@ pub(crate) mod tests {
         run(&mut s, at(8, 7, 2), at(8, 7, 9));
         assert_eq!(s.alarm_sound(at(8, 7, 9)), None);
         s.tick(at(8, 7, 10), LIMITS);
-        assert_eq!(sound_of(&s, at(8, 7, 10)), Some(("W1".to_owned(), "chimes".to_owned(), at(8, 7, 13))));
+        assert_eq!(sound_of(&s, at(8, 7, 10)), Some(("W1".to_owned(), "chimes".to_owned(), at(8, 7, 40))));
     }
 
     #[test]
@@ -2077,7 +2145,7 @@ pub(crate) mod tests {
         assert_eq!(s.take_buzzes().len(), 1);
         assert_eq!(s.tap(tap(Side::Left, Gesture::Double), Some(0), at(8, 7, 1), LIMITS), Some(TapEffect::StopAlarm));
         assert!(s.take_buzzes().is_empty());
-        assert_eq!(sound_of(&s, at(8, 7, 1)), Some(("W2".to_owned(), "ocean".to_owned(), at(8, 7, 3))));
+        assert_eq!(sound_of(&s, at(8, 7, 1)), Some(("W2".to_owned(), "ocean".to_owned(), at(8, 7, 30))));
     }
 
     #[test]
@@ -2440,12 +2508,12 @@ pub(crate) mod tests {
     fn flat_once_the_alarm_rings_out() {
         let mut s = scheduler(at(8, 6, 58));
         s.save_profile(with_base("left", "A1", 1320, None, true), LIMITS).unwrap();
-        run(&mut s, at(8, 6, 58), at(8, 7, 2));
+        run(&mut s, at(8, 6, 58), at(8, 7, 29));
         assert_eq!(moved(&mut s), None);
-        s.tick(at(8, 7, 3), LIMITS);
+        s.tick(at(8, 7, 30), LIMITS);
         assert_eq!(moved(&mut s), Some((0.0, 0.0)));
         assert_eq!(s.view().alarm_ringing_until_ms, [None, None]);
-        run(&mut s, at(8, 7, 4), at(8, 8, 0));
+        run(&mut s, at(8, 7, 31), at(8, 8, 0));
         assert_eq!(moved(&mut s), None);
         // Without flatAfterAlarm it stays.
         let mut s = scheduler(at(8, 6, 58));
@@ -2502,8 +2570,8 @@ pub(crate) mod tests {
         // Any case, as the app sends UUIDs.
         assert_eq!(s.stop_alarm("w1", now), Some(TapEffect::StopAlarm));
         let again = s.take_buzzes();
-        assert_eq!((again.len(), again[0].side, again[0].seconds), (1, Side::Right, 120));
-        assert_eq!(s.view().alarm_ringing_until_ms, [None, Some(at(8, 7, 3))]);
+        assert_eq!((again.len(), again[0].side, again[0].seconds), (1, Side::Right, 180));
+        assert_eq!(s.view().alarm_ringing_until_ms, [None, Some(at(8, 7, 30))]);
         let alarms = s.view().alarms;
         assert_eq!(alarms.len(), 1);
         assert_eq!((alarms[0].id.as_str(), alarms[0].sides.clone()), ("W2", vec!["right"]));
@@ -2524,7 +2592,7 @@ pub(crate) mod tests {
         let alarms = s.view().alarms;
         assert_eq!(alarms.len(), 1);
         assert_eq!(alarms[0].sides, vec!["left", "right"]);
-        assert_eq!((alarms[0].started_at_ms, alarms[0].ringing_until_ms), (Some(at(8, 7, 0)), Some(at(8, 7, 3))));
+        assert_eq!((alarms[0].started_at_ms, alarms[0].ringing_until_ms), (Some(at(8, 7, 0)), Some(at(8, 7, 30))));
         assert_eq!(s.snooze_alarm("W1", 9, at(8, 7, 1)), Some(TapEffect::StopAlarm));
         assert_eq!(s.view().alarm_ringing_until_ms, [None, None]);
         let alarms = s.view().alarms;
@@ -2536,7 +2604,7 @@ pub(crate) mod tests {
         assert_eq!(s.snooze_alarm("W1", 9, at(8, 7, 2)), None);
         s.tick(at(8, 7, 10), LIMITS);
         assert_eq!(s.take_buzzes().len(), 2);
-        assert_eq!(s.view().alarms[0].ringing_until_ms, Some(at(8, 7, 13)));
+        assert_eq!(s.view().alarms[0].ringing_until_ms, Some(at(8, 7, 40)));
     }
 
     #[test]

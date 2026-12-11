@@ -411,7 +411,7 @@ mod tests {
         // The alarm rings once at the real 07:00, not before.
         let (_, buzzes) = hub.run(wall + 1000, at(8, 6, 59) + 59_000);
         assert_eq!(buzzes, 0);
-        let (_, buzzes) = hub.run(at(8, 7, 0), at(8, 7, 5));
+        let (_, buzzes) = hub.run(at(8, 7, 0), at(8, 7, 2));
         assert_eq!(buzzes, 1);
 
         // A jump over the alarm does not ring it.
@@ -436,6 +436,8 @@ mod tests {
         };
         let (_, buzzes) = hub.run(at(8, 6, 58), at(8, 7, 1));
         assert_eq!(buzzes, 1);
+        // It is stopped; it would otherwise ring on until stopped.
+        hub.s.alarm_stopped();
         // NTP steps it back an hour; the real 07:00 rings again, once.
         hub.step(at(8, 6, 1) + 1000, 1000);
         let (_, buzzes) = hub.run(at(8, 6, 1) + 2000, at(8, 7, 2));
