@@ -142,7 +142,12 @@ impl DeviceStatus {
                 value: value.clone(),
                 reason,
             };
-            let int = || value.parse::<i32>().map_err(|_| bad("expected an integer"));
+            // For ~25 s after the Pod boots frank reports `heatLevelL/R =
+            // null`: unknown, not an error that loses the whole status.
+            let int = || match value.as_str() {
+                "null" => Ok(None),
+                v => v.parse::<i32>().map(Some).map_err(|_| bad("expected an integer")),
+            };
             let seconds = || {
                 if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
                     return Err(bad("expected whole seconds"));
@@ -159,10 +164,10 @@ impl DeviceStatus {
             let taps =
                 || TapCounts::from_json(&value).ok_or_else(|| bad("expected {\"l\":n,\"r\":n}"));
             match key.as_str() {
-                "tgHeatLevelL" => s.left.target_level = Some(int()?),
-                "tgHeatLevelR" => s.right.target_level = Some(int()?),
-                "heatLevelL" => s.left.current_level = Some(int()?),
-                "heatLevelR" => s.right.current_level = Some(int()?),
+                "tgHeatLevelL" => s.left.target_level = int()?,
+                "tgHeatLevelR" => s.right.target_level = int()?,
+                "heatLevelL" => s.left.current_level = int()?,
+                "heatLevelR" => s.right.current_level = int()?,
                 "heatTimeL" => s.left.seconds_remaining = Some(seconds()?),
                 "heatTimeR" => s.right.seconds_remaining = Some(seconds()?),
                 "sensorLabel" => s.sensor_label = Some(value.clone()),
@@ -341,6 +346,14 @@ newKey = some = value";
         assert_eq!(s.right, SideStatus::default());
         assert_eq!(s.settings, None);
         assert_eq!(DeviceStatus::parse(b"").unwrap(), DeviceStatus::default());
+    }
+
+    #[test]
+    fn a_null_level_at_boot_is_unknown() {
+        let s = DeviceStatus::parse(b"tgHeatLevelR = 0\nheatLevelR = null\nheatTimeR = 0\nheatLevelL = -3").unwrap();
+        assert_eq!(s.right.current_level, None);
+        assert_eq!((s.right.target_level, s.right.seconds_remaining), (Some(0), Some(0)));
+        assert_eq!(s.left.current_level, Some(-3));
     }
 
     #[test]
