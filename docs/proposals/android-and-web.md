@@ -56,6 +56,6 @@ The Metal sky (`SkyRenderer.swift`) is ported as a Skia shader, which runs on An
 5. Screens at parity with iOS: temperature per side, profiles, alarms, Base, speaker, devices, updates.
 6. Container: `/v1` pass-through with pinning and the hub token, login and session, serving the Expo web export. Recording stays a separate process.
 7. Web-only logging section replacing `logger/web/`, and removing the old Hub tab.
-8. Local MCP server (stdio) on the shared client.
+8. Local MCP server (stdio) on the shared client. (Done: [`mcp/`](../../mcp/README.md).)
 9. Android release: EAS build, signed APK, install docs.
 10. Docs: README parts table, install guide, HOME-ASSISTANT note on which client to use.
