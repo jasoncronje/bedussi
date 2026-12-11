@@ -168,15 +168,48 @@ class SleepShadow(unittest.TestCase):
     def test_on_by_default_and_reported_in_health(self):
         os.environ.pop("BEDUSSI_SLEEP", None)
         bl.shadow = None
-        bl.start_shadow()
+        bl.start_shadow().join(10)  # the catch-up thread: nothing on disk, done at once
         self.assertIsNotNone(bl.shadow)
         self.assertEqual(bl.RAW_CONSUMERS[-1], bl.shadow.on_raw)
         self.assertEqual(bl.STATE_CONSUMERS[-1], bl.shadow.on_state)
         body = bl.health_report(now=1.0, free=1)[1]["sleepShadow"]
-        self.assertEqual((body["enabled"], body["epochs"], body["errors"]), (True, 0, 0))
+        self.assertEqual((body["enabled"], body["epochs"], body["errors"], body["catchingUp"]), (True, 0, 0, False))
         # Whatever the feeds hand over, the hooks do not raise.
         bl.shadow.on_raw(1, 1796972400000, "rawmem.sens.piezo", "zz")
         bl.shadow.on_state(1796972400000, "{}")
+
+    def test_the_start_does_not_wait_for_the_catch_up(self):
+        # Replaying tonight's files takes a minute; the feeds and /health start meanwhile.
+        import threading
+        import sleepdetect
+        started, go = threading.Event(), threading.Event()
+        real = sleepdetect.catch_up
+
+        def slow(sh, now=None):
+            started.set()
+            go.wait(10)
+            real(sh, now)
+        sleepdetect.catch_up = slow
+        os.environ.pop("BEDUSSI_SLEEP", None)
+        bl.shadow = None
+        try:
+            t = bl.start_shadow()  # returns while the replay is still running
+            self.assertTrue(started.wait(10))
+            self.assertTrue(t.is_alive())
+            self.assertEqual(bl.RAW_CONSUMERS[-1], bl.shadow.on_raw)
+            body = bl.health_report(now=1.0, free=1)[1]["sleepShadow"]
+            self.assertEqual((body["enabled"], body["catchingUp"]), (True, True))
+            # The live feed is taken, kept for later, and no verdict goes out yet.
+            bl.shadow.on_state(1796972400000, "{}")
+            self.assertEqual(len(bl.shadow._held), 1)
+            self.assertFalse(bl.post_verdicts({}, lambda *_: self.fail("posted while catching up")))
+        finally:
+            go.set()
+            sleepdetect.catch_up = real
+        t.join(10)
+        self.assertFalse(t.is_alive())
+        self.assertFalse(bl.health_report(now=1.0, free=1)[1]["sleepShadow"]["catchingUp"])
+        self.assertEqual(len(bl.shadow._held), 0)
 
     def test_verdicts_are_posted_to_the_hub_once_each(self):
         class Fake:

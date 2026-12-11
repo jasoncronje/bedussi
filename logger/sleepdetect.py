@@ -97,6 +97,7 @@ DAWN_PAUSE_CAP_MIN = 60
 MAX_GAP_S = 5             # a longer hole in the feed restarts a side's filters
 SPLIT_H = 12              # a night runs noon to noon (as dashboard.py)
 SAVE_EVERY_S = 300
+HOLD_MAX = 3_600          # live records kept while catching up: an hour's (a replay takes a minute), tens of MB
 
 PARAMS = {"epochSeconds": EPOCH_S, "moveRatio": MOVE_RATIO, "baselineSeconds": BASELINE_S,
           "mobileSeconds": MOBILE_SECONDS, "onsetMinutes": ONSET_MIN, "onsetMaxMobile": ONSET_MAX_MOBILE,
@@ -549,6 +550,10 @@ class Shadow:
         self.last_error = None
         self.last_epoch_at = None
         self.quiet = False        # catching up from files: no log lines
+        self.catching = False     # hold(): the live feed is kept in _held, not fed
+        self._held = deque()      # ("raw", ms, subject, hex) / ("state", ms, state), in arrival order
+        self._held_dropped = 0
+        self._replayed_state_ms = None  # the last state event a replay fed
         self._sent = None         # the verdicts last handed out
         self._start(None)
 
@@ -579,6 +584,8 @@ class Shadow:
         if not subject.endswith("piezo"):
             return
         try:
+            if self._hold(("raw", ms, subject, hexp)):
+                return
             rec = piezo_record(hexp)
             if rec:
                 with self.lock:
@@ -589,12 +596,70 @@ class Shadow:
     def on_state(self, ms, state):
         """One state event (the /v1/events `data:` JSON, text or already parsed)."""
         try:
-            if isinstance(state, (str, bytes)):
-                state = json.loads(state)
-            with self.lock:
-                self._state(ms, state)
+            if self._hold(("state", ms, state)):
+                return
+            self._take_state(ms, state)
         except Exception as e:  # noqa: BLE001
             self._fault(e)
+
+    def _take_state(self, ms, state):
+        if isinstance(state, (str, bytes)):
+            state = json.loads(state)
+        with self.lock:
+            self._state(ms, state)
+
+    # -- catching up while the live feed runs (catch_up below) --
+
+    def hold(self):
+        """From now the hooks keep what the live feed hands over instead of
+        feeding it, until release(). The logger calls this before its feeds
+        start, so a replay of tonight's files can run beside them."""
+        with self.lock:
+            self.catching = True
+
+    def _hold(self, item):
+        if not self.catching:
+            return False
+        with self.lock:
+            if not self.catching:
+                return False  # released between the two looks
+            if len(self._held) >= HOLD_MAX:
+                self._held.popleft()
+                self._held_dropped += 1
+            self._held.append(item)
+            return True
+
+    def release(self):
+        """Feeds what was held, in the order it came, then lets the hooks feed
+        again. The files a replay read and the held feed overlap: a raw second
+        already fed changes nothing (SideDetector.push), and a state event no
+        newer than the replay's last is skipped. The feeds are never blocked
+        for longer than one record."""
+        while True:
+            with self.lock:
+                if not self._held:
+                    self.catching = False
+                    dropped, self._held_dropped = self._held_dropped, 0
+                    break
+                item = self._held.popleft()
+            try:
+                if item[0] == "raw":
+                    rec = piezo_record(item[3])
+                    if rec:
+                        with self.lock:
+                            self._feed(rec[0], rec[1])
+                elif self._replayed_state_ms is None or item[1] > self._replayed_state_ms:
+                    self._take_state(item[1], item[2])
+            except Exception as e:  # noqa: BLE001 - as the hooks: never raise
+                self._fault(e)
+        if dropped:
+            self._fault(OverflowError(f"catching up took too long: {dropped} live records were not scored"))
+
+    def reset(self):
+        """Forgets the night so far (a replay that failed half-way): start from now."""
+        with self.lock:
+            self.stage, self._replayed_state_ms, self._sent = {}, None, None
+            self._start(None)
 
     def _fault(self, e):
         self.errors += 1
@@ -695,8 +760,8 @@ class Shadow:
         last call, so a stalled feed goes silent and the hub falls back."""
         with self.lock:
             by_side = self.sides if rule == DETECTOR else self.variants.get(rule)
-            if by_side is None or self.quiet:
-                return []
+            if by_side is None or self.quiet or self.catching:
+                return []  # catching up: the night so far is not known yet
             out = [v for v in (d.verdict() for d in by_side.values()) if v]
             key = [rule] + [(v["side"], v["atMs"]) for v in out]
             if key == self._sent:
@@ -734,6 +799,8 @@ class Shadow:
         """For the logger's /health: is it running? No sleep data (that page is open)."""
         now = time.time() if now is None else now
         return {"enabled": True, "detector": DETECTOR, "night": None if self.night is None else self.night.isoformat(),
+                # True from the logger's start until tonight's files are replayed (catch_up).
+                "catchingUp": self.catching,
                 "epochs": sum(d.epochs_done for d in self.sides.values()),
                 "lastEpochAgeSeconds": None if self.last_epoch_at is None else round(now - self.last_epoch_at, 1),
                 "errors": self.errors, "lastError": self.last_error}
@@ -789,7 +856,11 @@ def replay(data, night, shadow=None):
         nxt = next(states, None)
         for ms, raws in _raw_records(raw_files):
             while nxt is not None and nxt[0] <= ms:
-                sh.on_state(nxt[0], nxt[1])
+                try:
+                    sh._take_state(nxt[0], nxt[1])  # not on_state: that one holds while catching up
+                    sh._replayed_state_ms = nxt[0]
+                except Exception as e:  # noqa: BLE001 - one bad line, as on the live feed
+                    sh._fault(e)
                 nxt = next(states, None)
             if night_of(ms) != night:
                 continue  # an hour file can straddle noon
@@ -802,14 +873,26 @@ def replay(data, night, shadow=None):
 
 def catch_up(shadow, now=None):
     """At the logger's start: rebuild tonight's state from the files on disk,
-    so a restart in the night does not lose the onset."""
+    so a restart in the night does not lose the onset. Never raises.
+
+    It takes a minute for a full night, so the logger runs it in a thread
+    beside its feeds (bedussi_logger.start_shadow): after shadow.hold() the
+    hooks keep the live records, and when the files are read this feeds them
+    and lets the hooks through (shadow.release()). If the replay fails the
+    detector starts from now, with what was held."""
     now = time.time() if now is None else now
     t = time.time()
-    replay(shadow.data, night_of(int(now * 1000)), shadow)
-    n = sum(d.epochs_done for d in shadow.sides.values())
-    if n:
-        shadow.save()
-    shadow.log(f"sleep: caught up on tonight's files, {n} epochs in {time.time() - t:.1f} s")
+    try:
+        replay(shadow.data, night_of(int(now * 1000)), shadow)
+        n = sum(d.epochs_done for d in shadow.sides.values())
+        if n:
+            shadow.save()
+        shadow.log(f"sleep: caught up on tonight's files, {n} epochs in {time.time() - t:.1f} s")
+    except Exception as e:  # noqa: BLE001 - start from now instead
+        shadow.log(f"sleep: catching up failed ({type(e).__name__}: {e}); starting from now")
+        shadow.reset()
+    finally:
+        shadow.release()
 
 
 # --- Scoring against Eight Sleep ------------------------------------------------------

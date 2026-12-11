@@ -623,26 +623,31 @@ def sleepdetect_rule_names():
 
 def start_shadow():
     """Starts the sleep detector's shadow run: tonight's files first (a restart
-    in the night keeps the onset), then the live feed. It writes <data>/sleep/
-    and log lines only. A fault here never stops the recording."""
+    in the night keeps the onset), then the live feed. The files are replayed
+    in a thread (about a minute for a full night) while the feeds start, so
+    recording and /health do not wait for it; the detector holds the live
+    records meanwhile and takes them when the replay is done. It writes
+    <data>/sleep/ and log lines only. A fault here never stops the recording.
+    Returns the catch-up thread (None when the detector is off)."""
     global shadow
     if os.environ.get("BEDUSSI_SLEEP", "1") == "0":
         log("sleep: shadow run off (BEDUSSI_SLEEP=0)")
-        return
+        return None
     try:
         import sleepdetect
         sh = sleepdetect.Shadow(DATA, log)
-        try:
-            sleepdetect.catch_up(sh)
-        except Exception as e:  # noqa: BLE001 - start from now instead
-            log(f"sleep: catching up failed ({type(e).__name__}: {e}); starting from now")
-            sh = sleepdetect.Shadow(DATA, log)
+        sh.hold()
         RAW_CONSUMERS.append(sh.on_raw)
         STATE_CONSUMERS.append(sh.on_state)
         shadow = sh
-        log(f"sleep: detector on ({sleepdetect.DETECTOR} and {len(sleepdetect.VARIANTS)} variants)")
+        t = threading.Thread(target=sleepdetect.catch_up, args=(sh,), daemon=True, name="sleep-catch-up")
+        t.start()
+        log(f"sleep: detector on ({sleepdetect.DETECTOR} and {len(sleepdetect.VARIANTS)} variants), "
+            "catching up on tonight's files")
+        return t
     except Exception as e:  # noqa: BLE001
         log(f"sleep: shadow run not started: {type(e).__name__}: {e}")
+        return None
 
 
 def main():
@@ -672,7 +677,7 @@ def main():
     while raw.is_alive():
         raw.join(1)
     ev.join(3)
-    if shadow:
+    if shadow and not shadow.catching:  # half a replay must not replace tonight's saved file
         shadow.save()
 
 

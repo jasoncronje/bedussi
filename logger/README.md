@@ -232,8 +232,14 @@ rule, how many verdicts went out and the last error (`sleepShadow.verdicts`).
   (`sleepShadow.variants`). The nights decide which rule goes live. A longer
   stretch is also a later verdict: Night would start 15 or 20 minutes after
   the onset, not 10.
-- **After a restart** the recorder first replays tonight's files, so the
-  night's onset survives a deploy.
+- **After a restart** the detector replays tonight's files, so the night's
+  onset survives a deploy. That takes up to a minute for a full night, so
+  it runs in a thread beside the feeds: recording and `/health` start at
+  once, the detector keeps the live records meanwhile and takes them when
+  the replay is done (records the files already had change nothing).
+  `/health` has `sleepShadow.catchingUp` while it runs; no verdict goes to
+  the hub until it is done. If the replay fails, the detector starts from
+  now.
 - **Replay any recorded night** (the evening's date) and score it:
 
   ```sh

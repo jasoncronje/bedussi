@@ -408,6 +408,77 @@ class Files(unittest.TestCase):
         self.assertEqual(sh.result()["sides"]["left"]["stretches"], left["stretches"])
         self.assertEqual(sh.errors, 0)
 
+    def test_catching_up_beside_the_live_feed(self):
+        # The logger's start: hold, the feeds run, the files are replayed in a thread.
+        lines = []
+        whole = sd.replay(self.data, NIGHT).result()["sides"]["left"]
+        sh = sd.Shadow(self.data, lines.append)
+        sh.hold()
+        self.assertTrue(sh.health()["catchingUp"])
+        # The live feed meanwhile: the files' last minutes again (they overlap
+        # what the replay reads), then five seconds the files do not have.
+        hour = sorted(self.raw)[-1]
+        last_ms = 0
+        for line in self.raw[hour][-120:]:
+            ms, subject, hexp = line.split()
+            sh.on_raw(0, int(ms), subject, hexp)
+            last_ms = int(ms)
+        sh.on_state(last_ms - 60_000, json.dumps(state("in", "out", "dawn")))  # older than the replay's last: skipped
+        body = Body(7)
+        for i in range(1, 6):
+            sh.on_raw(0, last_ms + i * 1000, "rawmem.sens.piezo", record(last_ms // 1000 + i, body.second("still"), body.second("empty")))
+        self.assertEqual(sh.health()["epochs"], 0)  # nothing fed while held
+        self.assertEqual(len(sh._held), 126)
+        self.assertEqual(sh.take_verdicts(), [])
+        sd.catch_up(sh, now=T0 + 50 * 60)
+        self.assertFalse(sh.catching)
+        self.assertEqual(len(sh._held), 0)
+        left = sh.result()["sides"]["left"]
+        self.assertEqual(left["onsetMs"], whole["onsetMs"])
+        self.assertEqual(left["stretches"], whole["stretches"])
+        self.assertEqual(sh.sides["left"].last_ms, last_ms + 5000)  # the held seconds were fed
+        self.assertIsNone(sh.clock["left"]["dawnMs"])  # the stale state event was not
+        self.assertEqual(sh.errors, 0)
+        self.assertIn("caught up on tonight's files", lines[-1])
+        # Released: the hooks feed again.
+        sh.on_raw(0, last_ms + 6000, "rawmem.sens.piezo", record(last_ms // 1000 + 6, body.second("still"), body.second("empty")))
+        self.assertEqual(sh.sides["left"].last_ms, last_ms + 6000)
+
+    def test_a_failed_catch_up_starts_from_now_with_what_was_held(self):
+        lines = []
+        sh = sd.Shadow(self.data, lines.append)
+        sh.hold()
+        body = Body(7)
+        sh.on_state(T0 * 1000, state("in", "out"))
+        for i in range(3):
+            sh.on_raw(0, (T0 + i) * 1000, "rawmem.sens.piezo", record(T0 + i, body.second("still"), body.second("empty")))
+        real = sd.night_files
+        sd.night_files = lambda *_: (_ for _ in ()).throw(OSError("disk gone"))
+        try:
+            sd.catch_up(sh, now=T0 + 50 * 60)  # does not raise
+        finally:
+            sd.night_files = real
+        self.assertIn("catching up failed (OSError: disk gone); starting from now", "\n".join(lines))
+        self.assertFalse(sh.catching)
+        self.assertEqual(sh.night, NIGHT)
+        self.assertEqual(sh.sides["left"].last_ms, (T0 + 2) * 1000)
+        self.assertEqual(sh.sides["left"].presence[1], "in")
+
+    def test_held_records_are_bounded(self):
+        real, sd.HOLD_MAX = sd.HOLD_MAX, 3
+        try:
+            lines = []
+            sh = sd.Shadow(None, lines.append, write=False)
+            sh.hold()
+            for i in range(5):
+                sh.on_raw(0, (T0 + i) * 1000, "rawmem.sens.piezo", "zz")
+            self.assertEqual(len(sh._held), 3)
+            sh.release()
+            self.assertFalse(sh.catching)
+            self.assertIn("2 live records were not scored", sh.last_error)
+        finally:
+            sd.HOLD_MAX = real
+
     def test_live_events_are_logged_and_saved(self):
         lines = []
         sh = run([(5, "restless"), (40, "still")], 40, shadow=sd.Shadow(self.data, lines.append),
