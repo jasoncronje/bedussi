@@ -17,6 +17,7 @@ Things we decided to leave out of v1. Each entry says what it is, why it waits, 
   - Head elevation under Autopilot.
   - Alarm timing under Autopilot (waking in a light stretch of sleep).
   - A hosted decision model as the policy layer, as a shadow experiment that only logs what it would have done.
+  - A second sleep detector built on heart rate (the challenger), run in shadow beside the movement baseline and scored the same way.
 - **Why deferred:** one change at a time, so a worse night can be traced to its cause. Which temperature changes help is a guess until there are logged nights, and a wrong nudge can feed itself (colder bed, more stirring, colder again).
 - **Unblocked by:** the first Autopilot version running nightly, with logged nights that include manual temperature changes. Stage-driven nudges also need calibrated sleep stages.
 - **Design notes:** [AUTOPILOT.md](AUTOPILOT.md).
