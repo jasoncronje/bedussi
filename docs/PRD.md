@@ -205,7 +205,7 @@ v1 is done after 14 nights in a row in a row on Bedussi alone, with the Eight Sl
 - No missed schedule or alarm.
 - No crash that he noticed.
 - Base and speaker working from the app.
-- Both phones paired.
+- The owner's phone paired (one sleeper, one phone).
 - One update and one rollback done successfully.
 
 ## 7. Risks and unknowns
