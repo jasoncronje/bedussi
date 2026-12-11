@@ -1,7 +1,7 @@
 # iOS to Android port: state
 
 Done: every screen in ios/Bedussi is ported except the Eight Sleep import
-sheet and adding custom alarm tones. Checked on the Android emulator (dev
+sheet. Checked on the Android emulator (dev
 build 763664a5, paired with a real hub) in light and dark: Bed, Sleep and a
 metric, Settings, Hub with Logs and Paired phones, Temperature, Alarms with
 the editor and its Sound, Vibration and Thermal pages, Elevation, Audio, the
@@ -20,7 +20,11 @@ Left:
 - The mock lacks exportDatabase and the update install calls.
 
 Done since: Export data on Android saves "Bedussi <day>.db" to the cache
-and opens the share sheet (expo-file-system, expo-sharing).
+and opens the share sheet (expo-file-system, expo-sharing). Custom alarm
+tones: add from an audio file (expo-document-picker, POST /v1/sounds),
+rename and delete, on the alarm's Sound page. Android shows "Sending and
+preparing on the hub…" instead of a percentage: fetch has no upload
+progress.
 
 Differences from iOS, on purpose:
 - Glass is painted, not refracted (see d59409f for why).

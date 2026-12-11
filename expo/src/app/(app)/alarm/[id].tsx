@@ -10,6 +10,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AppState, BackHandler, Pressable, StyleSheet, View } from 'react-native';
 
+import { CustomTonesPanel, ToneOptionsPage } from '@/components/alarms/CustomTones';
 import { CommitSlider, Dropdown, GlassKey, ToggleRow } from '@/components/Controls';
 import { Dialog } from '@/components/Dialog';
 import { Glass, Panel } from '@/components/Glass';
@@ -26,7 +27,7 @@ import { newID } from '@/components/uuid';
 import { numeral, useTheme } from '@/design';
 import { formatLevel, orderedWeekdays, stepped, weekdayName, type TemperatureUnit } from '@/design/format';
 
-type Page = 'alarm' | 'sound' | 'vibration' | 'thermal';
+type Page = 'alarm' | 'sound' | 'vibration' | 'thermal' | 'tone';
 
 const patternNames: Record<VibrationPattern, string> = { rise: 'Gradual', double: 'Heavy' };
 const strengths = [
@@ -70,13 +71,15 @@ export default function AlarmEditor() {
       },
   );
   const [page, setPage] = useState<Page>('alarm');
+  /** The custom tone whose options are open. */
+  const [toneOptions, setToneOptions] = useState<SoundInfo | null>(null);
   const [isConfirmingDelete, setConfirmingDelete] = useState(false);
   // Android's back button on Sound, Vibration or Thermal returns to the
   // alarm page, as the back key does, rather than closing the sheet.
   useEffect(() => {
     if (page === 'alarm') return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      setPage('alarm');
+      setPage(page === 'tone' ? 'sound' : 'alarm');
       return true;
     });
     return () => sub.remove();
@@ -107,14 +110,41 @@ export default function AlarmEditor() {
   };
   const thermalSummary = () => (alarm.thermalWakeMinutes > 0 ? `${formatLevel(unit, alarm.thermalWakeLevel)} · ${alarm.thermalWakeMinutes} min` : 'Off');
 
-  if (page !== 'alarm') {
+  if (page === 'tone' && toneOptions) {
+    const tones = state.speaker.alarmTones.filter((t) => t.custom);
+    return (
+      <PageScreen title={tones.find((t) => t.id === toneOptions.id)?.name ?? toneOptions.name} onBack={() => setPage('sound')} trailing={null}>
+        <ToneOptionsPage
+          key={toneOptions.id}
+          tone={toneOptions}
+          tones={tones}
+          soundID={alarm.soundID}
+          fallbackID={alarmSounds(state)[0]?.id}
+          onSelect={(soundID) => edit({ soundID })}
+          onDeleted={() => setPage('sound')}
+        />
+      </PageScreen>
+    );
+  }
+
+  if (page !== 'alarm' && page !== 'tone') {
     const back = () => setPage('alarm');
     const titles = { sound: 'Sound', vibration: 'Vibration', thermal: 'Thermal alarm' } as const;
     // The sound alone or the vibration alone, as the iOS pages preview them.
     const preview: Alarm | null = page === 'sound' ? { ...alarm, vibrates: false } : page === 'vibration' ? { ...alarm, soundID: undefined } : null;
     return (
       <PageScreen title={titles[page]} onBack={back} trailing={preview ? <PreviewKey alarm={preview} zone={profile.zone} /> : null}>
-        {page === 'sound' ? <SoundPage state={state} alarm={alarm} edit={edit} /> : null}
+        {page === 'sound' ? (
+          <SoundPage
+            state={state}
+            alarm={alarm}
+            edit={edit}
+            openTone={(tone) => {
+              setToneOptions(tone);
+              setPage('tone');
+            }}
+          />
+        ) : null}
         {page === 'vibration' ? <VibrationPage alarm={alarm} edit={edit} /> : null}
         {page === 'thermal' ? <ThermalPage state={state} unit={unit} alarm={alarm} edit={edit} /> : null}
       </PageScreen>
@@ -192,7 +222,17 @@ function PageScreen({ title, onBack, trailing, children }: { title: string; onBa
   );
 }
 
-function SoundPage({ state, alarm, edit }: { state: HubState; alarm: Alarm; edit: (change: Partial<Alarm>) => void }) {
+function SoundPage({
+  state,
+  alarm,
+  edit,
+  openTone,
+}: {
+  state: HubState;
+  alarm: Alarm;
+  edit: (change: Partial<Alarm>) => void;
+  openTone: (tone: SoundInfo) => void;
+}) {
   const { colors } = useTheme();
   const sounds = alarmSounds(state);
   const choices = [...sounds];
@@ -248,14 +288,15 @@ function SoundPage({ state, alarm, edit }: { state: HubState; alarm: Alarm; edit
         {choices.map((sound) => row(sound.id, sound.name, true))}
         {sounds.length === 0 ? <Row title="No speaker" subtitle="Sounds show here when the Base speaker is connected." /> : null}
       </Panel>
-      {sounds.length > 0 && state.speaker.alarmTones.some((t) => t.custom) ? (
+      {sounds.length > 0 ? (
         <>
           <SectionLabel>Your tones</SectionLabel>
-          <Panel>
-            {state.speaker.alarmTones
-              .filter((t) => t.custom)
-              .map((tone, index) => row(tone.id, tone.name, index > 0))}
-          </Panel>
+          <CustomTonesPanel
+            tones={state.speaker.alarmTones.filter((t) => t.custom)}
+            soundID={alarm.soundID}
+            onSelect={(soundID) => edit({ soundID })}
+            onOptions={openTone}
+          />
         </>
       ) : null}
     </>
