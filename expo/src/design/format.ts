@@ -19,11 +19,43 @@ export const unitNames: Record<TemperatureUnit, string> = {
   fahrenheit: '°F',
 };
 
-/** Nominal water temperature: °F = 82.5 + level / 100 × 27.5. */
-const fahrenheitOf = (level: number) => 82.5 + (level / 100) * 27.5;
-const celsiusOf = (level: number) => (fahrenheitOf(level) - 32) / 1.8;
-const levelOfFahrenheit = (f: number) => Math.round(((f - 82.5) / 27.5) * 100);
-const levelOfCelsius = (c: number) => levelOfFahrenheit(c * 1.8 + 32);
+/**
+ * The hub's conversion between levels (−100 to 100) and water temperature
+ * (`crates/bedussi-hub/src/level.rs`), kept identical so the app and the hub
+ * show the same degrees for a level; iOS has the same in BedussiKit's
+ * Temperature.swift.
+ *
+ * Provisional calibration, measured on a Pod 4 on 2026-12-08: level 0 is
+ * 27.0 °C, +50 is 36.2 °C and −50 is 21.0 °C. The scale is not symmetric, so
+ * warm and cool levels have their own slope (0.184 and 0.12 °C per level).
+ * Levels beyond ±50 are extrapolated: −100 is 15.0 °C, +100 is 45.4 °C.
+ */
+const zeroCelsius = 27.0;
+const warmCelsiusPerLevel = (36.2 - zeroCelsius) / 50;
+const coolCelsiusPerLevel = (zeroCelsius - 21.0) / 50;
+
+/** Rust's `f64::round`: the nearest whole number, halves away from zero. Math.round sends −2.5 to −2. */
+export function roundHalfAway(x: number): number {
+  return Math.sign(x) * Math.round(Math.abs(x)) || 0;
+}
+
+/** Water temperature in °C. Levels outside −100 to 100 count as the nearest end. */
+export function celsiusOf(level: number): number {
+  const l = Math.min(Math.max(level, -100), 100);
+  return zeroCelsius + l * (l >= 0 ? warmCelsiusPerLevel : coolCelsiusPerLevel);
+}
+
+export const fahrenheitOf = (level: number): number => celsiusOf(level) * 1.8 + 32;
+
+/** The level, −100 to 100, closest to a water temperature in °C. Halves round away from zero, as on the hub. */
+export function levelOfCelsius(celsius: number): number {
+  const delta = celsius - zeroCelsius;
+  const level = delta / (delta >= 0 ? warmCelsiusPerLevel : coolCelsiusPerLevel);
+  if (Number.isNaN(level)) return 0;
+  return Math.min(Math.max(roundHalfAway(level), -100), 100);
+}
+
+export const levelOfFahrenheit = (fahrenheit: number): number => levelOfCelsius((fahrenheit - 32) / 1.8);
 
 /** One tap of plus or minus: one point, half a degree Celsius or one degree Fahrenheit. */
 export function unitStep(unit: TemperatureUnit): number {
@@ -59,6 +91,21 @@ export function formatLevel(unit: TemperatureUnit, level: number): string {
     case 'fahrenheit':
       return `${value.toFixed(0)}°`;
   }
+}
+
+/** A tap gesture's step is ten levels (HubCommand.levelsPerStep). */
+export const levelsPerTapStep = 10;
+
+/**
+ * What `steps` tap-gesture steps come to: "2 points", "1.8 °C", "3 °F". A
+ * level is worth more degrees warm than cool, so the two directions differ.
+ */
+export function tapAmount(unit: TemperatureUnit, steps: number, warmer: boolean): string {
+  if (unit === 'scale') return steps === 1 ? '1 point' : `${steps} points`;
+  const levels = steps * levelsPerTapStep * (warmer ? 1 : -1);
+  return unit === 'celsius'
+    ? `${Math.abs(celsiusOf(levels) - celsiusOf(0)).toFixed(1)} °C`
+    : `${Math.abs(fahrenheitOf(levels) - fahrenheitOf(0)).toFixed(0)} °F`;
 }
 
 // MARK: Time

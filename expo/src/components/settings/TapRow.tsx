@@ -3,7 +3,7 @@
 import type { TapAction, TapGesture } from '@bedussi/hub-client';
 import { View } from 'react-native';
 
-import { unitValue, type TemperatureUnit } from '@/design/format';
+import { tapAmount, type TemperatureUnit } from '@/design/format';
 
 import { Dropdown } from '../Controls';
 
@@ -20,8 +20,6 @@ const kinds: { value: Kind; name: string }[] = [
 export const gestureNames: Record<TapGesture, string> = { double: 'Double tap', triple: 'Triple tap', quad: 'Quad tap' };
 export const gestures: TapGesture[] = ['double', 'triple', 'quad'];
 
-/** A step is ten levels: one point, or about that in degrees. */
-const levelsPerStep = 10;
 /** HubCommand.snoozeMinutes. */
 const snoozeMinutes = 9;
 
@@ -60,11 +58,7 @@ export function TapRow({
   unit: TemperatureUnit;
   showsLine: boolean;
 }) {
-  const amount = (steps: number) => {
-    if (unit === 'scale') return steps === 1 ? '1 point' : `${steps} points`;
-    const degrees = unitValue(unit, steps * levelsPerStep) - unitValue(unit, 0);
-    return `${degrees.toFixed(unit === 'celsius' ? 1 : 0)} ${unit === 'celsius' ? '°C' : '°F'}`;
-  };
+  const warmer = action?.type === 'warmer';
 
   return (
     <View>
@@ -84,7 +78,7 @@ export function TapRow({
           <Dropdown
             title="By"
             selection={action.steps}
-            options={sortedWith([1, 2, 3, 4, 5], action.steps).map((steps) => ({ value: steps, name: amount(steps) }))}
+            options={sortedWith([1, 2, 3, 4, 5], action.steps).map((steps) => ({ value: steps, name: tapAmount(unit, steps, warmer) }))}
             onSelect={(steps) => onChange(actionFor(kindOf(action), steps))}
           />
         </View>
