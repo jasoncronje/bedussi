@@ -21,12 +21,16 @@ preparing on the hub…" instead of a percentage: fetch has no upload
 progress. Eight Sleep history (Settings, Android only): signs in to
 Eight Sleep from the phone, maps sleepers to profiles and copies their
 nights to the hub (components/import/eightSleep.ts, a port of
-EightSleepCloud.swift and EightSleepImport.swift).
+EightSleepCloud.swift and EightSleepImport.swift). Imported nights show
+in the Sleep tab, the metric pages and, on the web, Nights and the night
+page, merged with the hub's own nights as in BedStore.loadNights: the
+hub's night wins on the same evening (components/sleep/imported.ts).
 
 Differences from iOS, on purpose:
 - Glass is painted, not refracted (see d59409f for why).
-- The web build has no Eight Sleep history: browsers refuse Eight
+- The web build cannot import Eight Sleep history: browsers refuse Eight
   Sleep's API (no CORS), so only a proxy on the container could do it.
+  It shows nights an Android phone already imported.
 - Menus (temperature unit, timings, "Moves to") open in place as Dropdowns.
 - Phone layout: profile name and gear at the top, a floating Bed/Sleep
   capsule at the bottom, instead of the iPad-style column on the right.

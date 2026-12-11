@@ -115,7 +115,8 @@ function Svg({ height, children }: { height: number; children: ReactNode }) {
 }
 
 /** A smooth line, scaled to its own range with a little room. */
-export function LinePlot({ series, span, marks, height = 64 }: { series: Point[]; span: Span; marks: number[]; height?: number }) {
+/** `maxGapMs` breaks the line where samples are further apart; Eight Sleep's series are sparser than the hub's. */
+export function LinePlot({ series, span, marks, height = 64, maxGapMs = 10 * 60_000 }: { series: Point[]; span: Span; marks: number[]; height?: number; maxGapMs?: number }) {
   const { colors } = useTheme();
   const values = series.map(([, v]) => v).filter((v): v is number => v !== null);
   if (!values.length) return <NoData height={height} />;
@@ -125,7 +126,7 @@ export function LinePlot({ series, span, marks, height = 64 }: { series: Point[]
   lo -= pad;
   hi += pad;
   const y = (v: number) => height - ((v - lo) / (hi - lo)) * height;
-  const d = smoothPath(runs(series, span, y, 10 * 60_000));
+  const d = smoothPath(runs(series, span, y, maxGapMs));
   return (
     <Svg height={height}>
       <Marks marks={marks} span={span} height={height} color={colors.line} />

@@ -17,7 +17,7 @@ import { sha256Hex } from '@/components/hub/sha256';
 import { HubProvider, type HubConnection, type HubContextValue } from '@/hub/context';
 import { SignInError } from '@/hub/webAuth';
 
-import { ALARM_ID, demoSessions, demoState, partner } from './fixtures';
+import { ALARM_ID, demoImportedNights, demoSessions, demoState, partner } from './fixtures';
 
 export const mockHub = process.env.EXPO_PUBLIC_MOCK_HUB ?? '';
 export const isMockHub = mockHub !== '' && mockHub !== '0';
@@ -248,6 +248,10 @@ function mockClient(): HubClient {
     createPairingCode: async () => ({ code: '0123456789abcdef0123456789abcdef', shortCode: '482913', expiresMs: now + 10 * 60000, url: 'bedussi://pair?demo=1' }),
     restart: async () => ({ restarting: true, inSeconds: 3 }),
     eightSleepImports: async () => ({ profiles: {} }),
+    eightSleepNights: async (profileId: string, query: { limit?: number } = {}) => {
+      await pause();
+      return demoImportedNights(profileId).slice(0, query.limit ?? 30);
+    },
     presenceLabels: async () => [...labels].reverse(),
     addPresenceLabel: async (label: { side: 'left' | 'right'; state: 'in' | 'out'; atMs?: number }) => {
       const made = { id: labels.length + 1, side: label.side, state: label.state, atMs: label.atMs ?? Date.now(), device: 'This phone' };

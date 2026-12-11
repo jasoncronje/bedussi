@@ -3,17 +3,20 @@
  * calm charts on a shared time axis (in bed, heating level, bed temperature,
  * heart rate, breath rate, HRV), then marks, gaps and the night's files.
  * Charts come from the logger's summary; the hub's session fills in the
- * figures when the logger has nothing for that night.
+ * figures when the logger has nothing for that night. A night Bedussi has
+ * no time in bed for but Eight Sleep has (imported) shows Eight Sleep's
+ * figures and series in the same charts, and says so.
  */
 
 import Ionicons from '@expo/vector-icons/Ionicons';
-import type { Zone } from '@bedussi/hub-client';
+import type { ImportedNight, Zone } from '@bedussi/hub-client';
 import { router } from 'expo-router';
 import { useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { Glass } from '@/components/Glass';
 import { Screen } from '@/components/Screen';
+import { asleepStretches, importedKey, importedSeries, useImportedNights } from '@/components/sleep/imported';
 import { metricText } from '@/components/sleep/metrics';
 import { useNights } from '@/components/sleep/useNights';
 import { T } from '@/components/Text';
@@ -46,15 +49,22 @@ export function NightPage({ day }: { day: string }) {
   const night = useLogger<NightSummary>(`/api/night/${day}`);
   const { nights: sessions } = useNights(zone);
   const session = sessionFor(sessions, day, nightOf);
+  const imports = useImportedNights(profile?.id);
+  // Eight Sleep's night stands in only where Bedussi has no time in bed.
+  const imported = session || inBedFor(night.data, zone) ? null : (imports.nights.find((n) => importedKey(n) === day) ?? null);
 
-  const days = [...new Set([...(list.data?.nights ?? []).map((n) => n.night), ...sessions.map((s) => nightOf(s.inMs))])].sort();
+  const days = [
+    ...new Set([...(list.data?.nights ?? []).map((n) => n.night), ...sessions.map((s) => nightOf(s.inMs)), ...imports.nights.map(importedKey)]),
+  ].sort();
   const at = days.indexOf(day);
   const prev = at > 0 ? days[at - 1] : undefined;
   const next = at >= 0 && at < days.length - 1 ? days[at + 1] : undefined;
 
   const body =
-    night.loading && !session ? (
+    night.loading && !session && !imported ? (
       <Loading />
+    ) : imported ? (
+      <ImportedBody day={day} night={imported} summary={night.data} zone={zone} wide={desktop} />
     ) : (
       <NightBody day={day} zone={zone} summary={night.data} session={session} wide={desktop} />
     );
@@ -228,6 +238,94 @@ function NightBody({
   );
 }
 
+const hm = (seconds: number | null | undefined) => (seconds === null || seconds === undefined ? null : hoursText(seconds * 1000));
+
+/** A night from Eight Sleep: its figures, its series on the same calm charts, and the logger's files if it recorded. */
+function ImportedBody({ day, night, summary, zone, wide }: { day: string; night: ImportedNight; summary: NightSummary | undefined; zone: Zone; wide: boolean }) {
+  const hour = 3_600_000;
+  const from = new Date(night.presenceStartMs - hour / 2);
+  from.setMinutes(0, 0, 0);
+  const to = new Date(night.presenceEndMs + hour / 2);
+  if (to.getMinutes() || to.getSeconds()) {
+    to.setMinutes(0, 0, 0);
+    to.setHours(to.getHours() + 1);
+  }
+  const span: Span = { fromMs: from.getTime(), toMs: to.getTime() };
+  const inBed: [number, number][] = [[night.presenceStartMs, night.presenceEndMs]];
+  const asleep = asleepStretches(night);
+  const bedC = importedSeries(night, 'bedTemperature');
+  const hr = importedSeries(night, 'heartRate');
+  const br = importedSeries(night, 'breathingRate');
+  const hrv = importedSeries(night, 'hrv');
+  const fmt = (v: number | null | undefined, f: (x: number) => string) => (v === null || v === undefined ? null : f(v));
+  const stages = [night.deepSeconds ? `Deep ${hm(night.deepSeconds)}` : null, night.remSeconds ? `REM ${hm(night.remSeconds)}` : null].filter(Boolean).join(' · ');
+  const marks: number[] = [];
+  // Eight Sleep keeps some series at 30 to 60 minute steps; draw them through rather than as dots.
+  const sparse = 2 * 3600_000;
+  const gaps = summary?.coverage.gaps ?? [];
+
+  return (
+    <>
+      <View style={[styles.figs, !wide && { flexWrap: 'wrap' }]}>
+        <Figure
+          label="In bed"
+          value={hoursText(night.presenceEndMs - night.presenceStartMs)}
+          sub={`${clockText(new Date(night.presenceStartMs))} to ${clockText(new Date(night.presenceEndMs))}`}
+        />
+        <Figure label="Asleep" value={hm(night.sleepSeconds) ?? '–'} sub={stages || null} />
+        <Figure
+          label="Heart rate"
+          value={night.heartRate ? String(Math.round(night.heartRate)) : '–'}
+          sub={night.heartRate ? `bpm average${night.hrv ? ` · HRV ${Math.round(night.hrv)} ms` : ''}` : null}
+        />
+        <Figure label="Sleep score" value={night.score === null || night.score === undefined ? '–' : String(Math.round(night.score))} sub="Eight Sleep's" />
+      </View>
+
+      <T style={[dtext(13, 'regular', 18), styles.source]} tone="dim">
+        From Eight Sleep, imported to the hub. Bedussi has no time in bed for this night.
+      </T>
+      <Glass style={styles.charts}>
+        <ChartRow first title="In bed" value={hoursText(night.presenceEndMs - night.presenceStartMs)}>
+          <LanePlot stretches={inBed} span={span} />
+        </ChartRow>
+        {asleep.length ? (
+          <ChartRow title="Asleep" value={hm(night.sleepSeconds)}>
+            <LanePlot stretches={asleep} span={span} />
+          </ChartRow>
+        ) : null}
+        <ChartRow title="Bed temperature" value={fmt(average(bedC, span), (v) => `${v.toFixed(1)}°`)}>
+          <LinePlot series={bedC} span={span} marks={marks} maxGapMs={sparse} />
+        </ChartRow>
+        <ChartRow title="Heart rate" value={fmt(night.heartRate, (v) => metricText('heartRate', v))}>
+          <LinePlot series={hr} span={span} marks={marks} maxGapMs={sparse} />
+        </ChartRow>
+        <ChartRow title="Breath rate" value={fmt(night.breathingRate, (v) => metricText('breathingRate', v))}>
+          <LinePlot series={br} span={span} marks={marks} maxGapMs={sparse} height={52} />
+        </ChartRow>
+        <ChartRow title="HRV" value={fmt(night.hrv, (v) => metricText('hrv', v))}>
+          <LinePlot series={hrv} span={span} marks={marks} maxGapMs={sparse} height={52} />
+        </ChartRow>
+        <TimeAxis span={span} />
+      </Glass>
+
+      {summary ? (
+        <View style={[styles.below, !wide && { flexDirection: 'column' }]}>
+          <DPanel title="Marks" style={styles.belowPanel}>
+            <Events
+              items={(summary.markers ?? []).filter(([, text]) => markFor(text, zone)).map(([t, text]) => [clockText(new Date(t)), markText(text, zone)])}
+              empty="None"
+            />
+          </DPanel>
+          <DPanel title="Gaps" style={styles.belowPanel}>
+            <Events items={gaps.map(([a, b]) => [clockText(new Date(a)), `Raw feed, ${spanText(b - a)}`])} empty="None" />
+          </DPanel>
+          <Files day={day} summary={summary} />
+        </View>
+      ) : null}
+    </>
+  );
+}
+
 function Events({ items, empty }: { items: [string, string][]; empty: string }) {
   if (!items.length) return <Empty>{empty}</Empty>;
   return (
@@ -313,6 +411,7 @@ const styles = StyleSheet.create({
   figs: { flexDirection: 'row', gap: 20, marginTop: 4, marginBottom: 26 },
   fig: { flex: 1, minWidth: 200, paddingVertical: 14, paddingHorizontal: 18 },
   charts: { paddingHorizontal: 24, paddingTop: 4, paddingBottom: 8 },
+  source: { marginTop: -12, marginBottom: 14 },
   below: { flexDirection: 'row', gap: 20, marginTop: 20, alignItems: 'stretch' },
   belowPanel: { flex: 1, paddingBottom: 10 },
   events: { paddingTop: 12, gap: 8 },

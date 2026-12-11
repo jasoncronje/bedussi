@@ -1,4 +1,8 @@
-/** One profile's nights: a week of days, time in bed, then what was measured (SleepView.swift). */
+/**
+ * One profile's nights: a week of days, time in bed, then what was measured
+ * (SleepView.swift). Nights imported from Eight Sleep fill in the evenings
+ * the hub has none of, marked under the time in bed.
+ */
 
 import { Redirect } from 'expo-router';
 import { useState } from 'react';
@@ -9,6 +13,7 @@ import * as Haptics from '@/components/haptics';
 import { ProfileToolbar } from '@/components/ProfileToolbar';
 import { LinkRow } from '@/components/Row';
 import { Screen } from '@/components/Screen';
+import { importedAverage, mergeNights, useImportedNights } from '@/components/sleep/imported';
 import { metricNames, metrics, metricStat, metricSymbols, metricText } from '@/components/sleep/metrics';
 import { useNights } from '@/components/sleep/useNights';
 import { Caps, T } from '@/components/Text';
@@ -27,26 +32,28 @@ export default function SleepScreen() {
 function PhoneSleep() {
   const { colors } = useTheme();
   const { profile } = useBed();
-  const { nights: all, loading } = useNights(profile?.zone ?? 'left');
-  const [selectedID, setSelectedID] = useState<number | null>(null);
+  const { nights: sessions, loading: hubLoading } = useNights(profile?.zone ?? 'left');
+  const { nights: imported, loading: importLoading } = useImportedNights(profile?.id);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
   if (!profile) return null;
-  const nights = all.slice(-7);
-  const night = nights.find((n) => n.id === selectedID) ?? nights[nights.length - 1] ?? null;
+  const loading = hubLoading || importLoading;
+  const nights = mergeNights(sessions, imported).slice(-7);
+  const night = nights.find((n) => n.key === selectedKey) ?? nights[nights.length - 1] ?? null;
   const minutes = night ? Math.floor((night.outMs - night.inMs) / 60000) : 0;
 
   return (
     <Screen mood={moods.night} inTabs header={<ProfileToolbar />}>
       <View style={styles.week}>
         {nights.map((item) => {
-          const isOn = item.id === night?.id;
+          const isOn = item.key === night?.key;
           const hours = (item.outMs - item.inMs) / 3600000;
           return (
             <Pressable
-              key={item.id}
+              key={item.key}
               style={styles.day}
               onPress={() => {
                 if (!isOn) Haptics.selection();
-                setSelectedID(item.id);
+                setSelectedKey(item.key);
               }}
               accessibilityRole="button"
               accessibilityState={{ selected: isOn }}
@@ -71,19 +78,19 @@ function PhoneSleep() {
           </T>
           <T variant="subheadline" tone="dim" style={{ textAlign: 'center', marginBottom: 28, fontVariant: ['tabular-nums'] }}>
             {clockText(new Date(night.inMs))} to {clockText(new Date(night.outMs))}
-            {night.source === 'free-sleep' ? ' · imported' : ''}
+            {night.source === 'eightSleep' ? ' · Eight Sleep' : night.session.source === 'free-sleep' ? ' · imported' : ''}
           </T>
           <Panel>
             {metrics.map((metric, index) => {
-              const stat = metricStat(metric, night);
+              const avg = night.source === 'bedussi' ? (metricStat(metric, night.session)?.avg ?? null) : importedAverage(night.imported, metric);
               return (
                 <LinkRow
                   key={metric}
                   title={metricNames[metric]}
                   icon={metricSymbols[metric]}
                   showsLine={index > 0}
-                  value={stat ? metricText(metric, stat.avg) : null}
-                  href={{ pathname: '/metric/[metric]', params: { metric, night: String(night.id) } }}
+                  value={avg === null ? null : metricText(metric, avg)}
+                  href={{ pathname: '/metric/[metric]', params: { metric, night: night.source === 'bedussi' ? String(night.session.id) : night.key } }}
                 />
               );
             })}

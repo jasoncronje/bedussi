@@ -1,4 +1,7 @@
-/** One measurement across one night (MetricView.swift). Params: `metric`, and `night`, the session id. */
+/**
+ * One measurement across one night (MetricView.swift). Params: `metric`, and
+ * `night`: the session id, or `es-<day>` for a night imported from Eight Sleep.
+ */
 
 import type { SessionReply } from '@bedussi/hub-client';
 import { useLocalSearchParams } from 'expo-router';
@@ -7,9 +10,11 @@ import { ActivityIndicator } from 'react-native';
 
 import { Panel } from '@/components/Glass';
 import { Screen } from '@/components/Screen';
+import { importedAverage, importedSeries, useImportedNights } from '@/components/sleep/imported';
 import { MetricChart, type ChartPoint } from '@/components/sleep/MetricChart';
 import { metricNames, metrics, metricStat, metricText, pointValue, type Metric } from '@/components/sleep/metrics';
 import { Caps, T } from '@/components/Text';
+import { useBed } from '@/components/useBed';
 import { moods, numeral, useTheme } from '@/design';
 import { useHub } from '@/hub/context';
 
@@ -18,7 +23,10 @@ export default function MetricScreen() {
   const { client } = useHub();
   const params = useLocalSearchParams<{ metric: string; night: string }>();
   const metric = metrics.find((m) => m === params.metric) ?? null;
-  const id = Number(params.night);
+  const { profile } = useBed();
+  const importedDay = params.night?.startsWith('es-') ? params.night.slice(3) : null;
+  const imports = useImportedNights(importedDay ? profile?.id : null);
+  const id = importedDay ? NaN : Number(params.night);
   const [reply, setReply] = useState<SessionReply | null | undefined>(undefined);
 
   useEffect(() => {
@@ -35,6 +43,28 @@ export default function MetricScreen() {
 
   const shown = !client || !Number.isFinite(id) ? null : reply;
   const title = metric ? metricNames[metric] : '';
+
+  if (importedDay) {
+    const night = imports.nights.find((n) => n.day === importedDay) ?? null;
+    return (
+      <Screen title={title} mood={moods.night}>
+        {night && metric ? (
+          <Figures
+            metric={metric}
+            average={importedAverage(night, metric)}
+            points={importedSeries(night, metric).map(([t, v]) => ({ t, v }))}
+            note="From Eight Sleep"
+          />
+        ) : imports.loading ? (
+          <ActivityIndicator color={colors.dim} style={{ marginTop: 120 }} />
+        ) : (
+          <T tone="dim" style={{ marginTop: 120, textAlign: 'center' }}>
+            That night is no longer here
+          </T>
+        )}
+      </Screen>
+    );
+  }
 
   return (
     <Screen title={title} mood={moods.night}>
@@ -66,6 +96,10 @@ function Night({ metric, reply }: { metric: Metric; reply: SessionReply }) {
   }
   const points: ChartPoint[] = [...windows].map(([t, w]) => ({ t, v: w.sum / w.n }));
   points.sort((a, b) => a.t - b.t);
+  return <Figures metric={metric} average={average} points={points} note={metric === 'hrv' ? 'Experimental' : null} />;
+}
+
+function Figures({ metric, average, points, note }: { metric: Metric; average: number | null; points: ChartPoint[]; note: string | null }) {
   return (
     <>
       <Caps style={{ marginTop: 32, textAlign: 'center' }}>Average</Caps>
@@ -73,9 +107,9 @@ function Night({ metric, reply }: { metric: Metric; reply: SessionReply }) {
       <Panel style={{ paddingVertical: 8 + 12 }}>
         <MetricChart points={points} average={average} />
       </Panel>
-      {metric === 'hrv' ? (
+      {note ? (
         <T variant="subheadline" tone="dim" style={{ marginTop: 24 }}>
-          Experimental
+          {note}
         </T>
       ) : null}
     </>

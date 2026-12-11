@@ -4,7 +4,7 @@
  * Example ids and names only; no real data.
  */
 
-import type { HubState, Profile, Session, SideState } from '@bedussi/hub-client';
+import type { HubState, ImportedNight, Profile, Session, SideState } from '@bedussi/hub-client';
 
 const side: SideState = {
   isOn: true,
@@ -141,6 +141,8 @@ export function demoSessions(side: 'left' | 'right' | 'bed'): Session[] {
   const out: Session[] = [];
   const today = new Date();
   for (let i = 6; i >= 0; i--) {
+    // Two mornings the hub didn't record: Eight Sleep's imported nights fill them.
+    if (i === 3 || i === 4) continue;
     const wake = new Date(today);
     wake.setDate(today.getDate() - i);
     wake.setHours(6, 40 + ((i * 7) % 25), 0, 0);
@@ -170,6 +172,81 @@ export function demoSessions(side: 'left' | 'right' | 'bed'): Session[] {
       },
       source: 'hub',
       uncalibrated: true,
+    });
+  }
+  return out;
+}
+
+/**
+ * Nights imported from Eight Sleep for a profile (GET /v1/imports/eight-sleep/<id>),
+ * most recent first: three weeks up to last night, so most of the week
+ * overlaps the hub's own nights above (those win), two fill the mornings
+ * the hub missed and the rest are Eight Sleep's alone.
+ */
+export function demoImportedNights(profileId: string): ImportedNight[] {
+  const out: ImportedNight[] = [];
+  const today = new Date();
+  const seed = profileId.length;
+  for (let i = 1; i <= 24; i++) {
+    const evening = new Date(today);
+    evening.setDate(today.getDate() - i);
+    const start = new Date(evening);
+    start.setHours(22, 35 + ((i * 13 + seed) % 50), 0, 0);
+    const end = new Date(evening);
+    end.setDate(evening.getDate() + 1);
+    end.setHours(6, 20 + ((i * 17) % 45), 0, 0);
+    const presence = (end.getTime() - start.getTime()) / 1000;
+    const awake = 1500 + ((i * 37) % 1800);
+    const sleep = presence - awake;
+    const deep = Math.round(sleep * 0.19);
+    const rem = Math.round(sleep * 0.24);
+    const light = sleep - deep - rem;
+    const stages: { stage: string; seconds: number }[] = [{ stage: 'awake', seconds: 900 }];
+    const cycle = sleep / 5;
+    for (let c = 0; c < 5; c++) {
+      stages.push({ stage: 'light', seconds: Math.round(cycle * 0.5) }, { stage: 'deep', seconds: Math.round(cycle * 0.22) }, { stage: 'rem', seconds: Math.round(cycle * 0.28) });
+      if (c === 2) stages.push({ stage: 'awake', seconds: awake - 1200 });
+    }
+    stages.push({ stage: 'awake', seconds: 300 });
+    const series = (stepMin: number, f: (x: number) => number) => {
+      const points: [number, number][] = [];
+      for (let t = start.getTime(); t <= end.getTime(); t += stepMin * 60000) {
+        const x = (t - start.getTime()) / (end.getTime() - start.getTime());
+        points.push([t, Math.round(f(x) * 10) / 10]);
+      }
+      return points;
+    };
+    const hr = 57 + (i % 5);
+    out.push({
+      day: `${end.getFullYear()}-${String(end.getMonth() + 1).padStart(2, '0')}-${String(end.getDate()).padStart(2, '0')}`,
+      side: 'left',
+      sessionId: `demo-${i}`,
+      timeZone: 'Europe/London',
+      presenceStartMs: start.getTime(),
+      presenceEndMs: end.getTime(),
+      sleepStartMs: start.getTime() + 900_000,
+      sleepEndMs: end.getTime() - 300_000,
+      presenceSeconds: presence,
+      sleepSeconds: sleep,
+      deepSeconds: deep,
+      remSeconds: rem,
+      lightSeconds: light,
+      awakeSeconds: awake,
+      wasoSeconds: awake - 1200,
+      score: 72 + ((i * 7) % 24),
+      heartRate: hr,
+      hrv: 48 + ((i * 3) % 20),
+      breathingRate: 13 + (i % 4) * 0.3,
+      tossAndTurns: 20 + (i % 15),
+      snoreSeconds: 0,
+      stages,
+      series: {
+        heartRate: series(5, (x) => hr + 5 * Math.sin(x * 8 + i) - 4 * x),
+        hrv: series(5, (x) => 50 + 14 * Math.sin(x * 6 + i)),
+        breathingRate: series(60, (x) => 13 + Math.sin(x * 4)),
+        bedTempC: series(30, (x) => 30.5 + 2 * Math.sin(x * 3)),
+        roomTempC: series(60, () => 19.5),
+      },
     });
   }
   return out;

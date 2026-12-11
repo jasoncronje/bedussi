@@ -1,7 +1,9 @@
 /**
  * Nights: one row per night for the shown profile, the hub's sessions (time
  * in bed, heart rate) merged with what the logger recorded (coverage, size).
- * A row opens the night. Either source alone still lists its nights.
+ * Nights imported from Eight Sleep fill in the evenings Bedussi has no time
+ * in bed for, marked as Eight Sleep's. A row opens the night. Any source
+ * alone still lists its nights.
  */
 
 import { router } from 'expo-router';
@@ -10,6 +12,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 
 import { Glass } from '@/components/Glass';
 import { Screen } from '@/components/Screen';
+import { importedKey, useImportedNights } from '@/components/sleep/imported';
 import { metricText } from '@/components/sleep/metrics';
 import { useNights } from '@/components/sleep/useNights';
 import { T } from '@/components/Text';
@@ -31,6 +34,8 @@ interface Line {
   recorded: string | null;
   gaps: string | null;
   size: string | null;
+  /** The figures are Eight Sleep's: Bedussi has no time in bed for that night. */
+  eightSleep: boolean;
 }
 
 const pct = (r: number | null | undefined) => (r === null || r === undefined ? null : `${(r * 100).toFixed(r >= 0.999 && r < 1 ? 2 : 1)}%`);
@@ -41,12 +46,13 @@ export function NightsPage() {
   const zone = profile?.zone ?? 'left';
   const { nights: sessions, loading: hubLoading } = useNights(zone);
   const logger = useLogger<{ nights: NightHead[] }>('/api/nights', 120_000);
+  const imports = useImportedNights(profile?.id);
 
   const byDay = new Map<string, Line>();
   const line = (day: string) => {
     let l = byDay.get(day);
     if (!l) {
-      l = { day, inBed: null, times: null, hr: null, recorded: null, gaps: null, size: null };
+      l = { day, inBed: null, times: null, hr: null, recorded: null, gaps: null, size: null, eightSleep: false };
       byDay.set(day, l);
     }
     return l;
@@ -68,8 +74,16 @@ export function NightsPage() {
     l.times = `${clockText(new Date(s.inMs))} to ${clockText(new Date(s.outMs))}${s.exits ? ` · ${s.exits} ${s.exits === 1 ? 'exit' : 'exits'}` : ''}`;
     l.hr = s.summary.hr ? metricText('heartRate', s.summary.hr.avg) : null;
   }
+  for (const n of imports.nights) {
+    const l = line(importedKey(n));
+    if (l.inBed !== null) continue; // Bedussi's own night wins
+    l.inBed = hoursText(n.presenceEndMs - n.presenceStartMs);
+    l.times = `${clockText(new Date(n.presenceStartMs))} to ${clockText(new Date(n.presenceEndMs))}`;
+    l.hr = n.heartRate ? metricText('heartRate', n.heartRate) : null;
+    l.eightSleep = true;
+  }
   const lines = [...byDay.values()].sort((a, b) => b.day.localeCompare(a.day));
-  const loading = lines.length === 0 && (hubLoading || logger.loading);
+  const loading = lines.length === 0 && (hubLoading || logger.loading || imports.loading);
   const list = loading ? <Loading /> : lines.length ? <Table lines={lines} wide={desktop} /> : <Empty>No nights yet.</Empty>;
 
   if (!desktop) {
@@ -135,6 +149,11 @@ function Table({ lines, wide }: { lines: Line[]; wide: boolean }) {
         >
           <Cell flex={1.3}>
             <T style={dtext(14, 'semibold', 20)}>{nightTitle(l.day)}</T>
+            {l.eightSleep ? (
+              <T style={sub} tone="dim">
+                Eight Sleep
+              </T>
+            ) : null}
           </Cell>
           <Cell flex={1.5}>
             <T style={main} tone={l.inBed ? 'ink' : 'faint'}>
