@@ -38,6 +38,31 @@ in the Sleep tab, the metric pages and, on the web, Nights and the night
 page, merged with the hub's own nights as in BedStore.loadNights: the
 hub's night wins on the same evening (components/sleep/imported.ts).
 
+Sleep sessions (2026-12-11, ahead of iOS, so designed here by hand in the
+app's own rows and panels; docs/SESSIONS.md, docs/API.md "Session
+settings", "Hand edits", "Rebuilds and hindsight"). Settings, The bed,
+"Sleep sessions" (app/(app)/sessions/index.tsx): the three rules, what
+happens to past sessions when one changes, who sleeps here (the bed-mode
+setting) and the rebuild with how the last one went. "Nights and naps"
+under it (sessions/all.tsx) lists every session by the day it ended,
+deleted ones in place with "Bring back". A session (session/[id].tsx):
+night or nap, in and out times on the time wheel, "Put back" to what the
+bed recorded, and delete behind a confirmation. The Sleep tab marks an
+edited night and has "Fix this night". Asked first: delete, a rebuild, a
+rule change that rebuilds, and a new bed mode while someone is in bed.
+Everything is hidden on a hub whose state has no `presence.bedModeSetting`
+(hubs before 2026-12-11). The time wheel picks a time of day, so an edit
+lands on the day nearest the old time: moving a time by more than 12 hours
+takes two edits. The store is components/sleep/useSessions.ts, the words
+and sums components/sleep/sessionEdits.ts (tested with node --test).
+Checked on the web build with the mock hub (EXPO_PUBLIC_MOCK_HUB=1, and
+`oldHub` for a hub without the routes) at phone and desktop width, light
+and dark. Not yet looked at on Android. The desktop Nights pages don't
+link to a session yet; it is reached from Settings there.
+
+Degrees (2026-12-11): design/format.ts converts levels the way the hub
+measured them (crates/bedussi-hub/src/level.rs), as iOS does.
+
 Differences from iOS, on purpose:
 - Glass is painted, not refracted (see d59409f for why).
 - The web build cannot import Eight Sleep history: browsers refuse Eight

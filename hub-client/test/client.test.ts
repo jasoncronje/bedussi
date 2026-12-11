@@ -15,7 +15,7 @@ import {
   type HubCommand,
 } from "../src/index.js";
 import { fakeFetch, jsonResponse } from "./fake-fetch.js";
-import { CODE, TOKEN, devices, health, logs, metrics, mqtt, pairingCode, session, switching, updateStatus } from "./fixtures/replies.js";
+import { CODE, TOKEN, devices, health, logs, metrics, mqtt, pairingCode, session, sessionSettings, switching, updateStatus } from "./fixtures/replies.js";
 import { PROFILE_ID, state } from "./fixtures/state.js";
 
 const BASE = "https://192.0.2.50:8790";
@@ -212,6 +212,96 @@ describe("HubClient", () => {
     expect(requests[11]!.body).toBe('{"username":null}');
     expect(requests[18]!.body).toBe('{"schema":1}');
     expect(requests[18]!.headers.get("Content-Type")).toBe("application/json");
+  });
+
+  it("reads and changes the session settings and starts a rebuild", async () => {
+    const changed = { ...sessionSettings, settings: { ...sessionSettings.settings, nightMinutes: 240 }, bedMode: "leftOnly", bedModeInUse: "leftOnly" };
+    const running = { ...sessionSettings, rebuild: { ...sessionSettings.rebuild, running: true } };
+    const { hub, requests } = client(
+      jsonResponse(200, sessionSettings),
+      jsonResponse(200, changed),
+      jsonResponse(202, running),
+      jsonResponse(409, { error: "a rebuild is already running" }),
+      jsonResponse(400, { error: "nightMinutes must not be under shortestMinutes" }),
+      jsonResponse(404, { error: "not found" }),
+    );
+    const got = await hub.sessionSettings();
+    expect(got.settings).toEqual({ shortestMinutes: 15, nightMinutes: 180, longExitMinutes: 120, onChange: "forwardOnly" });
+    expect([got.bedMode, got.bedModeInUse]).toEqual(["auto", "twoSleepers"]);
+    expect(got.rebuild.last?.reason).toBe("settings");
+    expect(got.rebuild.last?.protected).toBe(1);
+
+    const after = await hub.setSessionSettings({ nightMinutes: 240, bedMode: "leftOnly" });
+    expect(after.settings.nightMinutes).toBe(240);
+    expect(after.bedModeInUse).toBe("leftOnly");
+    expect((await hub.rebuildSessions()).rebuild.running).toBe(true);
+    await expect(hub.rebuildSessions()).rejects.toBeInstanceOf(HubConflictError);
+    const bad = await hub.setSessionSettings({ nightMinutes: 5 }).catch((e: unknown) => e);
+    expect(bad).toBeInstanceOf(HubBadRequestError);
+    expect((bad as HubBadRequestError).detail).toBe("nightMinutes must not be under shortestMinutes");
+    // A hub from before the settings.
+    await expect(hub.sessionSettings()).rejects.toBeInstanceOf(HubNotFoundError);
+
+    expect(requests.map((r) => `${r.method} ${r.url.slice(BASE.length)}`)).toEqual([
+      "GET /v1/sessions/settings",
+      "PUT /v1/sessions/settings",
+      "POST /v1/sessions/rebuild",
+      "POST /v1/sessions/rebuild",
+      "PUT /v1/sessions/settings",
+      "GET /v1/sessions/settings",
+    ]);
+    // Only the fields sent, flat.
+    expect(JSON.parse(requests[1]!.body!)).toEqual({ nightMinutes: 240, bedMode: "leftOnly" });
+    expect(requests[1]!.headers.get("Content-Type")).toBe("application/json");
+    expect(requests[2]!.body).toBeUndefined();
+    expect(requests[2]!.headers.get("Authorization")).toBe(`Bearer ${TOKEN}`);
+  });
+
+  it("edits, deletes and brings back a session by hand", async () => {
+    const s = session.session;
+    const original = { kind: s.kind, inMs: s.inMs, outMs: s.outMs };
+    const edited = { ...s, kind: "nap", outMs: s.outMs - 600000, edited: true, original };
+    const { hub, requests } = client(
+      jsonResponse(200, { session: edited }),
+      jsonResponse(200, { session: { ...edited, deleted: true } }),
+      jsonResponse(200, { sessions: [{ ...edited, deleted: true }] }),
+      jsonResponse(200, { sessions: [] }),
+      jsonResponse(200, { session: edited }),
+      jsonResponse(409, { error: "overlaps session 13" }),
+      jsonResponse(404, { error: "no such session" }),
+    );
+    const got = await hub.editSession(12, { kind: "nap", outMs: s.outMs - 600000 });
+    expect([got.kind, got.edited, got.original]).toEqual(["nap", true, original]);
+    expect((await hub.deleteSession(12)).deleted).toBe(true);
+    expect((await hub.sessions({ side: "left", deleted: true }))[0]!.deleted).toBe(true);
+    expect(await hub.sessions({ deleted: false })).toEqual([]);
+    expect((await hub.editSession(12, { deleted: false })).deleted).toBe(false);
+    const clash = await hub.editSession(12, { inMs: 1, outMs: 2 }).catch((e: unknown) => e);
+    expect(clash).toBeInstanceOf(HubConflictError);
+    expect((clash as HubConflictError).detail).toBe("overlaps session 13");
+    await expect(hub.deleteSession(999)).rejects.toBeInstanceOf(HubNotFoundError);
+
+    expect(requests.map((r) => `${r.method} ${r.url.slice(BASE.length)}`)).toEqual([
+      "PATCH /v1/sessions/12",
+      "DELETE /v1/sessions/12",
+      "GET /v1/sessions?side=left&deleted=true",
+      "GET /v1/sessions?deleted=false",
+      "PATCH /v1/sessions/12",
+      "PATCH /v1/sessions/12",
+      "DELETE /v1/sessions/999",
+    ]);
+    expect(JSON.parse(requests[0]!.body!)).toEqual({ kind: "nap", outMs: s.outMs - 600000 });
+    expect(requests[1]!.body).toBeUndefined();
+    expect(JSON.parse(requests[4]!.body!)).toEqual({ deleted: false });
+  });
+
+  it("reads a state and sessions from a hub without the hand-edit fields", async () => {
+    const { bedModeSetting: _, ...presence } = state.presence;
+    const { edited: _e, deleted: _d, original: _o, ...old } = session.session;
+    const { hub } = client(jsonResponse(200, { ...state, presence }), jsonResponse(200, { sessions: [old] }));
+    expect((await hub.state()).presence.bedModeSetting).toBeUndefined();
+    const [s] = await hub.sessions();
+    expect([s!.edited, s!.deleted, s!.original]).toEqual([undefined, undefined, undefined]);
   });
 
   it("works same-origin with a cookie and no token", async () => {

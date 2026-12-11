@@ -15,6 +15,7 @@ import { LinkRow } from '@/components/Row';
 import { Screen } from '@/components/Screen';
 import { importedAverage, mergeNights, useImportedNights } from '@/components/sleep/imported';
 import { metricNames, metrics, metricStat, metricSymbols, metricText } from '@/components/sleep/metrics';
+import { hasSessionEdits } from '@/components/sleep/sessionEdits';
 import { useNights } from '@/components/sleep/useNights';
 import { Caps, T } from '@/components/Text';
 import { useBed } from '@/components/useBed';
@@ -31,7 +32,7 @@ export default function SleepScreen() {
 
 function PhoneSleep() {
   const { colors } = useTheme();
-  const { profile } = useBed();
+  const { profile, state } = useBed();
   const { nights: sessions, loading: hubLoading } = useNights(profile?.zone ?? 'left');
   const { nights: imported, loading: importLoading } = useImportedNights(profile?.id);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
@@ -79,6 +80,7 @@ function PhoneSleep() {
           <T variant="subheadline" tone="dim" style={{ textAlign: 'center', marginBottom: 28, fontVariant: ['tabular-nums'] }}>
             {clockText(new Date(night.inMs))} to {clockText(new Date(night.outMs))}
             {night.source === 'eightSleep' ? ' · Eight Sleep' : night.session.source === 'free-sleep' ? ' · imported' : ''}
+            {night.source === 'bedussi' && night.session.edited ? ' · edited' : ''}
           </T>
           <Panel>
             {/* Imported nights have no movement. */}
@@ -96,6 +98,18 @@ function PhoneSleep() {
               );
             })}
           </Panel>
+          {/* The hub's own nights can be fixed by hand, on a hub that has hand edits. */}
+          {night.source === 'bedussi' && hasSessionEdits(state) ? (
+            <Panel style={{ marginTop: 12 }}>
+              <LinkRow
+                title="Fix this night"
+                subtitle="Change its times, make it a nap or delete it"
+                icon="pencil"
+                showsLine={false}
+                href={{ pathname: '/session/[id]', params: { id: String(night.session.id) } }}
+              />
+            </Panel>
+          ) : null}
         </>
       ) : loading ? (
         <ActivityIndicator color={colors.dim} style={{ marginTop: 120 }} />

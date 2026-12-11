@@ -129,6 +129,7 @@ export const demoState: HubState = {
   presence: {
     uncalibrated: true,
     bedMode: 'twoSleepers',
+    bedModeSetting: 'auto',
     left: { state: 'out', why: 'neither', atMs: Date.now(), capZ: 1.2, piezoRange: 300, calibration: null, lastRejected: null },
     right: { state: 'out', why: 'neither', atMs: Date.now(), capZ: 0.8, piezoRange: 280, calibration: null, lastRejected: null },
     sessions: { left: null, right: null, bed: null },
@@ -175,6 +176,55 @@ export function demoSessions(side: 'left' | 'right' | 'bed'): Session[] {
     });
   }
   return out;
+}
+
+/**
+ * Every session the pretend hub holds, as its table would: a week of nights
+ * on each side (ids 100 up on the left, 200 up on the right), an afternoon
+ * nap, a night someone fixed by hand and a nap someone deleted.
+ */
+export function demoAllSessions(): Session[] {
+  const left = demoSessions('left').map((s) => ({ ...s, edited: false, deleted: false, original: null }));
+  const right = demoSessions('right').map((s) => ({ ...s, id: s.id + 100, inMs: s.inMs + 25 * 60000, outMs: s.outMs + 35 * 60000, edited: false, deleted: false, original: null }));
+  const nap = (id: number, who: 'left' | 'right', daysAgo: number, hour: number, minutes: number): Session => {
+    const start = new Date();
+    start.setDate(start.getDate() - daysAgo);
+    start.setHours(hour, 10, 0, 0);
+    const inMs = start.getTime();
+    const outMs = inMs + minutes * 60000;
+    return {
+      ...left[0]!,
+      id,
+      who,
+      kind: 'nap',
+      date: new Date(outMs).toISOString().slice(0, 10),
+      inMs,
+      outMs,
+      inBedMs: outMs - inMs,
+      exits: 0,
+      stretches: [[inMs, outMs]],
+      summary: { ...left[0]!.summary, windows: minutes * 6 },
+    };
+  };
+  // Last night on the left was fixed by hand: the bed had it start 40 minutes earlier (reading in bed).
+  const last = left[left.length - 1]!;
+  const lateMs = 40 * 60000;
+  const fixed: Session = {
+    ...last,
+    inMs: last.inMs + lateMs,
+    inBedMs: last.inBedMs - lateMs,
+    stretches: [[last.inMs + lateMs, last.outMs]],
+    edited: true,
+    original: { kind: 'night', inMs: last.inMs, outMs: last.outMs },
+  };
+  return [
+    ...left.slice(0, -1),
+    fixed,
+    ...right,
+    nap(301, 'left', 1, 14, 40),
+    nap(302, 'right', 2, 15, 25),
+    { ...nap(303, 'left', 3, 19, 20), deleted: true },
+  ];
 }
 
 /**

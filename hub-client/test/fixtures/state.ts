@@ -111,6 +111,7 @@ export const state = {
   presence: {
     uncalibrated: true,
     bedMode: "twoSleepers",
+    bedModeSetting: "auto",
     left: {
       state: "in",
       why: "both",

@@ -25,6 +25,8 @@ const homes: [prefix: string, href: Section['href']][] = [
   ['/profile/', '/profiles'],
   ['/metric/', '/nights'],
   ['/labels', '/settings'],
+  ['/sessions', '/settings'],
+  ['/session/', '/settings'],
   ['/pairing', '/settings'],
 ];
 

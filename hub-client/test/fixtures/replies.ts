@@ -9,6 +9,7 @@ import type {
   MqttSettings,
   PairingCodeReply,
   SessionReply,
+  SessionSettingsReply,
   UpdateStatus,
   UpdateSwitching,
 } from "../../src/index.js";
@@ -91,6 +92,9 @@ export const session = {
       windows: 2742,
     },
     source: "hub",
+    edited: false,
+    deleted: false,
+    original: null,
     uncalibrated: true,
   },
   windowSecs: 10,
@@ -98,6 +102,28 @@ export const session = {
     { side: "left", startMs: 1796800000000, hr: 58.0, hrQuality: 0.71, br: 14.2, brQuality: 0.66, hrv: 48.0, hrvQuality: 0.82, movement: 0.1, bedTemp: 30.5 },
   ],
 } satisfies SessionReply;
+
+export const sessionSettings = {
+  settings: { shortestMinutes: 15, nightMinutes: 180, longExitMinutes: 120, onChange: "forwardOnly" },
+  bedMode: "auto",
+  bedModeInUse: "twoSleepers",
+  rebuild: {
+    running: false,
+    retentionDays: 30,
+    last: {
+      reason: "settings",
+      atMs: 1796853600000,
+      fromMs: 1794261600000,
+      toMs: 1796853600000,
+      added: 1,
+      changed: 2,
+      removed: 0,
+      unchanged: 41,
+      protected: 1,
+      error: null,
+    },
+  },
+} satisfies SessionSettingsReply;
 
 export const metrics = { uncalibrated: true, windowSecs: 10, points: session.points } satisfies MetricsReply;
 

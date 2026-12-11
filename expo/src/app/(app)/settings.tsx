@@ -11,6 +11,7 @@ import { Dialog } from '@/components/Dialog';
 import { Panel } from '@/components/Glass';
 import { Action, Hairline, LinkRow, Row, RowValue, SectionLabel } from '@/components/Row';
 import { Screen } from '@/components/Screen';
+import { hasSessionEdits } from '@/components/sleep/sessionEdits';
 import { T } from '@/components/Text';
 import { useBed } from '@/components/useBed';
 import { useSettings } from '@/components/settings';
@@ -113,6 +114,8 @@ export default function SettingsScreen() {
             </View>
           }
         />
+        {/* A hub from before 2026-12-11 has no session settings or hand edits. */}
+        {hasSessionEdits(state) ? <LinkRow title="Sleep sessions" subtitle="Nights, naps and fixing them" href="/sessions" /> : null}
         <LinkRow title="In-bed labels" subtitle="For testing how well the hub sees you" href="/labels" />
         {!isDemo ? <LinkRow title="Pair another phone" href="/pairing" /> : null}
         {/* Browsers refuse Eight Sleep's API (CORS), so the web build can't import. */}

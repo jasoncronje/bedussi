@@ -34,7 +34,10 @@ import type {
   ReleaseManifest,
   RestartReply,
   Session,
+  SessionEdit,
   SessionReply,
+  SessionSettingsChange,
+  SessionSettingsReply,
   SessionsQuery,
   Side,
   SoundReply,
@@ -257,7 +260,38 @@ export class HubClient {
 
   /** `GET /v1/sessions`, newest first. */
   async sessions(query: SessionsQuery = {}): Promise<Session[]> {
-    return (await this.json<{ sessions: Session[] }>("GET", "/v1/sessions", { query: { ...query } })).sessions;
+    const { deleted, ...rest } = query;
+    const q = { ...rest, ...(deleted !== undefined && { deleted: String(deleted) }) };
+    return (await this.json<{ sessions: Session[] }>("GET", "/v1/sessions", { query: q })).sessions;
+  }
+
+  /**
+   * `PATCH /v1/sessions/<id>`: flips night and nap, moves the in and out
+   * times or brings a deleted session back. The session as it is now.
+   * `HubConflictError` (409) when the time overlaps another session.
+   */
+  async editSession(id: number, edit: SessionEdit): Promise<Session> {
+    return (await this.json<{ session: Session }>("PATCH", `/v1/sessions/${seg(id)}`, { json: edit })).session;
+  }
+
+  /** `DELETE /v1/sessions/<id>`: marks it deleted; the hub keeps the row. `editSession(id, { deleted: false })` brings it back. */
+  async deleteSession(id: number): Promise<Session> {
+    return (await this.json<{ session: Session }>("DELETE", `/v1/sessions/${seg(id)}`)).session;
+  }
+
+  /** `GET /v1/sessions/settings`: the rules, the bed-mode setting and how the last rebuild went. 404 on hubs before 2026-12-11. */
+  sessionSettings(signal?: AbortSignal): Promise<SessionSettingsReply> {
+    return this.json("GET", "/v1/sessions/settings", signal ? { signal } : {});
+  }
+
+  /** `PUT /v1/sessions/settings`: changes only the fields sent. `rebuild.running` is true when the change started a rebuild. */
+  setSessionSettings(change: SessionSettingsChange): Promise<SessionSettingsReply> {
+    return this.json("PUT", "/v1/sessions/settings", { json: change });
+  }
+
+  /** `POST /v1/sessions/rebuild` (202). `HubConflictError` (409) while one is running. Poll `sessionSettings` for the result. */
+  rebuildSessions(): Promise<SessionSettingsReply> {
+    return this.json("POST", "/v1/sessions/rebuild");
   }
 
   /** `GET /v1/sessions/<id>` with its points. */

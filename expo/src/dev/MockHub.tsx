@@ -7,17 +7,35 @@
  * EXPO_PUBLIC_MOCK_HUB values: `1` paired with the demo bed; `unpaired`
  * starts at onboarding; `paused` shows Partner paused on a taken side;
  * `snoozed` has Me's alarm snoozed; `signedOut` starts at the web sign-in
- * (any password but "wrong" signs in); `webOff` shows web control as off.
+ * (any password but "wrong" signs in); `webOff` shows web control as off;
+ * `oldHub` is a hub from before session settings, hand edits and rebuilds.
  */
 
-import type { HubClient, HubCommand, HubState, Profile, ReleaseManifest, UpdateChannel, UpdateKind, UpdateStatus } from '@bedussi/hub-client';
+import type {
+  BedMode,
+  BedModeSetting,
+  HubClient,
+  HubCommand,
+  HubState,
+  Profile,
+  RebuildRun,
+  ReleaseManifest,
+  Session,
+  SessionEdit,
+  SessionSettings,
+  SessionSettingsChange,
+  SessionSettingsReply,
+  UpdateChannel,
+  UpdateKind,
+  UpdateStatus,
+} from '@bedussi/hub-client';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 
 import { sha256Hex } from '@/components/hub/sha256';
 import { HubProvider, type HubConnection, type HubContextValue } from '@/hub/context';
 import { SignInError } from '@/hub/webAuth';
 
-import { ALARM_ID, demoImportedNights, demoSessions, demoState, partner } from './fixtures';
+import { ALARM_ID, demoAllSessions, demoImportedNights, demoState, partner } from './fixtures';
 
 export const mockHub = process.env.EXPO_PUBLIC_MOCK_HUB ?? '';
 export const isMockHub = mockHub !== '' && mockHub !== '0';
@@ -40,6 +58,10 @@ function initialState(): HubState {
       left: { ...demoState.left, isOn: false },
       alarms: [{ id: ALARM_ID, sides: ['left'], startedAtMs: now - 60000, ringingUntilMs: null, snoozedUntilMs: now + 9 * 60000 }],
     };
+  }
+  if (mockHub === 'oldHub') {
+    const { bedModeSetting: _, ...presence } = demoState.presence;
+    return { ...demoState, presence };
   }
   return demoState;
 }
@@ -132,9 +154,90 @@ const pause = (ms = 250) => new Promise((resolve) => setTimeout(resolve, ms));
 /** How long the pretend hub takes to switch versions. */
 const switchMs = 4000;
 
+/** A refusal shaped like hub-client's errors: a status and the hub's own reason. */
+function refusal(status: number, detail: string): Error {
+  return Object.assign(new Error(`hub answered ${status}: ${detail}`), { name: 'HubError', status, detail });
+}
+
+/** How long the pretend hub's rebuild takes. */
+const rebuildMs = 2500;
+
 /** Answers the HubClient routes the screens call, with demo data. */
-function mockClient(): HubClient {
+function mockClient(onBedMode: (setting: BedModeSetting, inUse: BedMode) => void): HubClient {
   const now = Date.now();
+  const old = mockHub === 'oldHub';
+  const notThere = () => refusal(404, 'not found');
+
+  // Sessions, their settings and the rebuild, kept the way the hub keeps them (docs/API.md).
+  let all: Session[] = demoAllSessions();
+  let rules: SessionSettings = { shortestMinutes: 15, nightMinutes: 180, longExitMinutes: 120, onChange: 'forwardOnly' };
+  let bedMode: BedModeSetting = 'auto';
+  let rebuildEndsMs: number | null = null;
+  let pendingRun: RebuildRun | null = null;
+  let lastRun: RebuildRun | null = null;
+  const inUse = (): BedMode => (bedMode === 'auto' ? 'twoSleepers' : bedMode);
+  const settingsView = (): SessionSettingsReply => {
+    if (rebuildEndsMs !== null && rebuildEndsMs <= Date.now()) {
+      rebuildEndsMs = null;
+      lastRun = pendingRun;
+    }
+    return { settings: rules, bedMode, bedModeInUse: inUse(), rebuild: { running: rebuildEndsMs !== null, retentionDays: 30, last: lastRun } };
+  };
+  /** A rebuild leaves the hub's own unedited sessions to the rules; hand-edited and deleted ones are held back. */
+  const startRebuild = (reason: 'settings' | 'manual') => {
+    const own = all.filter((s) => !s.edited && !s.deleted);
+    const dropped = own.filter((s) => s.inBedMs < rules.shortestMinutes * 60000);
+    const flipped = own.filter((s) => !dropped.includes(s) && (s.inBedMs >= rules.nightMinutes * 60000 ? 'night' : 'nap') !== s.kind);
+    all = all
+      .filter((s) => !dropped.includes(s))
+      .map((s) => (flipped.includes(s) ? { ...s, kind: s.kind === 'night' ? ('nap' as const) : ('night' as const) } : s));
+    const at = Date.now();
+    pendingRun = {
+      reason,
+      atMs: at,
+      fromMs: at - 30 * 86400000,
+      toMs: at,
+      added: 0,
+      changed: flipped.length,
+      removed: dropped.length,
+      unchanged: own.length - flipped.length - dropped.length,
+      protected: all.filter((s) => s.edited || s.deleted).length,
+      error: null,
+    };
+    rebuildEndsMs = at + rebuildMs;
+  };
+  const sessionAt = (id: number) => {
+    const found = all.find((s) => s.id === id);
+    if (!found) throw refusal(404, 'no such session');
+    return found;
+  };
+  const clashes = (s: Session, inMs: number, outMs: number) => all.some((o) => o.id !== s.id && o.who === s.who && !o.deleted && o.inMs < outMs && inMs < o.outMs);
+  const editSession = (id: number, edit: SessionEdit): Session => {
+    let s = sessionAt(id);
+    if (edit.deleted === true) {
+      if (s.deleted) throw refusal(409, 'the session is already deleted');
+      s = { ...s, deleted: true };
+    } else {
+      if (s.deleted && edit.deleted !== false) throw refusal(409, 'the session is deleted: bring it back first');
+      if (edit.deleted === false) {
+        if (clashes(s, s.inMs, s.outMs)) throw refusal(409, 'another session has taken its time');
+        s = { ...s, deleted: false };
+      }
+      const inMs = edit.inMs ?? s.inMs;
+      const outMs = edit.outMs ?? s.outMs;
+      const kind = edit.kind ?? s.kind;
+      if (outMs <= inMs || outMs - inMs > 36 * 3600000) throw refusal(400, 'outMs must be after inMs, at most 36 h later');
+      if (inMs !== s.inMs || outMs !== s.outMs || kind !== s.kind) {
+        if (clashes(s, inMs, outMs)) throw refusal(409, 'the time overlaps another session');
+        const original = s.original ?? { kind: s.kind, inMs: s.inMs, outMs: s.outMs };
+        const exitMs = Math.min(s.exitMs, Math.max(outMs - inMs - 60000, 0));
+        s = { ...s, kind, inMs, outMs, inBedMs: outMs - inMs - exitMs, exitMs, stretches: [[inMs, outMs]], date: new Date(outMs).toISOString().slice(0, 10), edited: true, original };
+      }
+    }
+    all = all.map((o) => (o.id === id ? s : o));
+    return s;
+  };
+
   let update: UpdateStatus = {
     version: '0.4.0',
     channel: 'stable',
@@ -155,13 +258,55 @@ function mockClient(): HubClient {
   };
   const labels: { id: number; side: 'left' | 'right'; state: 'in' | 'out'; atMs: number; device: string }[] = [];
   const client = {
-    sessions: async (query: { side?: 'left' | 'right' | 'bed' } = {}) => {
+    sessions: async (query: { side?: 'left' | 'right' | 'bed'; deleted?: boolean; limit?: number } = {}) => {
       await pause();
-      return demoSessions(query.side ?? 'left');
+      // An old hub knows nothing of deleted sessions or the marks on them.
+      const list = old ? all.filter((s) => !s.deleted).map(({ edited: _e, deleted: _d, original: _o, ...s }) => s as Session) : all;
+      return list
+        .filter((s) => (!query.side || s.who === query.side) && (query.deleted || !s.deleted))
+        .sort((a, b) => b.outMs - a.outMs)
+        .slice(0, query.limit ?? 100);
+    },
+    editSession: async (id: number, edit: SessionEdit) => {
+      await pause();
+      if (old) throw notThere();
+      return editSession(id, edit);
+    },
+    deleteSession: async (id: number) => {
+      await pause();
+      if (old) throw notThere();
+      return editSession(id, { deleted: true });
+    },
+    sessionSettings: async () => {
+      await pause(150);
+      if (old) throw notThere();
+      return settingsView();
+    },
+    setSessionSettings: async (change: SessionSettingsChange) => {
+      await pause();
+      if (old) throw notThere();
+      const { bedMode: mode, ...rest } = change;
+      const next = { ...rules, ...rest };
+      if (next.nightMinutes < next.shortestMinutes) throw refusal(400, 'the night cutoff must not be under the shortest session');
+      const rulesChanged = next.shortestMinutes !== rules.shortestMinutes || next.nightMinutes !== rules.nightMinutes || next.longExitMinutes !== rules.longExitMinutes;
+      rules = next;
+      if (mode !== undefined && mode !== bedMode) {
+        bedMode = mode;
+        onBedMode(bedMode, inUse());
+      }
+      if (rulesChanged && rules.onChange === 'rebuild' && rebuildEndsMs === null) startRebuild('settings');
+      return settingsView();
+    },
+    rebuildSessions: async () => {
+      await pause();
+      if (old) throw notThere();
+      if (settingsView().rebuild.running) throw refusal(409, 'a rebuild is already running');
+      startRebuild('manual');
+      return settingsView();
     },
     session: async (id: number) => {
       await pause();
-      const session = demoSessions('left').find((s) => s.id === id) ?? demoSessions('left')[0]!;
+      const session = sessionAt(id);
       const points = [];
       for (let t = session.inMs; t < session.outMs; t += 10 * 60000) {
         const x = (t - session.inMs) / (session.outMs - session.inMs);
@@ -276,7 +421,14 @@ export function MockHubProvider({ children }: { children: ReactNode }) {
   const [gate, setGate] = useState<'signedOut' | 'webOff' | null>(mockHub === 'signedOut' || mockHub === 'webOff' ? mockHub : null);
   const [state, setState] = useState<HubState | null>(mockHub === 'unpaired' || gate ? null : initialState);
   const connection: HubConnection = gate ?? (state ? 'live' : 'unpaired');
-  const client = useMemo(() => mockClient(), []);
+  const client = useMemo(
+    () =>
+      // A new bed mode shows in the state, as the hub's does within 10 s.
+      mockClient((bedModeSetting, bedMode) =>
+        setState((s) => (s ? { ...s, presence: { ...s.presence, bedModeSetting, bedMode, sessions: { left: null, right: null, bed: null } } } : s)),
+      ),
+    [],
+  );
   const [sessionEnded, setSessionEnded] = useState(false);
 
   // Web: `bedussiEndSession()` in the console acts out the container ending

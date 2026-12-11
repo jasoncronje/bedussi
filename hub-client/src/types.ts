@@ -309,6 +309,8 @@ export interface RunningStage {
 }
 
 export type BedMode = "twoSleepers" | "leftOnly" | "rightOnly" | "oneSleeper";
+/** The bed-mode setting: `auto` reads the mode from the active profiles. */
+export type BedModeSetting = "auto" | BedMode;
 export type PresenceState = "in" | "out" | "unknown";
 export type PresenceWhy = "both" | "neither" | "capOnly" | "piezoOnly" | "noBaseline" | "noCap" | "noPiezo";
 
@@ -346,7 +348,13 @@ export interface OpenSession {
 /** Calibrated in-bed detection. Also the reply of `POST /v1/presence/calibrate`. */
 export interface PresenceView {
   uncalibrated: boolean;
+  /** The mode in use: the setting, or on `auto` what the profiles come to. */
   bedMode: BedMode;
+  /**
+   * The setting, changed with `PUT /v1/sessions/settings`. Absent on hubs
+   * before 2026-12-11, which have no session settings, hand edits or rebuilds.
+   */
+  bedModeSetting?: BedModeSetting;
   left: PresenceSide;
   right: PresenceSide;
   sessions: { left: OpenSession | null; right: OpenSession | null; bed: OpenSession | null };
@@ -496,10 +504,19 @@ export interface SessionSummary {
   windows: number;
 }
 
+export type SessionKind = "night" | "nap";
+
+/** A session's kind and times before its first hand edit. */
+export interface SessionOriginal {
+  kind: SessionKind;
+  inMs: UnixMs;
+  outMs: UnixMs;
+}
+
 export interface Session {
   id: number;
   who: Who;
-  kind: "night" | "nap";
+  kind: SessionKind;
   /** Wake date, YYYY-MM-DD, in the bed's time zone. */
   date: string;
   inMs: UnixMs;
@@ -513,7 +530,81 @@ export interface Session {
   summary: SessionSummary;
   /** `hub` or `free-sleep`. */
   source: "hub" | "free-sleep" | (string & {});
+  /** A hand edit changed its kind or a time. Absent on hubs before 2026-12-11, like the next two. */
+  edited?: boolean;
+  /** Deleted by hand: kept on the hub, left out of `GET /v1/sessions` unless `deleted` is asked for. */
+  deleted?: boolean;
+  /** `null` on a session nobody edited. */
+  original?: SessionOriginal | null;
   uncalibrated: boolean;
+}
+
+/**
+ * `PATCH /v1/sessions/<id>`: any of these, at least one. `outMs` must be
+ * after `inMs` and at most 36 h later; a time that overlaps another session
+ * of the same `who` is 409. `deleted: false` brings a deleted session back
+ * (409 when another has taken its time); a deleted session takes no other
+ * edit until then.
+ */
+export interface SessionEdit {
+  kind?: SessionKind;
+  inMs?: UnixMs;
+  outMs?: UnixMs;
+  deleted?: boolean;
+}
+
+/** What happens to closed sessions when a rule changes. */
+export type OnSettingsChange = "forwardOnly" | "rebuild";
+
+/** The session rules, one set for the whole bed (docs/SESSIONS.md). */
+export interface SessionSettings {
+  /** Shortest session kept: 1 to 1440. */
+  shortestMinutes: number;
+  /** Time in bed that makes a night: 1 to 1440, not under `shortestMinutes`. */
+  nightMinutes: number;
+  /** Longest exit that can join a night: 15 to 720. */
+  longExitMinutes: number;
+  onChange: OnSettingsChange;
+}
+
+/** How a rebuild went. */
+export interface RebuildRun {
+  reason: "settings" | "manual" | "hindsight" | (string & {});
+  /** When it started. */
+  atMs: UnixMs;
+  /** The time it covered. */
+  fromMs: UnixMs;
+  toMs: UnixMs;
+  added: number;
+  changed: number;
+  removed: number;
+  unchanged: number;
+  /** Rebuilt sessions a protected one (edited, deleted, imported, begun earlier) held back. */
+  protected: number;
+  /** For example a side with no baseline yet, which rebuilds nothing. */
+  error: string | null;
+}
+
+export interface RebuildStatus {
+  running: boolean;
+  /** How far back the hub keeps the 10 s data a rebuild reads. */
+  retentionDays: number;
+  /** The last rebuild since the hub started. */
+  last: RebuildRun | null;
+}
+
+/** `GET` and `PUT /v1/sessions/settings`, and `POST /v1/sessions/rebuild`. */
+export interface SessionSettingsReply {
+  settings: SessionSettings;
+  bedMode: BedModeSetting;
+  /** What `auto` comes to now. */
+  bedModeInUse: BedMode;
+  rebuild: RebuildStatus;
+}
+
+/** `PUT /v1/sessions/settings`: only the fields sent change. */
+export interface SessionSettingsChange extends Partial<SessionSettings> {
+  bedMode?: BedModeSetting;
 }
 
 /** One side, one 10 s window (or one imported reading). */
@@ -546,6 +637,8 @@ export interface SessionsQuery {
   toMs?: UnixMs;
   /** Default 100, at most 1000. */
   limit?: number;
+  /** Include sessions deleted by hand. */
+  deleted?: boolean;
 }
 
 export interface SessionReply {

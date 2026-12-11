@@ -118,4 +118,5 @@ free-sleep's `sleep_detector.py` ignores in-bed stretches under 1 minute, joins 
   - Rebuild from the stored buckets (`rebuild.rs`): on a settings change with "rebuild history", and `POST /v1/sessions/rebuild`. A rebuilt session that overlaps a protected one (hand-edited, deleted, imported, begun before the rebuilt time) is dropped whole rather than trimmed.
   - The hindsight rerun ([PRESENCE.md](PRESENCE.md#scope)): within about a minute of a session closing, a rebuild over it and the day before.
 - Known limits: a rebuild uses today's baseline for every past day (no baseline history is kept), and the bed mode in use now for the whole rebuilt time.
-- Left: app screens for sessions, metrics, settings, hand edits and rebuild (iOS, Expo, `hub-client` types).
+- Done (2026-12-11), `hub-client` and the Expo app (Android and web): the types and calls for all of the above, and the screens. Settings has "Sleep sessions" (the rules, who sleeps here, the rebuild and how the last one went) with "Nights and naps" under it (every session, deleted ones in place with "Bring back"); a session opens to flip night and nap, move its times, put back what the bed recorded, or delete it. The Sleep tab marks an edited night and links to it. All hidden on a hub without `bedModeSetting` in its state.
+- Left: the same screens on iOS.
