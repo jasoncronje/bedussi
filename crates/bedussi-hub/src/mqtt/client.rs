@@ -93,6 +93,7 @@ pub struct Client {
     next_id: u16,
     last_sent: Instant,
     last_heard: Instant,
+    last_ping: Instant,
     keepalive: Duration,
 }
 
@@ -287,7 +288,7 @@ impl Client {
             Stream::Plain(tcp)
         };
         let now = Instant::now();
-        let mut c = Client { stream, buf: Vec::new(), next_id: 1, last_sent: now, last_heard: now, keepalive: o.keepalive };
+        let mut c = Client { stream, buf: Vec::new(), next_id: 1, last_sent: now, last_heard: now, last_ping: now, keepalive: o.keepalive };
         c.send(&connect_packet(o)?)?;
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
@@ -333,8 +334,9 @@ impl Client {
         if self.last_heard.elapsed() > self.keepalive + self.keepalive / 2 {
             return Err(io::Error::new(ErrorKind::TimedOut, "the broker stopped answering"));
         }
-        if self.last_sent.elapsed() >= self.keepalive / 2 {
+        if needs_ping(self.keepalive, self.last_sent.elapsed(), self.last_heard.elapsed(), self.last_ping.elapsed()) {
             self.send(&[0xc0, 0])?;
+            self.last_ping = Instant::now();
         }
         Ok(())
     }
@@ -370,6 +372,17 @@ impl Client {
             }
         }
     }
+}
+
+/// Whether to send PINGREQ now. Ping when we have sent nothing for half a
+/// keepalive, and also when the broker has said nothing for half a keepalive:
+/// a hub that publishes state every few seconds never goes quiet, and QoS 0
+/// publishes get no reply, so without the second rule the broker's silence
+/// reads as a dead link after one and a half keepalives (the ~90 s reconnects).
+/// At most one ping per half keepalive.
+fn needs_ping(keepalive: Duration, since_sent: Duration, since_heard: Duration, since_ping: Duration) -> bool {
+    let half = keepalive / 2;
+    since_sent >= half || (since_heard >= half && since_ping >= half)
 }
 
 #[cfg(test)]
@@ -423,5 +436,19 @@ mod tests {
         let (kind, body, _) = split(&qos1).unwrap().unwrap();
         assert_eq!(parse_publish(kind, body).unwrap(), Incoming::Publish { topic: "a/b".into(), payload: b"on".to_vec(), retained: false });
         assert!(parse_publish(0x30, &[0, 9, b'a']).is_err());
+    }
+
+    #[test]
+    fn pings_a_silent_broker_even_while_publishing() {
+        let ka = Duration::from_secs(60);
+        let s = Duration::from_secs;
+        // Publishing every second, broker silent for 31 s: ping.
+        assert!(needs_ping(ka, s(1), s(31), s(31)));
+        // Just pinged: wait for the answer, don't flood.
+        assert!(!needs_ping(ka, s(0), s(40), s(5)));
+        // Broker answered recently and we're publishing: nothing to do.
+        assert!(!needs_ping(ka, s(1), s(10), s(40)));
+        // Quiet on our side: ping as before.
+        assert!(needs_ping(ka, s(30), s(0), s(0)));
     }
 }
