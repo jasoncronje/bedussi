@@ -340,15 +340,8 @@ class Routes(unittest.TestCase):
         self.assertTrue(b["ok"])
         self.assertIn("lastRecordAgeSeconds", b)
 
-    def test_page_and_static(self):
-        r, body = self.get("/")
-        self.assertEqual(r.status, 200)
-        self.assertIn(b"/static/app.js", body)
-        for p in ("/static/app.js", "/static/app.css", "/static/vendor/uplot/uPlot.iife.min.js",
-                  "/static/vendor/uplot/uPlot.min.css"):
-            self.assertEqual(self.get(p)[0].status, 200, p)
-        for p in ("/static/../dashboard.py", "/static/%2e%2e/dashboard.py", "/static/vendor/uplot/LICENSE",
-                  "/static/nope.js", "/static/vendor/../../dashboard.py"):
+    def test_no_page_or_static(self):
+        for p in ("/static/app.js", "/static/../dashboard.py", "/dashboard"):
             self.assertEqual(self.get(p)[0].status, 404, p)
 
     def test_status(self):

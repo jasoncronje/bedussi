@@ -63,7 +63,7 @@ never reaches the browser.
   password change (it needs a restart).
 - **HTTPS only:** the cookie is `Secure`, so serve port 8080 through an HTTPS
   reverse proxy with a LAN-only name. Plain `http://<address>:8080` shows the
-  dashboard but can't keep a login (browsers make an exception only for
+  sign-in but can't keep a login (browsers make an exception only for
   `localhost`).
 - **Rate limit:** 10 failed logins per client address, and 30 from
   everyone, per 10 minutes; after that 429 with `Retry-After`, even for the
@@ -96,55 +96,53 @@ never reaches the browser.
   `index.html` so the app's router takes it; a missing file with an
   extension is 404. `/_expo/static/` is cached for a year (hashed names),
   everything else revalidates. Without a root (or one with no `index.html`)
-  the dashboard keeps `/`.
+  `/` answers a line of plain text saying no web app is installed.
 - **In the browser:** the app asks `/auth/session` first. Without
   `BEDUSSI_WEB_PASSWORD` it says web control is off; signed out, it shows
   its sign-in; a 401 from `/v1` (the session ran out, or the container
   restarted) brings the sign-in back. Settings has Sign out.
 
-## Dashboard
+## Logger data in the web app
 
-The plain-JS logging dashboard (`dashboard.py`, `hubadmin.py`, `web/`) is
-served by the web server with no login, as before, so publish port 8080 only
-on the home network. Its page is at **`/dashboard`**, and also at `/` while
-no web app is installed; once the image has one (or `BEDUSSI_WEB_ROOT` is set), `/` is the web app
-and the dashboard is only at `/dashboard`. Its `/static/`, `/api/` and
-`/files/` paths are unchanged. The web app's logging section replaces it
-later (task 7 in the proposal). Only the Hub tab's install and rollback
-write to the hub, and only with the admin token.
+The old plain-JS dashboard page (`/dashboard`, `logger/web/`) is gone; the
+web app shows the same data in its desktop layout (a sidebar from 1024 px
+wide): **Nights**, a night's detail, **Recording** and **Hub**. The data
+comes from `dashboard.py` and `hubadmin.py` under `/api/` and `/files/`,
+which need the web session when `BEDUSSI_WEB_PASSWORD` is set (401 JSON
+otherwise), like `/v1`; POSTs also need this site's Origin. Without a
+password the web app is off and these paths stay open on the home network,
+as before. `/health` is always open (Gatus). Only the Hub page's install and
+rollback write to the hub, and only with the admin token.
 
-- **Status:** recording or not, seconds since the last record, the events
-  stream, raw MB in the last hour and today, free disk, the last gaps from
-  `gaps.log`, uptime and revision, the hub archive and Eight Sleep results.
-- **Nights:** one row per night: in-bed time and exits (archived hub
-  sessions, else the presence states), raw coverage and gaps, sizes, and
-  links to download that night's raw and state files.
-- **A night:** charts from 18:00 to 12:00 on one time axis: presence
-  (capacitance, with the in-bed stretches shaded), bed surface and room
-  temperature, target and current level, water temperature, and the hub's
-  heart rate, breathing and HRV with Eight Sleep's `heartRate`,
-  `nemeanRespiratoryRate` and `rmssd` on top. Alarms, heating on/off,
-  schedule edits and hub mode changes are marked.
-
-- **Hub:** diagnostics and software updates.
-  - Checks from the hub's live state: bed controller (`frank`) and its
-    heartbeat, sensor messages, water (empty, needs priming), each side's
-    sensors and temperatures, the hub's clock, Base, speaker, room and the
-    last daily prime. Also version, mode, running since, the hub's clock
-    against the logger's, database size, paired devices and the last 200 log
-    lines (Problems only filter). Refreshes every 30 s.
-  - The update status (`GET /v1/update`), and the newest release for the
-    hub's channel from GitHub Releases (**Check for updates**, at most once a
-    minute, else cached 30 minutes; GitHub allows 60 calls an hour).
+- **Recording** (`/api/status`): recording or not, seconds since the last
+  record, the events stream, raw MB in the last hour and today, free disk,
+  the last gaps from `gaps.log`, uptime and revision, the hub archive and
+  Eight Sleep results. The sidebar's footer shows recording and its rate.
+- **Nights** (`/api/nights`, merged with the hub's sessions): one row per
+  night for the chosen profile: in-bed time, heart rate, raw coverage and
+  gaps, sizes.
+- **A night** (`/api/night/<day>`): figures, then calm charts from 18:00 to
+  12:00 on one time axis for the chosen profile's side (a whole-bed profile
+  averages the two): in bed, heating level, bed temperature, heart rate,
+  breath rate and HRV. Marks (alarms, heating on/off, schedule edits, hub
+  mode), gaps, and the night's raw and state files to download.
+- **Hub** (`/api/hub`): the app's own Hub screen plus the checks from the
+  hub's live state: bed controller (`frank`) and its heartbeat, sensor
+  messages, water (empty, needs priming), each side's sensors and
+  temperatures, the hub's clock, Base, speaker, room and the last daily
+  prime. The sidebar's footer shows how many checks fail.
+  - The logger's update section: the update status (`GET /v1/update`), and
+    the newest release for the hub's channel from GitHub Releases (**Check
+    for updates**, at most once a minute, else cached 30 minutes; GitHub
+    allows 60 calls an hour).
   - **Install** and **Go back** follow the app's flow (docs/API.md, Updates):
     the logger downloads the binary, checks its size and SHA-256 against the
     manifest, uploads it, hands over the manifest (the hub checks the
     signature) and follows the restart until the hub says `installed` or
-    `rolledBack`. Each asks for a second click. They need
-    `BEDUSSI_ADMIN_TOKEN` in the container, typed once into the page (kept
-    in that browser); without it the section is view-only. The bed keeps its
-    setting while the hub restarts; the raw and events streams reconnect and
-    resume.
+    `rolledBack`. Each asks to confirm. They need `BEDUSSI_ADMIN_TOKEN` in
+    the container, typed once into the page (kept in that browser); without
+    it the section is view-only. The bed keeps its setting while the hub
+    restarts; the raw and events streams reconnect and resume.
 
 A night is keyed by its evening's local date (TZ) and owns the files from
 12:00 that day to 12:00 the next. Its summary (30 s bins, about 100 kB
@@ -158,15 +156,11 @@ Downloads serve only raw and state hour files under the data dir.
 
 | Path | |
 |---|---|
-| `/dashboard` (and `/` without a web app) | the page (`#/status`, `#/nights`, `#/night/<day>`) |
-| `/api/status`, `/api/nights`, `/api/night/<day>` | the page's JSON |
+| `/api/status`, `/api/nights`, `/api/night/<day>` | recording status, nights, one night's summary |
 | `/api/hub`, `/api/hub/update` | diagnostics; update status, offer and progress |
-| `POST /api/hub/update/check` | look for a release (no token) |
+| `POST /api/hub/update/check` | look for a release (no admin token) |
 | `POST /api/hub/update/install`, `.../rollback` | `X-Admin-Token` header; install takes `{"version"}` |
 | `/files/raw/<name>`, `/files/state/<name>` | one hour file, as stored |
-
-Charts use uPlot 1.6.31 (MIT), vendored in `web/vendor/uplot/` with its
-licence; nothing loads from the internet.
 
 Autopilot verdicts are not here yet: `RAW_CONSUMERS` in `bedussi_logger.py`
 is the seam for them.
@@ -241,7 +235,7 @@ logger/deploy.sh            # or: BEDUSSI_DEPLOY_NO_WEB=1 logger/deploy.sh <comm
 ```
 
 Ships the committed `logger/Dockerfile*`, `logger/run.py`,
-`logger/bedussi_logger.py`, `logger/webserver.py`, `logger/dashboard.py`, `logger/hubadmin.py`, `logger/web/` and `tools/eightsleep/pull.py` (with a `REVISION` file), plus the
+`logger/bedussi_logger.py`, `logger/webserver.py`, `logger/dashboard.py`, `logger/hubadmin.py` and `tools/eightsleep/pull.py` (with a `REVISION` file), plus the
 Expo web export it builds locally into `logger/webapp/` (Web app, above;
 needs `expo/node_modules`, and HEAD with `expo/` and `hub-client/` clean),
 into the host's build

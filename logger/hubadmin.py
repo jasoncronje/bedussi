@@ -1,6 +1,6 @@
-"""Hub diagnostics and software updates for the logger's web page.
+"""Hub diagnostics and software updates for the web app's Hub page.
 
-Served next to the dashboard (port 8080):
+Served next to dashboard.py's data API (port 8080, behind the web session):
 
   GET  /api/hub                   diagnostics: checks from the hub's state,
                                   update status, storage, paired devices, logs

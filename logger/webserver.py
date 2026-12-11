@@ -15,12 +15,16 @@ crash here never stops a night's recording. It serves port 8080
                           Needs a session. The container pins the hub's
                           certificate and adds the hub token; the browser
                           never sees the token.
-  /dashboard              the logging dashboard's page (dashboard.py); also
-                          at / when no web app is installed
-  /static/, /api/, /files/  the dashboard's files and JSON, as before
+  /api/..., /files/...    the recorder's data (dashboard.py: status, nights,
+                          a night's summary, hour-file downloads) and hub
+                          diagnostics and updates (hubadmin.py). The web app's
+                          Nights, Recording and Hub pages read them. Need a
+                          session when a password is set (401 JSON without);
+                          hub installs also need the admin token.
   anything else           the web app (the Expo web export in
                           BEDUSSI_WEB_ROOT, else the one built into the
-                          image at /app/webapp); unknown routes get index.html
+                          image at /app/webapp); unknown routes get index.html.
+                          Without a web app, / says so in plain text.
 
 Login: one password, BEDUSSI_WEB_PASSWORD. Without it the web app's control
 (/v1 and login) is off, not open. Sessions live in this process's memory
@@ -412,8 +416,24 @@ def serve_app(handler, path):
 
 # --- Routing ------------------------------------------------------------------------------
 
-def is_dashboard(path):
-    return path.startswith(("/static/", "/api/", "/files/")) or path in ("/dashboard", "/dashboard/")
+def is_data(path):
+    return path.startswith(("/api/", "/files/"))
+
+
+def data_gate(handler, method):
+    """None when the request may read the recorder's data; else the refusal, sent.
+
+    With a password set, /api and /files are the web app's and need its
+    session, like /v1. Without one the web app is off and they stay open on
+    the LAN, as the logger's data always was (Gatus only reads /health).
+    """
+    if not cfg["password"]:
+        return None
+    if not logged_in(handler):
+        return _json(handler, {"error": "login required"}, 401) or True
+    if method in UNSAFE and not same_origin(handler):
+        return _json(handler, {"error": "cross-origin request refused"}, 403) or True
+    return None
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -427,15 +447,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return _send(self, code, body)
             if path.startswith("/auth/"):
                 return handle_auth(self, method, path)
+            if is_data(path) and data_gate(self, method):
+                return None
             if method == "POST" and path.startswith("/api/hub/"):
                 return hubadmin.handle_post(self, path, dashboard._json)
             if method != "GET":
                 return _json(self, {"error": "not found"}, 404)
-            if is_dashboard(path):
-                return dashboard.handle(self, "/" if path.startswith("/dashboard") else path)
+            if is_data(path):
+                return dashboard.handle(self, path)
             if cfg["web_root"]:
                 return serve_app(self, path)
-            return dashboard.handle(self, path)  # no web app: the dashboard keeps /
+            if path == "/":
+                return _send(self, 200, "Bedussi logger: recording. No web app is installed "
+                             "(see logger/README.md).\n", "text/plain; charset=utf-8")
+            return _json(self, {"error": "not found"}, 404)
         except (BrokenPipeError, ConnectionResetError):
             return None
 
@@ -481,7 +506,7 @@ def main():
     srv = http.server.ThreadingHTTPServer(("", port), Handler)
     srv.daemon_threads = True
     bl.log(f"web: port {port}; control {'on' if cfg['password'] else 'off (no BEDUSSI_WEB_PASSWORD)'}; "
-           f"web app {cfg['web_root'] or 'none (dashboard at /)'}")
+           f"web app {cfg['web_root'] or 'none'}")
     srv.serve_forever()
 
 

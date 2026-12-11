@@ -329,18 +329,50 @@ class Web(unittest.TestCase):
             r, body = self.req("GET", p)
             self.assertNotIn(b"secret", body, p)
 
-    def test_dashboard_moves_to_dashboard_with_a_web_app(self):
+    def test_no_dashboard_page_and_plain_root_without_a_web_app(self):
         ws.configure(PASSWORD, self.app, [], None)
-        r, body = self.req("GET", "/dashboard")
+        # /dashboard is gone: with a web app it is just another app route.
+        self.assertEqual(self.req("GET", "/dashboard")[1], b"<!doctype html><div id=root>app</div>")
+        self.assertEqual(self.req("GET", "/static/app.js")[0].status, 404)
+        ws.configure(PASSWORD, None, [], None)
+        r, body = self.req("GET", "/")
         self.assertEqual(r.status, 200)
-        self.assertIn(b"/static/app.js", body)
-        self.assertEqual(self.req("GET", "/static/app.js")[0].status, 200)
-        ws.configure(PASSWORD, None, [], None)  # no web app: the dashboard keeps /
-        self.assertIn(b"/static/app.js", self.req("GET", "/")[1])
-        self.assertIn(b"/static/app.js", self.req("GET", "/dashboard")[1])
+        self.assertIn(b"No web app", body)
+        self.assertEqual(self.req("GET", "/dashboard")[0].status, 404)
         # A web root without index.html counts as none.
         ws.configure(PASSWORD, os.path.join(self.app, "_expo"), [], None)
         self.assertIsNone(ws.cfg["web_root"])
+
+    # --- /api and /files behind the session --------------------------------------------------------
+
+    def test_data_needs_a_session_when_a_password_is_set(self):
+        seen = []
+        saved = ws.dashboard.handle
+        ws.dashboard.handle = lambda h, path: (seen.append(path), ws._json(h, {"ok": True}))
+        try:
+            for p in ("/api/status", "/api/nights", "/api/night/2026-12-09", "/api/hub", "/files/raw/x.txt.gz"):
+                r, body = self.req("GET", p)
+                self.assertEqual(r.status, 401, p)
+                self.assertEqual(json.loads(body)["error"], "login required")
+                self.assertTrue(r.getheader("Content-Type").startswith("application/json"))
+            self.assertEqual(self.req("POST", "/api/hub/update/check", {})[0].status, 401)
+            self.assertEqual(seen, [])
+            sid = self.login()
+            for p in ("/api/status", "/files/raw/x.txt.gz"):
+                self.assertEqual(self.req("GET", p, cookie=sid)[0].status, 200, p)
+            self.assertEqual(seen, ["/api/status", "/files/raw/x.txt.gz"])
+            # Writes need this site's own pages, like /v1.
+            r, _ = self.req("POST", "/api/hub/update/check", {}, origin="https://evil.example", cookie=sid)
+            self.assertEqual(r.status, 403)
+            # No password: the web app is off and the data stays open, as before.
+            ws.configure(None, None, [], None)
+            self.assertEqual(self.req("GET", "/api/status")[0].status, 200)
+        finally:
+            ws.dashboard.handle = saved
+
+    def test_health_stays_open(self):
+        r, _ = self.req("GET", "/health")
+        self.assertEqual(r.status, 503)  # the recorder's answer, not a login refusal
 
     def test_web_root_falls_back_to_the_built_in_export(self):
         with tempfile.TemporaryDirectory() as built_in:

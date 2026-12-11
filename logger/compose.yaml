@@ -4,10 +4,11 @@
 # Settings come from .env next to this file (git-ignored, see .env.example).
 # Build context is the repo root: the image also takes tools/eightsleep/pull.py.
 # Two processes (run.py): the recorder, and a web server on port 8080 with
-# /health, the dashboard (no login), and the web app with its /v1
-# pass-through to the hub (login: BEDUSSI_WEB_PASSWORD). Publish 8080 on the
-# home network only, behind an HTTPS reverse proxy (README, Web app). Hub
-# updates from the dashboard need BEDUSSI_ADMIN_TOKEN.
+# /health (open, for Gatus) and the web app: its /v1 pass-through to the hub
+# and the logger's /api and /files (Nights, Recording, Hub pages), all behind
+# its login (BEDUSSI_WEB_PASSWORD). Publish 8080 on the home network only,
+# behind an HTTPS reverse proxy (README, Web app). Hub updates from the Hub
+# page also need BEDUSSI_ADMIN_TOKEN.
 services:
   bedussi-logger:
     build:

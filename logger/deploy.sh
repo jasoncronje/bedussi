@@ -2,7 +2,7 @@
 # Deploys the committed logger to the Docker host and rebuilds it there.
 #
 # Ships logger/Dockerfile*, logger/run.py, logger/bedussi_logger.py, logger/webserver.py,
-# logger/dashboard.py, logger/hubadmin.py, logger/web/, logger/webapp/.keep
+# logger/dashboard.py, logger/hubadmin.py, logger/webapp/.keep
 # and tools/eightsleep/pull.py
 # from git (a commit, not the working tree), plus the Expo web export built
 # here from expo/ (`npx expo export -p web`) into logger/webapp/, into the
@@ -13,7 +13,7 @@
 # deploying HEAD with expo/ and hub-client/ clean (no changes, no untracked
 # files); otherwise the deploy stops. It needs expo/node_modules (npm ci in
 # expo/). BEDUSSI_DEPLOY_NO_WEB=1 skips it: the image then has no web app and
-# the dashboard keeps / (unless BEDUSSI_WEB_ROOT points at a mounted one).
+# / only says so (unless BEDUSSI_WEB_ROOT points at a mounted one).
 # The image is built on the host. The logger resumes from its cursor, so a
 # quick restart loses no records.
 #
@@ -37,7 +37,7 @@ dir="${BEDUSSI_DEPLOY_DIR:-/opt/docker/apps/bedussi-logger}"
 compose="${BEDUSSI_COMPOSE_FILE:-/opt/docker/compose/compose.yaml}"
 wrap="${BEDUSSI_DEPLOY_WRAP:-}"
 no_web="${BEDUSSI_DEPLOY_NO_WEB:-}"
-files=(logger/Dockerfile logger/Dockerfile.dockerignore logger/run.py logger/bedussi_logger.py logger/webserver.py logger/dashboard.py logger/hubadmin.py logger/web logger/webapp/.keep tools/eightsleep/pull.py)
+files=(logger/Dockerfile logger/Dockerfile.dockerignore logger/run.py logger/bedussi_logger.py logger/webserver.py logger/dashboard.py logger/hubadmin.py logger/webapp/.keep tools/eightsleep/pull.py)
 web_sources=(expo hub-client)
 
 cd "$(git rev-parse --show-toplevel)"

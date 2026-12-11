@@ -1,9 +1,9 @@
-"""Web dashboard for the data logger (read-only but for hubadmin.py).
+"""The logger's data API (read-only but for hubadmin.py).
 
-Served by the logger's own HTTP server (port 8080, next to /health):
+Served by the logger's web server (webserver.py, port 8080, behind the web
+session when a password is set) for the web app's Nights, Recording and Hub
+pages (expo/src/web/loggerApi.ts):
 
-  /                       the page (web/index.html; #/status, #/nights, #/night/<day>)
-  /static/<file>          web/ files (the page's JS and CSS, vendored uPlot)
   /api/status             recording state, data rates, disk, gaps, daily jobs
   /api/nights             one row per night
   /api/night/<day>        a night's summary: in-bed times, coverage, charts
@@ -40,10 +40,7 @@ STATE_NEW = re.compile(r"^state-(\d{8})T(\d{2})Z\.jsonl\.gz$")
 STATE_OLD = re.compile(r"^state-(\d{8})-(\d{2})\.jsonl\.gz$")
 DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 FILE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
-WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 SIDES = ("left", "right")
-STATIC_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
-                ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".txt": "text/plain; charset=utf-8"}
 
 # Set by the logger at start (configure()).
 cfg = {"data": "/data", "status": None, "hub_get": None}
@@ -830,23 +827,9 @@ def _not_found(handler):
 
 
 def handle(handler, path):
-    """Answers one GET for the dashboard. `handler` is a BaseHTTPRequestHandler."""
+    """Answers one GET under /api or /files. `handler` is a BaseHTTPRequestHandler."""
     data = cfg["data"]
     try:
-        if path in ("/", "/index.html"):
-            with open(os.path.join(WEB_DIR, "index.html"), "rb") as fh:
-                return _send(handler, 200, fh.read(), STATIC_TYPES[".html"], {"Cache-Control": "no-cache"})
-        if path.startswith("/static/"):
-            rel = path[len("/static/"):]
-            if not all(FILE_NAME_RE.match(p) for p in rel.split("/")) or rel.count("/") > 2:
-                return _not_found(handler)
-            root = os.path.realpath(WEB_DIR)
-            full = os.path.realpath(os.path.join(root, rel))
-            ext = os.path.splitext(full)[1]
-            if not full.startswith(root + os.sep) or not os.path.isfile(full) or ext not in STATIC_TYPES:
-                return _not_found(handler)
-            with open(full, "rb") as fh:
-                return _send(handler, 200, fh.read(), STATIC_TYPES[ext], {"Cache-Control": "no-cache"})
         if path == "/api/status":
             health = cfg["status"]() if cfg["status"] else None
             return _json(handler, status(data, health))
