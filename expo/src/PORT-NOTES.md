@@ -10,17 +10,19 @@ clean on src/app, src/components, src/design and src/dev.
 Run Metro without CI=1 (CI=1 turns off file watching). Turn off the dev
 client's floating Tools button in its dev menu: it sits on the gear key.
 
-Left: try three late additions on the emulator. They need a new dev build
-(expo-notifications is a native module):
-- Alarm notifications (components/alarms/notifications.ts, AlarmNotifier):
-  scheduled per weekday, once, and for a snooze, for the profile whose
-  alarms ring on this phone; Stop and Snooze buttons send to the hub;
-  cleared once the alarm stops. Exact timing on Android 12+ needs "Alarms &
-  reminders" allowed for Bedussi in system settings; without it Android may
-  deliver late. The app doesn't open that screen for you.
-- The hub's time zone: sent once when the hub has none (hub/context.tsx).
-- A bedussi://pair link opened from another app pairs (app/+native-intent.tsx);
-  a phone already paired just opens the bed.
+Left: two late additions not tried on a device: telling the hub its time
+zone (hub/context.tsx; the real hub already had one), and pairing from a
+bedussi://pair link opened in another app (app/+native-intent.tsx; a phone
+already paired just opens the bed). Alarm notifications' Stop and Snooze
+buttons are untested too: that needs an alarm ringing on the real bed.
+
+Alarm notifications (components/alarms/notifications.ts, AlarmNotifier),
+checked on the emulator with dev build 81c5ed3e and the real hub: the
+permission prompt shows, one notification per weekday is scheduled at the
+alarm's time. Android 14+ denies exact alarms by default, which lets
+Android deliver up to an hour late; the Alarms page then offers "Allow
+exact alarms" (components/alarms/RingOnTime.tsx), which opens the system
+setting and reschedules on time once allowed (checked: window=0).
 
 Done since: The hub sends bed temperature in °C everywhere (sessions and
 metrics too), so the app's scaling of values over 100 is gone. Export data on Android saves "Bedussi <day>.db" to the cache

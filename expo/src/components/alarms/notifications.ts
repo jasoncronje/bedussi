@@ -93,6 +93,8 @@ let installed = false;
 let askedPermission = false;
 /** Identifier to signature of what is scheduled now. */
 let scheduled = '';
+/** What update() last saw, for reschedule(). */
+let last: { state: HubState; profile: Profile | null } | null = null;
 /** Null until the first state, so the first one always clears what rang while the app was not looking. */
 let ringing: string | null = null;
 
@@ -108,7 +110,8 @@ export async function install(): Promise<void> {
     description: 'When an alarm rings on the bed',
     // eslint-disable-next-line import/namespace -- re-exported through export *, which the lint rule can't follow; tsc checks it
     importance: Notifications.AndroidImportance.MAX,
-    sound: 'default',
+    // No `sound`: a channel without one plays the phone's default
+    // notification sound. Here a name means a bundled file.
     vibrationPattern: [0, 400, 200, 400],
     // eslint-disable-next-line import/namespace -- as above
     lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
@@ -127,6 +130,7 @@ export async function install(): Promise<void> {
  */
 export function update(state: HubState, profile: Profile | null, now: Date = new Date()): void {
   if (!isSupported) return;
+  last = { state, profile };
   const wanted = profile ? plan(state, profile, now) : new Map<string, Planned>();
   const signature = JSON.stringify([...wanted].map(([id, p]) => [id, p.signature]).sort());
   if (signature !== scheduled) {
@@ -183,4 +187,39 @@ export function actionOf(response: Notifications.NotificationResponse | null | u
   const alarmID = response.notification.request.content.data?.alarmID;
   if ((action !== 'stop' && action !== 'snooze') || typeof alarmID !== 'string') return null;
   return { action, alarmID };
+}
+
+/**
+ * Schedules everything again, e.g. after exact alarms were allowed: Android
+ * keeps the inexact timing of notifications scheduled before that.
+ */
+export function reschedule(): void {
+  if (!isSupported || !last) return;
+  scheduled = '';
+  update(last.state, last.profile);
+}
+
+/**
+ * Whether Android lets alarms come at the exact minute. Without it (the
+ * default for new installs on Android 14 and later) it may hold a scheduled
+ * notification back by up to an hour. True where it doesn't apply.
+ */
+export async function canRingOnTime(): Promise<boolean> {
+  if (!isSupported) return true;
+  try {
+    return (await Notifications.getExactAlarmPermissionsAsync()).granted;
+  } catch {
+    return true;
+  }
+}
+
+/** Opens Android's "Alarms & reminders" setting for Bedussi; reschedules on return. True when allowed. */
+export async function allowRingOnTime(): Promise<boolean> {
+  try {
+    const granted = (await Notifications.requestExactAlarmPermissionsAsync()).granted;
+    if (granted) reschedule();
+    return granted;
+  } catch {
+    return false;
+  }
 }

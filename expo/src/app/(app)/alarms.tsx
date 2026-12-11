@@ -4,6 +4,7 @@ import type { Alarm } from '@bedussi/hub-client';
 import { router } from 'expo-router';
 import { Pressable, StyleSheet, View } from 'react-native';
 
+import { RingOnTime } from '@/components/alarms/RingOnTime';
 import { Toggle } from '@/components/Controls';
 import { Panel } from '@/components/Glass';
 import { BarKey, Screen } from '@/components/Screen';
@@ -27,6 +28,7 @@ export default function AlarmsScreen() {
       mood={moods.warm}
       trailing={<BarKey symbol="add" label="Add alarm" onPress={() => router.push({ pathname: '/alarm/[id]', params: { id: 'new' } })} />}
     >
+      <RingOnTime hasAlarms={profile.alarms.some((a) => a.isEnabled)} />
       {profile.alarms.length === 0 ? (
         <T tone="dim" style={{ textAlign: 'center', paddingTop: 120 }}>
           No alarms
