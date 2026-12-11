@@ -158,6 +158,9 @@ fn spawn_scheduler(
                     s.clock_jumped(by);
                 }
                 s.set_clock(clock.view());
+                // What frank reports, to check it still has what the
+                // schedule applied (`schedule::watch`).
+                s.frank_reported(shared.frank_report());
                 let effects = if check.trusted {
                     s.tick(now, limits).0
                 } else {

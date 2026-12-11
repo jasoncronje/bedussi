@@ -18,6 +18,9 @@
 //! - Cool fast carries on until its end. One that ended while the hub was
 //!   down hands back to the night (or nothing, outside one: frank's
 //!   duration already switched the side off).
+//! - What frank is checked against (`super::watch`) comes back while its
+//!   time lasts, after a reboot too: frank then reports the sides off, and
+//!   a nap or Cool fast is sent again.
 //! - The level a profile applied is kept only when the Pod did not reboot
 //!   (same Linux boot id) and it is still the same night. Then a restart
 //!   sends frank nothing, and a manual change made tonight holds. After a
@@ -29,7 +32,7 @@ use std::path::Path;
 use frank_proto::Side;
 use serde::{Deserialize, Serialize};
 
-use super::{Buzz, Effect, PREVIEW, RING_MS, Ring, Ringing, Scheduler, night_start, side_index};
+use super::{Buzz, Effect, PREVIEW, RING_MS, Ring, Ringing, Scheduler, night_start, side_index, watch};
 use crate::files;
 
 pub const FILE: &str = "schedule-runtime.json";
@@ -82,6 +85,18 @@ struct State {
     snoozes: Vec<SavedRing>,
     #[serde(default)]
     pending: Vec<SavedEffect>,
+    /// Per side the schedule left on: what frank is checked against
+    /// (`super::watch`).
+    #[serde(default)]
+    watch: Vec<SavedWatch>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SavedWatch {
+    right: bool,
+    level: Option<i32>,
+    until_ms: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -178,6 +193,9 @@ impl Scheduler {
                 .flatten()
                 .map(|e| SavedEffect { right: e.side == Side::Right, level: e.level, seconds: e.seconds })
                 .collect(),
+            watch: (self.watcher.sides.iter().zip([false, true]))
+                .filter_map(|(w, right)| w.as_ref().map(|w| SavedWatch { right, level: w.level, until_ms: w.until }))
+                .collect(),
         }
     }
 
@@ -265,6 +283,14 @@ impl Scheduler {
             }
         } else if !st.applied.is_empty() {
             log.push("the Pod rebooted: the night's phase is applied again".into());
+        }
+
+        // After a reboot too: frank comes back with both sides off, and a
+        // nap or Cool fast is not applied again by a phase.
+        for w in st.watch.iter().filter(|w| w.until_ms > now) {
+            let s = side(w.right);
+            log.push(format!("checks frank keeps {s:?} on{} until {}", w.level.map_or(String::new(), |l| format!(" at level {l}")), w.until_ms));
+            self.watcher.sides[side_index(s)] = Some(watch::Watch::new(w.level, w.until_ms, now));
         }
 
         for s in Side::BOTH {
@@ -478,6 +504,83 @@ mod tests {
         let mut s3 = restart(&dir, BOOT, at(8, 1, 40));
         assert_eq!(step(&mut s3, at(8, 1, 40))[0].level, Some(-20));
         assert_eq!(step(&mut s2, at(8, 1, 30))[0].level, Some(-20), "hands back at its end");
+    }
+
+    fn frank(left_on: bool, left_level: i32) -> Option<watch::Report> {
+        let side = |on, level| watch::SideReport { is_on: Some(on), target_level: Some(level) };
+        Some(watch::Report { priming: Some(false), sides: [side(left_on, left_level), side(false, 27)] })
+    }
+
+    /// Ticks once a second for a minute from `from`, frank reporting `seen`.
+    fn minute(s: &mut Scheduler, from: i64, seen: Option<watch::Report>) -> Vec<Effect> {
+        s.frank_reported(seen);
+        (1..=60).flat_map(|t| step(s, from + t * 1000)).collect()
+    }
+
+    #[test]
+    fn frank_is_still_checked_after_a_restart() {
+        let (mut s, dir) = hub("rt-watch", "left", at(8, 0, 0));
+        step(&mut s, at(8, 1, 0));
+        // Killed: frank kept the side, nothing is sent.
+        let mut s = restart(&dir, BOOT, at(8, 2, 0));
+        assert!(minute(&mut s, at(8, 2, 0), frank(true, -20)).is_empty());
+        // frank restarts on its own later and drops the side: sent again,
+        // to the night's end.
+        let sent = minute(&mut s, at(8, 2, 1), frank(false, 27));
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!((sent[0].level, sent[0].seconds), (Some(-20), u32::try_from((at(8, 7, 30) - at(8, 2, 1)) / 1000 - 21).unwrap()));
+    }
+
+    #[test]
+    fn a_manual_change_still_holds_after_a_restart() {
+        let (mut s, dir) = hub("rt-watch-manual", "left", at(8, 0, 0));
+        step(&mut s, at(8, 1, 0));
+        // Switched off by hand at 01:30, killed at 02:00.
+        s.manual(Zone::Left);
+        step(&mut s, at(8, 1, 30));
+        let mut s = restart(&dir, BOOT, at(8, 2, 0));
+        assert!(minute(&mut s, at(8, 2, 0), frank(false, -20)).is_empty(), "stays off");
+    }
+
+    #[test]
+    fn cool_fast_and_a_nap_come_back_after_a_reboot() {
+        // Cool fast for 30 minutes at noon, outside a night; the Pod
+        // reboots and frank comes back with both sides off.
+        let (mut s, dir) = hub("rt-watch-cool", "left", at(8, 11, 59));
+        step(&mut s, at(8, 12, 0));
+        s.cool_fast(Zone::Left, 30, at(8, 12, 0), LIMITS);
+        step(&mut s, at(8, 12, 0));
+        let mut s = restart(&dir, "boot-2", at(8, 12, 5));
+        // Until frank is connected nothing is compared.
+        assert!(minute(&mut s, at(8, 12, 5), None).is_empty());
+        let sent = minute(&mut s, at(8, 12, 6), frank(false, 27));
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!((sent[0].level, sent[0].seconds), (Some(-100), 24 * 60 - 21));
+
+        // A 40-minute nap.
+        let (mut s, dir) = hub("rt-watch-nap", "left", at(8, 11, 59));
+        s.start_nap("A1", 40, at(8, 12, 0)).unwrap();
+        step(&mut s, at(8, 12, 0));
+        let mut s = restart(&dir, "boot-2", at(8, 12, 5));
+        let sent = minute(&mut s, at(8, 12, 5), frank(false, 27));
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!((sent[0].level, sent[0].seconds > 0), (None, true));
+        // Back long after its end: nothing.
+        let mut s = restart(&dir, "boot-3", at(8, 13, 0));
+        assert!(minute(&mut s, at(8, 13, 0), frank(false, 27)).iter().all(|e| e.seconds == 0));
+    }
+
+    #[test]
+    fn a_runtime_file_from_before_the_check_still_loads() {
+        let (mut s, dir) = hub("rt-watch-old", "left", at(8, 0, 0));
+        step(&mut s, at(8, 1, 0));
+        let file = dir.join(FILE);
+        let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(v["watch"][0]["level"], -20);
+        v.as_object_mut().unwrap().remove("watch");
+        std::fs::write(&file, serde_json::to_vec(&v).unwrap()).unwrap();
+        let mut s = restart(&dir, BOOT, at(8, 2, 0));
+        assert!(minute(&mut s, at(8, 2, 0), frank(false, 27)).is_empty(), "no check until the next phase");
     }
 
     #[test]

@@ -31,8 +31,10 @@ pub mod night_start;
 pub mod presets;
 pub mod prime;
 pub mod runtime;
+pub mod watch;
 pub use presets::{BaseAutomation, BaseMove, BasePreset};
 pub use prime::{Conditions, DailyPrime, Presence};
+pub use watch::{Report, SideReport};
 
 const MINUTE_MS: i64 = 60_000;
 const MAX_PROFILES: usize = 8;
@@ -657,6 +659,8 @@ pub struct Scheduler {
     book: runtime::Book,
     /// Sleep verdicts and presence, for `follow_sleep`.
     follow: follow_sleep::Inputs,
+    /// What frank is checked against, per side (`watch`).
+    watcher: watch::Watcher,
 }
 
 fn time_zone(name: &str) -> Result<TimeZone, String> {
@@ -707,6 +711,7 @@ impl Scheduler {
             manual_on: [None; 2],
             book: runtime::Book::default(),
             follow: follow_sleep::Inputs::default(),
+            watcher: watch::Watcher::default(),
         }
     }
 
@@ -864,6 +869,13 @@ impl Scheduler {
             if profile.is_paused {
                 self.applied.remove(&profile.id);
             }
+            // Paused or moved to another side: frank is no longer checked
+            // against what this profile applied (`watch`).
+            if profile.is_paused || profile.zone != old.zone {
+                for &side in old.zone.sides() {
+                    self.watcher.sides[side_index(side)] = None;
+                }
+            }
             self.stored.profiles[i] = profile;
         } else {
             if self.stored.profiles.len() >= MAX_PROFILES {
@@ -878,6 +890,9 @@ impl Scheduler {
         let i = self.index(id).ok_or("no such profile")?;
         let p = self.stored.profiles.remove(i);
         self.applied.remove(&p.id);
+        for &side in p.zone.sides() {
+            self.unwatch(side);
+        }
         self.save()
     }
 
@@ -889,10 +904,12 @@ impl Scheduler {
             .filter(move |o| !o.id.eq_ignore_ascii_case(&profile.id) && shared_zone(profile, o).is_some())
     }
 
-    /// The app changed a side by hand: Cool fast ends there.
+    /// The app changed a side by hand: Cool fast ends there, and so does
+    /// the check that frank still has what the schedule applied (`watch`).
     pub fn manual(&mut self, zone: Zone) {
         for &side in zone.sides() {
             self.cool_fast_until[side_index(side)] = None;
+            self.unwatch(side);
         }
     }
 
@@ -917,14 +934,19 @@ impl Scheduler {
 
     pub fn cool_fast(&mut self, zone: Zone, minutes: i32, now: i64, limits: (i32, i32)) -> Vec<Effect> {
         let until = now + i64::from(minutes.clamp(1, 240)) * MINUTE_MS;
-        zone.sides()
+        let effects: Vec<Effect> = zone
+            .sides()
             .iter()
             .map(|&side| {
                 self.cool_fast_until[side_index(side)] = Some(until);
                 let seconds = self.on_seconds(self.owner(side), side, now);
                 Effect { side, level: Some(limits.0), seconds }
             })
-            .collect()
+            .collect();
+        for e in &effects {
+            self.watch_effect(e, now);
+        }
+        effects
     }
 
     pub fn start_nap(&mut self, id: &str, minutes: i32, now: i64) -> Result<Vec<Effect>, String> {
@@ -935,11 +957,16 @@ impl Scheduler {
         self.stored.profiles[i].nap_ends_at = Some(end_ms);
         self.save()?;
         let p = &self.stored.profiles[i];
-        Ok(p.zone
+        let effects: Vec<Effect> = p
+            .zone
             .sides()
             .iter()
             .map(|&side| Effect { side, level: None, seconds: self.on_seconds(Some(p), side, now) })
-            .collect())
+            .collect();
+        for e in &effects {
+            self.watch_effect(e, now);
+        }
+        Ok(effects)
     }
 
     pub fn cancel_nap(&mut self, id: &str) -> Result<(), String> {
@@ -1342,6 +1369,7 @@ impl Scheduler {
             changed |= self.run_naps(now, &tz, &mut out);
             self.run_bedtimes(last, now, &tz);
         }
+        self.run_watch(now, limits, &mut out);
         self.run_ringing(now);
         self.run_snoozes(now);
         if changed && let Err(e) = self.save() {
@@ -1400,6 +1428,7 @@ impl Scheduler {
         for b in &mut self.buzzes {
             b.at_ms += by_ms;
         }
+        self.watch_clock_jumped(by_ms);
         let mut naps = false;
         for end in self.stored.profiles.iter_mut().filter_map(|p| p.nap_ends_at.as_mut()) {
             #[allow(clippy::cast_precision_loss)]

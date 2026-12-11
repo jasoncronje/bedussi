@@ -112,6 +112,19 @@ impl Shared {
         }
     }
 
+    /// frank's last status, for the check that it still has what the
+    /// schedule applied. None in shadow mode (the hub never writes then) and
+    /// while frank is not connected (the last status is stale).
+    pub fn frank_report(&self) -> Option<crate::schedule::Report> {
+        let g = lock(&self.inner);
+        let live = &g.0.live;
+        if g.0.hub.mode != crate::state::Mode::Control || live.frank.connected != Some(true) {
+            return None;
+        }
+        let side = |s: &crate::state::SideState| crate::schedule::SideReport { is_on: s.is_on, target_level: s.target_level };
+        Some(crate::schedule::Report { priming: live.water.is_priming, sides: [side(&live.left), side(&live.right)] })
+    }
+
     pub fn limits(&self) -> (i32, i32) {
         let g = lock(&self.inner);
         (g.0.limits.min_level, g.0.limits.max_level)
@@ -1662,6 +1675,31 @@ pub(crate) mod tests {
         worker.join().unwrap();
         assert_eq!(call(&a, "POST", "/v1/commands", Some(&t), r#"{"type":"dance"}"#).0, 501);
         assert_eq!(call(&a, "POST", "/v1/commands", Some(&t), r#"{"type":"setLevel"}"#).0, 400);
+    }
+
+    #[test]
+    fn frank_is_reported_to_the_schedule_only_when_it_can_be_trusted() {
+        use frank_proto::status::{DeviceStatus, SideStatus};
+        let status = DeviceStatus {
+            left: SideStatus { target_level: Some(-20), current_level: None, seconds_remaining: Some(900) },
+            right: SideStatus { target_level: Some(27), current_level: Some(27), seconds_remaining: Some(0) },
+            priming: Some(false),
+            ..DeviceStatus::default()
+        };
+        // Shadow mode: never, whatever the state holds.
+        let shadow = Shared::new(HubState::new("pod".into(), Mode::Shadow));
+        shadow.update(|s| s.apply_status(&status, 1));
+        assert_eq!(shadow.frank_report(), None);
+        // Control mode: not before frank's first status, nor once it is gone.
+        let shared = Shared::new(HubState::new("pod".into(), Mode::Control));
+        assert_eq!(shared.frank_report(), None);
+        shared.update(|s| s.apply_status(&status, 1));
+        let r = shared.frank_report().unwrap();
+        assert_eq!(r.priming, Some(false));
+        assert_eq!((r.sides[0].is_on, r.sides[0].target_level), (Some(true), Some(-20)));
+        assert_eq!((r.sides[1].is_on, r.sides[1].target_level), (Some(false), Some(27)));
+        shared.update(|s| s.set_frank_connected(false));
+        assert_eq!(shared.frank_report(), None);
     }
 
     #[test]

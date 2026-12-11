@@ -22,7 +22,7 @@ The hub tells the two apart by the Linux boot id
 | What | File in `/persistent/bedussi` | Written |
 |---|---|---|
 | Profiles, alarms, time zone, taps, presets, daily prime, night start, a nap's end | `schedule.json` | on every change |
-| **New:** levels applied tonight, Cool fast, warm-ups, alarms ringing or snoozed, effects frank missed, last trusted tick, boot id | `schedule-runtime.json` (`crates/bedussi-hub/src/schedule/runtime.rs`) | by the scheduler thread when any of it changes, after that tick's commands were sent (`main.rs:224-229`) |
+| **New:** levels applied tonight, Cool fast, warm-ups, alarms ringing or snoozed, effects frank missed, what frank is checked against per side (`watch`), last trusted tick, boot id | `schedule-runtime.json` (`crates/bedussi-hub/src/schedule/runtime.rs`) | by the scheduler thread when any of it changes, after that tick's commands were sent (`main.rs:224-229`) |
 | Soundscape playing and its timer, volume | `speaker.json` | on change |
 | Hub light level | `led-brightness` | on change |
 | Clock floor | `clock` | hourly |
@@ -35,7 +35,8 @@ manual turn-on times for night start (`schedule.rs` `manual_on`), a preview.
 | Item | Before this change | Now |
 |---|---|---|
 | Side on/off and level, kill | **Partial.** frank kept them, but the first tick re-applied the night's phase (`applied` was memory only, `schedule.rs:1417`), so a manual change made tonight was overwritten and a side switched off by hand mid-night was switched back on. Cool fast in progress ended at once. | **Restored.** Same boot and same night: the applied level comes back and the restart sends frank nothing (`runtime.rs` `restore`). A manual change holds; a side switched off by hand stays off. Test: `a_restart_mid_night_sends_nothing_and_keeps_a_manual_change`. |
-| Side on/off and level, reboot | Phase re-applied. | Same: phase re-applied, since frank's own state after a boot is unknown. Test: `after_a_reboot_the_phase_is_applied_again`. |
+| Side on/off and level, reboot | Phase re-applied. | Same: phase re-applied, since frank comes back with both sides off. Test: `after_a_reboot_the_phase_is_applied_again`. A nap or Cool fast (no phase applies those again) is sent again by the check below. Test: `cool_fast_and_a_nap_come_back_after_a_reboot`. |
+| frank loses a side on its own (its service restarts, or anything else) | **Not noticed** until the next phase. | **Sent again** within about 35 s, see "Checking frank" below. |
 | Schedule position (phase mid-night) | **Restored.** The phase is computed from the clock and the profile (`schedule.rs` `Profile::target`), so it is right after any restart. | Same, and a phase that changed while the hub was down is applied at the first tick. |
 | Cool fast | **Not restored**: ended at restart. | **Restored** until its end; one that ended while the hub was down hands back to the night at once. Test: `cool_fast_carries_on_or_hands_back`. |
 | Alarm warm-up | Re-sent (harmless). | Not sent twice. Test: `a_warm_up_is_not_sent_twice`. |
@@ -89,9 +90,10 @@ manual turn-on times for night start (`schedule.rs` `manual_on`), a preview.
 5. Whatever the tick wants goes to frank; if frank is not connected yet the
    effect is kept and retried every 10 s (`schedule.rs:1326`, `main.rs:215-232`).
    Buzzes are retried for 2 minutes.
-6. The scheduler does not wait for frank's first status, and does not need
-   to: it never reads frank's status to decide anything except a tap's
-   temperature step, which needs a status anyway.
+6. The scheduler does not wait for frank's first status to apply a phase.
+   It reads frank's status for two things only: a tap's temperature step,
+   and the check that frank still has what was applied ("Checking frank"),
+   which sends nothing until frank is connected and has reported.
 
 ### frank's `heatLevel = null` after a reboot
 
@@ -102,18 +104,63 @@ from frank, saw no taps and put back no light level until frank reported
 numbers. **Fixed** in this change: `null` is read as an unknown current
 level and the rest of the status is used (test
 `a_null_level_at_boot_is_unknown`). It never affected the schedule, which
-does not read the status.
+does not read the status to apply a phase, and the check below compares
+the target level, not the current one.
+
+## Checking frank still has what was applied (gaps 1 and 2)
+
+`crates/bedussi-hub/src/schedule/watch.rs`. Unit-tested; not yet seen on the
+real bed (test plan steps 11-12).
+
+Per side, the scheduler remembers the last thing the schedule had frank do
+and left on: the level (none for a nap, which keeps the side's level) and
+the time frank was told to run until. That is set by every effect the
+schedule sends (a phase, a warm-up, Cool fast, a nap, a hand-back) and
+saved in `schedule-runtime.json` (`watch`). Every tick (1 s) it is compared
+with frank's last `DEVICE_STATUS` (polled every second): `heatTime > 0` for
+on, `tgHeatLevel` for the level. If frank reports the side off, or on at
+another target level, for 20 s, the level and duration are sent again.
+
+Rules, each with a test in `watch.rs` (`runtime.rs` for the restarts):
+
+| Rule | How | Test |
+|---|---|---|
+| Never in shadow mode | The scheduler thread only runs in control mode, and the report is only given in control mode with frank connected (`api.rs` `frank_report`). No report, no comparison. | `frank_is_reported_to_the_schedule_only_when_it_can_be_trusted`, `nothing_is_compared_without_a_report` |
+| A manual change holds | A level or power change from the app, Home Assistant or a tap (`manual`) ends the check on that side until the schedule next applies something there (the next phase, as before). A side switched off by hand stays off; a level set by hand stays. | `a_manual_change_holds`, `a_manual_change_still_holds_after_a_restart` |
+| Only what the schedule switched on | A side the schedule switched off (night end, Away) or never touched is not checked: a report never makes the hub switch a side on that the schedule did not, or off at all. Pausing, deleting or moving a profile ends the check on its sides. | `a_side_the_schedule_left_off_is_never_switched_on`, `pausing_or_deleting_the_profile_ends_the_check` |
+| Priming | Nothing is compared while frank reports `priming`; the 20 s start again when it ends. | `nothing_is_resent_while_priming` |
+| Duration | The resend runs to the same end as the first send (night, nap or Cool fast end), not for the same length again, so frank still switches the side off on time if the hub stops. A minute before that end the check stops. | `a_side_frank_switched_off_is_switched_on_again`, `the_check_ends_with_the_night` |
+| Unknown is not a difference | A side frank reports nothing for (`heatTime` or `tgHeatLevel` missing) is left alone. `heatLevel = null` after a boot does not matter: the current level is not compared. | `nothing_is_compared_without_a_report` |
+| No tight loop | Nothing is compared for 15 s after a send. A difference must last 20 s. Then at most 3 resends per applied level, with 30 s, 2 min and 10 min waits after them (so at about 35 s, 1.5 min and 4 min). If frank still differs the hub logs that once and leaves the side until the schedule next changes it. The count starts again after frank has agreed for 10 minutes, so a frank that drops a side now and then is put right each time. | `resends_are_bounded_and_spaced_out`, `the_count_starts_again_once_frank_has_agreed_a_while`, `a_short_difference_is_not_resent` |
+| A failed send is not a new level | A resend frank did not take goes through the usual 10 s retry and still counts once. | `a_resend_frank_missed_is_not_counted_as_a_new_level` |
+| Clock | No check while the clock is not trusted (no tick). A clock jump moves the check's times with it. | `a_clock_jump_moves_the_check_with_it` |
+| Restart | Same boot: the check comes back from the file, so a frank that restarts after a hub restart is still caught. Reboot: it comes back too, which is what sends a nap or Cool fast again; a night's phase is re-applied anyway. A file from before this change has no `watch`: no check until the next phase. | `frank_is_still_checked_after_a_restart`, `cool_fast_and_a_nap_come_back_after_a_reboot`, `a_runtime_file_from_before_the_check_still_loads` |
+
+Log lines: `frank reports the left side off, the schedule applied on at
+level -20; sending it again for N s (resend 1 of 3)` and `frank still
+reports ... after 3 resends ...; leaving it until the schedule next changes
+that side`.
+
+What it does not do:
+
+- **A manual change is not put back.** After a level or a switch-on by hand
+  the hub checks nothing on that side, so if frank then restarts (or the
+  Pod reboots, real-bed result 3) the side stays as frank left it, off,
+  until the next phase. The hub does not record what was set by hand.
+- It does not notice a side that is on at the right target level but not
+  heating or cooling (a fault inside frank).
+- It assumes frank reports the target level it was sent. That held for
+  every level seen so far (-100, -20, -10, 27). If some level came back
+  different, the hub would resend it 3 times and then stop.
 
 ## Gaps left (follow-ups)
 
-1. **frank after a reboot is unknown.** Whether it boots with the sides off,
-   on at the last level, or something else decides whether re-applying the
-   phase is right. Test plan step 3.
-2. **frank restarting on its own** within one boot (its service restarting)
-   would come back in an unknown state while the hub thinks it applied the
-   level. Not new; the hub never re-checks that frank still has what it
-   sent. A check of frank's reported level against the applied one would
-   cover both.
+1. ~~frank after a reboot is unknown.~~ **Answered** on the real bed
+   (result 3 below): both sides off, target level 27. A running night gets
+   its phase again; a nap or Cool fast is sent again by the check above.
+   A side switched on by hand outside a night stays off (see "What it does
+   not do").
+2. ~~frank restarting on its own.~~ **Fixed** by the check above.
 3. ~~Crash loop stops recovery.~~ **Fixed**, see "A crash loop" below.
 4. ~~Clock without NTP after a kill.~~ **Fixed.** Rule 4 of `clock.rs`
    counted its 5 minutes from the process start, so on a hub without
@@ -256,3 +303,17 @@ followed (`journalctl -u bedussi-hub -f`) and frank's status in the app or
 9. **Base.** Kill while the Base is still; it must not move at start.
 10. **Never off.** Over all of the above, no side switches off that was on,
     except at its scheduled end.
+11. **frank restarts mid-night.** In a night phase, restart frank's service
+    (`systemctl restart frank`, or whatever unit runs it). Record what frank
+    reports after it reconnects. Expect, about 20-35 s after its first
+    status: `frank reports the ... side off, the schedule applied on at
+    level N; sending it again ... (resend 1 of 3)`, then the side on at the
+    phase's level with `heatTime` running to the night's end, and no further
+    resend. Then set a level by hand, restart frank again: expect **no**
+    resend (the side stays as frank left it until the next phase).
+12. **Reboot during Cool fast and during a nap.** Start Cool fast for
+    10 minutes, `reboot`. Expect it sent again once frank has reported, at
+    the lowest level, to the same end. Same with a 20-minute nap (the side
+    comes back on; note at which level, frank's own 27 or the one before).
+    Over both, watch that a resend never comes during priming and never
+    more than 3 times.
