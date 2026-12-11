@@ -23,6 +23,11 @@ the hub keeps the last 10 minutes, so a short drop or a restart loses nothing.
 Gaps it could not fill are logged to `<data>/gaps.log`. Archives catch up on
 missed days at start.
 
+It also runs the sleep detector in shadow mode on the live feed
+(sleepdetect.py, docs/AUTOPILOT.md): asleep or awake per side, and when the
+night's phases would have switched, into `<data>/sleep/`. That only writes
+files and log lines; nothing goes to the hub.
+
 Environment:
   BEDUSSI_STATE     state dir (token, pinned cert, cursor), default /state
   BEDUSSI_DATA      data dir, default /data
@@ -34,6 +39,7 @@ Environment:
   EIGHT_SLEEP_USERNAME, EIGHT_SLEEP_PASSWORD   turn the Eight Sleep pull on
   EIGHT_SLEEP_TZ    zone for Eight Sleep days and the pull time, default
                     America/Los_Angeles
+  BEDUSSI_SLEEP     0 turns the sleep detector's shadow run off
 
 Health: GET http://<container>:8079/health (BEDUSSI_HEALTH_PORT) answers 200
 while a raw record and an events line (state or keepalive) arrived in the last
@@ -70,6 +76,7 @@ health = {"rawConnected": False, "eventsConnected": False, "lastRawAt": None,
           "startedAt": time.time(),
           "hubArchive": {"lastDay": None, "sessions": None, "lastError": None},
           "eightSleep": {"enabled": False, "lastPull": None, "lastError": None}}
+shadow = None  # the sleep detector's shadow run (sleepdetect.Shadow), set in main()
 
 
 def log(msg):
@@ -225,11 +232,13 @@ class Hourly:
             self.hour = None
 
 
-# Seam for autopilot verdicts (docs/AUTOPILOT.md, out of scope here): anything
-# that wants each raw record as it arrives appends a callable
-# (seq, ms, subject, payload_hex) to RAW_CONSUMERS. They run on the raw
-# thread, so keep them quick or hand off to a queue.
+# Anything that wants each raw record as it arrives appends a callable
+# (seq, ms, subject, payload_hex) to RAW_CONSUMERS; each state event, a
+# callable (ms, json text) to STATE_CONSUMERS. They run on the raw and events
+# threads, so they must be quick and must not raise. The sleep detector's
+# shadow run (sleepdetect.py, docs/AUTOPILOT.md) is the one user so far.
 RAW_CONSUMERS = []
+STATE_CONSUMERS = []
 
 
 # --- Raw feed ---------------------------------------------------------------
@@ -335,7 +344,10 @@ def run_events(hub):
                     data.append(line[5:].lstrip())
                 elif line == "" and data:
                     ms = int(time.time() * 1000)
-                    files.write(ms, (f'{{"ms":{ms},"state":' + "\n".join(data) + "}\n").encode())
+                    text = "\n".join(data)
+                    files.write(ms, (f'{{"ms":{ms},"state":' + text + "}\n").encode())
+                    for f in STATE_CONSUMERS:
+                        f(ms, text)
                     data = []
                     health["lastEventAt"] = time.time()
                     n += 1
@@ -525,6 +537,7 @@ def health_report(now=None, free=None):
                 "freeBytes": free, "minFreeBytes": MIN_FREE_BYTES,
                 "gapsSinceStart": health["gaps"], "lastError": health["lastError"],
                 "hubArchive": health["hubArchive"], "eightSleep": health["eightSleep"],
+                "sleepShadow": shadow.health(now) if shadow else {"enabled": False},
                 "uptimeSeconds": round(now - health["startedAt"])}
 
 
@@ -559,6 +572,30 @@ def serve_health():
     threading.Thread(target=srv.serve_forever, daemon=True).start()
 
 
+def start_shadow():
+    """Starts the sleep detector's shadow run: tonight's files first (a restart
+    in the night keeps the onset), then the live feed. It writes <data>/sleep/
+    and log lines only. A fault here never stops the recording."""
+    global shadow
+    if os.environ.get("BEDUSSI_SLEEP", "1") == "0":
+        log("sleep: shadow run off (BEDUSSI_SLEEP=0)")
+        return
+    try:
+        import sleepdetect
+        sh = sleepdetect.Shadow(DATA, log)
+        try:
+            sleepdetect.catch_up(sh)
+        except Exception as e:  # noqa: BLE001 - start from now instead
+            log(f"sleep: catching up failed ({type(e).__name__}: {e}); starting from now")
+            sh = sleepdetect.Shadow(DATA, log)
+        RAW_CONSUMERS.append(sh.on_raw)
+        STATE_CONSUMERS.append(sh.on_state)
+        shadow = sh
+        log(f"sleep: shadow run on ({sleepdetect.DETECTOR}); it changes nothing on the bed")
+    except Exception as e:  # noqa: BLE001
+        log(f"sleep: shadow run not started: {type(e).__name__}: {e}")
+
+
 def main():
     os.makedirs(STATE, exist_ok=True)
     os.makedirs(DATA, exist_ok=True)
@@ -571,6 +608,7 @@ def main():
 
     serve_health()
     log(f"logging hub {os.environ.get('BEDUSSI_HUB') or hub['host']}:{hub['port']} to {DATA}")
+    start_shadow()
     ev = threading.Thread(target=run_events, args=(hub,), daemon=True)
     ev.start()
     raw = threading.Thread(target=run_raw, args=(hub,), daemon=True)
@@ -579,6 +617,8 @@ def main():
     while raw.is_alive():
         raw.join(1)
     ev.join(3)
+    if shadow:
+        shadow.save()
 
 
 if __name__ == "__main__":

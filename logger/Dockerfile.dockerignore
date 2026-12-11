@@ -5,6 +5,7 @@
 !logger/webserver.py
 !logger/dashboard.py
 !logger/hubadmin.py
+!logger/sleepdetect.py
 !logger/webapp
 !tools/eightsleep/pull.py
 !REVISION

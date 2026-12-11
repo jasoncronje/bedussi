@@ -162,8 +162,48 @@ Downloads serve only raw and state hour files under the data dir.
 | `POST /api/hub/update/install`, `.../rollback` | `X-Admin-Token` header; install takes `{"version"}` |
 | `/files/raw/<name>`, `/files/state/<name>` | one hour file, as stored |
 
-Autopilot verdicts are not here yet: `RAW_CONSUMERS` in `bedussi_logger.py`
-is the seam for them.
+## Sleep detection, in shadow mode
+
+`sleepdetect.py` is Autopilot's first sleep/wake detector
+([docs/AUTOPILOT.md](../docs/AUTOPILOT.md)): asleep or awake per side from
+movement and breathing regularity in the raw piezo feed. The recorder runs it
+on the live feed (`RAW_CONSUMERS` and `STATE_CONSUMERS` in
+`bedussi_logger.py`). **It only watches:** it writes files and log lines,
+sends nothing to the hub and changes nothing on the bed. `BEDUSSI_SLEEP=0`
+turns it off.
+
+- **What it logs:** when the sleeper got in, fell asleep, woke and slept
+  again, and when the hub *would have* switched to Night (the moment the
+  first sleep onset is known, 10 minutes after it began) and to Dawn (the
+  profile's "dawn after" minutes after onset, pushed back by wakes of 10
+  minutes or more, by at most 60), next to when the clock schedule really
+  switched. The rules and their sources are at the top of `sleepdetect.py`.
+- **Where:**
+  - `docker logs bedussi-logger | grep "sleep shadow"`, and the same lines in
+    `<data>/sleep/shadow.log`.
+  - `<data>/sleep/<night>.json`: per side the onset, would-be Night and Dawn,
+    final wake, asleep stretches and a label per 30 s epoch (`o` out of bed,
+    `w` awake, `s` asleep, `-` no data), and the clock schedule's own Night
+    and Dawn. Saved every 5 minutes and at each event.
+  - `/api/night/<day>` has it as `sleep`, with `score`: the onset and wake
+    error in minutes against Eight Sleep once its night is pulled (positive:
+    we were later), and `onsetWithinLimit` (10 minutes).
+  - `/api/nights` has `sleepShadow`: the last 14 scored nights and how many
+    were within 10 minutes. Going live needs 12 of 14.
+  - `/health` has `sleepShadow`: running or not, epochs so far, faults. No
+    sleep data (that page is open).
+- **After a restart** the recorder first replays tonight's files, so the
+  night's onset survives a deploy.
+- **Replay any recorded night** (the evening's date) and score it:
+
+  ```sh
+  tools/sleep/score-night.sh 2026-12-10            # on the Docker host, in the container
+  python3 logger/sleepdetect.py replay 2026-12-10 --data <data dir> [--write] [--json]
+  ```
+
+  `--write` saves the result as `<data>/sleep/<night>.json`, which is how a
+  night from before the detector gets its score. About 10 s of one core a
+  night.
 
 ## Raw files
 
@@ -235,7 +275,7 @@ logger/deploy.sh            # or: BEDUSSI_DEPLOY_NO_WEB=1 logger/deploy.sh <comm
 ```
 
 Ships the committed `logger/Dockerfile*`, `logger/run.py`,
-`logger/bedussi_logger.py`, `logger/webserver.py`, `logger/dashboard.py`, `logger/hubadmin.py` and `tools/eightsleep/pull.py` (with a `REVISION` file), plus the
+`logger/bedussi_logger.py`, `logger/webserver.py`, `logger/dashboard.py`, `logger/hubadmin.py`, `logger/sleepdetect.py` and `tools/eightsleep/pull.py` (with a `REVISION` file), plus the
 Expo web export it builds locally into `logger/webapp/` (Web app, above;
 needs `expo/node_modules`, and HEAD with `expo/` and `hub-client/` clean),
 into the host's build

@@ -139,5 +139,44 @@ class EightSleep(unittest.TestCase):
             os.environ.update({k: v for k, v in old.items() if v is not None})
 
 
+class SleepShadow(unittest.TestCase):
+    """The sleep detector's shadow run hooks into the feeds and into /health."""
+
+    def setUp(self):
+        self.saved = (bl.shadow, list(bl.RAW_CONSUMERS), list(bl.STATE_CONSUMERS), bl.DATA,
+                      os.environ.get("BEDUSSI_SLEEP"))
+        self.tmp = tempfile.TemporaryDirectory()
+        bl.DATA = self.tmp.name
+
+    def tearDown(self):
+        bl.shadow, raw, st, bl.DATA, env = self.saved
+        bl.RAW_CONSUMERS[:] = raw
+        bl.STATE_CONSUMERS[:] = st
+        os.environ.pop("BEDUSSI_SLEEP", None)
+        if env is not None:
+            os.environ["BEDUSSI_SLEEP"] = env
+        self.tmp.cleanup()
+
+    def test_off_by_setting(self):
+        os.environ["BEDUSSI_SLEEP"] = "0"
+        bl.shadow = None
+        bl.start_shadow()
+        self.assertIsNone(bl.shadow)
+        self.assertEqual(bl.health_report(now=1.0, free=1)[1]["sleepShadow"], {"enabled": False})
+
+    def test_on_by_default_and_reported_in_health(self):
+        os.environ.pop("BEDUSSI_SLEEP", None)
+        bl.shadow = None
+        bl.start_shadow()
+        self.assertIsNotNone(bl.shadow)
+        self.assertEqual(bl.RAW_CONSUMERS[-1], bl.shadow.on_raw)
+        self.assertEqual(bl.STATE_CONSUMERS[-1], bl.shadow.on_state)
+        body = bl.health_report(now=1.0, free=1)[1]["sleepShadow"]
+        self.assertEqual((body["enabled"], body["epochs"], body["errors"]), (True, 0, 0))
+        # Whatever the feeds hand over, the hooks do not raise.
+        bl.shadow.on_raw(1, 1796972400000, "rawmem.sens.piezo", "zz")
+        bl.shadow.on_state(1796972400000, "{}")
+
+
 if __name__ == "__main__":
     unittest.main()

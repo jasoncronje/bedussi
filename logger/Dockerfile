@@ -3,7 +3,7 @@
 FROM python:3.12-alpine
 RUN apk add --no-cache tzdata
 # REVISION (the deployed commit) exists only in deploy.sh's build folder.
-COPY logger/run.py logger/bedussi_logger.py logger/webserver.py logger/dashboard.py logger/hubadmin.py REVISION* /app/
+COPY logger/run.py logger/bedussi_logger.py logger/webserver.py logger/dashboard.py logger/hubadmin.py logger/sleepdetect.py REVISION* /app/
 # The Expo web export (deploy.sh builds it into logger/webapp/; in git it holds
 # only .keep). Served at / when it has index.html and BEDUSSI_WEB_ROOT is empty.
 COPY logger/webapp /app/webapp

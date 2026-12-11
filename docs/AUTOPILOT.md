@@ -1,8 +1,10 @@
 # Autopilot
 
-Design notes for automatic overnight adjustments driven by the bed's own sensors. Not built yet: it is deferred from v1 (see [DEFERRED.md](DEFERRED.md)). This page records what has been decided and what is still open.
+Design notes for automatic overnight adjustments driven by the bed's own sensors. It is deferred from v1 (see [DEFERRED.md](DEFERRED.md)). This page records what has been decided and what is built.
 
 Started 2026-12-09.
+
+**Status (2026-12-11):** the first sleep/wake detector (the baseline, below) runs every night in shadow mode inside the data logger: it logs when it would have switched to Night and Dawn, and changes nothing on the bed. How to read it: [logger/README.md](../logger/README.md), "Sleep detection, in shadow mode". Nothing else here is built: no verdicts reach the hub, and the hub does not act on sleep.
 
 ## What it is
 
@@ -124,12 +126,13 @@ Level nudges, elevation, alarm timing and the decision-model experiment are in [
 
 Before sleep detection may move a phase on the real bed it runs in shadow mode: it logs "would have switched to Night at" and changes nothing.
 
-- **Pass mark:** over 14 shadow nights, sleep onset within 10 minutes of the Apple Watch on at least 12.
+- **Pass mark:** over 14 shadow nights, sleep onset within 10 minutes of Eight Sleep's on at least 12.
+- The logger keeps the tally: each night's onset and wake error is in its night summary, and `/api/nights` has the last 14 scored nights (`sleepShadow`).
 - Until it passes, the bed follows the clock as in v1.
 
 ### One container with the data logger
 
-The sleep service and the data logger ("deep metrics mode", [logger/](../logger/README.md)) are one container. The logger is built and records every night; the sleep service is not built yet and plugs in at `RAW_CONSUMERS` in `logger/bedussi_logger.py`.
+The sleep service and the data logger ("deep metrics mode", [logger/](../logger/README.md)) are one container. The logger records every night; the sleep detector (`logger/sleepdetect.py`) plugs in at `RAW_CONSUMERS` and `STATE_CONSUMERS` in `logger/bedussi_logger.py` and runs in shadow mode. Posting verdicts to the hub is not built.
 
 - **Why:** both need the same raw stream, and the detector reads what the logger stores.
 - Autopilot stays optional inside it: the logger is useful on its own.
@@ -154,13 +157,17 @@ The sleep service and the data logger ("deep metrics mode", [logger/](../logger/
 
 ### Checking that it helps
 
-- Once live, Autopilot alternates on and off night by night for 4 weeks. The Apple Watch's time asleep and number of awakenings are compared between the two sets.
+- Once live, Autopilot alternates on and off night by night for 4 weeks. Eight Sleep's time asleep and number of awakenings are compared between the two sets.
 - **Expect a small effect.** Version one only moves when phases start, so it matters mostly on nights when bedtime differs from the schedule. With 14 nights each way, the comparison is a check that it does no harm more than proof that it helps.
 - The larger value of version one is the groundwork: the service, sleep detection, shadow mode and the verdict path, which the later steps build on.
 
 ### Two detectors, shadow nights pick the winner
 
 - **Baseline, built first:** asleep/awake from movement and breathing regularity. It needs no heartbeat timing, so it works from day one.
+  - Built (`logger/sleepdetect.py`, detector `baseline-1`). Per 30 seconds and per side: a second is movement when the piezo's cardiac band is more than 4 times its median of the last 5 minutes; an epoch with 2 or more such seconds is mobile.
+  - Sleep onset is the start of the first 10 minutes in bed with at most one mobile epoch, the immobility rule of wrist actigraphy. The night's first onset also needs regular breathing in at least half of those epochs.
+  - Awake again is 5 mobile epochs in 5 minutes, or out of bed. The final wake is the end of the last asleep stretch.
+  - The numbers come from the actigraphy literature and from `crates/vitals`, not from fitting recorded nights. Eight Sleep only scores them.
 - **Challenger:** a heartbeat model (SleepECG-style). More accurate when it has the exact moment of each beat.
 - Both run on the same shadow nights. Whichever passes the 14-night pass mark goes live; if both pass, the more accurate one.
 
@@ -172,28 +179,18 @@ Why heartbeat timing is the hard part: the signal is in the piezo (Eight Sleep a
 - **Broken nights:** one night, never a new one. Asleep at 10, up from midnight to 2, back to sleep: the night continues. Time out of bed counts as a wake, so it pauses the Dawn timer within the 60-minute cap. The night ends as it does today (alarm or fallback).
 - **Naps and Away:** Autopilot does not apply. Naps run as they do today.
 
-### Reference data from the Apple Watch
+### Reference data from Eight Sleep
 
-Scoring the shadow nights, and the on/off comparison later, need the Watch's view of each night:
+**Eight Sleep's sleep onset and final wake are the reference** (decided 2026-12-11; they replace the Apple Watch). Eight Sleep still records every night on the same bed, so the reference needs nothing worn and no extra export.
 
-| Data | Needed for | Required |
-|---|---|---|
-| Sleep stage segments (start, end, and awake / core / deep / REM / in bed) | Sleep onset, wakes, time asleep, awakenings | Yes |
-| Heart rate samples | A rough check on heartbeat detection (the Polar H10 is the precise one) | Useful |
-| Breathing rate, HRV, wrist temperature | Later tuning | Optional |
-
-All with timestamps and time zone.
-
-For now Health Auto Export, running on an always-on iPad, posts these as JSON to a database on the home server, and the container reads them from there.
-
-- Data aggregation must be off for sleep (and for heart rate, to get samples). With it on, sleep arrives as one summary per night, which cannot be scored.
-- Watch data reaches the iPad through iCloud Health sync, so a night can arrive some hours late. That is fine for scoring.
-- Apple's HRV is SDNN, a different measure from the RMSSD in the pass marks, so it is only a rough cross-check.
-- Wrist temperature export is unverified. This is temporary: if Autopilot ships to others, the iOS app would read Apple Health itself.
+- **What is used:** each night's `sleepStart` and `sleepEnd`, and for the on/off comparison later its time asleep and awakenings (`stages`, `shortAwakes`).
+- **How it arrives:** the logger pulls Eight Sleep's nights once a day after 10:30 Pacific into `<data>/eightsleep/` ([logger/README.md](../logger/README.md)), so a night is scored by late morning. `tools/eightsleep/pull.sh` pulls the same files for work on a Mac.
+- **It is a reference, not the truth.** It is another bed-sensor estimate, not a sleep lab. Its wake time can trail the sleeper: it has put the final wake some minutes after the bed was already empty.
+- The Apple Watch is no longer needed for Autopilot. Sleep stages, if they are ever calibrated, would still want a second opinion ([DEFERRED.md](DEFERRED.md), calibration).
 
 ## Open questions
 
-None. Everything above is decided; nothing is built.
+None. Everything above is decided. Built so far: the data logger, and the baseline detector in shadow mode.
 
 ## What it takes to match Eight Sleep
 
@@ -205,4 +202,4 @@ Likely reachable for one calibrated sleeper; not as a general product, because t
 4. Eight Sleep's own scores for the same nights as the benchmark.
 5. A measure of better sleep and A/B nights, since stages alone do not prove temperature changes help.
 
-The reference is the Apple Watch, which is itself imperfect. Pass marks are in [DEFERRED.md](DEFERRED.md).
+The reference for sleep onset and wake is Eight Sleep (above); for stages it is the Apple Watch. Both are imperfect. Pass marks are in [DEFERRED.md](DEFERRED.md).

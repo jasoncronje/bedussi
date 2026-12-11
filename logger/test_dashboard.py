@@ -293,6 +293,61 @@ class Summary(unittest.TestCase):
             self.assertGreater(db.digest_raw(f)["records"], 0)
 
 
+class Sleep(unittest.TestCase):
+    """The sleep detector's shadow verdict in a night's summary, and the tally."""
+
+    def test_the_summary_has_the_saved_verdict_and_its_score(self):
+        with tempfile.TemporaryDirectory() as d:
+            t = make_night(d)
+            now = ms_at(NIGHT + timedelta(days=3), 12) / 1000
+            s = db.get_summary(d, NIGHT, now=now)
+            self.assertIsNone(s["sleep"])  # the detector has nothing for this night yet
+            # Eight Sleep's file gets a sleep onset and wake; the detector's night lands.
+            es = os.path.join(d, "eightsleep", "user0", f"{(NIGHT + timedelta(days=1)).isoformat()}.json")
+            with open(es) as f:
+                night = json.load(f)
+            iso = lambda ms: datetime.fromtimestamp(ms / 1000, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+            night["sessions"][0].update(sleepStart=iso(t["in1"][0] + 20 * 60_000), sleepEnd=iso(t["in2"][1] - 60_000))
+            with open(es, "w") as f:
+                json.dump(night, f)
+            side = {"inBedMs": t["in1"][0], "onsetMs": t["in1"][0] + 26 * 60_000, "nightAtMs": t["in1"][0] + 36 * 60_000,
+                    "dawnAtMs": None, "wakeMs": t["in2"][1] - 5 * 60_000, "asleepNow": False, "stretches": [],
+                    "dawnAfterMinutes": 240, "epochs": {"startMs": t["in1"][0], "seconds": 30, "labels": "wws"}}
+            empty = dict(side, inBedMs=None, onsetMs=None, nightAtMs=None, wakeMs=None)
+            os.makedirs(os.path.join(d, "sleep"))
+            with open(os.path.join(d, "sleep", f"{NIGHT.isoformat()}.json"), "w") as f:
+                json.dump({"v": 1, "detector": "baseline-1", "night": NIGHT.isoformat(), "updatedMs": 5,
+                           "clock": {"left": {"nightMs": 1, "dawnMs": 2}, "right": {"nightMs": None, "dawnMs": None}},
+                           "sides": {"left": side, "right": empty}}, f)
+            s = db.get_summary(d, NIGHT, now=now)  # the new file changes the signature: rebuilt
+            sl = s["sleep"]
+            self.assertEqual(sl["detector"], "baseline-1")
+            self.assertEqual(sl["clock"]["left"], {"nightMs": 1, "dawnMs": 2})
+            self.assertEqual(sl["sides"]["left"]["onsetMs"], side["onsetMs"])
+            self.assertNotIn("epochs", sl["sides"]["left"])
+            self.assertEqual(len(sl["score"]), 1)
+            sc = sl["score"][0]
+            self.assertEqual((sc["side"], sc["onsetErrorMin"], sc["wakeErrorMin"], sc["onsetWithinLimit"]),
+                             ("left", 6.0, -4.0, True))
+            self.assertEqual(db.head_of(s)["sleep"], sl)  # the nights list carries it
+            tally = db.sleep_tally(db.nights_list(d, now=now))
+            self.assertEqual((tally["scored"], tally["within"], tally["needed"], tally["of"]), (1, 1, 12, 14))
+            self.assertEqual(tally["nights"][0]["night"], NIGHT.isoformat())
+
+    def test_tally_counts_the_newest_fourteen_scored_nights(self):
+        rows = [{"night": f"2026-11-{30 - i:02d}", "sleep": {"score": [
+            {"side": "left", "onsetErrorMin": 3.0 if i % 5 else 14.0, "wakeErrorMin": 1.0,
+             "onsetWithinLimit": bool(i % 5)}]}} for i in range(20)]
+        rows.insert(0, {"night": "2026-12-01", "pending": True})
+        rows.insert(1, {"night": "2026-12-01", "sleep": None})
+        rows.insert(2, {"night": "2026-12-01", "sleep": {"score": [{"onsetWithinLimit": None}]}})
+        tally = db.sleep_tally(rows)
+        self.assertEqual((tally["scored"], tally["within"]), (14, 11))
+        self.assertEqual(tally["nights"][0]["night"], "2026-11-30")
+        self.assertEqual(db.sleep_tally([]), {"scored": 0, "within": 0, "needed": 12, "of": 14, "limitMin": 10,
+                                              "nights": []})
+
+
 class Routes(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

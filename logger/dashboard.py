@@ -5,8 +5,11 @@ session when a password is set) for the web app's Nights, Recording and Hub
 pages (expo/src/web/loggerApi.ts):
 
   /api/status             recording state, data rates, disk, gaps, daily jobs
-  /api/nights             one row per night
-  /api/night/<day>        a night's summary: in-bed times, coverage, charts
+  /api/nights             one row per night, and the sleep detector's tally
+                          against Eight Sleep (`sleepShadow`)
+  /api/night/<day>        a night's summary: in-bed times, coverage, charts,
+                          and `sleep`: the detector's shadow verdict and its
+                          onset and wake error against Eight Sleep
   /files/raw/<name>       download a raw hour file
   /files/state/<name>     download a state hour file
   /api/hub, /api/hub/...  hub diagnostics and updates (hubadmin.py; the only
@@ -25,6 +28,7 @@ Standard library only.
 """
 import gzip, hashlib, json, os, re, threading, time
 import hubadmin
+import sleepdetect
 from datetime import date, datetime, timedelta, timezone
 
 SUMMARY_VERSION = 3
@@ -408,6 +412,7 @@ def _signature(data, day, files):
     paths = [os.path.join(data, "hub", f"metrics-{d.isoformat()}.json.gz") for d in metrics_days(day)]
     paths.append(os.path.join(data, "hub", "sessions.jsonl"))
     paths.append(os.path.join(data, "gaps.log"))
+    paths.append(os.path.join(data, "sleep", f"{day.isoformat()}.json"))
     es = os.path.join(data, "eightsleep")
     try:
         paths += [os.path.join(es, u, f"{(day + timedelta(days=1)).isoformat()}.json") for u in sorted(os.listdir(es))]
@@ -638,6 +643,9 @@ def build_summary(data, day, now=None, hub_get=None):
         "sources": {"state": bool(state_files), "metrics": metrics_src, "eightSleep": bool(es)},
         "eightSleep": [{k: e.get(k) for k in ("side", "score", "sleepSeconds", "presenceStartMs", "presenceEndMs")}
                        for e in es],
+        # The sleep detector's shadow verdict for the night and its score
+        # against Eight Sleep (sleepdetect.py); None before it has one.
+        "sleep": sleepdetect.night_score(data, day),
         "series": series,
     }
 
@@ -716,6 +724,22 @@ def nights_list(data, now=None):
                          "files": [{"kind": f["kind"], "name": f["name"], "bytes": f["bytes"],
                                     "url": f"/files/{f['kind']}/{f['name']}"} for f in files]})
     return rows
+
+
+def sleep_tally(rows, limit=14):
+    """The shadow-mode pass mark (docs/AUTOPILOT.md: sleep onset within 10
+    minutes of Eight Sleep on 12 of 14 nights) over the newest `limit` scored
+    nights: {"scored", "within", "needed", "of", "nights": [...]}"""
+    nights = []
+    for row in rows:  # newest first
+        for sc in (row.get("sleep") or {}).get("score") or []:
+            if sc.get("onsetWithinLimit") is None:
+                continue
+            nights.append({"night": row["night"], "side": sc.get("side"), "onsetErrorMin": sc.get("onsetErrorMin"),
+                           "wakeErrorMin": sc.get("wakeErrorMin"), "within": sc["onsetWithinLimit"]})
+    nights = nights[:limit]
+    return {"scored": len(nights), "within": sum(1 for n in nights if n["within"]),
+            "needed": 12, "of": 14, "limitMin": 10, "nights": nights}
 
 
 def _expired(head, now):
@@ -836,7 +860,9 @@ def handle(handler, path):
         if path.startswith("/api/hub"):
             return hubadmin.handle_get(handler, path, _json)
         if path == "/api/nights":
-            return _json(handler, {"timeZone": os.environ.get("TZ", "UTC"), "nights": nights_list(data)})
+            rows = nights_list(data)
+            return _json(handler, {"timeZone": os.environ.get("TZ", "UTC"), "nights": rows,
+                                   "sleepShadow": sleep_tally(rows)})
         if path.startswith("/api/night/"):
             day = path[len("/api/night/"):]
             if not DAY_RE.match(day):
