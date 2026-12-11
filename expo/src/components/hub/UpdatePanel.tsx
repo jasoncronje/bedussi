@@ -38,6 +38,7 @@ export function UpdatePanel({ confirmInstall, confirmRollback }: { confirmInstal
         <Row
           title={`Go back to ${update.previous}`}
           subtitle="The version before this one"
+          fitsOneLine
           trailing={<Action title="Go back" onPress={confirmRollback} disabled={!!update.pending} />}
         />
       ) : null}
@@ -305,7 +306,7 @@ function LastRow({ last }: { last: UpdateLast }) {
       title="Last update"
       subtitle={isRolledBack ? `${what} · rolled back: ${last.reason ?? 'no reason given'}` : `${what} · ${when}`}
       // Dev versions (0.2.0-dev.g05362e1) are long: one line, as iOS shows it. A rollback's reason may wrap.
-      fitsSubtitle={!isRolledBack}
+      fitsOneLine={!isRolledBack}
       trailing={<T color={isRolledBack ? colors.warm : colors.ink}>{isRolledBack ? 'Rolled back' : 'Installed'}</T>}
     />
   );
