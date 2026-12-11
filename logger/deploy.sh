@@ -25,6 +25,7 @@
 #                         point, so labels and networks stay intact
 #                                                       (/opt/docker/compose/compose.yaml)
 #   BEDUSSI_DEPLOY_NO_WEB 1: ship without building the web app   (unset)
+#   BEDUSSI_DEPLOY_WORKERS Metro workers for the web build         (2)
 #   BEDUSSI_DEPLOY_WRAP   command prefix on the host for the restart, e.g. one
 #                         that pauses monitoring alerts ("<runner> run bedussi-logger --");
 #                         run from the compose file's folder (default none)
@@ -71,7 +72,8 @@ git archive --format=tar "$ref" "${files[@]}" | tar -x -C "$stage/build"
 if [[ "$no_web" != 1 ]]; then
   echo "deploy: building the web app (expo export -p web)"
   # No mock hub in a shipped build, whatever this shell has set.
-  (cd expo && env -u EXPO_PUBLIC_MOCK_HUB npx expo export -p web --output-dir "$stage/web" >&2)
+  # Two Metro workers: this Mac runs other builds, and must not be maxed out.
+  (cd expo && env -u EXPO_PUBLIC_MOCK_HUB nice npx expo export -p web --max-workers "${BEDUSSI_DEPLOY_WORKERS:-2}" --output-dir "$stage/web" >&2)
   if [[ ! -f "$stage/web/index.html" ]]; then
     echo "deploy: the web export has no index.html; not deploying." >&2
     exit 1
