@@ -35,6 +35,9 @@ public actor SimulatedHub: HubClient {
     /// The sound a preview plays, so `stopPreview` stops only that.
     private var previewSoundID: String?
     private var nextLabelID: Int64 = 1
+    /// Nights and naps with their hand edits, made up on first use and kept
+    /// in memory only.
+    private var sessions: DemoSessions?
 
     /// `initial` is the state a hub without a saved one starts from.
     public init(storageURL: URL? = nil, calendar: Calendar = .current, now: Date = .now, initial: HubSnapshot = .demo) {
@@ -74,8 +77,67 @@ public actor SimulatedHub: HubClient {
         changed()
     }
 
+    /// The side's sessions that count as nights, hand edits included.
     public func nights(for side: Side) -> [NightSummary] {
-        SimulatedNights.make(side: side, endingOn: .now, calendar: calendar)
+        demoSessions().nights(for: side)
+    }
+
+    // MARK: Sleep sessions
+
+    private func demoSessions() -> DemoSessions {
+        if let sessions { return sessions }
+        let made = DemoSessions(now: .now, calendar: calendar)
+        sessions = made
+        return made
+    }
+
+    public func sessions(for who: SleepSession.Who? = nil, includingDeleted: Bool = false, limit: Int = 100) -> [SleepSession] {
+        demoSessions().list(for: who, includingDeleted: includingDeleted, limit: limit)
+    }
+
+    public func editSession(id: Int64, _ edit: SessionEdit) throws -> SleepSession {
+        var all = demoSessions()
+        let session = try all.edit(id: id, edit)
+        sessions = all
+        return session
+    }
+
+    public func deleteSession(id: Int64) throws -> SleepSession {
+        try editSession(id: id, SessionEdit(deleted: true))
+    }
+
+    public func sessionSettings() -> SessionSettingsState {
+        sessionSettings(now: .now)
+    }
+
+    /// As `sessionSettings()`, at a given time. Public so tests can drive the clock.
+    public func sessionSettings(now: Date) -> SessionSettingsState {
+        var all = demoSessions()
+        let state = all.status(now: now)
+        sessions = all
+        return state
+    }
+
+    public func setSessionSettings(_ change: SessionSettingsChange) throws -> SessionSettingsState {
+        try setSessionSettings(change, now: .now)
+    }
+
+    public func setSessionSettings(_ change: SessionSettingsChange, now: Date) throws -> SessionSettingsState {
+        var all = demoSessions()
+        let state = try all.change(change, now: now)
+        sessions = all
+        return state
+    }
+
+    public func rebuildSessions() throws -> SessionSettingsState {
+        try rebuildSessions(now: .now)
+    }
+
+    public func rebuildSessions(now: Date) throws -> SessionSettingsState {
+        var all = demoSessions()
+        let state = try all.rebuild(now: now)
+        sessions = all
+        return state
     }
 
     public func presenceLabels(limit: Int = 100) -> [PresenceLabel] {

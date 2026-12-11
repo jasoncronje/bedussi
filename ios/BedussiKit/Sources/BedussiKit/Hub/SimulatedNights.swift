@@ -15,12 +15,20 @@ enum SimulatedNights {
 
         let bedIn = wakeDay.addingTimeInterval(-Double.random(in: 60...150, using: &random) * 60)
         let bedOut = wakeDay.addingTimeInterval(Double.random(in: 345...450, using: &random) * 60)
-        let length = bedOut.timeIntervalSince(bedIn)
         let restingRate = Double.random(in: 52...62, using: &random) + (side == .left ? 0 : 4)
         let breathing = Double.random(in: 12.5...15.5, using: &random)
         let hrv = Double.random(in: 35...65, using: &random)
 
-        let samples = stride(from: 0.0, through: length, by: 300).map { offset in
+        let samples = samples(from: bedIn, to: bedOut, restingRate: restingRate, breathing: breathing, hrv: hrv, using: &random)
+
+        let stamp = wakeDay.formatted(.iso8601.year().month().day())
+        return NightSummary(id: "\(stamp)-\(side.rawValue)", side: side, bedIn: bedIn, bedOut: bedOut, samples: samples)
+    }
+
+    /// A point every 5 minutes from `bedIn` to `bedOut`.
+    static func samples(from bedIn: Date, to bedOut: Date, restingRate: Double, breathing: Double, hrv: Double, using random: inout SplitMix64) -> [VitalSample] {
+        let length = bedOut.timeIntervalSince(bedIn)
+        return stride(from: 0.0, through: length, by: 300).map { offset in
             // Heart rate settles through the first half of the night and climbs before waking.
             let progress = offset / length
             let dip = sin(progress * .pi)
@@ -36,8 +44,5 @@ enum SimulatedNights {
                 movement: ((settling + turning) * 100).rounded() / 100
             )
         }
-
-        let stamp = wakeDay.formatted(.iso8601.year().month().day())
-        return NightSummary(id: "\(stamp)-\(side.rawValue)", side: side, bedIn: bedIn, bedOut: bedOut, samples: samples)
     }
 }

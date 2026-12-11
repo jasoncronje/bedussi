@@ -17,6 +17,24 @@ public protocol HubClient: Sendable {
     func addPresenceLabel(side: Side, state: PresenceLabel.State) async throws -> PresenceLabel
     func removePresenceLabel(id: Int64) async throws
 
+    // Sleep sessions (`docs/API.md`, Sessions and metrics; `docs/SESSIONS.md`).
+    // A hub without these routes throws `HubError.notFound`. None of it changes the bed.
+
+    /// The hub's nights and naps, newest first. `who` nil is everyone's.
+    func sessions(for who: SleepSession.Who?, includingDeleted: Bool, limit: Int) async throws -> [SleepSession]
+    /// A hand edit: flip night and nap, move the in and out times, or bring a
+    /// deleted session back. Returns the session as it now stands.
+    func editSession(id: Int64, _ edit: SessionEdit) async throws -> SleepSession
+    /// Marks the session deleted. The hub keeps it, so it can come back.
+    func deleteSession(id: Int64) async throws -> SleepSession
+    func sessionSettings() async throws -> SessionSettingsState
+    /// Changes only the fields set. With `onChange` `rebuild`, a changed
+    /// rule starts a rebuild (`rebuild.running` in the reply).
+    func setSessionSettings(_ change: SessionSettingsChange) async throws -> SessionSettingsState
+    /// Works the sessions out again from the stored sensor data. Throws
+    /// `HubError.rejected` while one is running.
+    func rebuildSessions() async throws -> SessionSettingsState
+
     // Custom alarm tones (`docs/API.md`, `/v1/sounds`).
 
     /// Adds `audio` (a whole audio file) as an alarm tone called `name`.
