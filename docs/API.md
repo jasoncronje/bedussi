@@ -578,8 +578,8 @@ That is about 2 MB a day. Rows older than 30 days are pruned daily, and
 buckets are written once a minute. Full-rate raw data (~650 MB a day) is
 not kept; the v2 deep mode covers it (`docs/DEFERRED.md`).
 
-Table `vitals`: heart rate, breathing and HRV per side per 10 s window
-(`side`, `start_ms`, `hr`, `hr_q`, `br`, `br_q`, `hrv`, `hrv_q`), written with
+Table `vitals`: heart rate, breathing, HRV and movement per side per 10 s window
+(`side`, `start_ms`, `hr`, `hr_q`, `br`, `br_q`, `hrv`, `hrv_q`, `movement`), written with
 the buckets and pruned with them. Only windows where the side showed a pulse
 have a row (well under 1 MB a day). Table `sessions`: closed sessions with
 their summaries, kept forever, each with a `source` (`hub`, or `free-sleep`
@@ -602,7 +602,15 @@ a second per side) and, every 10 s, for each side whose piezo shows a pulse
 - `hrv`: RMSSD of the beat intervals over the last 300 s, ms, the measure
   Eight Sleep reports (and imports store as `hrv`). Hubs before 2026-12-10
   stored SDNN here, which reads several times higher; older points and
-  session summaries keep that value.
+  session summaries keep that value;
+- `movement`: how much the sleeper moved in the window's 10 s, as the share
+  of its seconds that were movement seconds, 0 to 1 (0.3 is 3 of the 10). A
+  second is a movement second when the piezo's 1–10 Hz RMS over it is above
+  4 times the median of the 300 s before it. Null for the first 30 s after
+  the signal starts, and on points from hubs before 2026-12-11. It has no
+  quality. The sleep detector counts the same seconds
+  ([AUTOPILOT.md](AUTOPILOT.md)), so the charts and the detector agree on
+  what movement is.
 
 Each comes with a quality from 0 to 1 (`hrQuality`, `brQuality`,
 `hrvQuality`; for HRV, the share of the 300 s covered by good beats). A value
@@ -613,10 +621,11 @@ worked out is in the crate's docs. It costs about 0.05 % of one hub core.
 
 ```json
 {"side":"left","startMs":1796800000000,"hr":58.0,"hrQuality":0.71,
- "br":14.2,"brQuality":0.66,"hrv":48.0,"hrvQuality":0.82,"bedTemp":30.5}
+ "br":14.2,"brQuality":0.66,"hrv":48.0,"hrvQuality":0.82,"movement":0.1,
+ "bedTemp":30.5}
 ```
 
-Every window the hub has a bucket for is a point. `hr` to `hrvQuality` are
+Every window the hub has a bucket for is a point. `hr` to `movement` are
 null where nothing was computed (no pulse); `bedTemp` is the bucket's mean bed
 temperature in °C (the mean of the side's `out`, `cen` and `in` sensors, as
 `/v1/state` `bedC`), null without readings.

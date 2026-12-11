@@ -1610,7 +1610,7 @@ pub(crate) mod tests {
         b.temp_n = 2;
         b.temp_sum = 61.0;
         a.store.insert(&[b, presence::bucket::Bucket::new(presence::Side::Right, t0, false)]).unwrap();
-        let v = vitals::Vitals { hr: Some(58.04), hr_quality: 0.712, ..Default::default() };
+        let v = vitals::Vitals { hr: Some(58.04), hr_quality: 0.712, movement: Some(0.304), ..Default::default() };
         a.store.insert_vitals(&[crate::metrics::Row { side: presence::Side::Left, start: t0, vitals: v }]).unwrap();
         let s = Session {
             kind: Kind::Nap,
@@ -1643,6 +1643,7 @@ pub(crate) mod tests {
         assert_eq!(v["session"]["id"], id);
         let pts = v["points"].as_array().unwrap();
         assert_eq!(pts.len(), 1, "left only: {v}");
+        assert_eq!(pts[0]["movement"].as_f64(), Some(0.3));
         assert_eq!((pts[0]["hr"].as_f64(), pts[0]["hrQuality"].as_f64(), pts[0]["bedTemp"].as_f64()), (Some(58.0), Some(0.71), Some(30.5)));
         assert_eq!(call(&a, "GET", "/v1/sessions/999", Some(&t), "").0, 404);
         assert_eq!(call(&a, "GET", "/v1/sessions/x", Some(&t), "").0, 404);
@@ -1652,6 +1653,7 @@ pub(crate) mod tests {
         assert_eq!(c, 200, "{v}");
         let pts = v["points"].as_array().unwrap();
         assert_eq!(pts.len(), 2);
+        assert_eq!((pts[0]["movement"].as_f64(), pts[1]["movement"].is_null()), (Some(0.3), true));
         assert_eq!((pts[1]["side"].as_str(), pts[1]["hr"].is_null(), pts[1]["bedTemp"].is_null()), (Some("right"), true, true));
         assert_eq!(call(&a, "GET", &format!("{q}&side=right"), Some(&t), "").1["points"].as_array().unwrap().len(), 1);
         assert_eq!(call(&a, "GET", &format!("{q}&side=bed"), Some(&t), "").0, 400);

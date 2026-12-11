@@ -43,8 +43,18 @@
 //!   read 2x high). When a peak at half, a third, twice or three times the
 //!   winner is nearer the median of the last 10 minutes' rates (6 or more),
 //!   it wins instead: breathing doesn't halve or double between windows.
+//!   That reference is the lower of two medians, the reported rates and the
+//!   score's own picks, so the check can't keep confirming its own mistake.
 //!   Quality is the share of the 3–60 /min power within 0.02 Hz of that
 //!   peak and its harmonics.
+//! - **Movement** (over the last 10 s): the share of seconds that are
+//!   *movement seconds*, 0 to 1. A second is one when the cardiac band's RMS
+//!   over it is above [`Config::movement_ratio`] times the median RMS of the
+//!   300 s before it (a turn-over reads tens of times a heartbeat). `None`
+//!   until there are 30 s to take a median of. This is Bedussi's one
+//!   definition of movement: the night charts show it and the sleep
+//!   detector (`logger/sleepdetect.py`, docs/AUTOPILOT.md) counts the same
+//!   seconds.
 //!
 //! A value below its minimum quality is `None`; the quality is still
 //! reported. Breathing is also `None` in a window with no heart rate: on the
@@ -75,6 +85,12 @@ const BR_MEMORY_MS: i64 = 600_000;
 /// How far a window's end may trail the newest sample (the hub closes a
 /// window up to 3 s late).
 const SLACK_SECS: usize = 8;
+/// Seconds of cardiac RMS behind the movement baseline.
+const MOVEMENT_BASELINE_SECS: usize = 300;
+/// Fewer seconds than this give no baseline yet.
+const MOVEMENT_MIN_BASELINE_SECS: usize = 30;
+/// Movement is reported over this many seconds before the window's end.
+pub const MOVEMENT_WINDOW_SECS: i64 = 10;
 
 /// Every tunable number. Change them here or with the replay tool's
 /// `--set`, not in code.
@@ -129,6 +145,8 @@ pub struct Vitals {
     pub br_quality: f64,
     pub hrv: Option<f64>,
     pub hrv_quality: f64,
+    /// Share of the window's last 10 s that were movement seconds, 0 to 1.
+    pub movement: Option<f64>,
 }
 
 /// A 2nd-order IIR filter (RBJ cookbook), transposed direct form II.
@@ -190,6 +208,11 @@ struct SideState {
     beats: VecDeque<f64>,
     /// Recent breathing rates (window end, per minute), for the octave check.
     br_recent: BrMemory,
+    /// Cardiac RMS of each of the last 300 records (one second each).
+    activity: VecDeque<f64>,
+    /// Recent records: when each began and whether it was a movement second
+    /// (None before there was a baseline).
+    moves: VecDeque<(i64, Option<bool>)>,
     cardiac_cap: usize,
     resp_cap: usize,
 }
@@ -215,6 +238,8 @@ impl SideState {
             last_ts_ms: None,
             beats: VecDeque::new(),
             br_recent: BrMemory::default(),
+            activity: VecDeque::with_capacity(MOVEMENT_BASELINE_SECS + 1),
+            moves: VecDeque::new(),
             cardiac_cap,
             resp_cap,
         }
@@ -237,6 +262,7 @@ impl SideState {
         }
         let step = 1000.0 / outputs as f64;
         let mut k = 0usize;
+        let mut power = 0.0;
         for &v in raw {
             let x = if is_fill(v) {
                 self.last_raw
@@ -258,6 +284,7 @@ impl SideState {
             let h0 = self.hp[0].run(s);
             let h1 = self.hp[1].run(h0);
             let c = self.lp.run(h1);
+            power += c * c;
             self.cardiac.push_back(c as f32);
             if self.cardiac.len() > self.cardiac_cap {
                 self.cardiac.pop_front();
@@ -278,6 +305,36 @@ impl SideState {
                 self.resp_n = 0;
             }
         }
+        // Movement: this second against the median of the 300 before it.
+        let act = (power / outputs as f64).sqrt();
+        let base = if self.activity.len() >= MOVEMENT_MIN_BASELINE_SECS {
+            median(&mut self.activity.iter().copied().collect::<Vec<_>>())
+        } else {
+            None
+        };
+        let moving = base.filter(|b| *b > 0.0).map(|b| act > cfg.movement_ratio * b);
+        self.moves.push_back((ts_ms, moving));
+        while self.moves.len() > MOVEMENT_WINDOW_SECS as usize + SLACK_SECS + 2 {
+            self.moves.pop_front();
+        }
+        self.activity.push_back(act);
+        if self.activity.len() > MOVEMENT_BASELINE_SECS {
+            self.activity.pop_front();
+        }
+    }
+
+    /// Share of the known seconds starting in the 10 s before `end_ms` that
+    /// were movement seconds. None with under half of them known.
+    fn movement(&self, end_ms: i64) -> Option<f64> {
+        let from = end_ms - MOVEMENT_WINDOW_SECS * 1000;
+        let (mut known, mut moving) = (0u32, 0u32);
+        for &(t, m) in &self.moves {
+            if let Some(m) = m.filter(|_| t >= from && t < end_ms) {
+                known += 1;
+                moving += u32::from(m);
+            }
+        }
+        (i64::from(known) * 2 >= MOVEMENT_WINDOW_SECS).then(|| f64::from(moving) / f64::from(known))
     }
 }
 
@@ -774,7 +831,10 @@ impl Engine {
     pub fn compute(&mut self, side: Side, end_ms: i64) -> Vitals {
         let cfg = &self.cfg;
         let st = &mut self.sides[side.index()];
-        let mut out = Vitals::default();
+        let mut out = Vitals {
+            movement: st.movement(end_ms),
+            ..Vitals::default()
+        };
         let card_end = st.end_ms;
         if let Some(x) = tail(
             &mut st.cardiac,
@@ -950,6 +1010,26 @@ mod tests {
         // No recent rate: the score alone, which reads double here.
         let (br, _) = breathing(&y, RESP_HZ, &cfg, None);
         assert!((br.unwrap() - 24.0).abs() < 0.5, "{br:?}");
+    }
+
+    #[test]
+    fn movement_is_the_share_of_moving_seconds() {
+        let mut raw = synth(120, |_| 1.0, 15.0, 9);
+        // Thrashing through seconds 103 to 106: 3 of the window 100..110.
+        for (i, v) in raw[103 * 500..106 * 500].iter_mut().enumerate() {
+            *v += ((i as f64 / 40.0).sin() * 3_000_000.0) as i32;
+        }
+        let v = run(&raw, 10);
+        // No baseline in the first 30 s.
+        assert_eq!(v[0].movement, None, "{:?}", v[0]);
+        assert_eq!(v[1].movement, None, "{:?}", v[1]);
+        assert_eq!(v[5].movement, Some(0.0), "{:?}", v[5]);
+        assert_eq!(v[9].movement, Some(0.0), "{:?}", v[9]);
+        // The 1 Hz high-pass rings for a second or two after a burst 75
+        // times a heartbeat, so it counts 3 to 5 seconds; then still again.
+        let m = v[10].movement.unwrap();
+        assert!((0.3..=0.5).contains(&m), "{:?}", v[10]);
+        assert!(v[11].movement.unwrap() <= 0.1, "{:?}", v[11]);
     }
 
     #[test]

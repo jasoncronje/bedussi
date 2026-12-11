@@ -164,7 +164,7 @@ fn main() -> ExitCode {
     });
     let (mut first, mut last) = (i64::MAX, i64::MIN);
     if args.csv {
-        println!("side,start_ms,piezo_range,hr,hr_q,br,br_q,hrv,hrv_q");
+        println!("side,start_ms,piezo_range,hr,hr_q,br,br_q,hrv,hrv_q,movement");
     }
     let window = pcfg.window_ms();
     let mut on_closed = |b: Bucket, engine: &mut Engine, busy: &mut Duration| {
@@ -185,7 +185,7 @@ fn main() -> ExitCode {
         st.hrv.extend(v.hrv);
         if args.csv {
             println!(
-                "{},{},{},{},{:.2},{},{:.2},{},{:.2}",
+                "{},{},{},{},{:.2},{},{:.2},{},{:.2},{}",
                 b.side.name(),
                 b.start,
                 opt(b.piezo_range(), 0),
@@ -194,7 +194,8 @@ fn main() -> ExitCode {
                 opt(v.br, 1),
                 v.br_quality,
                 opt(v.hrv, 0),
-                v.hrv_quality
+                v.hrv_quality,
+                opt(v.movement, 2)
             );
         }
     };

@@ -350,6 +350,7 @@ impl Store {
                 br_quality: None,
                 hrv: r.get(4)?,
                 hrv_quality: None,
+                movement: None,
                 bed_temp: None,
             })
         })?;
@@ -439,6 +440,7 @@ mod tests {
                         br_quality: 0.6,
                         hrv: left.then_some(50.0),
                         hrv_quality: 0.9,
+                        movement: Some(0.0),
                     },
                 });
             }
