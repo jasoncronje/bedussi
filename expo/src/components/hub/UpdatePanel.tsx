@@ -304,6 +304,8 @@ function LastRow({ last }: { last: UpdateLast }) {
     <Row
       title="Last update"
       subtitle={isRolledBack ? `${what} · rolled back: ${last.reason ?? 'no reason given'}` : `${what} · ${when}`}
+      // Dev versions (0.2.0-dev.g05362e1) are long: one line, as iOS shows it. A rollback's reason may wrap.
+      fitsSubtitle={!isRolledBack}
       trailing={<T color={isRolledBack ? colors.warm : colors.ink}>{isRolledBack ? 'Rolled back' : 'Installed'}</T>}
     />
   );

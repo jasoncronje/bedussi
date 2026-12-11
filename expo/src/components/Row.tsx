@@ -28,6 +28,7 @@ export function Row({
   trailing,
   minHeight = sizes.row,
   titleColor,
+  fitsSubtitle = false,
 }: {
   title: string;
   subtitle?: string | null;
@@ -37,8 +38,11 @@ export function Row({
   trailing?: ReactNode;
   minHeight?: number;
   titleColor?: string;
+  /** Keeps the second line to one line: a little smaller first, then cut in the middle (long version strings). */
+  fitsSubtitle?: boolean;
 }) {
   const { colors } = useTheme();
+  const fit = fitsSubtitle ? ({ numberOfLines: 1, ellipsizeMode: 'middle', adjustsFontSizeToFit: true, minimumFontScale: 0.8 } as const) : {};
   return (
     <View>
       {showsLine && <Hairline />}
@@ -47,7 +51,7 @@ export function Row({
         <View style={styles.titles}>
           <T color={titleColor}>{title}</T>
           {subtitle ? (
-            <T variant="subheadline" tone="dim">
+            <T variant="subheadline" tone="dim" {...fit}>
               {subtitle}
             </T>
           ) : null}
