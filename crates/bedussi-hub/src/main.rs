@@ -284,6 +284,12 @@ fn spawn_presence(
         o.save_if_due(now, false);
         let next = o.view(now);
         drop(o);
+        {
+            // Follow sleep takes "asleep" only from a profile in bed.
+            let seen: Vec<_> =
+                view.profiles.iter().map(|p| (p.id.clone(), schedule::night_start::seen(&next, p.zone))).collect();
+            schedule.lock().unwrap_or_else(std::sync::PoisonError::into_inner).sleep_seen(&seen, now);
+        }
         if let Some(tz) = tz {
             let events =
                 night_start.step(now, &tz, &view.profiles, |zone| schedule::night_start::seen(&next, zone), manual_on);

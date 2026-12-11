@@ -26,6 +26,7 @@ use crate::files;
 use crate::speaker::AlarmSound;
 use crate::taps::{Gesture, SideTaps, Tap, TapAction, TapSettings};
 
+pub mod follow_sleep;
 pub mod night_start;
 pub mod presets;
 pub mod prime;
@@ -67,6 +68,10 @@ pub struct NightPlan {
     pub dawn_after_minutes: i32,
     pub off_after_alarm_minutes: i32,
     pub fallback_minutes: i32,
+    /// Night starts when the sleeper falls asleep, not `night_after_minutes`
+    /// after bedtime (`follow_sleep`). Off unless the app turns it on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub follow_sleep: bool,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -231,10 +236,18 @@ impl Profile {
         None
     }
 
-    /// The phase and level the night asks for at `now`.
-    fn target(&self, now: i64, tz: &TimeZone, early: Option<&night_start::EarlyStart>) -> Option<(Phase, i32)> {
+    /// The phase and level the night asks for at `now`: by the clock, or by
+    /// `follow` (the nights of `follow_sleep`) when the profile follows sleep.
+    fn target(
+        &self,
+        now: i64,
+        tz: &TimeZone,
+        early: Option<&night_start::EarlyStart>,
+        follow: &[follow_sleep::SleepNight],
+    ) -> Option<(Phase, i32)> {
         let (origin, _) = self.night_at(now, tz, early)?;
-        let phase = self.night.phase((now - origin).div_euclid(MINUTE_MS));
+        let phase = follow_sleep::phase(follow, self, origin)
+            .unwrap_or_else(|| self.night.phase((now - origin).div_euclid(MINUTE_MS)));
         Some((phase, self.night.level(phase)))
     }
 
@@ -533,6 +546,9 @@ pub struct Stored {
     /// Night start's mode and the early starts it made.
     #[serde(default)]
     pub night_start: night_start::Stored,
+    /// The nights of profiles that follow sleep (`follow_sleep`).
+    #[serde(default)]
+    pub follow_sleep: Vec<follow_sleep::SleepNight>,
 }
 
 impl Default for Stored {
@@ -544,6 +560,7 @@ impl Default for Stored {
             prime: prime::Stored::default(),
             presets: presets::built_in(),
             night_start: night_start::Stored::default(),
+            follow_sleep: Vec::new(),
         }
     }
 }
@@ -579,6 +596,12 @@ pub struct View {
     pub profile_name_clashes: Vec<NameClash>,
     /// Night start's mode and the nights it started early.
     pub night_start: night_start::Stored,
+    /// Tonight for each profile that follows sleep: when Night and Dawn
+    /// started and why (`follow_sleep`).
+    pub follow_sleep: Vec<follow_sleep::SleepNight>,
+    /// Per side, left then right: the sleep detector's last verdict, null
+    /// when none arrived in the last 5 minutes. Filled by `api::publish`.
+    pub sleep_verdicts: [Option<follow_sleep::Verdict>; 2],
     /// Per side, left then right: the stage the side's profile runs now
     /// (`Scheduler::stages`), null when nothing runs. Filled by `api::publish`.
     pub profile_stages: [Option<RunningStage>; 2],
@@ -632,6 +655,8 @@ pub struct Scheduler {
     manual_on: [Option<i64>; 2],
     /// The night's progress across a restart (`runtime`).
     book: runtime::Book,
+    /// Sleep verdicts and presence, for `follow_sleep`.
+    follow: follow_sleep::Inputs,
 }
 
 fn time_zone(name: &str) -> Result<TimeZone, String> {
@@ -681,6 +706,7 @@ impl Scheduler {
             clock: None,
             manual_on: [None; 2],
             book: runtime::Book::default(),
+            follow: follow_sleep::Inputs::default(),
         }
     }
 
@@ -703,6 +729,8 @@ impl Scheduler {
             profile_conflicts: conflicts(&self.stored.profiles),
             profile_name_clashes: name_clashes(&self.stored.profiles),
             night_start: self.stored.night_start.clone(),
+            follow_sleep: self.stored.follow_sleep.clone(),
+            sleep_verdicts: [None, None],
             profile_stages: [None, None],
         }
     }
@@ -1238,7 +1266,7 @@ impl Scheduler {
             } else if p.nap_end().is_some_and(|e| now < e) {
                 Stage::Nap
             } else {
-                match p.target(now, tz, night_start::early_for(&self.stored.night_start, p))?.0 {
+                match p.target(now, tz, night_start::early_for(&self.stored.night_start, p), &self.stored.follow_sleep)?.0 {
                     Phase::Bedtime => Stage::Bedtime,
                     Phase::Night => Stage::Night,
                     Phase::Dawn => Stage::Dawn,
@@ -1308,6 +1336,7 @@ impl Scheduler {
         changed |= self.prune_early_starts(now);
         if let Some(tz) = self.tz.clone() {
             self.run_cool_fast(now, &tz, &mut out, &mut changed);
+            changed |= self.run_follow_sleep(now, &tz);
             self.run_nights(now, &tz, limits, &mut out);
             changed |= self.run_alarms(alarms_from, now, &tz, limits, &mut out);
             changed |= self.run_naps(now, &tz, &mut out);
@@ -1400,7 +1429,7 @@ impl Scheduler {
             let owner = self.owner(side);
             if let Some(p) = owner {
                 let id = p.id.clone();
-                let off = p.is_away || p.target(now, tz, night_start::early_for(&self.stored.night_start, p)).is_none();
+                let off = p.is_away || p.target(now, tz, night_start::early_for(&self.stored.night_start, p), &self.stored.follow_sleep).is_none();
                 self.applied.remove(&id);
                 if !off {
                     continue;
@@ -1413,7 +1442,7 @@ impl Scheduler {
     fn run_nights(&mut self, now: i64, tz: &TimeZone, limits: (i32, i32), out: &mut [Option<Effect>; 2]) {
         for p in self.stored.profiles.iter().filter(|p| !p.is_paused) {
             let early = night_start::early_for(&self.stored.night_start, p);
-            let wanted = if p.is_away { None } else { p.target(now, tz, early).map(|t| t.1) };
+            let wanted = if p.is_away { None } else { p.target(now, tz, early, &self.stored.follow_sleep).map(|t| t.1) };
             if wanted == self.applied.get(&p.id).copied() {
                 continue;
             }
@@ -1507,7 +1536,7 @@ impl Scheduler {
             p.nap_ends_at = None;
             changed = true;
             eprintln!("bedussi-hub: nap of {:?} ended", p.name);
-            if !p.is_paused && p.target(now, tz, night_start::early_for(&self.stored.night_start, p)).is_none() {
+            if !p.is_paused && p.target(now, tz, night_start::early_for(&self.stored.night_start, p), &self.stored.follow_sleep).is_none() {
                 for &side in p.zone.sides() {
                     out[side_index(side)] = Some(Effect { side, level: None, seconds: 0 });
                 }

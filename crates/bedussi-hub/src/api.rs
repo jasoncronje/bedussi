@@ -351,6 +351,7 @@ pub fn route(app: &App, req: &Request, now_ms: u64) -> Reply {
         }
         ("POST", "/v1/commands") => command(app, &req.body),
         ("POST", PRESENCE_CALIBRATE) => calibrate(app, &req.body, now_ms),
+        ("POST", SLEEP_VERDICTS) => sleep_verdicts(app, &req.body, now_ms),
         ("GET", MQTT) => ok(&app.mqtt.view()),
         ("PUT", MQTT) => match app.mqtt.change(&req.body) {
             Ok(v) => {
@@ -400,7 +401,7 @@ pub fn route(app: &App, req: &Request, now_ms: u64) -> Reply {
         (_, p) if p == SOUNDS || p.starts_with(SOUNDS_ONE) => sounds_route(app, m, p, &req.body),
         ("GET", LOGS) => logs(app, &req.query, now_ms),
         ("POST", RESTART) => restart(app, now_ms),
-        (_, "/v1/state" | "/v1/events" | "/v1/commands" | "/v1/pairing-codes" | "/v1/devices" | "/v1/storage" | "/v1/export" | PRESENCE_CALIBRATE | MQTT | LOGS | RESTART | RAW) => {
+        (_, "/v1/state" | "/v1/events" | "/v1/commands" | "/v1/pairing-codes" | "/v1/devices" | "/v1/storage" | "/v1/export" | PRESENCE_CALIBRATE | SLEEP_VERDICTS | MQTT | LOGS | RESTART | RAW) => {
             err(405, "method not allowed")
         }
         _ => err(404, "not found"),
@@ -550,6 +551,55 @@ fn restart(app: &App, now_ms: u64) -> Reply {
 
 /// "Bed is empty, calibrate now" (docs/PRESENCE.md, Calibration). Body
 /// `{"side": "left" | "right" | "both"}`; empty means both.
+const SLEEP_VERDICTS: &str = "/v1/sleep/verdicts";
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct VerdictBody {
+    side: control::Zone,
+    state: crate::schedule::follow_sleep::SleepState,
+    #[serde(default)]
+    since_ms: Option<i64>,
+    at_ms: i64,
+}
+
+#[derive(Deserialize)]
+struct VerdictsBody {
+    verdicts: Vec<VerdictBody>,
+}
+
+/// A sleep detector's verdicts, asleep or awake per side
+/// (`schedule::follow_sleep`). The hub only notes them; whether a night
+/// follows them is each profile's setting. One applying to a time more
+/// than 5 minutes back, or more than a minute ahead of the hub's clock, is
+/// ignored.
+fn sleep_verdicts(app: &App, body: &[u8], now_ms: u64) -> Reply {
+    use crate::schedule::follow_sleep::VERDICT_MAX_AGE_MS;
+    let body = match serde_json::from_slice::<VerdictsBody>(body) {
+        Ok(b) if b.verdicts.len() <= 8 && b.verdicts.iter().all(|v| v.side != control::Zone::Both) => b,
+        _ => {
+            return err(
+                400,
+                "expected {\"verdicts\": [{\"side\": \"left\" | \"right\", \"state\": \"asleep\" | \"awake\", \"atMs\": ..., \"sinceMs\": ...}]}",
+            );
+        }
+    };
+    let now = i64::try_from(now_ms).unwrap_or(i64::MAX);
+    let (mut accepted, mut changed) = (0, false);
+    let mut s = lock(&app.schedule);
+    for v in &body.verdicts {
+        if now - v.at_ms > VERDICT_MAX_AGE_MS || v.at_ms - now > 60_000 {
+            continue;
+        }
+        changed |= s.sleep_verdict(v.side.sides()[0], v.state, v.since_ms, v.at_ms, now);
+        accepted += 1;
+    }
+    if changed {
+        publish(&app.shared, &s);
+    }
+    ok(&json!({"accepted": accepted, "ignored": body.verdicts.len() - accepted}))
+}
+
 fn calibrate(app: &App, body: &[u8], now_ms: u64) -> Reply {
     let side = if body.iter().all(u8::is_ascii_whitespace) {
         Some("both".to_owned())
@@ -816,6 +866,7 @@ pub fn publish(shared: &Shared, schedule: &Scheduler) {
     let now = crate::now_ms() as i64;
     view.next_alarms_ms = schedule.next_alarms(now);
     view.profile_stages = schedule.stages(now);
+    view.sleep_verdicts = schedule.sleep_verdicts(now);
     shared.update(|s| s.set_schedule(view, crate::now_ms()));
 }
 
@@ -1371,6 +1422,26 @@ pub(crate) mod tests {
         .unwrap();
         let (c, v) = call(&a, "POST", "/v1/restart", Some(&t), "");
         assert_eq!(c, 409, "{v}");
+    }
+
+    #[test]
+    fn sleep_verdicts_route() {
+        let a = app(None);
+        let t = paired(&a);
+        let p = "/v1/sleep/verdicts";
+        assert_eq!(call(&a, "POST", p, None, "{}").0, 401);
+        assert_eq!(call(&a, "GET", p, Some(&t), "").0, 405);
+        assert_eq!(call(&a, "POST", p, Some(&t), "{}").0, 400);
+        assert_eq!(call(&a, "POST", p, Some(&t), r#"{"verdicts":[{"side":"both","state":"asleep","atMs":1000}]}"#).0, 400);
+        assert_eq!(call(&a, "POST", p, Some(&t), r#"{"verdicts":[{"side":"left","state":"dozing","atMs":1000}]}"#).0, 400);
+        // Route time is 1 s. One fresh verdict, one from too far ahead.
+        let body = r#"{"detector":"still-15","verdicts":[
+            {"side":"left","state":"asleep","sinceMs":400,"atMs":900},
+            {"side":"right","state":"awake","atMs":120000}]}"#;
+        let (c, v) = call(&a, "POST", p, Some(&t), body);
+        assert_eq!((c, v["accepted"].as_i64(), v["ignored"].as_i64()), (200, Some(1), Some(1)), "{v}");
+        let got = lock(&a.schedule).sleep_verdicts(1000);
+        assert_eq!(serde_json::to_value(got).unwrap(), json!([{"state": "asleep", "sinceMs": 400, "atMs": 900}, null]));
     }
 
     #[test]

@@ -75,6 +75,7 @@ On iOS this means a `URLSessionDelegate` that handles `NSURLAuthenticationMethod
 | `DELETE /v1/sounds/<id>` | yes | Deletes a custom tone. `{"ok":true}`; 404 unknown id. Alarms that play it ring `chimes` |
 | `POST /v1/pairing-codes` | yes | `{"code","shortCode","expiresMs","url"}`: a QR URL for another phone, using the `Host` the caller connected to |
 | `POST /v1/presence/calibrate` | yes | "Bed is empty, calibrate now". Body `{"side":"left"}`, `"right"` or `"both"` (empty body: both). Takes a baseline from each side's last 5 minutes, always accepted. The [presence object](#presence); 409 when a side has under 80 % of those 5 minutes with readings (nothing changes); 400 bad side |
+| `POST /v1/sleep/verdicts` | yes | A sleep detector's verdicts ([Follow sleep](#follow-sleep)): `{"verdicts":[{"side":"left","state":"asleep","atMs":…,"sinceMs":…}],"detector":"still-15"}`, at most 8. `state` is `asleep` or `awake`; `atMs` is the time it applies to; `sinceMs` (optional) when the current sleep began. `{"accepted":n,"ignored":m}`: one more than 5 minutes old, or more than a minute ahead of the hub's clock, is ignored. 400 on anything else. The hub only notes them; a night follows them when its profile has `followSleep` on |
 | `GET /v1/storage` | yes | `{"retentionDays":30,"stats":{"buckets","oldestMs","newestMs","fileBytes"}}`: the hub's SQLite store (see Storage) |
 | `GET /v1/export` | yes | The whole SQLite database as a download (`application/vnd.sqlite3`, `bedussi-<unix s>.db`), a consistent copy made with `VACUUM INTO` |
 | `POST /v1/presence/labels` | yes | `{"side":"left","state":"in"}` (`state` `in` or `out`, optional `atMs`, else now on the hub's clock, at most 30 days back). `{"label":{"id","side","state","atMs","device"}}`; 400 bad body or time. See [Presence labels](#presence-labels) |
@@ -335,6 +336,24 @@ The hub watches each running profile in the 3 hours before its bedtime and start
 
 `nightStart.earlyStarts` lists the nights started early (`profileId`, `bedtimeMs` it replaced, `startMs`, `reason`: `turnedOn` or `inBed`); each stays 24 h after its bedtime. They are stored, so a restart keeps the night as started.
 
+## Follow sleep
+
+A profile whose `night.followSleep` is `true` (absent: `false`) starts Night when its sleeper falls asleep and Dawn `dawnAfterMinutes` after that, instead of by the clock ([AUTOPILOT.md](AUTOPILOT.md)). The levels are the profile's own. The hub does not detect sleep: a helper on the home network (the data logger) posts verdicts to `POST /v1/sleep/verdicts` about every 30 s, and the hub checks them:
+
+- A verdict older than 5 minutes is silence.
+- `asleep` counts only while the hub's own presence has the profile in bed.
+- Phases only move forward: Bedtime, Night, Dawn.
+
+Night starts at the first of these that applies:
+
+1. **`sleep`:** a fresh `asleep` while in bed.
+2. **`inBed`:** silence, and 45 minutes in bed. A fresh `awake` is not silence: Bedtime holds for as long as it takes. An empty bed holds Bedtime too.
+3. **`clock`:** silence and presence unknown: `nightAfterMinutes` after bedtime, as without follow sleep.
+
+Dawn starts `dawnAfterMinutes` after the sleep onset (`sinceMs`, at most 30 minutes before the verdict), after Night's start for `inBed`, and at the clock's own time for `clock`. A wake of 10 minutes or more (a fresh `awake`, or out of bed) holds Dawn back by its length, by at most 60 minutes a night; a wake never changes the level at that moment. Alarms, their warm-up, naps, Away and Cool fast are as without it.
+
+`followSleep` in the state lists tonight for each such profile: `profileId`, `originMs` (the bedtime or early start the night counts from), `nightMs` and `dawnMs` (when each started, `null` before), `source` (`sleep`, `inBed`, `clock`), `onsetMs` (what Dawn counts from), `pausedMs` and `awakeSinceMs`. It is stored, so a restart keeps the night; verdicts and time in bed are not, so a restart reads as silence and a fresh time in bed. `sleepVerdicts` has the last verdict per side while it is fresh.
+
 ## State object
 
 ```json
@@ -378,6 +397,9 @@ The hub watches each running profile in the 3 hours before its bedtime and start
   "coolFastUntilMs": [null, null],
   "nightStart": {"mode": "shadow", "earlyStarts": [
     {"profileId": "...", "bedtimeMs": 1796877000000, "startMs": 1796875220906, "reason": "turnedOn"}]},
+  "followSleep": [{"profileId": "...", "originMs": 1796877000000, "nightMs": 1796880120000, "onsetMs": 1796879220000,
+                   "source": "sleep", "pausedMs": 0, "awakeSinceMs": null, "dawnMs": null}],
+  "sleepVerdicts": [{"state": "asleep", "sinceMs": 1796879220000, "atMs": 1796880090000}, null],
   "dailyPrime": {
     "enabled": true,
     "time": {"minutes": 840},
@@ -436,6 +458,8 @@ Every value can be `null` until the hub has seen its source (within ~10 s).
 | `alarmRingingUntilMs` | Left, right: an alarm rings (vibrates, sounds, or both) until (Unix ms) | `[null, null]` |
 | `nextAlarmsMs` | Left, right: when the next alarm of the profile running there rings (Unix ms); a pending snooze counts. `null` without a time zone, a running profile or an alarm. Worked out when the schedule is published (each second in control mode) | Same, worked out only when the schedule changes |
 | `profileStages` | Left, right: what the side's running profile (not paused, not Away) runs now, `null` when nothing does. `stage` is `bedtime`, `night` or `dawn` (the night's phase), `alarm` from an alarm's warm-up start until it stops ringing (a pending snooze counts), or `nap`; `profileId` and `profileName` name the profile. `null` while the clock is not trusted. Worked out when the schedule is published (each second in control mode) | `[null, null]` |
+| `followSleep` | Tonight for each profile that follows sleep ([Follow sleep](#follow-sleep)); each stays 24 h | `[]` |
+| `sleepVerdicts` | Left, right: the sleep detector's last verdict (`state`, `sinceMs`, `atMs`), `null` when none arrived in the last 5 minutes. Refreshed when the schedule is published, so check `atMs` | `[null, null]` |
 | `alarms` | Alarms ringing or snoozed, one entry per alarm: `id` (the profile's alarm id), `sides` (`left`, `right` or both), `startedAtMs` and `ringingUntilMs` while it rings, `snoozedUntilMs` (when it rings again) while snoozed. Previews are left out. Empty normally | `[]` |
 | `presets` | The Base's presets (`schedule.json`). A hub starts with BedussiKit's built-ins (Flat, Sleep, Relax, Read, same fixed ids), so a profile saved against them finds them | Same |
 | `taps` | Tap actions per side for sides no unpaused profile has ([Tap gestures](#tap-gestures)) | Same, not run |
