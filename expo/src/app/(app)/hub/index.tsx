@@ -20,6 +20,7 @@ import { Caps, T } from '@/components/Text';
 import { useBed } from '@/components/useBed';
 import { useNow } from '@/components/useNow';
 import { numeral, useTheme } from '@/design';
+import { LoggerChecks, LoggerUpdates, useLoggerUpdates } from '@/web/HubLogger';
 
 export default function HubScreen() {
   const { colors, scheme } = useTheme();
@@ -32,6 +33,8 @@ export default function HubScreen() {
   const [isRefreshing, setRefreshing] = useState(false);
   const isFocused = useIsFocused();
   const now = useNow();
+  /** On the web the logger updates the hub (the browser can't fetch GitHub releases itself). */
+  const viaLogger = useLoggerUpdates();
 
   const { refresh, loadDevices } = model;
   const hasDevices = model.devices !== null;
@@ -142,7 +145,9 @@ export default function HubScreen() {
         </View>
       </View>
 
-      {model.hasUpdates ? (
+      {viaLogger ? (
+        <LoggerUpdates />
+      ) : model.hasUpdates ? (
         <>
           <SectionLabel>Updates</SectionLabel>
           <UpdatePanel confirmInstall={setConfirmingInstall} confirmRollback={() => setConfirmingRollback(true)} />
@@ -156,6 +161,8 @@ export default function HubScreen() {
         {storage ? <Row title="Storage" subtitle={storageDetail} trailing={<T style={tabular}>{byteCount(storage.stats.fileBytes)}</T>} /> : null}
         {model.logs ? <Row title="Running since" trailing={<T style={tabular}>{dayMonthTime(new Date(model.logs.startedMs))}</T>} /> : null}
       </Panel>
+
+      <LoggerChecks />
 
       <SectionLabel>Tools</SectionLabel>
       <Panel>
