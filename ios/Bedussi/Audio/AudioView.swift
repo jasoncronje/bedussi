@@ -52,7 +52,20 @@ struct AudioView: View {
             }
             .font(.footnote)
             .foregroundStyle(Theme.dim)
-            .padding(.vertical, 20)
+            .padding(.top, 20)
+            .padding(.bottom, 4)
+            Menu {
+                Picker("Stop after", selection: Binding(get: { profile.audio.minutes }, set: { minutes in store.save(profile) { $0.audio.minutes = minutes } })) {
+                    ForEach([15, 30, 45, 60, 120, 0], id: \.self) { minutes in
+                        Text(Countdown.stopAfterText(minutes)).tag(minutes)
+                    }
+                }
+            } label: {
+                Row(title: "Stop after") {
+                    RowValue(Countdown.stopAfterText(profile.audio.minutes))
+                }
+            }
+            .buttonStyle(.plain)
             }
             .disabled(snapshot.speakerIsOffline)
             .opacity(snapshot.speakerIsOffline ? 0.4 : 1)
@@ -76,18 +89,6 @@ struct AudioView: View {
                 .buttonStyle(.plain)
                 .disabled(snapshot.speakerIsOffline)
             }
-            Menu {
-                Picker("Stop after", selection: Binding(get: { profile.audio.minutes }, set: { minutes in store.save(profile) { $0.audio.minutes = minutes } })) {
-                    ForEach([15, 30, 45, 60, 120, 0], id: \.self) { minutes in
-                        Text(Countdown.stopAfterText(minutes)).tag(minutes)
-                    }
-                }
-            } label: {
-                Row(title: "Stop after") {
-                    RowValue(Countdown.stopAfterText(profile.audio.minutes))
-                }
-            }
-            .buttonStyle(.plain)
             }
 
             if store.playsAudioAtBedtime {

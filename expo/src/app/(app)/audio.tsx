@@ -57,6 +57,13 @@ export default function AudioScreen() {
           </View>
           <Ionicons name="volume-high" size={13} color={colors.dim} />
         </View>
+        <Dropdown
+          title="Stop after"
+          selection={audio.minutes}
+          valueText={stopAfterText(audio.minutes)}
+          options={[...[...new Set([15, 30, 45, 60, 120, audio.minutes])].filter((m) => m > 0).sort((a, b) => a - b), 0].map((m) => ({ value: m, name: stopAfterText(m) }))}
+          onSelect={(minutes) => save(profile, (p) => ({ ...p, audio: { ...audio, ...p.audio, minutes } }))}
+        />
       </Panel>
 
       <SectionLabel>Sounds</SectionLabel>
@@ -66,13 +73,6 @@ export default function AudioScreen() {
             <Row title={sound.name} showsLine={index > 0} trailing={sound.id === speaker.playingId ? <Playing /> : null} />
           </Pressable>
         ))}
-        <Dropdown
-          title="Stop after"
-          selection={audio.minutes}
-          valueText={stopAfterText(audio.minutes)}
-          options={[...[...new Set([15, 30, 45, 60, 120, audio.minutes])].filter((m) => m > 0).sort((a, b) => a - b), 0].map((m) => ({ value: m, name: stopAfterText(m) }))}
-          onSelect={(minutes) => save(profile, (p) => ({ ...p, audio: { ...audio, ...p.audio, minutes } }))}
-        />
       </Panel>
 
       {playsAudioAtBedtime ? (
@@ -105,5 +105,5 @@ export default function AudioScreen() {
 
 const styles = StyleSheet.create({
   now: { flexDirection: 'row', alignItems: 'center', paddingTop: 12 },
-  volume: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 20 },
+  volume: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingTop: 20, paddingBottom: 4 },
 });
