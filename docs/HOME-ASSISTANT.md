@@ -58,6 +58,10 @@ Settings → Devices & services → Bedussi → ⋮ → **Reconfigure**, and typ
 new address. It must be the same hub (the same certificate). Adding the hub
 again also updates the address.
 
+The hub advertises itself over mDNS as `_bedussi._tcp`
+([API.md](API.md#discovery-bonjour)). The integration does not use it yet:
+it has no zeroconf step, and does not follow an address change by itself.
+
 ### When Home Assistant has to pair again
 
 If the *Home Assistant* device is removed on the hub (from the app), the hub

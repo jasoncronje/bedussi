@@ -18,6 +18,7 @@ Switch with `tools/hub/takeover.sh` and `tools/hub/restore.sh`. `frank` keeps th
 - **A token per phone.** Pairing returns a 256-bit token the phone keeps in the Keychain. The hub stores only its SHA-256 (`devices.json`, mode 600). Every route except `/v1/health` and `/v1/pair` needs `Authorization: Bearer <token>`; anything else gets 401 on every path.
 - **Revocation.** Any paired phone can list devices and remove one; its token stops working at once.
 - **LAN only.** The hub opens no port to the internet and uses no relay.
+- **Discovery proves nothing.** What the hub advertises on the LAN ([Discovery](#discovery-bonjour)) is a hint for finding it. Anyone on the LAN can advertise the same; the certificate pin and the token are what an app trusts.
 
 ### Pairing flow
 
@@ -59,6 +60,36 @@ On iOS this means a `URLSessionDelegate` that handles `NSURLAuthenticationMethod
 ### Pairing with curl
 
 `tools/hub/pair.sh` prints the URL. `bedussi-hub pair` on the hub prints `url`, `host`, `port`, `fingerprint`, `code`, `shortCode`, `expiresMs` and `spkiPin` for `curl -k --pinnedpubkey sha256//...`.
+
+## Discovery (Bonjour)
+
+The hub advertises itself on the LAN over mDNS / DNS-SD, so an app or Home Assistant can find it without an address typed in (`crates/bedussi-hub/src/mdns.rs`). It does so in shadow and control mode. Finding is all it is for: pairing stays by QR code (or by hand), and every route still needs a token.
+
+| Record | Value |
+|---|---|
+| Service type | `_bedussi._tcp.local` |
+| Instance | `<hub name> <first 4 hex of the certificate's SHA-256, upper case>`, for example `eight-pod A1B2`. Two hubs with one name still differ |
+| SRV | The API's port (8790), on the host `bedussi-<first 12 hex of the fingerprint>.local`. The hub's own name, never the Pod's `<hostname>.local` |
+| A | The hub's IPv4 address on the LAN |
+| TXT | `txtvers=1`, `name=<hub name>` (as `GET /v1/health` gives it), `fp=<first 16 hex of the fingerprint, lower case>`, `version=<hub version>`, `api=v1` |
+
+How to use it:
+
+- **A paired app** browses `_bedussi._tcp` and takes the instance whose `fp` its pinned fingerprint starts with. The address and port it resolves replace the stored ones, so the hub is found again after its address changed. The TLS pin is checked as always; a wrong hub fails there.
+- **An unpaired app** lists what it finds by `name`. Pairing still needs the code from the QR, or the 6-digit code with the address filled in from discovery. The check shown when pairing by hand (`A1B2 C3D4`) comes from the certificate the hub presents, never from the TXT record.
+- **Home Assistant** matches the type `_bedussi._tcp.local.` (zeroconf) and reads `name` and `fp`.
+- From a Mac: `dns-sd -B _bedussi._tcp`, then `dns-sd -L "eight-pod A1B2" _bedussi._tcp`.
+
+What the responder does:
+
+- Announces three times, a second apart, when the hub starts and when its LAN address changes (checked every 30 s), and answers PTR, SRV, TXT and A questions for its names. A question that asks for a unicast answer gets one; a resolver that is not an mDNS responder (asking from another port than 5353) gets its id and question back, with TTLs of 10 s.
+- TTLs: 120 s for SRV and A, 75 minutes for PTR and TXT. The hub sends no goodbye when it stops, so a browser can list a stopped hub until those run out; resolving it fails after 2 minutes.
+- It is built into the hub and needs no avahi or other package. UDP 5353 is opened shared (`SO_REUSEADDR`, `SO_REUSEPORT`), so it runs next to a responder the system has.
+- IPv4 only. No probing for name conflicts: the names carry the fingerprint.
+- If the port cannot be opened or multicast is not allowed, the hub logs it once (`mdns: cannot listen …`), tries again every minute and runs on without discovery. A firewall that drops multicast (free-sleep's does, [proposals/free-sleep-migration.md](proposals/free-sleep-migration.md) C6) hides the hub from browsers; pairing by QR still works.
+- `bedussi-hub serve --no-mdns` switches it off. A hub listening on loopback only is not advertised.
+
+Not checked on a Pod yet: whether its firewall lets UDP 5353 and multicast through.
 
 ## Routes
 

@@ -21,6 +21,8 @@ rusqlite = { version = "0.43.0", features = ["bundled"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# The mDNS socket: port 5353 shared with other responders, which std cannot ask for.
+socket2 = { version = "0.6", features = ["all"] }
 vitals = { path = "../vitals" }
 
 [dev-dependencies]

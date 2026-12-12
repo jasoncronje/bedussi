@@ -25,6 +25,7 @@ mod history;
 mod imports;
 mod labels;
 mod level;
+mod mdns;
 mod metrics;
 mod mqtt;
 mod nats;
@@ -49,7 +50,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use state::Mode;
 
 const USAGE: &str = "usage:
-  bedussi-hub [serve] [--listen ADDR] [--nats ADDR] [--dir DIR] [--name NAME] [--socket PATH]
+  bedussi-hub [serve] [--listen ADDR] [--nats ADDR] [--dir DIR] [--name NAME] [--socket PATH] [--no-mdns]
   bedussi-hub pair [--dir DIR] [--host HOST] [--port PORT] [--name NAME]
   bedussi-hub install [--dir DIR] MANIFEST   install DIR/update/package (signed)
   bedussi-hub guard [--dir DIR]              watch a switch (started by one)
@@ -65,6 +66,7 @@ const USAGE: &str = "usage:
             `control` to drive frank; anything else is shadow mode.
   --socket  dac.sock path for control mode (default /persistent/deviceinfo/dac.sock)
   --name    hub name (default: hostname)
+  --no-mdns do not advertise the hub on the LAN (Bonjour, `_bedussi._tcp`)
   pair      print a one-time pairing URL (valid 10 minutes) for the QR code
   install   check and install a signed release the Mac copied over (docs/RELEASES.md)";
 
@@ -77,6 +79,8 @@ struct Args {
     socket: PathBuf,
     host: Option<String>,
     port: u16,
+    /// Advertise the hub over mDNS (`mdns`).
+    mdns: bool,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -89,6 +93,7 @@ fn parse_args() -> Result<Args, String> {
         socket: control::DAC_SOCKET.into(),
         host: None,
         port: 8790,
+        mdns: true,
     };
     let mut it = std::env::args().skip(1).peekable();
     match it.peek().map(String::as_str) {
@@ -111,6 +116,7 @@ fn parse_args() -> Result<Args, String> {
             "--socket" => a.socket = val()?.into(),
             "--host" => a.host = Some(val()?),
             "--port" => a.port = val()?.parse().map_err(|_| "bad --port".to_owned())?,
+            "--no-mdns" => a.mdns = false,
             "-h" | "--help" => return Err(String::new()),
             other => return Err(format!("unknown argument {other}")),
         }
@@ -480,7 +486,7 @@ fn serve(args: &Args, identity: &tls::Identity, name: String) {
     } else {
         Mode::Shadow
     };
-    let shared = api::Shared::new(state::HubState::new(name, mode));
+    let shared = api::Shared::new(state::HubState::new(name.clone(), mode));
 
     if let Err(e) = update::restore_db(&args.dir, update::VERSION, now_ms()) {
         eprintln!("bedussi-hub: update: putting the database back failed: {e}");
@@ -571,6 +577,10 @@ fn serve(args: &Args, identity: &tls::Identity, name: String) {
     let listener = TcpListener::bind(&args.listen)
         .unwrap_or_else(|e| die(&format!("listen {}: {e}", args.listen)));
     let port = listener.local_addr().map_or(args.port, |a| a.port());
+    // Bonjour, unless switched off or the API listens on this machine only.
+    if args.mdns && !listener.local_addr().is_ok_and(|a| a.ip().is_loopback()) {
+        mdns::spawn(name, identity.fingerprint(), port);
+    }
     base::spawn_watch(shared.clone(), base.clone());
     speaker::spawn_watch(shared.clone(), speaker.clone());
     let app = Arc::new(api::App {
