@@ -10,11 +10,12 @@ struct CommitSlider: View {
     @State private var local: Double?
 
     var body: some View {
-        Slider(value: Binding(get: { local ?? value }, set: { local = $0 }), in: range, step: 1) {
+        // A stepped slider draws a tick for every percent below the track.
+        Slider(value: Binding(get: { local ?? value }, set: { local = $0 }), in: range) {
             Text(label)
         } onEditingChanged: { isEditing in
             if !isEditing, let local {
-                commit(local)
+                commit(local.rounded())
             }
         }
         .tint(Theme.ink)
