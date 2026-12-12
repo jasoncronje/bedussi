@@ -72,10 +72,10 @@ pub struct NightPlan {
     pub dawn_after_minutes: i32,
     pub off_after_alarm_minutes: i32,
     pub fallback_minutes: i32,
-    /// Night starts when the sleeper falls asleep, not `night_after_minutes`
-    /// after bedtime (`follow_sleep`). Off unless the app turns it on.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub follow_sleep: bool,
+    /// Follow sleep's old switch, from apps and files of when it was one:
+    /// read and dropped, as every night now follows sleep.
+    #[serde(default, rename = "followSleep", skip_serializing)]
+    pub old_follow_sleep: Option<serde::de::IgnoredAny>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -240,8 +240,8 @@ impl Profile {
         None
     }
 
-    /// The phase and level the night asks for at `now`: by the clock, or by
-    /// `follow` (the nights of `follow_sleep`) when the profile follows sleep.
+    /// The phase and level the night asks for at `now`: by `follow` (the
+    /// nights of `follow_sleep`, which falls back to the clock itself).
     fn target(
         &self,
         now: i64,
@@ -250,8 +250,8 @@ impl Profile {
         follow: &[follow_sleep::SleepNight],
     ) -> Option<(Phase, i32)> {
         let (origin, _) = self.night_at(now, tz, early)?;
-        let phase = follow_sleep::phase(follow, self, origin)
-            .unwrap_or_else(|| self.night.phase((now - origin).div_euclid(MINUTE_MS)));
+        let clock = self.night.phase((now - origin).div_euclid(MINUTE_MS));
+        let phase = follow_sleep::phase(follow, self, origin, clock);
         Some((phase, self.night.level(phase)))
     }
 

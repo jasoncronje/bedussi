@@ -381,7 +381,7 @@ The hub watches each running profile in the 3 hours before its bedtime and start
 
 ## Follow sleep
 
-A profile whose `night.followSleep` is `true` (absent: `false`) starts Night when its sleeper falls asleep and Dawn `dawnAfterMinutes` after that, instead of by the clock ([AUTOPILOT.md](AUTOPILOT.md)). The levels are the profile's own. The hub does not detect sleep: a helper on the home network (the data logger) posts verdicts to `POST /v1/sleep/verdicts` about every 30 s, and the hub checks them:
+Every profile starts Night when its sleeper falls asleep and Dawn `dawnAfterMinutes` after that, not by the clock. There is no switch; a `night.followSleep` from an older app is dropped ([AUTOPILOT.md](AUTOPILOT.md)). The levels are the profile's own. The hub does not detect sleep: a helper on the home network (the data logger) posts verdicts to `POST /v1/sleep/verdicts` about every 30 s, and the hub checks them:
 
 - A verdict older than 5 minutes is silence.
 - `asleep` counts only while the hub's own presence has the profile in bed.
@@ -391,11 +391,11 @@ Night starts at the first of these that applies:
 
 1. **`sleep`:** a fresh `asleep` while in bed.
 2. **`inBed`:** silence, and 45 minutes in bed. A fresh `awake` is not silence: Bedtime holds for as long as it takes. An empty bed holds Bedtime too.
-3. **`clock`:** silence and presence unknown: `nightAfterMinutes` after bedtime, as without follow sleep.
+3. **`clock`:** silence and presence unknown: `nightAfterMinutes` after bedtime.
 
-Dawn starts `dawnAfterMinutes` after the sleep onset (`sinceMs`, at most 30 minutes before the verdict), after Night's start for `inBed`, and at the clock's own time for `clock`. A wake of 10 minutes or more (a fresh `awake`, or out of bed) holds Dawn back by its length, by at most 60 minutes a night; a wake never changes the level at that moment. Alarms, their warm-up, naps, Away and Cool fast are as without it.
+Dawn starts `dawnAfterMinutes` after the sleep onset (`sinceMs`, at most 30 minutes before the verdict), after Night's start for `inBed`, and at the clock's own time for `clock`. A wake of 10 minutes or more (a fresh `awake`, or out of bed) holds Dawn back by its length, by at most 60 minutes a night; a wake never changes the level at that moment. Alarms, their warm-up, naps, Away and Cool fast run as before.
 
-`followSleep` in the state lists tonight for each such profile: `profileId`, `originMs` (the bedtime or early start the night counts from), `nightMs` and `dawnMs` (when each started, `null` before), `source` (`sleep`, `inBed`, `clock`), `onsetMs` (what Dawn counts from), `pausedMs` and `awakeSinceMs`. It is stored, so a restart keeps the night; verdicts and time in bed are not, so a restart reads as silence and a fresh time in bed. `sleepVerdicts` has the last verdict per side while it is fresh.
+`followSleep` in the state lists tonight for each running profile: `profileId`, `originMs` (the bedtime or early start the night counts from), `nightMs` and `dawnMs` (when each started, `null` before), `source` (`sleep`, `inBed`, `clock`), `onsetMs` (what Dawn counts from), `pausedMs` and `awakeSinceMs`. It is stored, so a restart keeps the night; verdicts and time in bed are not, so a restart reads as silence and a fresh time in bed. `sleepVerdicts` has the last verdict per side while it is fresh.
 
 ## State object
 
@@ -502,7 +502,7 @@ Every value can be `null` until the hub has seen its source (within ~10 s).
 | `alarmRingingUntilMs` | Left, right: an alarm rings (vibrates, sounds, or both) until (Unix ms) | `[null, null]` |
 | `nextAlarmsMs` | Left, right: when the next alarm of the profile running there rings (Unix ms); a pending snooze counts. `null` without a time zone, a running profile or an alarm. Worked out when the schedule is published (each second in control mode) | Same, worked out only when the schedule changes |
 | `profileStages` | Left, right: what the side's running profile (not paused, not Away) runs now, `null` when nothing does. `stage` is `bedtime`, `night` or `dawn` (the night's phase), `alarm` from an alarm's warm-up start until it stops ringing (a pending snooze counts), or `nap`; `profileId` and `profileName` name the profile. `null` while the clock is not trusted. Worked out when the schedule is published (each second in control mode) | `[null, null]` |
-| `followSleep` | Tonight for each profile that follows sleep ([Follow sleep](#follow-sleep)); each stays 24 h | `[]` |
+| `followSleep` | Tonight for each running profile ([Follow sleep](#follow-sleep)); each stays 24 h | `[]` |
 | `sleepVerdicts` | Left, right: the sleep detector's last verdict (`state`, `sinceMs`, `atMs`), `null` when none arrived in the last 5 minutes. Refreshed when the schedule is published, so check `atMs` | `[null, null]` |
 | `alarms` | Alarms ringing or snoozed, one entry per alarm: `id` (the profile's alarm id), `sides` (`left`, `right` or both), `startedAtMs` and `ringingUntilMs` while it rings, `snoozedUntilMs` (when it rings again) while snoozed. Previews are left out. Empty normally | `[]` |
 | `presets` | The Base's presets (`schedule.json`). A hub starts with BedussiKit's built-ins (Flat, Sleep, Relax, Read, same fixed ids), so a profile saved against them finds them | Same |

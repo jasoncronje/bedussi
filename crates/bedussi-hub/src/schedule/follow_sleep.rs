@@ -1,8 +1,7 @@
 //! Follow sleep (`docs/AUTOPILOT.md`, "First step: phases follow sleep, not
-//! the clock"): for a profile whose night has `followSleep` on, Night starts
-//! when the sleeper falls asleep and Dawn a set time after that. Levels are
-//! the profile's own; only when the phases start changes. Off (the default)
-//! leaves the clock's night exactly as it was.
+//! the clock"): every profile's Night starts when the sleeper falls asleep
+//! and Dawn a set time after that. Levels are the profile's own; only when
+//! the phases start changes. Without presence or a detector, the clock.
 //!
 //! Sleep is not detected on the hub. A helper on the home network (the data
 //! logger, `logger/sleepdetect.py`) posts a verdict per side, asleep or
@@ -155,6 +154,11 @@ impl SleepNight {
                 Source::Clock => "no verdict and no presence, by the clock",
             };
             eprintln!("bedussi-hub: follow sleep: {name:?}: Night starts ({why})");
+            if source != Source::Clock {
+                return true;
+            }
+            // By the clock, Dawn may be due too (a hub that starts late).
+            self.step(now, verdict, seen, clock_night_ms, dawn_after_ms, name);
             return true;
         }
         if self.dawn_ms.is_some() {
@@ -185,18 +189,16 @@ impl SleepNight {
 }
 
 /// The phase follow sleep has `p` in for the night counted from `origin`;
-/// `None` when the profile does not follow sleep (the clock decides).
+/// `clock` until the night has a record (before its first tick).
 #[must_use]
-pub fn phase(nights: &[SleepNight], p: &Profile, origin: i64) -> Option<Phase> {
-    if !p.night.follow_sleep {
-        return None;
-    }
+pub fn phase(nights: &[SleepNight], p: &Profile, origin: i64, clock: Phase) -> Phase {
     let night = nights.iter().find(|n| n.profile_id == p.id && (n.origin_ms - origin).abs() < SAME_NIGHT_MS);
-    Some(match night {
+    match night {
+        None => clock,
         Some(n) if n.dawn_ms.is_some() => Phase::Dawn,
         Some(n) if n.night_ms.is_some() => Phase::Night,
-        _ => Phase::Bedtime,
-    })
+        Some(_) => Phase::Bedtime,
+    }
 }
 
 /// What the scheduler keeps in memory for follow sleep: gone at a restart,
@@ -242,14 +244,14 @@ impl Scheduler {
         }
     }
 
-    /// Moves every following profile's night on. Returns whether anything
+    /// Moves every running profile's night on. Returns whether anything
     /// to store changed.
     pub(super) fn run_follow_sleep(&mut self, now: i64, tz: &TimeZone) -> bool {
         let before = self.stored.follow_sleep.len();
         self.stored.follow_sleep.retain(|n| now - n.origin_ms < KEEP_MS);
         let mut changed = self.stored.follow_sleep.len() != before;
         let verdicts = self.sleep_verdicts(now);
-        for p in self.stored.profiles.iter().filter(|p| p.night.follow_sleep && p.is_running()) {
+        for p in self.stored.profiles.iter().filter(|p| p.is_running()) {
             let early = night_start::early_for(&self.stored.night_start, p);
             let Some((origin, _)) = p.night_at(now, tz, early) else { continue };
             // One sleeper may lie on either of the profile's sides.
@@ -291,13 +293,11 @@ mod tests {
     const LIMITS: (i32, i32) = (-100, 100);
 
     /// Alex (left, bedtime 22:00 with a 30-minute lead-in, levels 0 / -20 /
-    /// 0, Night after 60 min, Dawn 240 min later) following sleep. Monday 21:00.
+    /// 0, Night after 60 min, Dawn 240 min later). Monday 21:00.
     fn following() -> (Scheduler, i64) {
         let start = at(1, 21, 0);
         let mut s = scheduler(start);
-        let mut p = alex("left");
-        p.night.follow_sleep = true;
-        s.save_profile(p, LIMITS).unwrap();
+        s.save_profile(alex("left"), LIMITS).unwrap();
         (s, start)
     }
 
@@ -327,14 +327,11 @@ mod tests {
     }
 
     #[test]
-    fn off_runs_by_the_clock() {
-        let start = at(1, 21, 0);
-        let mut s = scheduler(start);
-        s.save_profile(alex("left"), LIMITS).unwrap();
-        seen(&mut s, Seen::In, start);
-        let sent = run(&mut s, start, at(1, 23, 0), Some(SleepState::Awake));
-        assert!(sent.contains(&(at(1, 23, 0), Some(-20))), "{sent:?}");
-        assert!(s.view().follow_sleep.is_empty());
+    fn an_old_switch_is_dropped() {
+        let mut night = serde_json::to_value(alex("left").night).unwrap();
+        night["followSleep"] = false.into();
+        let night: super::super::NightPlan = serde_json::from_value(night).unwrap();
+        assert!(!serde_json::to_string(&night).unwrap().contains("followSleep"));
     }
 
     #[test]

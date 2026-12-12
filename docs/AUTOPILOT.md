@@ -8,7 +8,7 @@ Started 2026-12-09.
 
 - **Detector:** the baseline (below) and three other onset rules run every night inside the data logger and are scored against Eight Sleep. How to read them: [logger/README.md](../logger/README.md), "Sleep detection".
 - **Verdicts:** the logger posts asleep or awake per side to the hub (`POST /v1/sleep/verdicts`), from the rule `still-15` unless told otherwise.
-- **Hub:** a profile with "follow sleep" on starts Night at sleep and Dawn after it, with the checks and fallbacks below ([API.md](API.md), "Follow sleep"; `schedule/follow_sleep.rs`). It is off for every profile until someone turns it on, and off means the clock's night exactly as before.
+- **Hub:** every profile starts Night at sleep and Dawn after it, with the checks and fallbacks below ([API.md](API.md), "Follow sleep"; `schedule/follow_sleep.rs`). Since 2026-12-12 this is how nights work, not a switch: the owner asked for it after a late night ran on the clock.
 - **Not built:** the on/off comparison, and anything past phase timing.
 
 ## What it is
