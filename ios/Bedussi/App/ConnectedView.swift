@@ -5,6 +5,7 @@ import SwiftUI
 struct ConnectedView: View {
     @State private var store: BedStore
     @State private var admin: HubAdminModel
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(HubSession.self) private var session
 
     init(client: any HubClient) {
@@ -62,7 +63,7 @@ struct ConnectedView: View {
                 .buttonStyle(ActionStyle())
             }
         default:
-            Screen { LoadingSkeleton.bed }
+            Screen(maxWidth: sizeClass == .regular ? 920 : 560) { LoadingSkeleton.bed }
         }
     }
 

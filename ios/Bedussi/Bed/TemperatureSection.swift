@@ -130,6 +130,9 @@ struct TemperatureSection: View {
             Text("\(Text(isCooling ? "Cooling" : "Warming")) · bed at \(unit.formatted(level: state.currentLevel))")
                 .contentTransition(.numericText(value: Double(state.currentLevel)))
                 .animation(.snappy(duration: 0.25), value: state.currentLevel)
+        } else {
+            // Reserve the status line when the bed reaches its target.
+            Text(verbatim: " ").hidden()
         }
     }
 

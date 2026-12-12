@@ -26,8 +26,8 @@ struct SleepView: View {
                 }
             }
             .padding(.top, 12)
-            .animation(.smooth(duration: 0.35), value: day?.day)
-            .sensoryFeedback(.selection, trigger: day?.day)
+            .animation(.smooth(duration: 0.35), value: selected)
+            .sensoryFeedback(.selection, trigger: selected)
 
             if let day, let combined = day.combined {
                 SleepFigure(

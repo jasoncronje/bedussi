@@ -5,6 +5,7 @@ struct LoadingSkeleton: View {
     static let sleep = LoadingSkeleton(isBed: false)
 
     private let isBed: Bool
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private init(isBed: Bool) {
@@ -12,20 +13,11 @@ struct LoadingSkeleton: View {
     }
 
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 0) {
             if isBed {
                 bedControls
             } else {
                 sleepSummary
-            }
-            ForEach(0..<3) { _ in
-                HStack {
-                    Capsule().frame(width: 104, height: 16)
-                    Spacer()
-                    Capsule().frame(width: 64, height: 20)
-                }
-                .padding(20)
-                .background(Theme.line, in: .rect(cornerRadius: 12))
             }
         }
         .frame(maxWidth: .infinity)
@@ -41,27 +33,98 @@ struct LoadingSkeleton: View {
         .accessibilityLabel(isBed ? Text("Connecting to the hub") : Text("Loading nights"))
     }
 
+    // Use the same line heights as the loaded text, including Dynamic Type.
+    private func line(_ font: Font, width: CGFloat) -> some View {
+        Text(verbatim: "0")
+            .font(font)
+            .hidden()
+            .frame(maxWidth: width)
+            .overlay {
+                RoundedRectangle(cornerRadius: 8)
+                    .scaleEffect(y: 0.68)
+            }
+    }
+
     @ViewBuilder
     private var bedControls: some View {
-        Capsule()
-            .frame(width: 116, height: 22)
-            .frame(height: 44)
-        HStack {
-            Circle().frame(width: 68)
-            Spacer()
-            RoundedRectangle(cornerRadius: 16)
-                .frame(maxWidth: 124, maxHeight: 76)
-            Spacer()
-            Circle().frame(width: 68)
+        line(.title2.bold(), width: 100)
+            .padding(.leading, 10)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+
+        let columns = sizeClass == .regular
+            ? AnyLayout(HStackLayout(alignment: .top, spacing: 16))
+            : AnyLayout(VStackLayout(spacing: 12))
+        columns {
+            temperature
+            panels
         }
-        .frame(height: 124)
-        Capsule().frame(width: 168, height: 14)
-        HStack(spacing: 8) {
-            ForEach(0..<3) { _ in
-                RoundedRectangle(cornerRadius: 12).frame(height: 84)
+        .padding(.top, 8)
+    }
+
+    private var temperature: some View {
+        VStack(spacing: 0) {
+            HStack {
+                RoundedRectangle(cornerRadius: 12).frame(width: 68, height: 68)
+                Spacer()
+                RoundedRectangle(cornerRadius: 16)
+                    .frame(maxWidth: 124, maxHeight: 76)
+                Spacer()
+                RoundedRectangle(cornerRadius: 12).frame(width: 68, height: 68)
+            }
+            .frame(height: 124)
+            .padding(.horizontal, 4)
+            line(.callout, width: 144)
+            Panel {
+                panelHeader
+                HStack(spacing: 12) {
+                    ForEach(0..<3) { _ in
+                        VStack(spacing: 8) {
+                            line(.numeral(26), width: 32)
+                            Rectangle().frame(height: 3)
+                            line(.subheadline, width: 54)
+                        }
+                    }
+                }
+                .padding(.bottom, 12)
+            }
+            .padding(.top, 12)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var panelHeader: some View {
+        line(.callout.weight(.semibold), width: 94)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+    }
+
+    private var panels: some View {
+        VStack(spacing: 12) {
+            Panel {
+                panelHeader
+                HStack {
+                    VStack(alignment: .leading, spacing: 6) {
+                        line(.numeral(44), width: 150)
+                        line(.subheadline, width: 172)
+                    }
+                    Spacer()
+                    Capsule().frame(width: 52, height: 28)
+                }
+                .padding(.bottom, 12)
+            }
+            Panel {
+                panelHeader
+                HStack(spacing: 8) {
+                    ForEach(0..<4) { _ in
+                        VStack(spacing: 10) {
+                            RoundedRectangle(cornerRadius: 10).frame(height: 52)
+                            line(.subheadline, width: 44)
+                        }
+                    }
+                }
+                .padding(.bottom, 16)
             }
         }
-        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity)
     }
 
     @ViewBuilder
@@ -70,15 +133,36 @@ struct LoadingSkeleton: View {
             ForEach(0..<7) { _ in
                 VStack(spacing: 8) {
                     Capsule().frame(width: 6, height: 54)
-                    Circle().frame(width: 10)
+                        .frame(height: 70, alignment: .bottom)
+                    line(.caption.weight(.semibold), width: 10)
                 }
                 .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
             }
         }
-        .frame(height: 108)
-        Capsule().frame(width: 124, height: 12)
-        RoundedRectangle(cornerRadius: 16).frame(width: 212, height: 76)
-        Capsule().frame(width: 164, height: 14)
-        Capsule().frame(height: 10).padding(.vertical, 24)
+        line(.caption.bold(), width: 124).padding(.top, 24)
+        line(.numeral(88, weight: .semibold), width: 212)
+        line(.subheadline, width: 164)
+        VStack(spacing: 6) {
+            Capsule().frame(height: 6).frame(height: 14)
+            HStack {
+                ForEach(0..<5) { index in
+                    if index > 0 { Spacer(minLength: 0) }
+                    line(.caption2, width: 28)
+                }
+            }
+        }
+        .padding(.horizontal, 6)
+        .padding(.top, 16)
+        .padding(.bottom, 28)
+        Panel {
+            ForEach(Metric.allCases) { metric in
+                Row(title: metric.name, icon: metric.symbol, showsLine: metric != Metric.allCases.first) {
+                    line(.body, width: 72)
+                        .foregroundStyle(Theme.ink.opacity(0.18))
+                }
+                .redacted(reason: .placeholder)
+            }
+        }
     }
 }
