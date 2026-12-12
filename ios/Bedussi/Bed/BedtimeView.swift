@@ -82,44 +82,46 @@ struct BedtimeView: View {
 
         return VStack(spacing: 0) {
             WeekdayRow(weekdays: [day]) { selected = $0 }
-            Button { editNight(routine) } label: {
+            let preview = VStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(calendar.isDate(date, inSameDayAs: now) ? "Tonight" : "\(day.name()) night")
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(Theme.dim)
                     BedtimeClock(time: time)
-                    HStack(spacing: 5) {
-                        Text(routine?.title ?? "Usual bedtime")
-                        Image(systemName: "chevron.right").font(.caption.bold())
+                    if let routine {
+                        HStack(spacing: 5) {
+                            Text(routine.title)
+                            Image(systemName: "chevron.right").font(.caption.bold())
+                        }
+                        .font(.body.weight(.semibold))
                     }
-                    .font(.body.weight(.semibold))
                 }
                 .padding(.leading, 4)
                 .padding(.vertical, 18)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            HStack(spacing: 0) {
-                summary(.temperature, unit.formatted(level: profile.bedtimeLevel(for: routine)))
-                if store.movesBaseBySchedule && !snapshot.presets.isEmpty {
-                    Divider().frame(height: 44)
-                    summary(.elevation, snapshot.presetTitle(preset))
+                HStack(spacing: 0) {
+                    summary(.temperature, unit.formatted(level: profile.bedtimeLevel(for: routine)))
+                    if store.movesBaseBySchedule && !snapshot.presets.isEmpty {
+                        Divider().frame(height: 44)
+                        summary(.elevation, snapshot.presetTitle(preset))
+                    }
+                    if !snapshot.soundscapes.isEmpty {
+                        Divider().frame(height: 44)
+                        summary(.audio, snapshot.audioTitle(audio))
+                    }
                 }
-                if !snapshot.soundscapes.isEmpty {
-                    Divider().frame(height: 44)
-                    summary(.audio, snapshot.audioTitle(audio))
-                }
+                .padding(.bottom, 16)
             }
-            .padding(.bottom, 16)
-            .contentShape(.rect)
-            .onTapGesture { editNight(routine) }
+            if let routine {
+                Button { editing = routine } label: {
+                    preview.contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+            } else {
+                preview
+            }
         }
         .foregroundStyle(Theme.ink)
-    }
-
-    private func editNight(_ routine: BedtimeRoutine?) {
-        if let routine { editing = routine } else { isPickingUsual = true }
     }
 
     private func summary(_ setting: BedtimeSetting, _ value: String) -> some View {
