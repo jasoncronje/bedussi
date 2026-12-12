@@ -54,8 +54,8 @@ struct TemperatureView: View {
         let night = profile.night
         switch phase {
         case .bedtime:
-            let next = profile.nextNight(after: .now)
-            return "From \(next.map { $0.bedtime.formatted(date: .omitted, time: .shortened) } ?? night.bedtime.text)"
+            guard let next = profile.nextNight(after: .now) else { return "Off" }
+            return next.bedtime.formatted(.dateTime.weekday().hour().minute())
         case .night: return "When asleep"
         case .dawn: return "\(Countdown.minutesText(night.dawnAfterMinutes)) after sleep"
         }

@@ -41,7 +41,7 @@ struct RoutineEditor: View {
 
                 Panel {
                     Row(title: "Name", showsLine: false) {
-                        TextField("Routine name", text: $routine.name)
+                        TextField("Schedule name", text: $routine.name)
                             .multilineTextAlignment(.trailing)
                             .submitLabel(.done)
                     }
@@ -61,11 +61,11 @@ struct RoutineEditor: View {
                         Button(role: .destructive) {
                             confirmingDelete = true
                         } label: {
-                            Text("Delete routine")
+                            Text("Delete schedule")
                                 .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
                                 .contentShape(.rect)
                         }
-                        .confirmationDialog("Delete this routine?", isPresented: $confirmingDelete, titleVisibility: .visible) {
+                        .confirmationDialog("Delete this schedule?", isPresented: $confirmingDelete, titleVisibility: .visible) {
                             Button("Delete", role: .destructive) {
                                 store.save(profile) { $0.bedtimeRoutines.removeAll { $0.id == routine.id } }
                                 dismiss()
@@ -76,7 +76,7 @@ struct RoutineEditor: View {
                 }
             }
             .scrollDismissesKeyboard(.interactively)
-            .navigationTitle(isNew ? "New routine" : "Routine")
+            .navigationTitle(isNew ? "New schedule" : "Schedule")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

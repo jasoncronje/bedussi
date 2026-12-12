@@ -652,6 +652,7 @@ mod tests {
         schedule.set_time_zone("UTC").unwrap();
         let profile = format!(
             r#"{{"id":"P","name":"Test","zone":"left","isPaused":false,"isAway":false,
+            "routines":[{{"id":"R1","weekdays":[1,2,3,4,5,6,7],"bedtime":{{"minutes":{minute_of_day}}}}}],
             "night":{{"bedtime":{{"minutes":{minute_of_day}}},"bedtimeLevel":-30,"nightLevel":-20,"dawnLevel":0,
               "leadMinutes":30,"nightAfterMinutes":60,"dawnAfterMinutes":240,"offAfterAlarmMinutes":30,"fallbackMinutes":600}},
             "alarms":[]}}"#

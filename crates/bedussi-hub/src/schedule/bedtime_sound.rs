@@ -1,5 +1,4 @@
-//! A profile's sound at bedtime: the app's `audio` (`playsAtBedtime`,
-//! `soundID`, `minutes`), which the schedule keeps as the app sent it.
+//! A bedtime routine can start a sound on the shared speaker.
 //!
 //! When a running profile's bedtime begins, by the clock or early
 //! (`night_start`), the schedule asks once for its sound, to play until
@@ -23,12 +22,9 @@ use std::collections::HashMap;
 
 use jiff::tz::TimeZone;
 
-use super::{Effect, MINUTE_MS, Profile, Routine, Scheduler, night_start, side_index};
+use super::{Effect, MINUTE_MS, Routine, Scheduler, night_start, side_index};
 use crate::control::Zone;
-use crate::speaker::MAX_MINUTES;
 
-/// What an `audio` without `minutes` plays for.
-const DEFAULT_MINUTES: i64 = 30;
 /// A sound with less than this left is not started.
 const MIN_LEFT_MS: i64 = 10_000;
 /// A night's record is dropped this long after its bedtime.
@@ -55,25 +51,6 @@ pub struct Book {
     pending: Option<BedtimeSound>,
 }
 
-/// The sound `p` plays at bedtime and for how long (ms), if it asks for
-/// one. A length of None plays until stopped (`minutes` 0).
-fn wanted(p: &Profile, routine: Option<&Routine>) -> Option<(String, Option<i64>)> {
-    if let Some(r) = routine {
-        return r.sound();
-    }
-    let audio = p.extra.get("audio")?;
-    if audio.get("playsAtBedtime").and_then(serde_json::Value::as_bool) != Some(true) {
-        return None;
-    }
-    let sound = audio.get("soundID")?.as_str().filter(|s| !s.is_empty())?;
-    #[allow(clippy::cast_possible_truncation)]
-    let minutes = audio.get("minutes").and_then(serde_json::Value::as_f64).map_or(DEFAULT_MINUTES, |m| m as i64);
-    if minutes == 0 {
-        return Some((sound.to_owned(), None));
-    }
-    Some((sound.to_owned(), Some(minutes.clamp(1, i64::from(MAX_MINUTES)) * MINUTE_MS)))
-}
-
 /// Whether a side of `zone` is on: this tick's `effects` switch it on, or,
 /// when they leave it alone, frank reports it on (`is_on`, left then right).
 #[must_use]
@@ -90,7 +67,7 @@ impl Scheduler {
     pub(super) fn bedtime_sound_begins(&mut self, profile_id: &str, bedtime: i64, start: i64, now: i64) {
         let Some(p) = self.stored.profiles.iter().find(|p| p.id == profile_id && p.is_running()) else { return };
         let routine = self.tz.as_ref().and_then(|tz| p.routine_for(bedtime, tz));
-        let Some((sound, length)) = wanted(p, routine) else { return };
+        let Some((sound, length)) = routine.and_then(Routine::sound) else { return };
         if self.sounds.nights.get(&p.id) == Some(&bedtime) {
             return;
         }
@@ -147,14 +124,16 @@ mod tests {
     use serde_json::json;
 
     use super::super::tests::{LIMITS, alex, at, scheduler};
-    use super::super::{Preview, night_start::Mode};
+    use super::super::{Preview, Profile, night_start::Mode};
     use super::*;
     use crate::files;
 
     /// Alex (bedtime 22:00, lead-in from 21:30) playing `sound` at bedtime.
     fn sleeper(zone: &str, sound: Option<&str>, minutes: i64) -> Profile {
         let mut p = alex(zone);
-        p.extra.insert("audio".into(), json!({"playsAtBedtime": true, "soundID": sound, "minutes": minutes}));
+        p.routines.as_mut().unwrap()[0].audio = sound.map(|id| {
+            serde_json::from_value(json!({"soundID": id, "minutes": minutes})).unwrap()
+        });
         p
     }
 
@@ -209,10 +188,16 @@ mod tests {
 
     #[test]
     fn minutes_default_to_thirty_and_are_clamped() {
-        for (minutes, plays) in [(json!(null), Some(30)), (json!(0), None), (json!(-5), Some(1)), (json!(100_000), Some(720)), (json!(20.0), Some(20))] {
+        for (audio, plays) in [
+            (json!({"soundID":"ocean"}), Some(30)),
+            (json!({"soundID":"ocean","minutes":0}), None),
+            (json!({"soundID":"ocean","minutes":100_000}), Some(720)),
+        ] {
             let mut p = alex("left");
-            p.extra.insert("audio".into(), json!({"playsAtBedtime": true, "soundID": "ocean", "minutes": minutes}));
-            assert_eq!(wanted(&p, None), Some(("ocean".into(), plays.map(|m| m * MINUTE_MS))), "{minutes}");
+            p.routines.as_mut().unwrap()[0].audio = Some(serde_json::from_value(audio).unwrap());
+            let s = with(p, at(7, 21, 0));
+            let routine = &s.stored.profiles[0].routine_list()[0];
+            assert_eq!(routine.sound(), Some(("ocean".into(), plays.map(|m| m * MINUTE_MS))));
         }
     }
 
@@ -225,7 +210,8 @@ mod tests {
         // alex: `playsAtBedtime` false. Then: no profile `audio` at all.
         quiet(alex("left"));
         let mut p = alex("left");
-        p.extra.remove("audio");
+        p.routines = None;
+        p.extra.insert("audio".into(), json!({"playsAtBedtime": true, "soundID": "ocean"}));
         quiet(p);
         quiet(sleeper("left", None, 30));
         let mut p = sleeper("left", Some("ocean"), 30);
@@ -292,7 +278,7 @@ mod tests {
         let mut sam = sleeper("right", Some("pink-noise"), 30);
         sam.id = "S1".into();
         sam.name = "Sam".into();
-        sam.night.bedtime.minutes = 1325;
+        sam.routines.as_mut().unwrap()[0].bedtime.minutes = 1325;
         s.save_profile(sam, LIMITS).unwrap();
         // Both bedtimes in one tick.
         assert_eq!(step(&mut s, at(7, 22, 6)), Some(("pink-noise".into(), at(7, 22, 35))));

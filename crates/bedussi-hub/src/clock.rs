@@ -358,6 +358,7 @@ mod tests {
         let p = r#"{"id":"A1","name":"Alex","zone":"left","isPaused":false,"isAway":false,
             "night":{"bedtime":{"minutes":1320},"bedtimeLevel":0,"nightLevel":-20,"dawnLevel":0,
               "leadMinutes":30,"nightAfterMinutes":60,"dawnAfterMinutes":240,"offAfterAlarmMinutes":30,"fallbackMinutes":600},
+            "routines":[{"id":"R1","weekdays":[1,2,3,4,5,6,7],"bedtime":{"minutes":1320}}],
             "alarms":[{"id":"W1","time":{"minutes":420},"weekdays":[2,3,4,5,6],"isEnabled":true,"vibrates":true,
               "vibrationIntensity":50,"vibrationPattern":"rise","thermalWakeMinutes":20,"thermalWakeLevel":30}]}"#;
         s.save_profile(serde_json::from_str(p).unwrap(), LIMITS).unwrap();

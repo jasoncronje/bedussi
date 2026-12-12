@@ -231,7 +231,7 @@ impl Profile {
         now: i64,
         tz: &TimeZone,
         early: Option<&night_start::EarlyStart>,
-    ) -> Option<(i64, i64, Option<&Routine>)> {
+    ) -> Option<(i64, i64, &Routine)> {
         let mut running = None;
         for night in self.nights_near(now, tz) {
             let bedtime = night.bedtime;
@@ -263,7 +263,7 @@ impl Profile {
         let (origin, _, routine) = self.running_night(now, tz, early)?;
         let clock = self.night.phase((now - origin).div_euclid(MINUTE_MS));
         let phase = follow_sleep::phase(follow, self, origin, clock);
-        let level = if phase == Phase::Bedtime { self.bedtime_level(routine) } else { self.night.level(phase) };
+        let level = if phase == Phase::Bedtime { self.bedtime_level(Some(routine)) } else { self.night.level(phase) };
         Some((phase, level))
     }
 
@@ -826,7 +826,7 @@ impl Scheduler {
             .map_or(0, |p| {
                 let Some(tz) = &self.tz else { return p.night.bedtime_level };
                 let routine = match p.running_night(now, tz, self.early(p)) {
-                    Some((_, _, r)) => r,
+                    Some((_, _, r)) => Some(r),
                     None => p.next_bedtime(now, tz).and_then(|b| p.routine_for(b, tz)),
                 };
                 p.bedtime_level(routine)
@@ -1074,7 +1074,7 @@ impl Scheduler {
                 continue;
             };
             let bedtime = night.bedtime;
-            let Some(preset_id) = p.bedtime_preset(night.routine) else { continue };
+            let Some(preset_id) = night.routine.base_preset_id.as_deref() else { continue };
             // Started early: the Base moved then.
             if night_start::early_for(&self.stored.night_start, p).is_some_and(|e| e.bedtime_ms == bedtime) {
                 continue;
@@ -1646,6 +1646,7 @@ pub(crate) mod tests {
             r#"{{"id":"A1","name":" Alex ","zone":"{zone}","isPaused":false,"isAway":false,
             "night":{{"bedtime":{{"minutes":1320}},"bedtimeLevel":0,"nightLevel":-20,"dawnLevel":0,
               "leadMinutes":30,"nightAfterMinutes":60,"dawnAfterMinutes":240,"offAfterAlarmMinutes":30,"fallbackMinutes":600}},
+            "routines":[{{"id":"R1","weekdays":[1,2,3,4,5,6,7],"bedtime":{{"minutes":1320}}}}],
             "alarms":[{{"id":"W1","time":{{"minutes":420}},"weekdays":[2,3,4,5,6],"isEnabled":true,"vibrates":true,
               "vibrationIntensity":50,"vibrationPattern":"rise","thermalWakeMinutes":20,"thermalWakeLevel":30}}],
             "base":{{"movesAtBedtime":false}},"audio":{{"playsAtBedtime":false,"minutes":30}}}}"#
@@ -2489,7 +2490,9 @@ pub(crate) mod tests {
             p.name = format!("Alex {id}");
         }
         p.alarms[0].id = format!("W-{id}");
-        p.night.bedtime.minutes = minutes;
+        let routine = &mut p.routines.as_mut().unwrap()[0];
+        routine.bedtime.minutes = minutes;
+        routine.base_preset_id = preset.map(str::to_lowercase);
         p.base = Some(BaseAutomation {
             moves_at_bedtime: preset.is_some(),
             bedtime_preset_id: preset.map(str::to_lowercase),

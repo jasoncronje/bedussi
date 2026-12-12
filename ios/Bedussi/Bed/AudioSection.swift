@@ -36,8 +36,6 @@ struct AudioSection: View {
                             Text("Stops \(stopsAt, format: .dateTime.hour().minute())")
                         } else if isPlaying {
                             Text("Playing")
-                        } else if profile.audio.playsAtBedtime, store.playsAudioAtBedtime {
-                            Text("Starts at bedtime")
                         } else {
                             Text("Off")
                         }

@@ -313,10 +313,6 @@ final class BedStore {
         try? await (client as? NetworkHub)?.unpair()
     }
 
-    /// Whether the hub starts a profile's sound at bedtime. The real hub
-    /// only plays on demand so far; the demo bed does both.
-    var playsAudioAtBedtime: Bool { !(client is NetworkHub) }
-
     /// Whether the hub moves the Base at bedtime and after an alarm: the demo
     /// bed, and a real hub that stores the presets (it runs both).
     var movesBaseBySchedule: Bool { snapshot?.runsBaseSchedule ?? true }

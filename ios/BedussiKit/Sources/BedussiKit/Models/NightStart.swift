@@ -48,7 +48,10 @@ public struct NightStart: Codable, Equatable, Sendable {
         guard let bedtime = profile.nightStart(at: now, calendar: calendar) else {
             // Before the lead-in the clock sees no night yet, but an early
             // start may already run it.
-            return earlyStarts.last { $0.profileID == profile.id && $0.start <= now && now < $0.bedtime }
+            guard let next = profile.nextNight(after: now, calendar: calendar) else { return nil }
+            return earlyStarts.last {
+                $0.profileID == profile.id && $0.start <= now && abs($0.bedtime.timeIntervalSince(next.bedtime)) < 60
+            }
         }
         return earlyStarts.last { $0.profileID == profile.id && abs($0.bedtime.timeIntervalSince(bedtime)) < 60 && $0.start <= now }
     }

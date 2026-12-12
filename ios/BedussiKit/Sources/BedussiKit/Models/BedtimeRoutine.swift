@@ -2,8 +2,7 @@ import Foundation
 
 /// A bedtime routine: on the evenings it repeats, it sets the night's
 /// bedtime and, if it says so, Bedtime's level, the Base's position and a
-/// sound. A night no routine covers runs on the profile's own bedtime,
-/// level, `base` and `audio`. Matches the hub's `schedule/routines.rs`.
+/// sound. Matches the hub's `schedule/routines.rs`.
 public struct BedtimeRoutine: Codable, Equatable, Sendable, Identifiable {
     public var id: UUID
     public var name: String
@@ -74,7 +73,7 @@ public struct BedtimeRoutine: Codable, Equatable, Sendable, Identifiable {
 /// A night of a profile: its scheduled bedtime and the routine that set it.
 public struct ScheduledNight: Equatable, Sendable {
     public var bedtime: Date
-    public var routine: BedtimeRoutine?
+    public var routine: BedtimeRoutine
 }
 
 extension Profile {
@@ -92,9 +91,9 @@ extension Profile {
     }
 
     /// The night that begins on the evening of `evening`.
-    public func night(onEvening evening: Date, calendar: Calendar = .current) -> ScheduledNight {
-        let routine = routine(onEvening: evening, calendar: calendar)
-        let time = routine?.bedtime ?? night.bedtime
+    public func night(onEvening evening: Date, calendar: Calendar = .current) -> ScheduledNight? {
+        guard let routine = routine(onEvening: evening, calendar: calendar) else { return nil }
+        let time = routine.bedtime
         let day = time.minutes < 12 * 60 ? calendar.date(byAdding: .day, value: 1, to: evening) ?? evening : evening
         return ScheduledNight(bedtime: time.date(on: day, calendar: calendar), routine: routine)
     }
@@ -103,15 +102,19 @@ extension Profile {
     public func nights(near now: Date, calendar: Calendar = .current) -> [ScheduledNight] {
         (-2...1)
             .compactMap { calendar.date(byAdding: .day, value: $0, to: now) }
-            .map { night(onEvening: $0, calendar: calendar) }
+            .compactMap { night(onEvening: $0, calendar: calendar) }
             .sorted { $0.bedtime < $1.bedtime }
     }
 
     /// The first scheduled night whose bedtime is after `now`.
     public func nextNight(after now: Date, calendar: Calendar = .current) -> ScheduledNight? {
-        if let next = nights(near: now, calendar: calendar).first(where: { $0.bedtime > now }) { return next }
-        let tomorrow = now.addingTimeInterval(24 * 3600)
-        return nights(near: tomorrow, calendar: calendar).first { $0.bedtime > now }
+        // Yesterday's evening can start after midnight. Include the next weekly repeat.
+        for offset in -1...7 {
+            guard let evening = calendar.date(byAdding: .day, value: offset, to: now),
+                  let night = night(onEvening: evening, calendar: calendar) else { continue }
+            if night.bedtime > now { return night }
+        }
+        return nil
     }
 
     /// Bedtime's level on a night `routine` sets, or the profile's.
@@ -121,14 +124,11 @@ extension Profile {
 
     /// The Base preset to move to at the bedtime of a night `routine` sets.
     public func bedtimePresetID(for routine: BedtimeRoutine?) -> UUID? {
-        if let routine { return routine.basePresetID }
-        return base.movesAtBedtime ? base.bedtimePresetID : nil
+        routine?.basePresetID
     }
 
     /// The sound and sleep timer at the bedtime of a night `routine` sets.
     public func bedtimeSound(for routine: BedtimeRoutine?) -> BedtimeRoutine.Audio? {
-        if let routine { return routine.audio }
-        guard audio.playsAtBedtime, let soundID = audio.soundID else { return nil }
-        return BedtimeRoutine.Audio(soundID: soundID, minutes: audio.minutes)
+        routine?.audio
     }
 }

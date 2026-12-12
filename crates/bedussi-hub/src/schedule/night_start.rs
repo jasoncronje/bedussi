@@ -145,7 +145,7 @@ impl Scheduler {
     fn base_at_early_start(&mut self, profile_id: &str, bedtime: i64) {
         let Some(p) = self.stored.profiles.iter().find(|p| p.id == profile_id) else { return };
         let Some(tz) = &self.tz else { return };
-        let Some(preset_id) = p.bedtime_preset(p.routine_for(bedtime, tz)) else { return };
+        let Some(preset_id) = p.routine_for(bedtime, tz).and_then(|r| r.base_preset_id.as_deref()) else { return };
         let Some(preset) = self.preset(preset_id) else {
             eprintln!("bedussi-hub: early start of {:?}: its Base preset is gone", p.name);
             return;

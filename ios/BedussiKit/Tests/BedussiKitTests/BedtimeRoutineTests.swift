@@ -29,22 +29,32 @@ struct BedtimeRoutineTests {
 
     @Test func aRoutineSetsItsEveningsBedtime() {
         #expect(profile.nextNight(after: at(11, 12), calendar: calendar)?.bedtime == at(12, 0, 30))
-        #expect(profile.nextNight(after: at(11, 12), calendar: calendar)?.routine?.name == "Weekend")
-        #expect(profile.nextNight(after: at(10, 12), calendar: calendar)?.bedtime == at(10, 22))
-        #expect(profile.nextNight(after: at(13, 1), calendar: calendar)?.bedtime == at(13, 22))
+        #expect(profile.nextNight(after: at(11, 12), calendar: calendar)?.routine.name == "Weekend")
+        #expect(profile.nextNight(after: at(10, 12), calendar: calendar)?.bedtime == at(12, 0, 30))
+        #expect(profile.nextNight(after: at(13, 1), calendar: calendar)?.bedtime == at(19, 0, 30))
+    }
+
+    @Test func noRoutineMeansNoNight() {
+        var p = profile
+        p.bedtimeRoutines[0].isEnabled = false
+        #expect(p.nextNight(after: at(11, 12), calendar: calendar) == nil)
+        p.bedtimeRoutines = []
+        #expect(p.target(at: at(11, 22), calendar: calendar) == nil)
+        p.routines = nil
+        #expect(p.nextNight(after: at(11, 12), calendar: calendar) == nil)
     }
 
     @Test func itsLevelRunsBedtimeOnly() {
         #expect(profile.target(at: at(12, 0, 40), calendar: calendar)?.level == -40)
         #expect(profile.target(at: at(12, 2), calendar: calendar)?.level == -20)
-        #expect(profile.target(at: at(10, 22, 10), calendar: calendar)?.level == 0)
+        #expect(profile.target(at: at(10, 22, 10), calendar: calendar) == nil)
     }
 
     @Test func itDecidesElevationAndSound() {
         var p = profile
         p.base = BaseAutomation(movesAtBedtime: true, bedtimePresetID: BasePreset.builtIn[3].id)
         #expect(p.bedtimePresetID(for: weekend) == BasePreset.builtIn[2].id)
-        #expect(p.bedtimePresetID(for: nil) == BasePreset.builtIn[3].id)
+        #expect(p.bedtimePresetID(for: nil) == nil)
         var quiet = weekend
         quiet.basePresetID = nil
         quiet.audio = nil

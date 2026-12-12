@@ -7,6 +7,7 @@ import Testing
     private func makeHub(_ edit: (inout Profile) -> Void = { _ in }) async throws -> (SimulatedHub, Profile) {
         let hub = SimulatedHub(calendar: utc, now: date(7, 12))
         var profile = try #require(await hub.snapshot.profiles.first)
+        profile.bedtimeRoutines = [BedtimeRoutine(weekdays: Set(Weekday.allCases))]
         profile.night = NightPlan(bedtime: TimeOfDay(hour: 22), bedtimeLevel: 0, nightLevel: -50, dawnLevel: 0)
         profile.alarms = [Alarm(time: TimeOfDay(hour: 6, minute: 30), thermalWakeMinutes: 30, thermalWakeLevel: 40, soundID: "chimes")]
         edit(&profile)
@@ -122,7 +123,8 @@ import Testing
 
     @Test func bedtimeMovesTheBaseAndStartsAudio() async throws {
         let (hub, _) = try await makeHub { profile in
-            profile.audio = AudioAutomation(playsAtBedtime: true, soundID: "rain", minutes: 30)
+            profile.bedtimeRoutines[0].audio = .init(soundID: "rain", minutes: 30)
+            profile.bedtimeRoutines[0].basePresetID = BasePreset.builtIn[1].id
         }
         let sleep = try #require(await hub.snapshot.presets.first { $0.name == "Sleep" })
         await hub.tick(at: date(7, 21, 59))

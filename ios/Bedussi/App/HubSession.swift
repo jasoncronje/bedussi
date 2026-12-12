@@ -49,7 +49,7 @@ final class HubSession {
             if arguments.contains("-demo-early-start"), let first = initial.profiles.first {
                 let now = Date.now
                 let bedtime = now.addingTimeInterval(3600)
-                initial.profiles[0].night.bedtime = TimeOfDay(date: bedtime)
+                initial.profiles[0].bedtimeRoutines = [BedtimeRoutine(weekdays: Set(Weekday.allCases), bedtime: TimeOfDay(date: bedtime))]
                 let start = now.addingTimeInterval(-20 * 60)
                 initial.nightStart = NightStart(mode: .on, earlyStarts: [.init(profileID: first.id, bedtime: bedtime, start: start, reason: .inBed)])
                 initial.runningStages = [RunningStage(stage: .bedtime, profileID: first.id), nil]

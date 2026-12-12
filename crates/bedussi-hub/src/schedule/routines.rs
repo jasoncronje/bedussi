@@ -1,14 +1,11 @@
 //! Bedtime routines: a profile's nights, by the day of the week.
 //!
 //! A profile can have several routines. Each repeats on some evenings and
-//! sets that night's bedtime, and optionally its Bedtime level (in place of
-//! the profile's), the Base preset to move to and the sound to play. A
-//! night no routine covers runs as before: the profile's `night.bedtime`,
-//! its Bedtime level, and its `base` and `audio` at bedtime.
+//! sets that night's bedtime, optional temperature, Base preset and sound.
+//! Without an enabled routine, the evening has no scheduled night.
 //!
 //! - A routine's days are the evenings its nights begin. A bedtime before
 //!   noon falls on the next morning: "Friday at 00:30" is Saturday 00:30.
-//!   The profile's own bedtime is read the same way.
 //! - When two enabled routines share a day, the first in the list wins. The
 //!   app keeps days apart; the hub does not refuse a clash.
 //! - On a routine's night the routine decides the Base and the sound: one
@@ -106,7 +103,7 @@ impl Routine {
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Night<'a> {
     pub bedtime: i64,
-    pub routine: Option<&'a Routine>,
+    pub routine: &'a Routine,
 }
 
 impl Profile {
@@ -122,8 +119,8 @@ impl Profile {
 
     /// The night beginning on the evening of `evening`.
     fn night_on(&self, evening: civil::Date, tz: &TimeZone) -> Option<Night<'_>> {
-        let routine = self.routine_on(evening);
-        let time = routine.map_or(self.night.bedtime, |r| r.bedtime);
+        let routine = self.routine_on(evening)?;
+        let time = routine.bedtime;
         let day = if time.minutes.rem_euclid(1440) < NOON { evening.checked_add(1.days()).ok()? } else { evening };
         Some(Night { bedtime: time.on(day, tz)?, routine })
     }
@@ -142,14 +139,18 @@ impl Profile {
 
     /// The routine of the night whose scheduled bedtime is `bedtime`.
     pub(super) fn routine_for(&self, bedtime: i64, tz: &TimeZone) -> Option<&Routine> {
-        self.nights_near(bedtime, tz).into_iter().find(|n| n.bedtime == bedtime)?.routine
+        self.nights_near(bedtime, tz).into_iter().find(|n| n.bedtime == bedtime).map(|n| n.routine)
     }
 
     /// The first scheduled bedtime after `now`.
     pub(super) fn next_bedtime(&self, now: i64, tz: &TimeZone) -> Option<i64> {
-        let later = self.nights_near(now, tz).into_iter().map(|n| n.bedtime).find(|&b| b > now);
-        // Near midnight the next night can be two evenings on.
-        later.or_else(|| self.nights_near(now + 24 * 60 * MINUTE_MS, tz).into_iter().map(|n| n.bedtime).find(|&b| b > now))
+        let today = local_date(now, tz)?;
+        // Yesterday's evening can start after midnight. A weekly repeat can be seven days away.
+        (-1_i64..=7)
+            .filter_map(|offset| today.checked_add(offset.days()).ok())
+            .filter_map(|evening| self.night_on(evening, tz))
+            .map(|night| night.bedtime)
+            .find(|&bedtime| bedtime > now)
     }
 
     /// Bedtime's level on a night `routine` sets, or the profile's.
@@ -157,13 +158,6 @@ impl Profile {
         routine.and_then(|r| r.bedtime_level).unwrap_or(self.night.bedtime_level)
     }
 
-    /// The Base preset to move to at the bedtime of a night `routine` sets.
-    pub(super) fn bedtime_preset<'a>(&'a self, routine: Option<&'a Routine>) -> Option<&'a str> {
-        match routine {
-            Some(r) => r.base_preset_id.as_deref(),
-            None => self.base.as_ref().filter(|b| b.moves_at_bedtime)?.bedtime_preset_id.as_deref(),
-        }
-    }
 }
 
 #[cfg(test)]
@@ -192,10 +186,9 @@ mod tests {
         let tz = tz();
         // 2026-12-11 is a Friday: its night begins Saturday 00:30.
         assert_eq!(p.next_bedtime(at(11, 12, 0), &tz), Some(at(12, 0, 30)));
-        // Thursday keeps the profile's 22:00.
-        assert_eq!(p.next_bedtime(at(10, 12, 0), &tz), Some(at(10, 22, 0)));
-        // Sunday evening is not in the routine: back to 22:00.
-        assert_eq!(p.next_bedtime(at(13, 1, 0), &tz), Some(at(13, 22, 0)));
+        assert_eq!(p.next_bedtime(at(10, 12, 0), &tz), Some(at(12, 0, 30)));
+        // Skip to the next Friday evening.
+        assert_eq!(p.next_bedtime(at(13, 1, 0), &tz), Some(at(19, 0, 30)));
         assert_eq!(p.routine_for(at(12, 0, 30), &tz).map(|r| r.id.as_str()), Some("R1"));
         assert!(p.routine_for(at(10, 22, 0), &tz).is_none());
     }
@@ -204,10 +197,10 @@ mod tests {
     fn a_disabled_routine_and_an_empty_one_do_nothing() {
         let mut p = weekend("left");
         p.routines.as_mut().unwrap()[0].is_enabled = false;
-        assert_eq!(p.next_bedtime(at(11, 12, 0), &tz()), Some(at(11, 22, 0)));
+        assert_eq!(p.next_bedtime(at(11, 12, 0), &tz()), None);
         let mut p = weekend("left");
         p.routines.as_mut().unwrap()[0].weekdays.clear();
-        assert_eq!(p.next_bedtime(at(11, 12, 0), &tz()), Some(at(11, 22, 0)));
+        assert_eq!(p.next_bedtime(at(11, 12, 0), &tz()), None);
     }
 
     #[test]
@@ -231,8 +224,7 @@ mod tests {
         assert_eq!(p.target(at(12, 0, 40), &tz, None, &[]), Some((Phase::Bedtime, -40)));
         // Night keeps the profile's level.
         assert_eq!(p.target(at(12, 2, 0), &tz, None, &[]), Some((Phase::Night, -20)));
-        // Thursday is the profile's own night.
-        assert_eq!(p.target(at(10, 22, 10), &tz, None, &[]), Some((Phase::Bedtime, 0)));
+        assert_eq!(p.target(at(10, 22, 10), &tz, None, &[]), None);
     }
 
     #[test]
@@ -262,6 +254,7 @@ mod tests {
         cleared.routines = Some(Vec::new());
         s.save_profile(cleared, LIMITS).unwrap();
         assert!(s.stored.profiles[0].routine_list().is_empty());
+        assert_eq!(s.stored.profiles[0].next_bedtime(at(11, 12, 0), &tz()), None);
     }
 
     #[test]
@@ -303,7 +296,7 @@ mod tests {
         s.tick(at(12, 0, 31), LIMITS);
         assert!(s.take_base_move().is_none());
         assert!(s.take_bedtime_sound(at(12, 0, 31)).is_none());
-        // Thursday's own night still uses the profile's.
+        // Thursday has no schedule, even with legacy automation enabled.
         let mut s = scheduler(at(10, 21, 0));
         let mut p = weekend("left");
         p.base = Some(super::super::BaseAutomation {
@@ -314,6 +307,6 @@ mod tests {
         s.save_profile(p, LIMITS).unwrap();
         s.tick(at(10, 21, 0), LIMITS);
         s.tick(at(10, 22, 1), LIMITS);
-        assert!(s.take_base_move().is_some());
+        assert!(s.take_base_move().is_none());
     }
 }

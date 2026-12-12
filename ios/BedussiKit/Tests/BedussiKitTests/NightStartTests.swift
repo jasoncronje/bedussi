@@ -42,7 +42,7 @@ struct NightStartTests {
     @Test func theEarlyStartOfTonight() throws {
         let calendar = Calendar(identifier: .gregorian)
         var profile = try #require(HubSnapshot.demo.profiles.first)
-        profile.night.bedtime = TimeOfDay(hour: 22)
+        profile.bedtimeRoutines = [BedtimeRoutine(weekdays: Set(Weekday.allCases))]
         let day = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 12)))
         let bedtime = TimeOfDay(hour: 22).date(on: day, calendar: calendar)
         let start = bedtime.addingTimeInterval(-90 * 60)
@@ -64,7 +64,7 @@ struct NightStartTests {
         var snapshot = HubSnapshot.demo
         var profile = try #require(snapshot.profiles.first)
         profile.zone = .left
-        profile.night.bedtime = TimeOfDay(hour: 22)
+        profile.bedtimeRoutines = [BedtimeRoutine(weekdays: Set(Weekday.allCases))]
         let day = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 12)))
         // Two hours after bedtime: the clock says Night.
         let late = TimeOfDay(hour: 22).date(on: day, calendar: calendar).addingTimeInterval(2 * 3600)

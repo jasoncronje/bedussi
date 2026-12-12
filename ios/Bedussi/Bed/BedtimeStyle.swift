@@ -13,14 +13,9 @@ extension HubSnapshot {
         return presets.first { $0.id == id }?.name ?? "Unavailable"
     }
 
-    func bedtimeSoundName(_ audio: BedtimeRoutine.Audio?) -> String {
-        guard let audio else { return "Off" }
-        return soundName(audio.soundID) ?? audio.soundID.capitalized
-    }
-
     func audioTitle(_ audio: BedtimeRoutine.Audio?) -> String {
         guard let audio else { return "Off" }
-        let name = bedtimeSoundName(audio)
+        let name = soundName(audio.soundID) ?? audio.soundID.capitalized
         let duration = audio.minutes == 0 ? "No timer" : Span.text(minutes: audio.minutes)
         return "\(name) · \(duration)"
     }

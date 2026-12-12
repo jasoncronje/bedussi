@@ -124,7 +124,8 @@ import Testing
             name: "A",
             zone: .left,
             night: NightPlan(bedtime: TimeOfDay(hour: 22), bedtimeLevel: 0, nightLevel: -50, dawnLevel: 10),
-            alarms: [Alarm(time: TimeOfDay(hour: 6, minute: 30))]
+            alarms: [Alarm(time: TimeOfDay(hour: 6, minute: 30))],
+            routines: [BedtimeRoutine(weekdays: [.monday])]
         )
         #expect(profile.target(at: date(7, 21), calendar: utc) == nil)
         #expect(profile.target(at: date(7, 21, 45), calendar: utc)?.phase == .bedtime)
@@ -136,7 +137,7 @@ import Testing
     }
 
     @Test func nightWithoutAnAlarmRunsTenHours() {
-        let profile = Profile(name: "A", zone: .left, night: NightPlan(bedtime: TimeOfDay(hour: 22)))
+        let profile = Profile(name: "A", zone: .left, routines: [BedtimeRoutine(weekdays: [.monday])])
         #expect(profile.target(at: date(8, 7, 59), calendar: utc) != nil)
         #expect(profile.target(at: date(8, 8), calendar: utc) == nil)
     }

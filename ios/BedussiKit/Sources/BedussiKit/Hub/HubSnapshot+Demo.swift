@@ -36,8 +36,10 @@ extension HubSnapshot {
                         Alarm(time: TimeOfDay(hour: 6, minute: 30), weekdays: weekdays, thermalWakeMinutes: 30, thermalWakeLevel: 40, soundID: "chimes"),
                         Alarm(time: TimeOfDay(hour: 8, minute: 30), weekdays: [.saturday, .sunday], isEnabled: false),
                     ],
-                    base: BaseAutomation(movesAtBedtime: true, bedtimePresetID: sleep.id, flatAfterAlarm: true),
-                    audio: AudioAutomation(playsAtBedtime: true, soundID: "brown-noise", minutes: 30)
+                    base: BaseAutomation(flatAfterAlarm: true),
+                    audio: AudioAutomation(soundID: "brown-noise", minutes: 30),
+                    routines: [BedtimeRoutine(weekdays: Set(Weekday.allCases), bedtime: TimeOfDay(hour: 21, minute: 20),
+                                              basePresetID: sleep.id, audio: .init(soundID: "brown-noise"))]
                 ),
                 Profile(
                     name: "Partner",

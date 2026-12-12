@@ -90,32 +90,6 @@ struct AudioView: View {
                 .disabled(snapshot.speakerIsOffline)
             }
             }
-
-            if store.playsAudioAtBedtime {
-                SectionLabel("Automatic")
-                Panel {
-                SwitchRow(isOn: Binding(get: { profile.audio.playsAtBedtime }, set: { isOn in
-                    store.save(profile) {
-                        $0.audio.playsAtBedtime = isOn
-                        if $0.audio.soundID == nil { $0.audio.soundID = shownID }
-                    }
-                }), title: "Play at bedtime", showsLine: false)
-                if profile.audio.playsAtBedtime {
-                    Menu {
-                        Picker("Plays", selection: Binding(get: { profile.audio.soundID }, set: { id in store.save(profile) { $0.audio.soundID = id } })) {
-                            ForEach(snapshot.soundscapes) { sound in
-                                Text(sound.name).tag(Optional(sound.id))
-                            }
-                        }
-                    } label: {
-                        Row(title: "Plays") {
-                            RowValue(snapshot.soundscapes.first { $0.id == profile.audio.soundID }?.name ?? "Choose")
-                        }
-                    }
-                    .buttonStyle(.plain)
-                }
-                }
-            }
         }
     }
 }

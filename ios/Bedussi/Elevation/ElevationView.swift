@@ -58,29 +58,7 @@ struct ElevationView: View {
             if store.movesBaseBySchedule {
                 SectionLabel("Automatic")
                 Panel {
-                SwitchRow(isOn: Binding(get: { profile.base.movesAtBedtime }, set: { isOn in
-                    store.save(profile) {
-                        $0.base.movesAtBedtime = isOn
-                        if $0.base.bedtimePresetID == nil {
-                            $0.base.bedtimePresetID = snapshot.presets.first { $0.name == "Sleep" }?.id ?? snapshot.presets.first?.id
-                        }
-                    }
-                }), title: "Move at bedtime", showsLine: false)
-                if profile.base.movesAtBedtime {
-                    Menu {
-                        Picker("Moves to", selection: Binding(get: { profile.base.bedtimePresetID }, set: { id in store.save(profile) { $0.base.bedtimePresetID = id } })) {
-                            ForEach(snapshot.presets) { preset in
-                                Text(preset.name).tag(Optional(preset.id))
-                            }
-                        }
-                    } label: {
-                        Row(title: "Moves to") {
-                            RowValue(snapshot.presets.first { $0.id == profile.base.bedtimePresetID }?.name ?? "Choose")
-                        }
-                    }
-                    .buttonStyle(.plain)
-                }
-                SwitchRow(isOn: Binding(get: { profile.base.flatAfterAlarm }, set: { isOn in store.save(profile) { $0.base.flatAfterAlarm = isOn } }), title: "Flat after the alarm")
+                SwitchRow(isOn: Binding(get: { profile.base.flatAfterAlarm }, set: { isOn in store.save(profile) { $0.base.flatAfterAlarm = isOn } }), title: "Flat after the alarm", showsLine: false)
                 }
             }
         }
