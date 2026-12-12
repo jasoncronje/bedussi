@@ -9,7 +9,7 @@ enum BedtimeSetting: String {
 
 extension HubSnapshot {
     func presetTitle(_ id: UUID?) -> String {
-        guard let id else { return "No move" }
+        guard let id else { return "Off" }
         return presets.first { $0.id == id }?.name ?? "Unavailable"
     }
 

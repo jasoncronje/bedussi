@@ -97,7 +97,7 @@ struct RoutineEditor: View {
                 case .temperature: temperatureControls
                 case .elevation:
                     Picker("Elevation", selection: $routine.basePresetID) {
-                        Text("No move").tag(UUID?.none)
+                        Text(snapshot.presetTitle(nil)).tag(UUID?.none)
                         ForEach(snapshot.presets) { preset in
                             Text(preset.name).tag(Optional(preset.id))
                         }
