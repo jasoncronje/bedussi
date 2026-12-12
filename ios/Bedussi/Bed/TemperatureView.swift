@@ -7,7 +7,6 @@ struct TemperatureView: View {
     let profile: Profile
 
     @AppStorage(SettingsKey.temperatureUnit) private var unit = TemperatureUnit.scale
-    @State private var isPickingBedtime = false
     @Environment(BedStore.self) private var store
 
     private var mood: Mood {
@@ -42,23 +41,11 @@ struct TemperatureView: View {
 
             SectionLabel("Timing")
             Panel {
-            Button {
-                isPickingBedtime = true
-            } label: {
-                Row(title: "Bedtime", showsLine: false) {
-                    RowValue(profile.night.bedtime.text)
-                }
-            }
-            .buttonStyle(.plain)
+            BedtimeRow(profile: profile, now: .now, showsLine: false)
             minutesRow("Start early", "before bedtime", [0, 15, 30, 45, 60], \.leadMinutes)
             minutesRow("Night fallback", "after bedtime", [30, 60, 90, 120], \.nightAfterMinutes)
             minutesRow("Dawn starts", "after sleep", [120, 180, 240, 300, 360], \.dawnAfterMinutes)
             minutesRow("Turn off", "after the alarm", [0, 15, 30, 60], \.offAfterAlarmMinutes)
-            }
-        }
-        .sheet(isPresented: $isPickingBedtime) {
-            TimeSheet(title: "Bedtime", time: profile.night.bedtime) { time in
-                store.save(profile) { $0.night.bedtime = time }
             }
         }
     }
@@ -66,7 +53,9 @@ struct TemperatureView: View {
     private func starts(_ phase: NightPhase) -> String {
         let night = profile.night
         switch phase {
-        case .bedtime: return "From \(night.bedtime.text)"
+        case .bedtime:
+            let next = profile.nextNight(after: .now)
+            return "From \(next.map { $0.bedtime.formatted(date: .omitted, time: .shortened) } ?? night.bedtime.text)"
         case .night: return "When asleep"
         case .dawn: return "\(Countdown.minutesText(night.dawnAfterMinutes)) after sleep"
         }

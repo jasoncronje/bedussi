@@ -8,7 +8,6 @@ struct BedView: View {
 
     /// The target level just set, before the hub confirms it.
     @State private var pendingLevel: Int?
-    @State private var isPickingBedtime = false
     @State private var starts = 0
     @Environment(BedStore.self) private var store
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -46,11 +45,6 @@ struct BedView: View {
             Ground(mood: state.isOn ? .temperature(pendingLevel ?? state.targetLevel, limits: snapshot.limits) : .off)
         }
         .sensoryFeedback(.success, trigger: starts)
-        .sheet(isPresented: $isPickingBedtime) {
-            TimeSheet(title: "Bedtime", time: profile.night.bedtime) { time in
-                store.save(profile) { $0.night.bedtime = time }
-            }
-        }
     }
 
     private func panels(now: Date, showsTools: Bool) -> some View {
@@ -85,14 +79,7 @@ struct BedView: View {
 
     @ViewBuilder
     private func tools(now: Date) -> some View {
-        Button {
-            isPickingBedtime = true
-        } label: {
-            Row(title: "Bedtime", showsLine: false) {
-                RowValue(profile.night.bedtime.text)
-            }
-        }
-        .buttonStyle(.plain)
+        BedtimeRow(profile: profile, now: now, showsLine: false)
 
         if let end = profile.napEndsAt {
             Row(title: "Nap", subtitle: "Alarm \(Countdown.text(to: end, from: now))") {

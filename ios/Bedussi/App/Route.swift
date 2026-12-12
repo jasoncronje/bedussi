@@ -1,6 +1,8 @@
 /// The screens that push on top of the tabs.
 enum Route: Hashable {
     case temperature
+    /// Bedtime routines and the usual bedtime.
+    case bedtime
     case alarms
     case elevation
     case audio

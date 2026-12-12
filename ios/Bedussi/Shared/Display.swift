@@ -32,12 +32,27 @@ extension DailyPrime.Result {
 
 extension Alarm {
     var daysText: String {
+        weekdays.isEmpty ? "Once" : Weekday.text(for: weekdays)
+    }
+}
+
+extension Weekday {
+    /// "Every day", "Weekdays", "Weekends", or the days: "Mon, Tue".
+    static func text(for weekdays: Set<Weekday>) -> String {
         let weekdays5: Set<Weekday> = [.monday, .tuesday, .wednesday, .thursday, .friday]
-        if weekdays.isEmpty { return "Once" }
         if weekdays.count == 7 { return "Every day" }
         if weekdays == weekdays5 { return "Weekdays" }
         if weekdays == [.saturday, .sunday] { return "Weekends" }
-        return Weekday.ordered().filter(weekdays.contains).map { $0.shortName() }.joined(separator: ", ")
+        // Runs of three or more days in a row read "Sun to Thu".
+        var runs: [[Weekday]] = []
+        for day in Weekday.ordered() {
+            if weekdays.contains(day) {
+                if let last = runs.last?.last, (last.rawValue % 7) + 1 == day.rawValue { runs[runs.count - 1].append(day) } else { runs.append([day]) }
+            }
+        }
+        return runs.map { run in
+            run.count >= 3 ? "\(run[0].shortName()) to \(run[run.count - 1].shortName())" : run.map { $0.shortName() }.joined(separator: ", ")
+        }.joined(separator: ", ")
     }
 }
 

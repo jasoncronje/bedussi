@@ -30,6 +30,7 @@ struct MainView: View {
     private func destination(_ route: Route, _ profile: Profile) -> some View {
         switch route {
         case .temperature: TemperatureView(snapshot: snapshot, profile: profile)
+        case .bedtime: BedtimeView(snapshot: snapshot, profile: profile)
         case .alarms: AlarmsView(snapshot: snapshot, profile: profile)
         case .elevation: ElevationView(snapshot: snapshot, profile: profile)
         case .audio: AudioView(snapshot: snapshot, profile: profile)

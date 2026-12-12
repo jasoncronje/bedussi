@@ -4,6 +4,8 @@ import SwiftUI
 /// Seven letters. The days the alarm rings on are white with a dot under them.
 struct WeekdayRow: View {
     @Binding var weekdays: Set<Weekday>
+    /// Days something else has: shown dimmed, and still pickable.
+    var taken: Set<Weekday> = []
 
     var body: some View {
         HStack(spacing: 0) {
@@ -16,6 +18,7 @@ struct WeekdayRow: View {
                         Text(Calendar.current.veryShortWeekdaySymbols[day.rawValue - 1])
                             .font(.body.weight(isOn ? .semibold : .regular))
                             .foregroundStyle(isOn ? Theme.ink : Theme.faint)
+                            .opacity(!isOn && taken.contains(day) ? 0.4 : 1)
                         Circle()
                             .fill(isOn ? Theme.ink : .clear)
                             .frame(width: 4, height: 4)
