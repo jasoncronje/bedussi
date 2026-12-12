@@ -33,8 +33,7 @@ struct Screen<Content: View>: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbarVisibility(.hidden, for: .tabBar)
         } else {
-            // A root tab: the sky runs clean to the top, with no blurred band
-            // behind the profile menu while the list is scrolled or pulled.
+            // The profile picker hides as the content scrolls away from the top.
             scroll
                 .scrollEdgeEffectHidden(true, for: .top)
         }

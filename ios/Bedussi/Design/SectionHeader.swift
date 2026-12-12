@@ -31,7 +31,7 @@ struct SectionHeader: View {
                     .font(.caption.weight(.medium))
                     .foregroundStyle(Theme.faint)
             }
-            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)

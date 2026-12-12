@@ -10,6 +10,7 @@ struct ProfileToolbar: ViewModifier {
     @AppStorage(SettingsKey.profileID) private var profileID = ""
     @AppStorage(SettingsKey.temperatureUnit) private var unit = TemperatureUnit.scale
     @State private var isOpen = false
+    @State private var isAtTop = true
     @State private var isAdding = false
     @State private var editing: Profile?
 
@@ -21,28 +22,30 @@ struct ProfileToolbar: ViewModifier {
                 }
             }
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        toggle()
-                    } label: {
-                        HStack(spacing: 6) {
-                            Text(profile.name)
-                                .font(.title2.bold())
-                            Image(systemName: "chevron.down")
-                                .font(.footnote.weight(.bold))
-                                .foregroundStyle(Theme.dim)
-                                .rotationEffect(.degrees(isOpen ? 180 : 0))
+                if isAtTop {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button {
+                            toggle()
+                        } label: {
+                            HStack(spacing: 6) {
+                                Text(profile.name)
+                                    .font(.title2.bold())
+                                Image(systemName: "chevron.down")
+                                    .font(.footnote.weight(.bold))
+                                    .foregroundStyle(Theme.dim)
+                                    .rotationEffect(.degrees(isOpen ? 180 : 0))
+                            }
+                            .foregroundStyle(Theme.ink)
+                            .padding(.horizontal, 6)
+                            .fixedSize()
+                            .contentShape(.rect)
                         }
-                        .foregroundStyle(Theme.ink)
-                        .padding(.horizontal, 6)
-                        .fixedSize()
-                        .contentShape(.rect)
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Profile, \(profile.name)")
+                        .accessibilityHint(isOpen ? "Closes the profile menu" : "Switch, edit or add a profile")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Profile, \(profile.name)")
-                    .accessibilityHint(isOpen ? "Closes the profile menu" : "Switch, edit or add a profile")
+                    .sharedBackgroundVisibility(.hidden)
                 }
-                .sharedBackgroundVisibility(.hidden)
                 ToolbarItem(placement: .topBarTrailing) {
                     NavigationLink(value: Route.settings) {
                         Image(systemName: "gearshape")
@@ -51,6 +54,12 @@ struct ProfileToolbar: ViewModifier {
                 }
             }
             .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                geometry.contentOffset.y + geometry.contentInsets.top <= 1
+            } action: { _, atTop in
+                isAtTop = atTop
+                if !atTop { isOpen = false }
+            }
             .onDisappear { isOpen = false }
             .sheet(isPresented: $isAdding) {
                 ProfileEditor(snapshot: snapshot, profile: nil)

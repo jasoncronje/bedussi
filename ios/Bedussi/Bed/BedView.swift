@@ -62,7 +62,7 @@ struct BedView: View {
                     PresetPicker(snapshot: snapshot) { preset in
                         store.send(.moveBase(head: preset.head, feet: preset.feet))
                     }
-                    .padding(.vertical, 16)
+                    .padding(.bottom, 16)
                 }
             }
             if !snapshot.soundscapes.isEmpty {

@@ -70,7 +70,7 @@ struct TemperatureSection: View {
             Panel {
                 SectionHeader(title: "Tonight", route: .temperature)
                 phases
-                    .padding(.vertical, 12)
+                    .padding(.bottom, 12)
             }
             .padding(.top, 12)
         }
