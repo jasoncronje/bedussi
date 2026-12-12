@@ -16,7 +16,6 @@ struct AudioSection: View {
         let isPlaying = speaker.playingID != nil
         Panel {
             SectionHeader(title: "Audio", route: .audio)
-            Hairline()
                 .padding(.bottom, 16)
             HStack(spacing: 12) {
                 if isPlaying {

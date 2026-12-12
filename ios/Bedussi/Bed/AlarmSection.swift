@@ -15,7 +15,6 @@ struct AlarmSection: View {
         let snoozed = snapshot.activeAlarms.first { $0.profileID == profile.id && !$0.isRinging }
         Panel {
             SectionHeader(title: "Alarm", route: .alarms)
-            Hairline()
                 .padding(.bottom, 10)
             if let snoozed, let until = snoozed.snoozedUntil {
                 HStack {

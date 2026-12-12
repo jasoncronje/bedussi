@@ -7,14 +7,15 @@ struct SectionHeader: View {
 
     var body: some View {
         NavigationLink(value: route) {
-            HStack {
-                Caps(title)
-                Spacer()
+            HStack(spacing: 6) {
+                Text(title)
+                    .font(.headline)
+                    .foregroundStyle(Theme.ink)
                 Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
+                    .font(.caption.weight(.medium))
                     .foregroundStyle(Theme.faint)
             }
-            .frame(minHeight: 48)
+            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)

@@ -59,7 +59,6 @@ struct BedView: View {
             if !snapshot.presets.isEmpty {
                 Panel {
                     SectionHeader(title: "Elevation", route: .elevation)
-                    Hairline()
                     PresetPicker(snapshot: snapshot) { preset in
                         store.send(.moveBase(head: preset.head, feet: preset.feet))
                     }
