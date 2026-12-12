@@ -24,6 +24,9 @@ struct ElevationView: View {
     var body: some View {
         let base = snapshot.base
         Screen(title: "Elevation") {
+            if snapshot.baseIsOffline {
+                OfflineNote(text: "The Base is offline. Check that it has power.")
+            }
             Panel {
             PresetPicker(snapshot: snapshot) { preset in
                 pendingHead = nil
@@ -34,6 +37,8 @@ struct ElevationView: View {
             AngleRow(name: "Head", target: shownHead, current: base.head, limit: snapshot.baseLimits.maxHead) { pendingHead = $0 }
             AngleRow(name: "Feet", target: shownFeet, current: base.feet, limit: snapshot.baseLimits.maxFeet) { pendingFeet = $0 }
             }
+            .disabled(snapshot.baseIsOffline)
+            .opacity(snapshot.baseIsOffline ? 0.4 : 1)
 
             SectionLabel("Presets")
             Panel {

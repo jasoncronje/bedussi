@@ -27,6 +27,9 @@ public struct HubSnapshot: Codable, Equatable, Sendable {
     public var taps: TapSettings?
     /// Priming once a day. Nil from a hub that doesn't do it.
     public var dailyPrime: DailyPrime?
+    /// The Base and speaker this bed has, and whether they're connected.
+    /// Nil from a hub older than accessory tracking (and the demo bed).
+    public var accessories: Accessories?
 
     public init(
         hubName: String,
@@ -93,6 +96,11 @@ public struct HubSnapshot: Codable, Equatable, Sendable {
     public func soundName(_ id: String) -> String? {
         (alarmTones + soundscapes).first { $0.id == id }?.name
     }
+
+    /// The Base was seen before but isn't connected now.
+    public var baseIsOffline: Bool { accessories?.base.isOffline ?? false }
+    /// The speaker was seen before but isn't connected now.
+    public var speakerIsOffline: Bool { accessories?.speaker.isOffline ?? false }
 
     /// The preset the Base is at or moving to, if any.
     public var currentPreset: BasePreset? {

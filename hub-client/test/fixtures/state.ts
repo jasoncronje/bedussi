@@ -45,6 +45,7 @@ export const state = {
       { id: "custom-1a2b3c4d", name: "Birdsong", symbol: "music.note", custom: true },
     ],
   },
+  accessories: { baseMs: 1796500000000, speakerMs: 1796500000000 },
   timeZone: "Europe/London",
   profiles: [
     {

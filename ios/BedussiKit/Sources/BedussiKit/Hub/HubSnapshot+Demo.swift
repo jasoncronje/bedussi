@@ -57,6 +57,11 @@ extension HubSnapshot {
             time: time,
             last: DailyPrime.Result(at: lastDue, outcome: .skipped, reason: "the left side is on")
         )
+        let found = Date(timeIntervalSinceNow: -40 * 86_400)
+        demo.accessories = Accessories(
+            base: Accessory(status: .connected, firstSeen: found),
+            speaker: Accessory(status: .connected, firstSeen: found)
+        )
         return demo
     }
 }

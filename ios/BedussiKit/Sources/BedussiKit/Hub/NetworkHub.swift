@@ -481,7 +481,7 @@ public actor NetworkHub: HubClient {
         }
         var next = snapshot
         state.apply(to: &next)
-        hasBase = state.base?.isThere ?? false
+        hasBase = state.base?.isThere == true || state.accessories?.baseMs != nil
         hubPresets = state.presets.map { $0.compactMap(\.value) }
         next.presets = Self.shownPresets(hubPresets ?? presets, hasBase: hasBase, limits: next.baseLimits)
         next.runsBaseSchedule = hubPresets != nil

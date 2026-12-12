@@ -142,6 +142,12 @@ export interface SpeakerState {
   alarmTones: SoundInfo[];
 }
 
+/** When the hub first heard from each optional accessory; `null` if never. */
+export interface AccessoriesState {
+  baseMs: UnixMs | null;
+  speakerMs: UnixMs | null;
+}
+
 /** Minutes after local midnight. */
 export interface TimeOfDay {
   minutes: number;
@@ -379,6 +385,8 @@ export interface HubState {
   frank: FrankState;
   base: BaseState;
   speaker: SpeakerState;
+  /** Optional hardware this bed has: seen once, it stays listed while away. */
+  accessories: AccessoriesState;
   timeZone: string | null;
   profiles: Profile[];
   coolFastUntilMs: PerSide<UnixMs | null>;

@@ -58,10 +58,12 @@ struct BedView: View {
             AlarmSection(snapshot: snapshot, profile: profile, now: now)
             if !snapshot.presets.isEmpty {
                 Panel {
-                    SectionHeader(title: "Elevation", route: .elevation)
+                    SectionHeader(title: "Elevation", route: .elevation, status: snapshot.baseIsOffline ? "Offline" : nil)
                     PresetPicker(snapshot: snapshot) { preset in
                         store.send(.moveBase(head: preset.head, feet: preset.feet))
                     }
+                    .disabled(snapshot.baseIsOffline)
+                    .opacity(snapshot.baseIsOffline ? 0.4 : 1)
                     .padding(.bottom, 16)
                 }
             }

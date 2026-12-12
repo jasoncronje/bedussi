@@ -142,6 +142,13 @@ import Testing
         // Before the hub hears from the Base, the app keeps what it has.
         let quiet = try applied(#"{"base":{"connected":null,"head":null,"feet":null,"maxHead":45,"maxFeet":20}}"#)
         #expect(quiet.base == HubSnapshot.demo.base)
+        // A Base seen before shows offline while away; one never seen is not detected.
+        let away = try applied(#"{"base":{"connected":false,"head":null,"feet":null},"accessories":{"baseMs":1796500000000,"speakerMs":null}}"#)
+        #expect(away.baseIsOffline)
+        let here = try applied(#"{"base":{"connected":true,"head":0,"feet":0},"accessories":{"baseMs":1796500000000,"speakerMs":null}}"#)
+        #expect(here.accessories?.base.status == .connected)
+        let none = try applied(#"{"base":{"connected":null,"head":null,"feet":null},"accessories":{"baseMs":null,"speakerMs":null}}"#)
+        #expect(none.accessories?.base.status == .notDetected)
     }
 
     @Test func readsTheHubsPresets() throws {
@@ -195,6 +202,12 @@ import Testing
 
         let away = try applied(#"{"speaker":{"connected":false,"volume":30,"playingId":null,"stopsAtMs":null,"soundscapes":[{"id":"ocean","name":"Ocean","symbol":"water.waves"}]}}"#)
         #expect(away.soundscapes.isEmpty)
+        // A speaker seen before keeps its sounds while away, shown offline.
+        let offline = try applied(#"{"speaker":{"connected":false,"volume":30,"soundscapes":[{"id":"ocean","name":"Ocean","symbol":"water.waves"}]},"accessories":{"baseMs":null,"speakerMs":1796500000000}}"#)
+        #expect(offline.soundscapes.count == 1)
+        #expect(offline.speakerIsOffline)
+        #expect(offline.accessories?.speaker.firstSeen == Date(timeIntervalSince1970: 1_796_500_000))
+        #expect(offline.accessories?.base.status == .notDetected)
 
         let tones = try applied(#"{"speaker":{"connected":true,"volume":30,"soundscapes":[{"id":"chimes","name":"Chimes","symbol":"bell"},{"id":"ocean","name":"Ocean","symbol":"water.waves"}],"alarmTones":[{"id":"awaken","name":"Awaken","symbol":"sunrise"}]}}"#)
         #expect(tones.alarmTones == [Soundscape(id: "awaken", name: "Awaken", symbol: "sunrise")])

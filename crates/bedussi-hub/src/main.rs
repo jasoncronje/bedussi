@@ -9,6 +9,7 @@
 //! The API is HTTPS with a pinned self-signed certificate and per-phone
 //! tokens from QR pairing. See `docs/API.md`.
 
+mod accessories;
 mod admin;
 mod api;
 mod base;
@@ -486,7 +487,7 @@ fn serve(args: &Args, identity: &tls::Identity, name: String) {
     } else {
         Mode::Shadow
     };
-    let shared = api::Shared::new(state::HubState::new(name.clone(), mode));
+    let shared = api::Shared::new(state::HubState::new(name.clone(), mode).with_accessories(&args.dir));
 
     if let Err(e) = update::restore_db(&args.dir, update::VERSION, now_ms()) {
         eprintln!("bedussi-hub: update: putting the database back failed: {e}");

@@ -16,6 +16,9 @@ struct AudioView: View {
         let speaker = snapshot.speaker
         let isPlaying = speaker.playingID != nil
         Screen(title: "Audio") {
+            if snapshot.speakerIsOffline {
+                OfflineNote(text: "The speaker is offline. Check that the Base has power.")
+            }
             Panel {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
@@ -51,6 +54,8 @@ struct AudioView: View {
             .foregroundStyle(Theme.dim)
             .padding(.vertical, 20)
             }
+            .disabled(snapshot.speakerIsOffline)
+            .opacity(snapshot.speakerIsOffline ? 0.4 : 1)
 
             SectionLabel("Sounds")
             Panel {
@@ -69,6 +74,7 @@ struct AudioView: View {
                     }
                 }
                 .buttonStyle(.plain)
+                .disabled(snapshot.speakerIsOffline)
             }
             Menu {
                 Picker("Stop after", selection: Binding(get: { profile.audio.minutes }, set: { minutes in store.save(profile) { $0.audio.minutes = minutes } })) {

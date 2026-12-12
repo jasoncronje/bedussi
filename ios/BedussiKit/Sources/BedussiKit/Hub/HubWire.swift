@@ -64,6 +64,14 @@ struct WireState: Decodable, Equatable {
     var frank: Frank?
     var base: Base?
     var speaker: Speaker?
+    /// When the hub first heard from each accessory (Unix ms, nil if never).
+    /// Nil from a hub older than accessory tracking.
+    var accessories: AccessoriesSeen?
+
+    struct AccessoriesSeen: Decodable, Equatable {
+        var baseMs: Double?
+        var speakerMs: Double?
+    }
     /// The bed's IANA time zone, which the hub's schedules run in. Nil until a phone sets it.
     var timeZone: String?
     /// Stored and run by the hub. Empty until a phone saves one. A profile
@@ -134,7 +142,13 @@ struct WireState: Decodable, Equatable {
         let readable = profiles?.compactMap(\.value) ?? []
         if !readable.isEmpty { snapshot.profiles = readable }
         if let base { base.apply(to: &snapshot) }
-        if let speaker { speaker.apply(to: &snapshot) }
+        if let speaker { speaker.apply(to: &snapshot, seen: accessories?.speakerMs != nil) }
+        if let accessories {
+            snapshot.accessories = Accessories(
+                base: .from(connected: base?.isThere == true ? true : base?.connected, seenMs: accessories.baseMs),
+                speaker: .from(connected: speaker?.connected, seenMs: accessories.speakerMs)
+            )
+        }
         if let alarms { snapshot.activeAlarms = Self.activeAlarms(alarms.compactMap(\.value), in: snapshot.profiles) }
         if let taps { snapshot.taps = taps }
         if let dailyPrime { snapshot.dailyPrime = dailyPrime.value }
@@ -175,11 +189,13 @@ extension WireState.Base {
 }
 
 extension WireState.Speaker {
-    /// No sounds while the speaker is known to be away, which hides the
-    /// Audio panel; unknown (null) keeps what the hub lists.
-    func apply(to snapshot: inout HubSnapshot) {
-        snapshot.soundscapes = connected == false ? [] : soundscapes ?? []
-        snapshot.alarmTones = connected == false ? [] : alarmTones ?? []
+    /// No sounds while a speaker the hub has never seen is away, which hides
+    /// the Audio panel. One seen before keeps its sounds and shows offline;
+    /// unknown (null) keeps what the hub lists.
+    func apply(to snapshot: inout HubSnapshot, seen: Bool = false) {
+        let hidden = connected == false && !seen
+        snapshot.soundscapes = hidden ? [] : soundscapes ?? []
+        snapshot.alarmTones = hidden ? [] : alarmTones ?? []
         snapshot.speaker = SpeakerState(
             volume: volume ?? snapshot.speaker.volume,
             playingID: playingId,

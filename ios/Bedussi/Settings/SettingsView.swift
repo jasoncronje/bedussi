@@ -128,6 +128,14 @@ struct SettingsView: View {
             }
             }
 
+            if let accessories = snapshot.accessories {
+                SectionLabel("Accessories")
+                Panel {
+                    AccessoryRow(name: "Adjustable Base", icon: "bed.double", accessory: accessories.base, showsLine: false)
+                    AccessoryRow(name: "Speaker", icon: "hifispeaker", accessory: accessories.speaker, showsLine: true)
+                }
+            }
+
             if store.hasLabels {
                 SectionLabel("Diagnostics")
                 Panel {

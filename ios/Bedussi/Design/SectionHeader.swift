@@ -4,6 +4,8 @@ import SwiftUI
 struct SectionHeader: View {
     let title: String
     let route: Route
+    /// Shown before the chevron, e.g. "Offline".
+    var status: String?
 
     private var symbol: String {
         switch route {
@@ -27,6 +29,11 @@ struct SectionHeader: View {
                     .font(.callout.weight(.semibold))
                     .foregroundStyle(Theme.ink)
                 Spacer()
+                if let status {
+                    Text(status)
+                        .font(.footnote)
+                        .foregroundStyle(Theme.dim)
+                }
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(Theme.faint)
@@ -35,7 +42,7 @@ struct SectionHeader: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(title)
+        .accessibilityLabel(status.map { "\(title), \($0)" } ?? title)
         .accessibilityAddTraits(.isHeader)
     }
 }

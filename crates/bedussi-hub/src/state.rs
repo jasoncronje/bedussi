@@ -30,6 +30,8 @@ pub struct HubState {
     pub taps: Vec<crate::taps::Tap>,
     #[serde(skip)]
     tap_detector: crate::taps::TapDetector,
+    #[serde(skip)]
+    accessories: crate::accessories::Accessories,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -68,6 +70,9 @@ pub struct Live {
     pub frank: Frank,
     pub base: BaseState,
     pub speaker: crate::speaker::SpeakerState,
+    /// When the hub first heard from the Base and its speaker. An accessory
+    /// seen once belongs to this bed, even while it is disconnected.
+    pub accessories: crate::accessories::Seen,
 }
 
 /// The adjustable Base, in the Eight Sleep app's units (head 0-45, feet
@@ -230,7 +235,18 @@ impl HubState {
             frank_settings: None,
             taps: Vec::new(),
             tap_detector: crate::taps::TapDetector::default(),
+            accessories: crate::accessories::Accessories::default(),
         }
+    }
+
+    /// Loads the accessories seen before, from `DIR/accessories.json`, and
+    /// keeps the file current from now on.
+    #[must_use]
+    pub fn with_accessories(mut self, dir: &std::path::Path) -> Self {
+        let (accessories, seen) = crate::accessories::Accessories::load(dir);
+        self.accessories = accessories;
+        self.live.accessories = seen;
+        self
     }
 
     /// Shows the scheduler's profiles and Cool fast. Returns whether they changed.
@@ -323,6 +339,9 @@ impl HubState {
     }
 
     fn finish(&mut self, before: Live, now_ms: u64) -> bool {
+        let base = self.live.base.connected == Some(true);
+        let speaker = self.live.speaker.connected == Some(true);
+        self.accessories.mark(&mut self.live.accessories, base, speaker, now_ms);
         let changed = self.live != before;
         if changed {
             self.meta.changed_ms = Some(now_ms);

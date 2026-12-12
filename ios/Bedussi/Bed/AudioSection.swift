@@ -15,7 +15,7 @@ struct AudioSection: View {
         let sound = (snapshot.soundscapes + snapshot.alarmTones).first { $0.id == shownID } ?? snapshot.soundscapes.first
         let isPlaying = speaker.playingID != nil
         Panel {
-            SectionHeader(title: "Audio", route: .audio)
+            SectionHeader(title: "Audio", route: .audio, status: snapshot.speakerIsOffline ? "Offline" : nil)
             HStack(spacing: 12) {
                 if isPlaying {
                     Image(systemName: "waveform")
@@ -30,7 +30,9 @@ struct AudioSection: View {
                         .font(.title3)
                         .foregroundStyle(Theme.ink)
                     Group {
-                        if let stopsAt = speaker.stopsAt, isPlaying {
+                        if snapshot.speakerIsOffline {
+                            Text("Speaker offline")
+                        } else if let stopsAt = speaker.stopsAt, isPlaying {
                             Text("Stops \(stopsAt, format: .dateTime.hour().minute())")
                         } else if isPlaying {
                             Text("Playing")
@@ -48,6 +50,8 @@ struct AudioSection: View {
                     GlassKey(symbol: isPlaying ? "pause.fill" : "play.fill", label: isPlaying ? "Stop" : "Play \(sound.name)", size: 56) {
                         store.send(isPlaying ? .stopSound : .playSound(id: sound.id, minutes: profile.audio.timerMinutes))
                     }
+                    .disabled(snapshot.speakerIsOffline)
+                    .opacity(snapshot.speakerIsOffline ? 0.4 : 1)
                 }
             }
             .padding(.bottom, 12)

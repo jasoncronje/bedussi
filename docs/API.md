@@ -433,6 +433,7 @@ Dawn starts `dawnAfterMinutes` after the sleep onset (`sinceMs`, at most 30 minu
                              {"id": "sway", "name": "Sway", "symbol": "wind"},
                              {"id": "platinum", "name": "Platinum", "symbol": "sparkles"},
                              {"id": "custom-1a2b3c4d", "name": "Birdsong", "symbol": "music.note", "custom": true}]},
+  "accessories": {"baseMs": 1796500000000, "speakerMs": 1796500000000},
   "timeZone": "Europe/London",
   "profiles": [ { "id": "...", "name": "Alex", "zone": "left", "isPaused": false, "...": "BedussiKit Profile" } ],
   "profileConflicts": [],
@@ -505,6 +506,7 @@ Every value can be `null` until the hub has seen its source (within ~10 s).
 | `followSleep` | Tonight for each running profile ([Follow sleep](#follow-sleep)); each stays 24 h | `[]` |
 | `sleepVerdicts` | Left, right: the sleep detector's last verdict (`state`, `sinceMs`, `atMs`), `null` when none arrived in the last 5 minutes. Refreshed when the schedule is published, so check `atMs` | `[null, null]` |
 | `alarms` | Alarms ringing or snoozed, one entry per alarm: `id` (the profile's alarm id), `sides` (`left`, `right` or both), `startedAtMs` and `ringingUntilMs` while it rings, `snoozedUntilMs` (when it rings again) while snoozed. Previews are left out. Empty normally | `[]` |
+| `accessories` | When the hub first heard from the Base (`baseMs`) and its speaker (`speakerMs`), Unix ms, kept in `accessories.json`; `null` if never. Not every bed has them: apps hide controls for one never seen, and show one seen but not `connected` as offline | Same |
 | `presets` | The Base's presets (`schedule.json`). A hub starts with BedussiKit's built-ins (Flat, Sleep, Relax, Read, same fixed ids), so a profile saved against them finds them | Same |
 | `taps` | Tap actions per side for sides no unpaused profile has ([Tap gestures](#tap-gestures)) | Same, not run |
 | `clock` | Whether schedules run, and why ([Clock](#clock)); `lastJumpMs` is the last jump's size (negative: back) | `null` |
