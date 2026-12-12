@@ -44,6 +44,17 @@ final class HubSession {
                 initial.profiles[1].zone = .both
                 initial.profiles[1].isPaused = true
             }
+            // `-demo-early-start`: the first profile's bedtime is an hour
+            // away and its night started 20 minutes ago, in bed.
+            if arguments.contains("-demo-early-start"), let first = initial.profiles.first {
+                let now = Date.now
+                let bedtime = now.addingTimeInterval(3600)
+                initial.profiles[0].night.bedtime = TimeOfDay(date: bedtime)
+                let start = now.addingTimeInterval(-20 * 60)
+                initial.nightStart = NightStart(mode: .on, earlyStarts: [.init(profileID: first.id, bedtime: bedtime, start: start, reason: .inBed)])
+                initial.runningStages = [RunningStage(stage: .bedtime, profileID: first.id), nil]
+                initial.left.isOn = true
+            }
             client = SimulatedHub(initial: initial)
             isDemo = true
             return

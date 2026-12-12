@@ -213,6 +213,10 @@ public actor SimulatedHub: HubClient {
             stored.snapshot.isPriming = true
             stored.primingEndsAt = now.addingTimeInterval(Self.primingDuration)
 
+        case .setNightStart(let mode):
+            // Stored only: the demo bed has no presence to start a night from.
+            stored.snapshot.nightStart = NightStart(mode: mode, earlyStarts: stored.snapshot.nightStart?.earlyStarts ?? [])
+
         case .setDailyPrime(let enabled, let time):
             // Stored only: the demo bed primes when asked, never by itself.
             stored.snapshot.dailyPrime = DailyPrime(enabled: enabled, time: time, last: stored.snapshot.dailyPrime?.last)

@@ -20,7 +20,15 @@ struct TemperatureSection: View {
     @Environment(BedStore.self) private var store
 
     private var shown: Int { pending ?? state.targetLevel }
-    private var activePhase: NightPhase? { profile.target(at: now)?.phase }
+    /// The hub's running phase when it serves one: it follows sleep and early
+    /// starts, which the clock can't see.
+    private var activePhase: NightPhase? {
+        store.snapshot.map { $0.phase(of: profile, at: now) } ?? profile.target(at: now)?.phase
+    }
+    /// Set when tonight started before its bedtime.
+    private var earlyStart: NightStart.EarlyStart? {
+        store.snapshot?.nightStart?.earlyStart(of: profile, at: now)
+    }
     private var canControl: Bool { profile.isRunning && store.canControl }
 
     var body: some View {
@@ -70,7 +78,14 @@ struct TemperatureSection: View {
             Panel {
                 SectionHeader(title: "Tonight", route: .temperature)
                 phases
-                    .padding(.bottom, 12)
+                    .padding(.bottom, earlyStart == nil ? 12 : 8)
+                if let earlyStart {
+                    Text("Night started \(earlyStart.start, format: .dateTime.hour().minute()), \(earlyStart.reason.phrase)")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.dim)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.bottom, 12)
+                }
             }
             .padding(.top, 12)
         }
@@ -149,8 +164,8 @@ struct TemperatureSection: View {
 
     private func setPower(_ isOn: Bool) {
         store.send(.setPower(profile.zone, isOn: isOn))
-        if isOn, let level = profile.target(at: now)?.level {
-            store.send(.setLevel(profile.zone, level: level))
+        if isOn, let phase = activePhase {
+            store.send(.setLevel(profile.zone, level: profile.night[phase]))
         }
     }
 
@@ -173,5 +188,15 @@ struct TemperatureSection: View {
             store.save(profile) { $0.night[phase] = level }
         }
         store.send(.setLevel(profile.zone, level: level))
+    }
+}
+
+extension NightStart.Reason {
+    /// How the night started, after "Night started 21:40, ".
+    var phrase: String {
+        switch self {
+        case .turnedOn: "turned on and in bed"
+        case .inBed: "in bed"
+        }
     }
 }

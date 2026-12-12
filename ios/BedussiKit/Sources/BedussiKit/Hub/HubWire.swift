@@ -89,6 +89,41 @@ struct WireState: Decodable, Equatable {
     var taps: TapSettings?
     /// Priming once a day. Nil from a hub older than it.
     var dailyPrime: Prime?
+    /// Early night starts. Nil from a hub older than them.
+    var nightStart: WireNightStart?
+    /// Left, right. Nil from a hub that doesn't serve them.
+    var profileStages: [Lossy<WireStage>?]?
+
+    struct WireNightStart: Decodable, Equatable {
+        struct Early: Decodable, Equatable {
+            var profileId: UUID
+            var bedtimeMs: Double
+            var startMs: Double
+            var reason: NightStart.Reason
+        }
+
+        var mode: Lossy<NightStart.Mode>?
+        var earlyStarts: [Lossy<Early>]?
+
+        var value: NightStart {
+            NightStart(
+                mode: mode?.value ?? .shadow,
+                earlyStarts: (earlyStarts ?? []).compactMap(\.value).map {
+                    .init(
+                        profileID: $0.profileId,
+                        bedtime: Date(timeIntervalSince1970: $0.bedtimeMs / 1000),
+                        start: Date(timeIntervalSince1970: $0.startMs / 1000),
+                        reason: $0.reason
+                    )
+                }
+            )
+        }
+    }
+
+    struct WireStage: Decodable, Equatable {
+        var stage: RunningStage.Stage
+        var profileId: UUID
+    }
 
     /// The daily prime setting and how the last day went.
     struct Prime: Decodable, Equatable {
@@ -152,6 +187,10 @@ struct WireState: Decodable, Equatable {
         if let alarms { snapshot.activeAlarms = Self.activeAlarms(alarms.compactMap(\.value), in: snapshot.profiles) }
         if let taps { snapshot.taps = taps }
         if let dailyPrime { snapshot.dailyPrime = dailyPrime.value }
+        if let nightStart { snapshot.nightStart = nightStart.value }
+        if let profileStages, profileStages.count == 2 {
+            snapshot.runningStages = profileStages.map { $0?.value.map { RunningStage(stage: $0.stage, profileID: $0.profileId) } }
+        }
         snapshot.isPriming = water?.isPriming ?? false
         if let hasWater = water?.hasWater { snapshot.hasWater = hasWater }
     }
@@ -239,6 +278,7 @@ struct WireCommand: Encodable, Equatable {
     var gesture: String?
     var action: TapAction?
     var time: TimeOfDay?
+    var mode: String?
 
     /// Nil for commands the hub does not run yet.
     init?(_ command: HubCommand) {
@@ -255,6 +295,9 @@ struct WireCommand: Encodable, Equatable {
             self.init(type: "setDailyPrime")
             self.enabled = enabled
             self.time = time
+        case .setNightStart(let mode):
+            self.init(type: "setNightStart")
+            self.mode = mode.rawValue
         case .saveProfile(let profile):
             self.init(type: "saveProfile", profile: profile)
         case .deleteProfile(let id):

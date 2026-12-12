@@ -148,6 +148,17 @@ struct LabsSettingsView: View {
                     SwitchRow(isOn: Binding(get: { endel }, set: { store.send(.setEndel($0)) }), title: "Endel soundscapes", subtitle: "Endel Sleep and Rainy Outside on the speaker. Unofficial.", showsLine: false)
                 }
             }
+            if let nightStart = snapshot.nightStart {
+                SectionLabel("Bedtime")
+                Panel {
+                    SwitchRow(
+                        isOn: Binding(get: { nightStart.mode == .on }, set: { store.send(.setNightStart($0 ? .on : .shadow)) }),
+                        title: "Start the night when I get into bed",
+                        subtitle: "Up to 3 hours before bedtime: turned on and in bed, or 10 minutes in bed. Off, the hub only logs it.",
+                        showsLine: false
+                    )
+                }
+            }
             if store.hasLabels {
                 SectionLabel("Presence")
                 Panel {

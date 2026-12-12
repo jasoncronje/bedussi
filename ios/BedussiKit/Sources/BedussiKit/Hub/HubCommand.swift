@@ -15,6 +15,9 @@ public enum HubCommand: Equatable, Sendable {
     case prime
     /// Primes once a day at `time`, in the bed's time zone, or stops doing so.
     case setDailyPrime(enabled: Bool, time: TimeOfDay)
+    /// Starts nights early when the sleeper goes to bed before bedtime, or
+    /// only logs when it would have.
+    case setNightStart(NightStart.Mode)
 
     /// Adds the profile, or replaces the one with the same id. A profile that takes
     /// a side pauses any other profile on it.

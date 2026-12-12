@@ -27,6 +27,11 @@ public struct HubSnapshot: Codable, Equatable, Sendable {
     public var taps: TapSettings?
     /// Priming once a day. Nil from a hub that doesn't do it.
     public var dailyPrime: DailyPrime?
+    /// Starting nights early. Nil from a hub older than it.
+    public var nightStart: NightStart?
+    /// Left, right: what each side's running profile runs now. Nil from a
+    /// hub that doesn't serve it; the app then goes by the clock.
+    public var runningStages: [RunningStage?]?
     /// The Base and speaker this bed has, and whether they're connected.
     /// Nil from a hub older than accessory tracking (and the demo bed).
     public var accessories: Accessories?

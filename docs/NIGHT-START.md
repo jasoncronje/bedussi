@@ -3,7 +3,7 @@
 How the hub starts a profile's night when the sleeper goes to bed before the scheduled bedtime.
 
 > [!NOTE]
-> Agreed on 2026-12-09. Built; runs in shadow mode (nothing acts on the bed) until `setNightStart` `on`. See [Build status](#build-status).
+> Agreed on 2026-12-09. Built. On for the owner's hub since 2026-12-12 (`setNightStart` `on`); a new hub starts in shadow mode. See [Build status](#build-status).
 
 ## The problem
 
@@ -59,5 +59,7 @@ The night shows how it started, for example "Night started 21:40, in bed" or "Ni
 - Done (`crates/bedussi-hub/src/schedule/night_start.rs`): shadow mode. Every 10 s the presence thread checks each running profile (not paused, Away or napping) against the rules above and logs what it would do: `night start (shadow): …` in the hub's log and one JSON line per event in `/persistent/bedussi/night-start.jsonl` (`start`, `cancel`, and a `night` line at each bedtime with `earlyStartMs`, null for the clock). Manual turn-ons come from `setPower` on, or `setLevel` on a side that was off, through the API (the app and Home Assistant). Runs in shadow and control mode.
 - The watch is in memory: a hub restart in the window starts the 10-minute count again and forgets a turn-on.
 - Done (2026-12-10): `on` mode, off by default (`{"type":"setNightStart","mode":"on"}`, [API.md](API.md#night-start)). A start moves the night: Bedtime's level at once, the Base to its bedtime preset, Night and Dawn from the real start. Early starts are stored in `schedule.json`, so a restart keeps the night; a cancel or going back to shadow leaves the side as it is until the clock's night.
-- Shadow nights so far: 2026-12-09, would have started 20:00 (turned on and in bed), in bed 19:59. Pass (1 of 7).
-- Left: 6 more shadow nights, then turn it on; show "Night started 21:40, in bed" in the app (`nightStart.earlyStarts`).
+- Shadow nights: 2026-12-09, would have started 20:00 (turned on and in bed), in bed 19:59; 2026-12-10 and 2026-12-11, no early start (the clock's night), no false start.
+- 2026-12-12: turned on after 3 clean shadow nights instead of 7. The owner judged the risk of a false start small and easy to undo (the Labs switch, or `setNightStart` `shadow`).
+- Done (iOS, 2026-12-12): the Bed screen's Tonight card shows "Night started 21:40, in bed" (or "turned on and in bed") under the phases while an early-started night runs, and Settings → Labs → Bedtime has the on/shadow switch. The highlighted phase is now the hub's `profileStages`, so it follows early starts and follow sleep instead of the clock.
+- Left: the same in the Expo app.

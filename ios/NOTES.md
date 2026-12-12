@@ -158,3 +158,12 @@ No two profiles share a name, compared trimmed and ignoring case; the hub answer
 - Debug launch argument: `-demo -demo-same-names` gives the demo's second profile the first one's name, on both sides and paused.
 
 Checked on the Bedussi Duo simulator, demo bed, dark and light: the Bed screen's paused card with two "Me" profiles, the menu labels, the editor refusing "ME ". Not checked: the hub's own 409 (its build with the rule isn't on the Pod yet).
+
+## Night start and the hub's phase (2026-12-12)
+
+- **Tonight card** (`Bed/TemperatureSection.swift`): while a night that started early runs, a line under the phases reads "Night started 21:40, in bed" or "…, turned on and in bed" (`NightStart.earlyStart(of:at:)`, from the hub's `nightStart.earlyStarts`).
+- **The highlighted phase** is the hub's `profileStages` for the profile's side (`HubSnapshot.phase(of:at:)`); it follows early starts and follow sleep. During an alarm it keeps the clock's phase; a hub that doesn't serve stages, and the demo bed, go by the clock as before. Turning a side on sends that phase's level.
+- **Settings → Labs → Bedtime**: "Start the night when I get into bed" sends `setNightStart` `on` or `shadow`. Hidden on a hub without `nightStart`.
+- BedussiKit: `NightStart`, `RunningStage`, `HubSnapshot.nightStart` and `runningStages`, `HubCommand.setNightStart`. The demo bed stores the mode. Debug launch argument `-demo -demo-early-start`: the first profile's bedtime is an hour away and its night started 20 minutes ago.
+
+Checked: 103 BedussiKit tests (5 new in `NightStartTests`: the command, docs/API.md's state, unknown values, tonight's early start, the hub's phase over the clock's). On the Bedussi Duo 2 simulator, demo bed, light: the line on the Tonight card with Bedtime highlighted, the Labs switch on and off. Not checked: dark mode, the real hub's stages on screen (needs a night).
