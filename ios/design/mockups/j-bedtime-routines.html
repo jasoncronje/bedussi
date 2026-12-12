@@ -1,0 +1,68 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Bedussi J: bedtime routines</title><style>
+:root{--ink:#f5f5f7;--dim:#a9bcd2;--faint:#7f93ab;--line:rgba(255,255,255,.12);--panel:rgba(255,255,255,.09);--night:#c9c3ff;--nap:#ffcf8a}
+*{box-sizing:border-box;margin:0}
+body{background:#0c0c0d;font-family:-apple-system,"SF Pro Text",system-ui,sans-serif;color:var(--ink);padding:40px;font-variant-numeric:tabular-nums}
+.board{display:flex;gap:36px;align-items:flex-start}.col{width:390px}
+.note{margin-top:16px;font-size:14px;line-height:1.45;color:#a8a8a4}.note b{color:#f4f4f0;font-weight:600}
+.phone{width:390px;height:844px;border-radius:54px;position:relative;overflow:hidden;outline:1px solid #333;background:radial-gradient(120% 70% at 80% 60%,#23507a 0%,#15304f 45%,#0b1626 100%)}
+.status{position:absolute;inset:0 0 auto 0;height:54px;display:flex;justify-content:space-between;align-items:flex-end;padding:0 34px 8px;font-size:15px;font-weight:600}
+.status i{width:26px;height:12px;border:1.5px solid rgba(255,255,255,.7);border-radius:4px}
+.home{position:absolute;left:50%;bottom:8px;width:134px;height:5px;margin-left:-67px;border-radius:3px;background:rgba(255,255,255,.55)}
+.body{position:absolute;inset:58px 0 0 0;padding:0 16px}
+.who{font-size:26px;font-weight:700;padding:4px 6px}.who span{font-size:16px;color:var(--dim);margin-left:4px}
+.strip{display:flex;justify-content:space-between;align-items:flex-end;height:96px;margin-top:6px;padding:0 6px}
+.d{width:38px;display:flex;flex-direction:column;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--faint);padding:6px 0;border-radius:10px}
+.d .bars{display:flex;flex-direction:column-reverse;gap:2px;align-items:center}
+.d .b{width:6px;border-radius:2px;background:var(--faint)}.d .b.nap{background:#9c8a6a}
+.d.on{background:rgba(255,255,255,.14);color:var(--ink)}.d.on .b{background:var(--ink)}.d.on .b.nap{background:var(--nap)}
+.caps{text-align:center;font-size:12px;font-weight:600;letter-spacing:.14em;color:var(--dim);margin-top:18px}
+.big{text-align:center;font-size:76px;font-weight:600;letter-spacing:-2px;line-height:1.05}
+.sub{text-align:center;font-size:14px;color:var(--dim)}
+.line{position:relative;height:30px;margin:16px 6px 4px}
+.line .rail{position:absolute;left:0;right:0;top:12px;height:6px;border-radius:3px;background:rgba(255,255,255,.1)}
+.line .seg{position:absolute;top:8px;height:14px;border-radius:4px}
+.line .seg.night{background:var(--night)}.line .seg.nap{background:var(--nap)}
+.line .seg.dim{opacity:.3}
+.ticks{display:flex;justify-content:space-between;font-size:10px;color:var(--faint);margin:0 6px}
+.lab{font-size:12px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--dim);padding:18px 6px 8px}
+.panel{background:var(--panel);border:1px solid rgba(255,255,255,.12);border-radius:12px;padding:0 16px}
+.row{display:flex;align-items:center;gap:12px;min-height:48px;border-top:1px solid var(--line);padding:7px 0}
+.row:first-child{border-top:0}
+.row .t{flex:1;font-size:16px}.row .t small{display:block;font-size:13px;color:var(--dim);margin-top:2px}
+.row .v{font-size:16px;color:var(--dim)}
+.chev{color:var(--faint);font-size:17px;font-weight:600}
+.dot{width:10px;height:10px;border-radius:3px;flex:none}.dot.night{background:var(--night)}.dot.nap{background:var(--nap)}
+.seg3{display:flex;background:rgba(255,255,255,.1);border-radius:9px;padding:3px;margin:14px 6px 0}
+.seg3 span{flex:1;text-align:center;font-size:13px;font-weight:600;padding:7px 0;border-radius:7px;color:var(--dim)}
+.seg3 .on{background:var(--ink);color:#0d2036}
+.tabs{position:absolute;left:50%;bottom:26px;transform:translateX(-50%);display:flex;border-radius:32px;padding:4px;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.16)}
+.tabs span{padding:9px 22px;border-radius:28px;font-size:11px;font-weight:600;color:var(--dim);text-align:center}
+.tabs span::before{content:"";display:block;width:22px;height:14px;border-radius:3px;background:currentColor;margin:0 auto 4px;opacity:.9}
+.tabs .on{background:rgba(255,255,255,.16);color:var(--ink)}
+.fade{position:absolute;left:0;right:0;bottom:0;height:120px;background:linear-gradient(transparent,#0b1626)}
+
+.title{font-size:34px;font-weight:700;padding:6px 6px 0}
+.nav{display:flex;justify-content:space-between;align-items:center;height:44px;padding:0 2px}
+.nav span{background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.16);border-radius:22px;padding:8px 16px;font-size:16px;font-weight:600}
+.nav b{font-size:17px;font-weight:600}
+.week{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin:14px 0 0}
+.week div{text-align:center;padding:9px 0 8px;border-radius:10px;background:rgba(255,255,255,.06);font-size:12px;font-weight:600;color:var(--faint)}
+.week div b{display:block;font-size:14px;font-weight:600;color:var(--ink);margin-top:5px}
+.week div i{display:block;width:6px;height:6px;border-radius:2px;margin:6px auto 0;background:var(--faint)}
+.week .tn{background:rgba(255,255,255,.16);color:var(--ink)}
+.c1{background:#9fd0ff!important}.c2{background:#ffcf8a!important}
+.sw{width:51px;height:31px;border-radius:16px;background:#3b82f6;position:relative;flex:none}
+.sw::after{content:"";position:absolute;top:2px;right:2px;width:27px;height:27px;border-radius:14px;background:#fff}
+.sw.off{background:rgba(255,255,255,.18)}.sw.off::after{right:auto;left:2px}
+.days{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;padding:12px 0 14px}
+.days span{height:40px;border-radius:9px;display:grid;place-items:center;font-size:15px;font-weight:600;border:1px solid rgba(255,255,255,.18);color:var(--dim)}
+.days .on{background:var(--ink);color:#0d2036;border-color:var(--ink)}
+.days .taken{opacity:.3;border-style:dashed}
+.step{display:flex;align-items:center;gap:8px}
+.step span{width:40px;height:36px;border-radius:9px;border:1px solid rgba(255,255,255,.2);display:grid;place-items:center;font-size:20px;font-weight:300}
+.step b{min-width:54px;text-align:center;font-size:20px;font-weight:600}
+.add{color:#9fd0ff;font-size:16px;font-weight:600}
+.foot{font-size:13px;color:var(--dim);padding:8px 6px 0;line-height:1.4}
+.hero3{display:flex;justify-content:space-between;align-items:flex-end;padding:10px 6px 0}
+.hero3 .n{font-size:64px;font-weight:600;letter-spacing:-2px;line-height:1}
+</style></head><body><div class="board"><div class="col"><div class="phone"><div class="status"><span>8:34</span><i></i></div><div class="body"><div class="who">Jason<span>⌄</span></div><div class="hero3"><div><div class="caps" style="text-align:left;margin:0">OFF · BEDTIME 11:30 PM</div><div class="n">72°</div></div></div><div class="lab">Tonight</div><div class="panel"><div class="row"><div class="dot c2"></div><div class="t">Bedtime<small>Weekend · 66° · Read · Rain</small></div><span class=v>11:30 PM</span><span class=chev>›</span></div><div class="row"><div class="t">Nap<small>20 min, then an alarm</small></div><span class=v>Start</span></div><div class="row"><div class="t">Cool fast<small>Coldest for 30 min</small></div><span class=v>Start</span></div></div><div class="lab">Alarm</div><div class="panel"><div class="row"><div class="t">7:00 AM<small>Weekdays · warms 20 min before</small></div><span class=chev>›</span></div></div></div><div class="fade"></div><div class="tabs"><span class="on">Bed</span><span>Sleep</span><span>Settings</span></div><div class="home"></div></div><p class="note"><b>1. Bed screen.</b> The Bedtime row becomes tonight: the time, the routine’s colour and name, and what it will do. Tap to open Bedtime.</p></div><div class="col"><div class="phone"><div class="status"><span>8:34</span><i></i></div><div class="body"><div class="nav"><span>‹ Bed</span><b>Bedtime</b><span style="visibility:hidden">x</span></div><div class="week"><div class="">S<b>10:30</b><i class=""></i></div><div class="">M<b>10:00</b><i class="c1"></i></div><div class="">T<b>10:00</b><i class="c1"></i></div><div class="">W<b>10:00</b><i class="c1"></i></div><div class="">T<b>10:00</b><i class="c1"></i></div><div class="tn">F<b>11:30</b><i class="c2"></i></div><div class="">S<b>11:30</b><i class="c2"></i></div></div><div class="lab">Routines</div><div class="panel"><div class="row"><div class="dot c1"></div><div class="t">Weeknights<small>10:00 PM · Mon to Thu</small><small>64° · Sleep · Brown noise 30 min</small></div><div class="sw"></div></div><div class="row"><div class="dot c2"></div><div class="t">Weekend<small>11:30 PM · Fri, Sat</small><small>66° · Read · Rain 45 min</small></div><div class="sw"></div></div><div class="row"><div class="dot"></div><div class="t">Travel<small>9:30 PM · Sun</small><small>Usual temperature · No elevation · No sound</small></div><div class="sw off"></div></div><div class="row"><div class="t add">Add routine</div></div></div><div class="lab">Other nights</div><div class="panel"><div class="row"><div class="t">Usual bedtime<small>Sun · 68° · Sleep · No sound</small></div><span class=v>10:30 PM</span><span class=chev>›</span></div></div><div class="foot">A routine’s days are the evenings it starts. Tap a day above to see that night.</div></div><div class="fade"></div><div class="tabs"><span class="on">Bed</span><span>Sleep</span><span>Settings</span></div><div class="home"></div></div><p class="note"><b>2. Bedtime.</b> A week strip shows each evening’s bedtime and which routine sets it. Routines below, each with a switch. Nights no routine covers use the usual bedtime, which keeps today’s Elevation and Audio settings.</p></div><div class="col"><div class="phone"><div class="status"><span>8:34</span><i></i></div><div class="body"><div class="nav"><span>Cancel</span><b>Weekend</b><span>Save</span></div><div class="lab">Repeat</div><div class="panel"><div class="days"><span>S</span><span class="taken">M</span><span class="taken">T</span><span class="taken">W</span><span class="taken">T</span><span class="on">F</span><span class="on">S</span></div></div><div class="lab">Bedtime</div><div class="panel"><div class="row"><div class="t">Bedtime</div><span class=v>11:30 PM</span></div></div><div class="lab">Temperature</div><div class="panel"><div class="row"><div class="t">Own temperature<small>Off uses your usual 68°</small></div><div class="sw"></div></div><div class="row"><div class="t">At bedtime</div><div class="step"><span>−</span><b>66°</b><span>+</span></div></div></div><div class="lab">Elevation</div><div class="panel"><div class="row"><div class="t">Moves to</div><span class=v>Read</span><span class=chev>›</span></div></div><div class="lab">Audio</div><div class="panel"><div class="row"><div class="t">Plays</div><span class=v>Rain</span><span class=chev>›</span></div><div class="row"><div class="t">Stop after</div><span class=v>45 min</span><span class=chev>›</span></div></div><div class="foot">Night and Dawn keep your usual temperatures.</div></div><div class="fade"></div><div class="tabs"><span>Bed</span><span>Sleep</span><span>Settings</span></div><div class="home"></div></div><p class="note"><b>3. A routine.</b> Repeat days (days another routine has are dashed: picking one moves it here), bedtime, an optional own temperature for Bedtime, the preset to move to (or Don’t move), and a sound with its timer (or None).</p></div></div></body></html>
