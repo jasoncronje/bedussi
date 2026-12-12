@@ -101,7 +101,7 @@ final class AlarmNotifications: NSObject, UNUserNotificationCenterDelegate {
         func add(_ key: String, alarm: Alarm, trigger: UNNotificationTrigger, signature: String) {
             let content = UNMutableNotificationContent()
             content.title = "Alarm · \(alarm.time.text)"
-            content.body = "\(profile.name)'s alarm is ringing on the bed."
+            content.body = "\(snapshot.sentenceName(profile))'s alarm is ringing on the bed."
             content.sound = .default
             content.interruptionLevel = .timeSensitive
             content.categoryIdentifier = Self.category

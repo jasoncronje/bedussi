@@ -231,6 +231,9 @@ public actor SimulatedHub: HubClient {
                 profile.alarms[index].vibrationIntensity = min(max(profile.alarms[index].vibrationIntensity, 1), 100)
                 profile.alarms[index].thermalWakeLevel = limits.clamped(profile.alarms[index].thermalWakeLevel)
             }
+            if stored.snapshot.profileWithSameName(as: profile) != nil {
+                throw HubError.rejected(HubSnapshot.duplicateNameMessage(profile.name))
+            }
             let existing = stored.snapshot.profiles.firstIndex { $0.id == profile.id }
             // Like the hub: a new profile, a resume or a side change may not
             // share a side with another active profile. Same side and paused

@@ -148,3 +148,13 @@ Checked: 91 BedussiKit tests (`swift test -j 3`), 17 of them new: the JSON examp
 Not checked: any of it against the real hub (edits, settings and a rebuild change its stored history; filed in Todoist for the owner), the offline state and the hidden rows on an older hub (neither is reachable on the demo bed; the 404/405 mapping has a unit test), a failed rebuild's line on screen.
 
 Since 2026-12-12 `NetworkHub.nights(for:)` builds the hub's own nights and naps from its sessions (`hubNights` in `NetworkHub+Sessions.swift`; `NightSummary.kind` and `sessionID` say which and link the editor): averages from the session summary, and for the newest ten the 10 s points from `GET /v1/sessions/<id>` as chart samples.
+
+## Profile names differ (2026-12-10)
+
+No two profiles share a name, compared trimmed and ignoring case; the hub answers 409 `There's already a profile called Alex. Pick another name.` (docs/API.md, saveProfile). BedussiKit: `HubSnapshot.profileWithSameName(as:)` (a profile keeping the name it is stored under passes, so an older hub's duplicates can still be saved), `duplicateNameMessage`, `sentenceName`. `SimulatedHub` refuses the same way.
+
+- **Profile editor:** a taken name shows the message under the Name field and Done stays off. A 409 from the hub shows in the sheet like the other refusals.
+- **Old duplicates:** where the app names a profile in a sentence (side-claim cards, Settings "clashes with", the profile menu's VoiceOver labels, Delete, alarm notifications, the Eight Sleep import sheet), two profiles of one name read "Alex (left side)" and "Alex (both sides)"; same side adds "on"/"paused", else a number.
+- Debug launch argument: `-demo -demo-same-names` gives the demo's second profile the first one's name, on both sides and paused.
+
+Checked on the Bedussi Duo simulator, demo bed, dark and light: the Bed screen's paused card with two "Me" profiles, the menu labels, the editor refusing "ME ". Not checked: the hub's own 409 (its build with the rule isn't on the Pod yet).

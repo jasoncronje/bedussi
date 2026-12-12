@@ -25,7 +25,9 @@ final class HubSession {
         // `-demo` shows the demo bed for one launch, leaving the pairing alone
         // (for looking at screens on a simulator paired with the real hub).
         // `-demo-ringing` and `-demo-snoozed` start it with the first alarm
-        // ringing or snoozed, to look at those screens.
+        // ringing or snoozed, to look at those screens. `-demo-same-names`
+        // gives the second profile the first one's name, on both sides and
+        // paused, as an older hub could store them.
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("-demo") {
             var initial = HubSnapshot.demo
@@ -36,6 +38,11 @@ final class HubSession {
                 } else if arguments.contains("-demo-snoozed") {
                     initial.activeAlarms = [ActiveAlarm(id: alarm.id, profileID: profile.id, startedAt: now, snoozedUntil: now.addingTimeInterval(SimulatedHub.snoozeInterval))]
                 }
+            }
+            if arguments.contains("-demo-same-names"), initial.profiles.count > 1 {
+                initial.profiles[1].name = initial.profiles[0].name
+                initial.profiles[1].zone = .both
+                initial.profiles[1].isPaused = true
             }
             client = SimulatedHub(initial: initial)
             isDemo = true

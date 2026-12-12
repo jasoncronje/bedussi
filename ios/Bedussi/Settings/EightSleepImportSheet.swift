@@ -29,6 +29,11 @@ struct EightSleepImportSheet: View {
 
     private var isRunning: Bool { task != nil }
     private var profiles: [Profile] { store.snapshot?.profiles ?? [] }
+
+    /// "Alex", or "Alex (both sides)" when another profile has the same name.
+    private func name(_ profile: Profile) -> String {
+        store.snapshot?.sentenceName(profile) ?? profile.name
+    }
     private var canSignIn: Bool { email.contains("@") && !password.isEmpty && !isRunning }
     private var mappings: [EightSleepImport.Mapping] {
         sleepers.compactMap { sleeper in mapping[sleeper.id].map { .init(sleeper: sleeper, profileID: $0) } }
@@ -108,13 +113,13 @@ struct EightSleepImportSheet: View {
                 Menu {
                     Picker("Profile", selection: choice(for: sleeper)) {
                         ForEach(profiles) { profile in
-                            Text(profile.name).tag(Optional(profile.id))
+                            Text(name(profile)).tag(Optional(profile.id))
                         }
                         Text("Skip").tag(UUID?.none)
                     }
                 } label: {
                     Row(title: title(sleeper), subtitle: sleeper.side.map { "\($0.rawValue.capitalized) side in Eight Sleep" }, showsLine: sleeper.id != sleepers.first?.id) {
-                        RowValue(mapping[sleeper.id].flatMap { id in profiles.first { $0.id == id }?.name } ?? "Skip")
+                        RowValue(mapping[sleeper.id].flatMap { id in profiles.first { $0.id == id }.map(name) } ?? "Skip")
                     }
                 }
                 .buttonStyle(.plain)
@@ -181,7 +186,7 @@ struct EightSleepImportSheet: View {
     private func held(_ summary: ImportedSummary) -> some View {
         Panel {
             ForEach(held(in: summary)) { profile in
-                Row(title: profile.name, subtitle: range(summary[profile.id]), showsLine: profile.id != held(in: summary).first?.id) {
+                Row(title: name(profile), subtitle: range(summary[profile.id]), showsLine: profile.id != held(in: summary).first?.id) {
                     RowValue("\(summary[profile.id].nights) nights")
                 }
             }
@@ -198,7 +203,7 @@ struct EightSleepImportSheet: View {
             .disabled(isRunning)
             .confirmationDialog("Remove imported nights?", isPresented: $isConfirmingRemove, titleVisibility: .visible) {
                 ForEach(held(in: summary)) { profile in
-                    Button(profile.name, role: .destructive) {
+                    Button(name(profile), role: .destructive) {
                         Task { await remove(profile) }
                     }
                 }
