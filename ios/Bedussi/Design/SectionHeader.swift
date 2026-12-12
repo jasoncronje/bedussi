@@ -19,7 +19,13 @@ struct SectionHeader: View {
 
     var body: some View {
         NavigationLink(value: route) {
-            SectionHeaderLabel(title: title, symbol: symbol, status: status)
+            SectionHeaderLabel(title: title, symbol: symbol) {
+                if let status {
+                    Text(status)
+                        .font(.footnote)
+                        .foregroundStyle(Theme.dim)
+                }
+            }
         }
         .buttonStyle(.plain)
         .accessibilityLabel(status.map { "\(title), \($0)" } ?? title)
@@ -27,11 +33,11 @@ struct SectionHeader: View {
     }
 }
 
-struct SectionHeaderLabel: View {
+struct SectionHeaderLabel<Trailing: View>: View {
     let title: String
     let symbol: String
-    let status: String?
     var showsChevron = true
+    @ViewBuilder var trailing: Trailing
 
     var body: some View {
         HStack(spacing: 8) {
@@ -44,11 +50,7 @@ struct SectionHeaderLabel: View {
                 .font(.callout.weight(.semibold))
                 .foregroundStyle(Theme.ink)
             Spacer()
-            if let status {
-                Text(status)
-                    .font(.footnote)
-                    .foregroundStyle(Theme.dim)
-            }
+            trailing
             if showsChevron {
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.medium))
