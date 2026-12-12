@@ -21,10 +21,9 @@
 
 use std::collections::HashMap;
 
-use jiff::ToSpan;
 use jiff::tz::TimeZone;
 
-use super::{Effect, MINUTE_MS, Profile, Scheduler, local_date, night_start, side_index};
+use super::{Effect, MINUTE_MS, Profile, Routine, Scheduler, night_start, side_index};
 use crate::control::Zone;
 use crate::speaker::MAX_MINUTES;
 
@@ -58,7 +57,10 @@ pub struct Book {
 
 /// The sound `p` plays at bedtime and for how long (ms), if it asks for
 /// one. A length of None plays until stopped (`minutes` 0).
-fn wanted(p: &Profile) -> Option<(String, Option<i64>)> {
+fn wanted(p: &Profile, routine: Option<&Routine>) -> Option<(String, Option<i64>)> {
+    if let Some(r) = routine {
+        return r.sound();
+    }
     let audio = p.extra.get("audio")?;
     if audio.get("playsAtBedtime").and_then(serde_json::Value::as_bool) != Some(true) {
         return None;
@@ -87,7 +89,8 @@ impl Scheduler {
     /// `start`: asks for its sound, once for that night.
     pub(super) fn bedtime_sound_begins(&mut self, profile_id: &str, bedtime: i64, start: i64, now: i64) {
         let Some(p) = self.stored.profiles.iter().find(|p| p.id == profile_id && p.is_running()) else { return };
-        let Some((sound, length)) = wanted(p) else { return };
+        let routine = self.tz.as_ref().and_then(|tz| p.routine_for(bedtime, tz));
+        let Some((sound, length)) = wanted(p, routine) else { return };
         if self.sounds.nights.get(&p.id) == Some(&bedtime) {
             return;
         }
@@ -107,14 +110,9 @@ impl Scheduler {
         if now <= from {
             return;
         }
-        let Some(today) = local_date(now, tz) else { return };
         let mut due: Vec<(i64, String)> = Vec::new();
         for p in self.stored.profiles.iter().filter(|p| p.is_running()) {
-            let bedtime = [0, -1]
-                .into_iter()
-                .filter_map(|o: i64| today.checked_add(o.days()).ok())
-                .filter_map(|d| p.night.bedtime.on(d, tz))
-                .find(|&b| b > from && b <= now);
+            let bedtime = p.nights_near(now, tz).into_iter().rev().map(|n| n.bedtime).find(|&b| b > from && b <= now);
             let Some(bedtime) = bedtime else { continue };
             if night_start::early_for(&self.stored.night_start, p).is_some_and(|e| e.bedtime_ms == bedtime) {
                 continue;
@@ -214,7 +212,7 @@ mod tests {
         for (minutes, plays) in [(json!(null), Some(30)), (json!(0), None), (json!(-5), Some(1)), (json!(100_000), Some(720)), (json!(20.0), Some(20))] {
             let mut p = alex("left");
             p.extra.insert("audio".into(), json!({"playsAtBedtime": true, "soundID": "ocean", "minutes": minutes}));
-            assert_eq!(wanted(&p), Some(("ocean".into(), plays.map(|m| m * MINUTE_MS))), "{minutes}");
+            assert_eq!(wanted(&p, None), Some(("ocean".into(), plays.map(|m| m * MINUTE_MS))), "{minutes}");
         }
     }
 

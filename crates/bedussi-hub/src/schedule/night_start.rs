@@ -17,13 +17,12 @@
 
 use std::collections::HashMap;
 
-use jiff::ToSpan;
 use jiff::tz::TimeZone;
 use presence::detect::State;
 use serde::{Deserialize, Serialize};
 
 use super::presets::{self, BaseMove};
-use super::{MINUTE_MS, Profile, Scheduler, local_date, side_index};
+use super::{MINUTE_MS, Profile, Scheduler, side_index};
 use crate::control::Zone;
 use crate::occupancy;
 
@@ -117,7 +116,7 @@ impl Scheduler {
                         start_ms: e.at_ms,
                         reason: e.reason.unwrap_or(Reason::InBed),
                     });
-                    self.base_at_early_start(&e.profile_id);
+                    self.base_at_early_start(&e.profile_id, e.bedtime_ms);
                     self.bedtime_sound_begins(&e.profile_id, e.bedtime_ms, e.at_ms, e.at_ms);
                     changed = true;
                 }
@@ -143,10 +142,11 @@ impl Scheduler {
 
     /// The Base moves to the profile's bedtime preset, as it would at
     /// bedtime.
-    fn base_at_early_start(&mut self, profile_id: &str) {
+    fn base_at_early_start(&mut self, profile_id: &str, bedtime: i64) {
         let Some(p) = self.stored.profiles.iter().find(|p| p.id == profile_id) else { return };
-        let Some(base) = p.base.as_ref().filter(|b| b.moves_at_bedtime) else { return };
-        let Some(preset) = base.bedtime_preset_id.as_deref().and_then(|id| self.preset(id)) else {
+        let Some(tz) = &self.tz else { return };
+        let Some(preset_id) = p.bedtime_preset(p.routine_for(bedtime, tz)) else { return };
+        let Some(preset) = self.preset(preset_id) else {
             eprintln!("bedussi-hub: early start of {:?}: its Base preset is gone", p.name);
             return;
         };
@@ -267,13 +267,7 @@ pub struct Watcher {
 
 /// The first bedtime of `p` after `now`.
 fn next_bedtime(p: &Profile, now: i64, tz: &TimeZone) -> Option<i64> {
-    let today = local_date(now, tz)?;
-    [-1_i64, 0, 1, 2]
-        .into_iter()
-        .filter_map(|o| today.checked_add(o.days()).ok())
-        .filter_map(|d| p.night.bedtime.on(d, tz))
-        .filter(|&b| b > now)
-        .min()
+    p.next_bedtime(now, tz)
 }
 
 impl Watcher {

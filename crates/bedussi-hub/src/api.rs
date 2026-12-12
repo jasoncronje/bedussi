@@ -1189,7 +1189,7 @@ pub fn command(app: &App, body: &[u8]) -> Reply {
             })
             .map(|(side, id)| frank_proto::Command::TempLevel {
                 side,
-                level: frank_proto::Level::clamped(schedule.start_level(side, id, limits)),
+                level: frank_proto::Level::clamped(schedule.start_level(side, id, now, limits)),
             })
             .collect();
         let cmds = match (one_alarm, effects) {

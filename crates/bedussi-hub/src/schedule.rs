@@ -30,10 +30,12 @@ pub mod follow_sleep;
 pub mod night_start;
 pub mod presets;
 pub mod prime;
+pub mod routines;
 pub mod runtime;
 pub mod watch;
 pub use presets::{BaseAutomation, BaseMove, BasePreset};
 pub use prime::{Conditions, DailyPrime, Presence};
+pub use routines::Routine;
 pub mod bedtime_sound;
 pub use bedtime_sound::BedtimeSound;
 pub use watch::{Report, SideReport};
@@ -192,6 +194,10 @@ pub struct Profile {
     /// defaults. A stored profile from before gets its side's taps on load.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub taps: Option<SideTaps>,
+    /// Bedtime routines (`routines`). Absent on a save keeps what the
+    /// profile had (an app from before routines).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routines: Option<Vec<Routine>>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -215,15 +221,20 @@ impl Profile {
     /// lead-in before bedtime (or the early start) until a while after the
     /// morning's alarm, or for `fallback_minutes` when no alarm ends it.
     fn night_at(&self, now: i64, tz: &TimeZone, early: Option<&night_start::EarlyStart>) -> Option<(i64, i64)> {
-        let today = local_date(now, tz)?;
-        for offset in [0, 1, -1] {
-            let Some(bedtime) = today
-                .checked_add(offset.days())
-                .ok()
-                .and_then(|d| self.night.bedtime.on(d, tz))
-            else {
-                continue;
-            };
+        self.running_night(now, tz, early).map(|(origin, end, _)| (origin, end))
+    }
+
+    /// `night_at`, with the routine that set the night. When two nights
+    /// overlap the later one runs.
+    fn running_night(
+        &self,
+        now: i64,
+        tz: &TimeZone,
+        early: Option<&night_start::EarlyStart>,
+    ) -> Option<(i64, i64, Option<&Routine>)> {
+        let mut running = None;
+        for night in self.nights_near(now, tz) {
+            let bedtime = night.bedtime;
             let early = early.filter(|e| e.bedtime_ms == bedtime).map(|e| e.start_ms);
             let lead_in = bedtime - i64::from(self.night.lead_minutes) * MINUTE_MS;
             let start = early.map_or(lead_in, |e| e.min(lead_in));
@@ -234,10 +245,10 @@ impl Profile {
                 end = alarm + i64::from(self.night.off_after_alarm_minutes) * MINUTE_MS;
             }
             if now >= start && now < end {
-                return Some((early.unwrap_or(bedtime), end));
+                running = Some((early.unwrap_or(bedtime), end, night.routine));
             }
         }
-        None
+        running
     }
 
     /// The phase and level the night asks for at `now`: by `follow` (the
@@ -249,10 +260,11 @@ impl Profile {
         early: Option<&night_start::EarlyStart>,
         follow: &[follow_sleep::SleepNight],
     ) -> Option<(Phase, i32)> {
-        let (origin, _) = self.night_at(now, tz, early)?;
+        let (origin, _, routine) = self.running_night(now, tz, early)?;
         let clock = self.night.phase((now - origin).div_euclid(MINUTE_MS));
         let phase = follow_sleep::phase(follow, self, origin, clock);
-        Some((phase, self.night.level(phase)))
+        let level = if phase == Phase::Bedtime { self.bedtime_level(routine) } else { self.night.level(phase) };
+        Some((phase, level))
     }
 
     /// Clamps what the app sent to what the hub accepts.
@@ -288,6 +300,14 @@ impl Profile {
             if !["double", "rise"].contains(&a.vibration_pattern.as_str()) {
                 a.vibration_pattern = default_pattern();
             }
+        }
+        if let Some(routines) = self.routines.take() {
+            if routines.len() > routines::MAX_ROUTINES {
+                return Err(format!("a profile can have at most {} routines", routines::MAX_ROUTINES));
+            }
+            let routines: Vec<Routine> =
+                routines.into_iter().map(|r| r.checked(min_level, max_level)).collect::<Result<_, _>>()?;
+            self.routines = Some(routines);
         }
         Ok(self)
     }
@@ -794,14 +814,23 @@ impl Scheduler {
 
     /// The level a side starts at when it is switched on by hand or for a
     /// nap: the bedtime level of `profile_id`, else of the side's owner, else
-    /// 0. Without it frank starts at its own default, +10.
+    /// 0. Without it frank starts at its own default, +10. The bedtime level
+    /// is that of the night running at `now`, else of the next one, so a
+    /// routine's level counts on its nights.
     #[must_use]
-    pub fn start_level(&self, side: Side, profile_id: Option<&str>, limits: (i32, i32)) -> i32 {
+    pub fn start_level(&self, side: Side, profile_id: Option<&str>, now: i64, limits: (i32, i32)) -> i32 {
         profile_id
             .and_then(|id| self.index(id))
             .map(|i| &self.stored.profiles[i])
             .or_else(|| self.owner(side))
-            .map_or(0, |p| p.night.bedtime_level)
+            .map_or(0, |p| {
+                let Some(tz) = &self.tz else { return p.night.bedtime_level };
+                let routine = match p.running_night(now, tz, self.early(p)) {
+                    Some((_, _, r)) => r,
+                    None => p.next_bedtime(now, tz).and_then(|b| p.routine_for(b, tz)),
+                };
+                p.bedtime_level(routine)
+            })
             .clamp(limits.0, limits.1)
     }
 
@@ -866,6 +895,9 @@ impl Scheduler {
             let old = &self.stored.profiles[i];
             profile.id.clone_from(&old.id);
             profile.nap_ends_at = old.nap_ends_at;
+            if profile.routines.is_none() {
+                profile.routines.clone_from(&old.routines);
+            }
             for a in &old.alarms {
                 if !profile.alarms.contains(a) {
                     self.warmups.remove(&a.id);
@@ -886,6 +918,7 @@ impl Scheduler {
             if self.stored.profiles.len() >= MAX_PROFILES {
                 return Err(format!("the bed can have at most {MAX_PROFILES} profiles"));
             }
+            profile.routines.get_or_insert_default();
             self.stored.profiles.push(profile);
         }
         self.save()
@@ -1034,23 +1067,19 @@ impl Scheduler {
         if now <= last {
             return;
         }
-        let Some(today) = local_date(now, tz) else { return };
         let mut due: Option<(i64, BaseMove)> = None;
         for p in self.stored.profiles.iter().filter(|p| p.is_running()) {
-            let Some(base) = p.base.as_ref().filter(|b| b.moves_at_bedtime) else { continue };
-            let Some(bedtime) = [0, -1]
-                .into_iter()
-                .filter_map(|o: i64| today.checked_add(o.days()).ok())
-                .filter_map(|d| p.night.bedtime.on(d, tz))
-                .find(|&b| b > last && b <= now)
+            let Some(night) = p.nights_near(now, tz).into_iter().rev().find(|n| n.bedtime > last && n.bedtime <= now)
             else {
                 continue;
             };
+            let bedtime = night.bedtime;
+            let Some(preset_id) = p.bedtime_preset(night.routine) else { continue };
             // Started early: the Base moved then.
             if night_start::early_for(&self.stored.night_start, p).is_some_and(|e| e.bedtime_ms == bedtime) {
                 continue;
             }
-            let preset = base.bedtime_preset_id.as_deref().and_then(|id| self.preset(id));
+            let preset = self.preset(preset_id);
             let Some(preset) = preset else {
                 eprintln!("bedussi-hub: bedtime of {:?}: its Base preset is gone", p.name);
                 continue;
@@ -1922,10 +1951,10 @@ pub(crate) mod tests {
         let mut p = alex("left");
         p.night.bedtime_level = -30;
         s.save_profile(p, LIMITS).unwrap();
-        assert_eq!(s.start_level(Side::Left, None, LIMITS), -30);
-        assert_eq!(s.start_level(Side::Left, Some("A1"), LIMITS), -30);
-        assert_eq!(s.start_level(Side::Right, None, LIMITS), 0);
-        assert_eq!(s.start_level(Side::Left, None, (-20, 100)), -20);
+        assert_eq!(s.start_level(Side::Left, None, 0, LIMITS), -30);
+        assert_eq!(s.start_level(Side::Left, Some("A1"), 0, LIMITS), -30);
+        assert_eq!(s.start_level(Side::Right, None, 0, LIMITS), 0);
+        assert_eq!(s.start_level(Side::Left, None, 0, (-20, 100)), -20);
     }
 
     #[test]
