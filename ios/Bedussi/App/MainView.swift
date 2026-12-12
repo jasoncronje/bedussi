@@ -1,7 +1,7 @@
 import BedussiKit
 import SwiftUI
 
-/// The system tab bar with the two tabs for the profile this phone shows.
+/// Each tab keeps its own navigation history.
 struct MainView: View {
     let snapshot: HubSnapshot
 
@@ -33,7 +33,6 @@ struct MainView: View {
         case .alarms: AlarmsView(snapshot: snapshot, profile: profile)
         case .elevation: ElevationView(snapshot: snapshot, profile: profile)
         case .audio: AudioView(snapshot: snapshot, profile: profile)
-        case .settings: SettingsView(snapshot: snapshot)
         case .labels: LabelsView(snapshot: snapshot)
         case .sessions: SessionsView(profile: profile)
         case .session(let id): SessionView(sessionID: id)
@@ -58,6 +57,12 @@ struct MainView: View {
                 Tab(AppTab.sleep.rawValue, systemImage: AppTab.sleep.symbol, value: AppTab.sleep) {
                     NavigationStack {
                         SleepView(snapshot: snapshot, profile: profile)
+                            .navigationDestination(for: Route.self) { destination($0, profile) }
+                    }
+                }
+                Tab(AppTab.settings.rawValue, systemImage: AppTab.settings.symbol, value: AppTab.settings) {
+                    NavigationStack {
+                        SettingsView(snapshot: snapshot)
                             .navigationDestination(for: Route.self) { destination($0, profile) }
                     }
                 }

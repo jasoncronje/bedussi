@@ -17,7 +17,13 @@ struct SettingsView: View {
     @Environment(HubAdminModel.self) private var admin
 
     var body: some View {
-        Screen(title: "Settings") {
+        Screen {
+            Text("Settings")
+                .font(.title2.bold())
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .padding(.leading, 10)
+                .accessibilityAddTraits(.isHeader)
+
             SectionLabel("Profiles")
             Panel {
             ForEach(snapshot.profiles) { profile in

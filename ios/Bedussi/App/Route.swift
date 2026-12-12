@@ -4,7 +4,6 @@ enum Route: Hashable {
     case alarms
     case elevation
     case audio
-    case settings
     case metric(Metric, nightID: String)
     case labels
     /// The profile's nights and naps, to fix by hand.

@@ -1,8 +1,7 @@
 import BedussiKit
 import SwiftUI
 
-/// The top bar of both tabs: the profile's name, which opens the app's own
-/// profile menu (switch, edit, add), and the way into settings.
+/// The profile picker at the top of Bed and Sleep.
 struct ProfileToolbar: View {
     let snapshot: HubSnapshot
     let profile: Profile
@@ -41,15 +40,6 @@ struct ProfileToolbar: View {
                 .presentationCompactAdaptation(.popover)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                NavigationLink(value: Route.settings) {
-                    Image(systemName: "gearshape")
-                }
-                .accessibilityLabel("Settings")
-            }
-        }
-        .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
         .onDisappear { isOpen = false }
         .sheet(isPresented: $isAdding) {
             ProfileEditor(snapshot: snapshot, profile: nil)
