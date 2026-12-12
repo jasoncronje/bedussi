@@ -28,8 +28,10 @@ struct LoadingSkeleton: View {
                 .background(Theme.line, in: .rect(cornerRadius: 12))
             }
         }
-        .frame(maxWidth: 560)
+        .frame(maxWidth: .infinity)
         .foregroundStyle(Theme.ink.opacity(0.18))
+        // Keep the pulse out of the layout pass when the tab first gets its width.
+        .transaction { $0.animation = nil }
         .phaseAnimator(reduceMotion ? [false] : [false, true]) { content, dim in
             content.opacity(dim ? 0.55 : 1)
         } animation: { _ in
