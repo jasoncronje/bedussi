@@ -21,6 +21,9 @@ public struct Profile: Codable, Equatable, Sendable, Identifiable {
     /// Nil from a hub older than per-profile taps; saving it then keeps
     /// what the hub has.
     public var taps: SideTaps?
+    /// Bedtime routines (`BedtimeRoutine`). Nil from a hub older than
+    /// routines; saving it then keeps what the hub has.
+    public var routines: [BedtimeRoutine]?
 
     public init(
         id: UUID = UUID(),
@@ -33,7 +36,8 @@ public struct Profile: Codable, Equatable, Sendable, Identifiable {
         base: BaseAutomation = BaseAutomation(),
         audio: AudioAutomation = AudioAutomation(),
         napEndsAt: Date? = nil,
-        taps: SideTaps? = SideTaps()
+        taps: SideTaps? = SideTaps(),
+        routines: [BedtimeRoutine]? = []
     ) {
         self.id = id
         self.name = name
@@ -46,6 +50,7 @@ public struct Profile: Codable, Equatable, Sendable, Identifiable {
         self.audio = audio
         self.napEndsAt = napEndsAt
         self.taps = taps
+        self.routines = routines
     }
 
     /// The bed acts for this profile only while it has its side and is not away.
@@ -58,31 +63,36 @@ public struct Profile: Codable, Equatable, Sendable, Identifiable {
             .min { $0.1 < $1.1 }
     }
 
-    /// The bedtime of the night running at `now`, or nil when no night is running.
-    /// A night runs from the lead-in before bedtime until a while after the morning's alarm.
-    public func nightStart(at now: Date, calendar: Calendar = .current) -> Date? {
-        for dayOffset in [0, 1, -1] {
-            guard let day = calendar.date(byAdding: .day, value: dayOffset, to: now) else { continue }
-            let bedtime = night.bedtime.date(on: day, calendar: calendar)
-            let start = bedtime.addingTimeInterval(-Double(night.leadMinutes) * 60)
-            let fallback = bedtime.addingTimeInterval(Double(night.fallbackMinutes) * 60)
-            var end = fallback
-            // An alarm ends the night only when it rings after the lead-in and within 16 hours of bedtime.
+    /// The night running at `now`, or nil when none is. A night runs from
+    /// the lead-in before bedtime until a while after the morning's alarm.
+    /// When two overlap the later one runs.
+    public func runningNight(at now: Date, calendar: Calendar = .current) -> ScheduledNight? {
+        var running: ScheduledNight?
+        for night in nights(near: now, calendar: calendar) {
+            let bedtime = night.bedtime
+            let start = bedtime.addingTimeInterval(-Double(self.night.leadMinutes) * 60)
+            var end = bedtime.addingTimeInterval(Double(self.night.fallbackMinutes) * 60)
+            // An alarm ends the night only when it rings within 16 hours of bedtime.
             if let alarm = nextAlarm(after: bedtime, calendar: calendar)?.date, alarm < bedtime.addingTimeInterval(16 * 3600) {
-                end = alarm.addingTimeInterval(Double(night.offAfterAlarmMinutes) * 60)
+                end = alarm.addingTimeInterval(Double(self.night.offAfterAlarmMinutes) * 60)
             }
             if now >= start, now < end {
-                return bedtime
+                running = night
             }
         }
-        return nil
+        return running
+    }
+
+    /// The bedtime of the night running at `now`, or nil when no night is running.
+    public func nightStart(at now: Date, calendar: Calendar = .current) -> Date? {
+        runningNight(at: now, calendar: calendar)?.bedtime
     }
 
     /// The phase and level the night asks for at `now`, or nil when no night is running.
     public func target(at now: Date, calendar: Calendar = .current) -> (phase: NightPhase, level: Int)? {
-        guard let bedtime = nightStart(at: now, calendar: calendar) else { return nil }
-        let minutes = Int((now.timeIntervalSince(bedtime) / 60).rounded(.down))
+        guard let running = runningNight(at: now, calendar: calendar) else { return nil }
+        let minutes = Int((now.timeIntervalSince(running.bedtime) / 60).rounded(.down))
         let phase = night.phase(minutesAfterBedtime: minutes)
-        return (phase, night[phase])
+        return (phase, phase == .bedtime ? bedtimeLevel(for: running.routine) : night[phase])
     }
 }

@@ -405,19 +405,20 @@ public actor SimulatedHub: HubClient {
     /// At each profile's bedtime the Base and speaker do what that profile asked.
     /// They are shared, so the profile whose bedtime came last has the final say.
     private func runBedtimes(since last: Date, now: Date) {
+        // A bedtime long past (the demo bed was not ticking) is not caught up.
+        let last = max(last, now.addingTimeInterval(-5 * 60))
         for profile in stored.snapshot.profiles where profile.isRunning {
-            let bedtime = profile.night.bedtime.date(on: now, calendar: calendar)
-            guard bedtime > last, bedtime <= now else { continue }
-            if profile.base.movesAtBedtime,
-               let preset = stored.snapshot.presets.first(where: { $0.id == profile.base.bedtimePresetID }) {
+            guard let night = profile.nights(near: now, calendar: calendar).last(where: { $0.bedtime > last && $0.bedtime <= now })
+            else { continue }
+            if let presetID = profile.bedtimePresetID(for: night.routine),
+               let preset = stored.snapshot.presets.first(where: { $0.id == presetID }) {
                 stored.snapshot.base.targetHead = preset.head
                 stored.snapshot.base.targetFeet = preset.feet
             }
-            if profile.audio.playsAtBedtime,
-               let soundID = profile.audio.soundID,
-               stored.snapshot.soundscapes.contains(where: { $0.id == soundID }) {
-                stored.snapshot.speaker.playingID = soundID
-                stored.snapshot.speaker.stopsAt = profile.audio.timerMinutes.map { now.addingTimeInterval(Double($0) * 60) }
+            if let sound = profile.bedtimeSound(for: night.routine),
+               stored.snapshot.soundscapes.contains(where: { $0.id == sound.soundID }) {
+                stored.snapshot.speaker.playingID = sound.soundID
+                stored.snapshot.speaker.stopsAt = sound.timerMinutes.map { now.addingTimeInterval(Double($0) * 60) }
             }
         }
     }
