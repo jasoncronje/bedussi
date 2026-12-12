@@ -142,19 +142,10 @@ struct TemperatureSection: View {
                 ForEach(NightPhase.allCases) { phase in
                     let isOn = phase == activePhase
                     let level = isOn && state.isOn ? shown : profile.night[phase]
-                    VStack(spacing: 8) {
+                    TonightColumn(title: phase.name, isActive: isOn) {
                         Text(unit.formatted(level: level))
-                            .font(.numeral(26))
-                            .foregroundStyle(isOn ? Theme.ink : Theme.dim)
                             .contentTransition(.numericText(value: Double(level)))
-                        Rectangle()
-                            .fill(isOn ? Theme.ink : Theme.line)
-                            .frame(height: 3)
-                        Text(phase.name)
-                            .font(.subheadline)
-                            .foregroundStyle(isOn ? Theme.ink : Theme.dim)
                     }
-                    .frame(maxWidth: .infinity)
                 }
             }
             .animation(.smooth(duration: 0.35), value: activePhase)
@@ -201,5 +192,30 @@ extension NightStart.Reason {
         case .turnedOn: "turned on and in bed"
         case .inBed: "in bed"
         }
+    }
+}
+
+struct TonightColumn<Value: View>: View {
+    let title: String
+    var isActive = false
+    @ViewBuilder var value: Value
+
+    var body: some View {
+        VStack(spacing: 8) {
+            value
+                .font(.numeral(26))
+                .lineLimit(1)
+                .minimumScaleFactor(0.65)
+                .frame(minHeight: 32)
+            Rectangle()
+                .fill(isActive ? Theme.ink : Theme.line)
+                .frame(height: 3)
+            Text(title)
+                .font(.subheadline)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+        }
+        .foregroundStyle(isActive ? Theme.ink : Theme.dim)
+        .frame(maxWidth: .infinity)
     }
 }

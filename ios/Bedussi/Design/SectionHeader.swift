@@ -19,30 +19,43 @@ struct SectionHeader: View {
 
     var body: some View {
         NavigationLink(value: route) {
-            HStack(spacing: 8) {
-                Image(systemName: symbol)
-                    .font(.callout.weight(.medium))
-                    .foregroundStyle(Theme.dim)
-                    .frame(width: 19)
-                    .accessibilityHidden(true)
-                Text(title)
-                    .font(.callout.weight(.semibold))
-                    .foregroundStyle(Theme.ink)
-                Spacer()
-                if let status {
-                    Text(status)
-                        .font(.footnote)
-                        .foregroundStyle(Theme.dim)
-                }
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(Theme.faint)
-            }
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .contentShape(.rect)
+            SectionHeaderLabel(title: title, symbol: symbol, status: status)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(status.map { "\(title), \($0)" } ?? title)
         .accessibilityAddTraits(.isHeader)
+    }
+}
+
+struct SectionHeaderLabel: View {
+    let title: String
+    let symbol: String
+    let status: String?
+    var showsChevron = true
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: symbol)
+                .font(.callout.weight(.medium))
+                .foregroundStyle(Theme.dim)
+                .frame(width: 19)
+                .accessibilityHidden(true)
+            Text(title)
+                .font(.callout.weight(.semibold))
+                .foregroundStyle(Theme.ink)
+            Spacer()
+            if let status {
+                Text(status)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.dim)
+            }
+            if showsChevron {
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(Theme.faint)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .contentShape(.rect)
     }
 }

@@ -80,59 +80,56 @@ struct BedtimeView: View {
         let audio = profile.bedtimeSound(for: routine)
         let preset = profile.bedtimePresetID(for: routine)
 
-        return VStack(spacing: 0) {
-            WeekdayRow(weekdays: [day]) { selected = $0 }
-            let preview = VStack(spacing: 0) {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(calendar.isDate(date, inSameDayAs: now) ? "Tonight" : "\(day.name()) night")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(Theme.dim)
-                    BedtimeClock(time: time)
-                    if let routine {
-                        HStack(spacing: 5) {
-                            Text(routine.title)
-                            Image(systemName: "chevron.right").font(.caption.bold())
-                        }
-                        .font(.body.weight(.semibold))
-                    }
-                }
-                .padding(.leading, 4)
-                .padding(.vertical, 18)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                HStack(spacing: 0) {
-                    summary(.temperature, unit.formatted(level: profile.bedtimeLevel(for: routine)))
-                    if store.movesBaseBySchedule && !snapshot.presets.isEmpty {
-                        Divider().frame(height: 44)
-                        summary(.elevation, snapshot.presetTitle(preset))
-                    }
-                    if !snapshot.soundscapes.isEmpty {
-                        Divider().frame(height: 44)
-                        summary(.audio, snapshot.audioTitle(audio))
-                    }
-                }
-                .padding(.bottom, 16)
-            }
-            if let routine {
-                Button { editing = routine } label: {
-                    preview.contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-            } else {
-                preview
-            }
-        }
-        .foregroundStyle(Theme.ink)
-    }
+        let title = calendar.isDate(date, inSameDayAs: now) ? "Tonight" : "\(day.name()) night"
+        let level = profile.bedtimeLevel(for: routine)
 
-    private func summary(_ setting: BedtimeSetting, _ value: String) -> some View {
-        VStack(spacing: 8) {
-            setting.icon
-            Text(value).font(.subheadline).multilineTextAlignment(.center)
+        return VStack(spacing: 12) {
+            WeekdayRow(weekdays: [day]) { selected = $0 }
+            Panel {
+                let preview = VStack(spacing: 0) {
+                    SectionHeaderLabel(title: title, symbol: "moon", status: time.text, showsChevron: routine != nil)
+                    HStack(alignment: .top, spacing: 12) {
+                        TonightColumn(title: "Temperature") {
+                            Text(unit.formatted(level: level))
+                        }
+                        if store.movesBaseBySchedule && !snapshot.presets.isEmpty {
+                            TonightColumn(title: "Elevation") {
+                                Text(snapshot.presetTitle(preset))
+                            }
+                        }
+                        if !snapshot.soundscapes.isEmpty {
+                            TonightColumn(title: "Audio") {
+                                Text(snapshot.bedtimeSoundName(audio))
+                            }
+                        }
+                    }
+                    .padding(.bottom, 12)
+                    if routine != nil || audio != nil {
+                        HStack {
+                            if let routine { Text(routine.title) }
+                            Spacer()
+                            if let audio {
+                                Text(snapshot.audioTitle(audio))
+                                    .multilineTextAlignment(.trailing)
+                            }
+                        }
+                        .font(.footnote)
+                        .foregroundStyle(Theme.dim)
+                        .padding(.bottom, 12)
+                    }
+                }
+                if let routine {
+                    Button { editing = routine } label: {
+                        preview.contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Edits this routine")
+                } else {
+                    preview
+                }
+            }
         }
-        .frame(maxWidth: .infinity)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(setting.rawValue)
-        .accessibilityValue(value)
+        .padding(.bottom, profile.bedtimeRoutines.isEmpty ? 12 : 0)
     }
 
     private func routineRow(_ routine: BedtimeRoutine) -> some View {
