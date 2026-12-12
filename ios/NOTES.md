@@ -168,8 +168,8 @@ Checked on the Bedussi Duo simulator, demo bed, dark and light: the Bed screen's
 
 Checked: 103 BedussiKit tests (5 new in `NightStartTests`: the command, docs/API.md's state, unknown values, tonight's early start, the hub's phase over the clock's). On the Bedussi Duo 2 simulator, demo bed, light: the line on the Tonight card with Bedtime highlighted, the Labs switch on and off. Not checked: dark mode, the real hub's stages on screen (needs a night).
 
-## Bedtime routines (2026-12-12, in progress)
+## Bedtime routines (2026-12-12)
 
-- Done: hub runs `routines` (docs/API.md, Bedtime routines); BedussiKit has `BedtimeRoutine`, `Profile.routines` and the per-night lookups; the simulated hub follows them.
-- Left: SwiftUI screens from mockup J (`design/mockups/j-bedtime-routines.png`) once Jason approves it, then a simulator check and the phone. Android/web and MCP are a separate Todoist task.
-- Next step: build the Bedtime page (week strip, routine list, usual bedtime) and the routine editor; the Bed screen's Bedtime row opens it.
+- The Bedtime row (Bed and Temperature screens) opens `BedtimeView`: week strip, routines, usual bedtime. `RoutineEditor` edits one. Jason chose this over mockup J's new Tonight panel.
+- Hub runs `routines` (docs/API.md, Bedtime routines). A hub without that code keeps the field but does not run it.
+- Left: deploy the hub, phone install, Android/web and MCP (separate Todoist task).
