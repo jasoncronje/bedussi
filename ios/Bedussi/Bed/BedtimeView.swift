@@ -87,15 +87,14 @@ struct BedtimeView: View {
             WeekdayRow(weekdays: [day]) { selected = $0 }
             Panel {
                 let preview = VStack(spacing: 0) {
-                    SectionHeaderLabel(title: title, symbol: "moon", showsChevron: routine != nil) {
-                        Text(time.text)
-                            .font(.numeral(32, weight: .semibold))
-                            .foregroundStyle(Theme.ink)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                            .layoutPriority(1)
-                    }
-                    .padding(.bottom, 8)
+                    SectionHeaderLabel(title: title, symbol: "moon", showsChevron: routine != nil)
+                    Text(time.text)
+                        .font(.numeral(32, weight: .semibold))
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                        .frame(maxWidth: .infinity)
+                        .padding(.bottom, 16)
                     HStack(alignment: .top, spacing: 12) {
                         TonightColumn(title: "Temperature") {
                             Text(unit.formatted(level: level))
