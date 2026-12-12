@@ -5,12 +5,28 @@ struct SectionHeader: View {
     let title: String
     let route: Route
 
+    private var symbol: String {
+        switch route {
+        case .temperature: "moon"
+        case .alarms: "alarm"
+        case .elevation: "bed.double"
+        case .audio: "waveform"
+        default: "person.2"
+        }
+    }
+
     var body: some View {
         NavigationLink(value: route) {
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
+                Image(systemName: symbol)
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(Theme.dim)
+                    .frame(width: 19)
+                    .accessibilityHidden(true)
                 Text(title)
-                    .font(.headline)
+                    .font(.callout.weight(.semibold))
                     .foregroundStyle(Theme.ink)
+                Spacer()
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(Theme.faint)
