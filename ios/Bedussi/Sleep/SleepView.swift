@@ -1,7 +1,8 @@
 import BedussiKit
 import SwiftUI
 
-/// One profile's nights: a week of days, time in bed, then what was measured.
+/// One profile's nights: a week of days, time in bed, what was measured,
+/// then the day's nights and naps to fix by hand.
 struct SleepView: View {
     let snapshot: HubSnapshot
     let profile: Profile
@@ -9,8 +10,18 @@ struct SleepView: View {
     @State private var selectedID: String?
     @Environment(BedStore.self) private var store
 
+    /// The last seven days with a night. A day the hub has a night session
+    /// for but no summary (NetworkHub.nights returns none yet) still gets
+    /// one, without measurements, so it can be seen and fixed.
     private var nights: [NightSummary] {
-        Array((store.nights[profile.id] ?? []).prefix(7).reversed())
+        let summaries = store.nights[profile.id] ?? []
+        let calendar = Calendar.current
+        let covered = Set(summaries.map { calendar.startOfDay(for: $0.bedOut) })
+        let fromSessions = store.sessions
+            .filter { $0.kind == .night && !$0.deleted && $0.who.belongs(to: profile.zone) }
+            .filter { !covered.contains($0.wakeDay()) }
+            .map { NightSummary(id: "session-\($0.id)", side: profile.zone.profileSide, bedIn: $0.bedIn, bedOut: $0.bedOut, samples: []) }
+        return Array((summaries + fromSessions).sorted { $0.bedOut > $1.bedOut }.prefix(7).reversed())
     }
 
     var body: some View {
@@ -66,6 +77,8 @@ struct SleepView: View {
                     .foregroundStyle(Theme.dim)
                     .padding(.bottom, 28)
 
+                // A night known only from its session has nothing measured to show.
+                if !night.id.hasPrefix("session-") {
                 Panel {
                 // Movement only where it was measured: not on imported nights or older hubs.
                 let shown = Metric.allCases.filter { $0 != .movement || night.averageMovement != nil }
@@ -78,23 +91,16 @@ struct SleepView: View {
                     .buttonStyle(.plain)
                 }
                 }
+                }
             } else {
                 Text("No nights yet")
                     .foregroundStyle(Theme.dim)
                     .padding(.top, 120)
                     .padding(.bottom, 80)
             }
-            // Also with no nights: a nap, or a night the bed missed, is in there.
-            if store.hasSessions {
-                Panel {
-                    NavigationLink(value: Route.sessions) {
-                        Row(title: "Nights and naps", subtitle: "Fix what the bed got wrong", icon: "list.bullet", showsLine: false) {
-                            RowValue()
-                        }
-                    }
-                    .buttonStyle(.plain)
-                }
-                .padding(.top, 16)
+            // The day's nights and naps, to fix where the bed got it wrong.
+            if let night, store.hasSessions {
+                DaySessions(profile: profile, day: Calendar.current.startOfDay(for: night.bedOut))
             }
         }
         .task(id: "\(profile.id)-\(profile.zone.profileSide)") {
@@ -102,6 +108,7 @@ struct SleepView: View {
         }
         .task {
             await store.loadSessionSettings()
+            await store.loadSessions()
         }
     }
 }

@@ -6,9 +6,8 @@ enum Route: Hashable {
     case audio
     case metric(Metric, nightID: String)
     case labels
-    /// The profile's nights and naps, to fix by hand.
-    case sessions
-    case session(Int64)
+    /// Sessions deleted by hand, to bring back.
+    case deletedSessions
     case sessionSettings
     case settingsStatus
     case settingsData

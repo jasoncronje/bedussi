@@ -48,23 +48,17 @@ struct DataSettingsView: View {
         @Bindable var admin = admin
 
         Screen(title: "Data") {
-            if store.hasSessions || store.canImport {
+            if store.hasSessions {
                 SectionLabel("Sleep")
                 Panel {
-                    if store.hasSessions {
-                        NavigationLink(value: Route.sessionSettings) {
-                            Row(title: "Sleep sessions", subtitle: "What counts as a night or a nap", showsLine: false) {
-                                RowValue()
-                            }
+                    NavigationLink(value: Route.sessionSettings) {
+                        Row(title: "Sleep sessions", subtitle: "What counts as a night or a nap", showsLine: false) {
+                            RowValue()
                         }
                     }
-                    if store.canImport {
-                        Button {
-                            isImporting = true
-                        } label: {
-                            Row(title: "Import Eight Sleep history", showsLine: store.hasSessions) {
-                                RowValue()
-                            }
+                    NavigationLink(value: Route.deletedSessions) {
+                        Row(title: "Deleted nights", subtitle: "Bring back what you deleted") {
+                            RowValue()
                         }
                     }
                 }
@@ -72,6 +66,15 @@ struct DataSettingsView: View {
 
             SectionLabel("Your data")
             Panel {
+                if store.canImport {
+                    Button {
+                        isImporting = true
+                    } label: {
+                        Row(title: "Import Eight Sleep history", showsLine: false) {
+                            RowValue()
+                        }
+                    }
+                }
                 Button {
                     Task {
                         isExporting = true
@@ -79,7 +82,7 @@ struct DataSettingsView: View {
                         if let url = await admin.export() { exportFile = ExportFile(url: url) }
                     }
                 } label: {
-                    Row(title: "Export data", subtitle: "One SQLite file", showsLine: false) {
+                    Row(title: "Export data", subtitle: "One SQLite file", showsLine: store.canImport) {
                         if isExporting { ProgressView() } else { RowValue() }
                     }
                 }
@@ -139,14 +142,17 @@ struct LabsSettingsView: View {
     var body: some View {
         Screen(title: "Labs") {
             Footnote("These may change or stop working.")
-                .padding(.bottom, 10)
-            Panel {
-                if let endel = snapshot.speaker.endel {
+            if let endel = snapshot.speaker.endel {
+                SectionLabel("Speaker")
+                Panel {
                     SwitchRow(isOn: Binding(get: { endel }, set: { store.send(.setEndel($0)) }), title: "Endel soundscapes", subtitle: "Endel Sleep and Rainy Outside on the speaker. Unofficial.", showsLine: false)
                 }
-                if store.hasLabels {
+            }
+            if store.hasLabels {
+                SectionLabel("Presence")
+                Panel {
                     NavigationLink(value: Route.labels) {
-                        Row(title: "In-bed labels", subtitle: "Test bed occupancy detection", showsLine: snapshot.speaker.endel != nil) {
+                        Row(title: "In-bed labels", subtitle: "Test bed occupancy detection", showsLine: false) {
                             RowValue()
                         }
                     }
