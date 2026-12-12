@@ -1,6 +1,6 @@
 # iOS app: where it stands
 
-Updated 2026-12-08.
+Updated 2026-12-11.
 
 ## Done
 
@@ -134,3 +134,18 @@ BedussiKit: `DailyPrime` (enabled, time, last result), `HubSnapshot.dailyPrime`,
 
 Checked: 74 BedussiKit tests (the command's JSON, the state from docs/API.md, an unknown outcome, the demo bed). On the Bedussi Duo simulator, demo bed, dark and light (`design/screens/settings-daily-prime-*`): the rows, a new time from the wheel, switching it off. The same run looked at degrees after the formula change: °C on the Bed screen (27.0° / 21.0° / 27.0° tonight, half-degree steps both ways), °F (81° / 70° / 81°), and the tap gesture amounts (1.8 °C warmer, 1.2 °C cooler). Not checked: against the real hub (it would change the bed's setting), the shadow-mode and offline wording, a result from another day.
 
+## Nights and naps: edits, settings, rebuild (2026-12-11)
+
+The app reads and corrects the hub's sleep sessions ([API.md](../docs/API.md) "Sleep sessions", "Session settings", "Hand edits", "Rebuilds and hindsight"; [SESSIONS.md](../docs/SESSIONS.md)).
+
+- Sleep → "Nights and naps" (`Sleep/SessionsView.swift`): the profile's nights and naps by the day they ended, newest first, and a "Deleted" section at the bottom with "Bring back". The row also shows under "No nights yet". The sliders button opens the settings.
+- A night or nap (`Sleep/SessionView.swift`): time in bed, "Counts as" Night / Nap, "Got in" and "Got out" on a date and time wheel (`Design/MomentSheet.swift`, kept inside the hub's rules: out after in, not in the future). Once edited it says "Edited by hand" and shows what the bed saw with "Put back", which sends the original kind and times. "Delete this night" asks first; the entry then sits under Deleted.
+- Settings → The bed → "Sleep sessions" (`Settings/SessionSettingsView.swift`): shortest night or nap, how long a night is at least, longest time out of bed (`Design/DurationSheet.swift`, hours and minutes inside the hub's ranges); "From now on" or "Rebuild the past too"; bed mode (Automatic or one of the modes, asks first because it changes whose time counts); "Rebuild the past" with a confirm, "Rebuilding" while it runs (polled every 1.5 s) and the last run's time, reason and counts, or its error.
+- All calls go through `BedStore` (`loadSessions`, `editSession`, `changeSessionSettings`, `rebuildSessions`, `loadSessionSettings`). `hasSessions` is false until `GET /v1/sessions/settings` answers, so every row hides on a hub without these routes (404 or 405 becomes `HubError.notFound`). Controls are disabled offline. After an edit or a finished rebuild the Sleep screen's nights reload.
+- BedussiKit (commit 56bc6d61): `SleepSession`, `SessionEdit`, `SessionSettings`, `BedModeSetting`, `SessionRebuild`, `SessionSettingsState`, `SessionSettingsChange`, six `HubClient` calls, `NetworkHub+Sessions.swift`. The demo bed (`DemoSessions.swift`) keeps its nights and naps as sessions, applies edits under the hub's rules, keeps deleted ones, and runs a four-second rebuild that leaves edited and deleted entries alone.
+
+Checked: 91 BedussiKit tests (`swift test -j 3`), 17 of them new: the JSON examples from docs/API.md, the 404/405/409 answers, what an edit and a settings change send, the demo bed's edits, delete and bring back, settings, rebuild. On the Bedussi Duo simulator, demo bed, dark and light (`design/screens/sleep-sessions-row-*`, `sessions-*`, `session-*`): the Sleep row, the list, flipping a night to a nap, moving "Got in" by an hour (time in bed followed), "Put back", the delete confirm, the Deleted section and "Bring back", the settings screen, the duration wheel, a rule change with "Rebuild the past too" starting a rebuild, the bed mode menu and its confirm, the rebuild confirm, "Rebuilding" and the finished line.
+
+Not checked: any of it against the real hub (edits, settings and a rebuild change its stored history; filed in Todoist for the owner), the offline state and the hidden rows on an older hub (neither is reachable on the demo bed; the 404/405 mapping has a unit test), a failed rebuild's line on screen.
+
+Still open: `NetworkHub.nights(for:)` returns none of the hub's own nights, so on a real hub the Sleep screen's hero and charts stay empty while "Nights and naps" lists what `/v1/sessions` has.
