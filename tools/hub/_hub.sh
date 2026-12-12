@@ -22,6 +22,22 @@ refuse_if_free_sleep() {
   fi'
 }
 
+# Remote shell: lock_root PART puts the eMMC root at $LOWER back to read-only.
+# Right after a write, `mount -o remount,ro` can fail with "mount point is
+# busy" for a moment (seen 2026-12-12; it worked by hand later), so it retries
+# for 10 s. If it still fails it warns and carries on: the root goes back to
+# read-only at the next reboot. Never stops the calling script.
+LOCK_ROOT='lock_root() {
+  sync
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    if mount -o remount,ro $LOWER 2>/dev/null; then blockdev --setro "$1"; return 0; fi
+    sleep 1
+  done
+  echo "warning: $LOWER is still read-write (busy); it goes back to read-only at the next reboot." >&2
+  echo "  To retry: mount -o remount,ro $LOWER && blockdev --setro $1" >&2
+  return 0
+}'
+
 # Make Bedussi survive a reboot (docs/notes/storage.md). The Pod's / and
 # /persistent are overlays on a RAM pool, so:
 # - /persistent/bedussi is bind-mounted from the card (persistent-bedussi.mount),
@@ -50,9 +66,11 @@ persist_hub() {
     if [ -d $LOWER/etc/systemd/system ] && ! same $LOWER/etc/systemd/system; then
       dev=$(awk -v m=$LOWER "\$5 == m {print \$3}" /proc/self/mountinfo)
       part=/dev/$(sed -n "s/^DEVNAME=//p" /sys/dev/block/$dev/uevent)
+'"$LOCK_ROOT"'
+      trap "lock_root $part" EXIT  # relock even if the copy fails
       blockdev --setrw "$part"; mount -o remount,rw $LOWER
-      put $LOWER/etc/systemd/system; sync
-      mount -o remount,ro $LOWER; blockdev --setro "$part"
+      put $LOWER/etc/systemd/system
+      trap - EXIT; lock_root "$part"
       echo "boot units written to the eMMC root ($part)"
     fi
     put /etc/systemd/system

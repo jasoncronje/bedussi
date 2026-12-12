@@ -18,9 +18,11 @@ ssh_hub "
   if [ -e \$LOWER/etc/systemd/system/bedussi-hub.service ]; then
     dev=\$(awk -v m=\$LOWER '\$5 == m {print \$3}' /proc/self/mountinfo)
     part=/dev/\$(sed -n 's/^DEVNAME=//p' /sys/dev/block/\$dev/uevent)
+$LOCK_ROOT
+    trap \"lock_root \$part\" EXIT  # relock even if a removal fails
     blockdev --setrw \$part; mount -o remount,rw \$LOWER
-    for u in \$units; do rm -f \$LOWER/etc/systemd/system/\$u; done; sync
-    mount -o remount,ro \$LOWER; blockdev --setro \$part
+    for u in \$units; do rm -f \$LOWER/etc/systemd/system/\$u; done
+    trap - EXIT; lock_root \$part
   fi
   for u in \$units; do rm -f /etc/systemd/system/\$u; done
   systemctl daemon-reload
