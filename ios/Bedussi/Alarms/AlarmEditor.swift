@@ -27,12 +27,7 @@ struct AlarmEditor: View {
     var body: some View {
         NavigationStack {
             Screen {
-                DatePicker("Time", selection: $date, displayedComponents: .hourAndMinute)
-                    .datePickerStyle(.wheel)
-                    .labelsHidden()
-
-                WeekdayRow(weekdays: $alarm.weekdays)
-                    .padding(.top, 8)
+                SchedulePicker(date: $date, weekdays: $alarm.weekdays)
                     .padding(.bottom, 24)
 
                 Panel {

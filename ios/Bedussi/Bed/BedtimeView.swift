@@ -31,43 +31,30 @@ struct BedtimeView: View {
     @Environment(BedStore.self) private var store
 
     var body: some View {
-        Screen(title: "Bedtime", isClear: true) {
+        Screen(title: "Bedtime", mood: .cool) {
             TimelineView(.everyMinute) { context in
                 nightPreview(now: context.date)
             }
-            Divider()
-            Text("Routines")
-                .font(.title2.bold())
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, 24)
-                .padding(.bottom, 12)
-            VStack(spacing: 0) {
+            if !profile.bedtimeRoutines.isEmpty {
+                SectionLabel("Routines")
                 ForEach(profile.bedtimeRoutines) { routine in
                     routineRow(routine)
-                    Divider()
                 }
-                Button(action: addRoutine) {
-                    Label("Add routine", systemImage: "plus")
-                        .font(.body.weight(.medium))
-                        .frame(maxWidth: .infinity, minHeight: 56)
-                        .contentShape(.rect)
-                }
-                .foregroundStyle(BedtimeStyle.accent)
             }
-            .bedtimePanel()
-            Button { isPickingUsual = true } label: {
-                Row(title: "Usual bedtime", subtitle: "When no routine runs", showsLine: false) {
-                    RowValue(profile.night.bedtime.text)
+            Panel {
+                Button { isPickingUsual = true } label: {
+                    Row(title: "Usual bedtime", subtitle: "When no routine runs", showsLine: false) {
+                        RowValue(profile.night.bedtime.text)
+                    }
                 }
-                .padding(.vertical, 14)
-                .padding(.horizontal, 4)
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
         }
-        .background(BedtimeStyle.ground.ignoresSafeArea())
-        .toolbarBackground(.hidden, for: .navigationBar)
-        .toolbarColorScheme(.dark, for: .navigationBar)
-        .environment(\.colorScheme, .dark)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Add routine", systemImage: "plus", action: addRoutine)
+            }
+        }
         .sheet(item: $editing) { routine in
             RoutineEditor(snapshot: snapshot, profile: profile, routine: routine)
         }
@@ -94,12 +81,12 @@ struct BedtimeView: View {
         let preset = profile.bedtimePresetID(for: routine)
 
         return VStack(spacing: 0) {
-            BedtimeDays(selection: [day], multiple: false) { selected = $0 }
+            WeekdayRow(weekdays: [day]) { selected = $0 }
             Button { editNight(routine) } label: {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(calendar.isDate(date, inSameDayAs: now) ? "Tonight" : "\(day.name()) night")
                         .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.white.opacity(0.85))
+                        .foregroundStyle(Theme.dim)
                     BedtimeClock(time: time)
                     HStack(spacing: 5) {
                         Text(routine?.title ?? "Usual bedtime")
@@ -108,7 +95,7 @@ struct BedtimeView: View {
                     .font(.body.weight(.semibold))
                 }
                 .padding(.leading, 4)
-                .padding(.vertical, 28)
+                .padding(.vertical, 18)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(.rect)
             }
@@ -124,17 +111,11 @@ struct BedtimeView: View {
                     summary(.audio, snapshot.audioTitle(audio))
                 }
             }
-            .padding(.bottom, 22)
+            .padding(.bottom, 16)
             .contentShape(.rect)
             .onTapGesture { editNight(routine) }
         }
-        .foregroundStyle(.white)
-        .background(alignment: .top) {
-            BedtimeSky()
-                .padding(.horizontal, -16)
-                .padding(.top, -130)
-                .frame(height: 235)
-        }
+        .foregroundStyle(Theme.ink)
     }
 
     private func editNight(_ routine: BedtimeRoutine?) {
@@ -153,20 +134,9 @@ struct BedtimeView: View {
     }
 
     private func routineRow(_ routine: BedtimeRoutine) -> some View {
-        HStack {
-            Button { editing = routine } label: {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(routine.title).font(.headline)
-                    Text("\(routine.daysText) · \(routine.bedtime.text)")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, minHeight: 76, alignment: .leading)
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .accessibilityHint("Edit routine")
+        let detail = routine.name.isEmpty ? routine.daysText : "\(routine.name) · \(routine.daysText)"
+        return ScheduleCard(time: routine.bedtime, detail: detail, isEnabled: routine.isEnabled,
+                            hint: "Edits this routine", edit: { editing = routine }) {
             Toggle(routine.title, isOn: Binding(get: { routine.isEnabled }, set: { enabled in
                 var changed = routine
                 changed.isEnabled = enabled
@@ -178,8 +148,6 @@ struct BedtimeView: View {
                     save(changed)
                 }
             }))
-            .labelsHidden()
-            .tint(Theme.cool)
             .confirmationDialog("Enable \(routine.title)?", isPresented: Binding(
                 get: { enabling?.id == routine.id },
                 set: { if !$0 { enabling = nil } }

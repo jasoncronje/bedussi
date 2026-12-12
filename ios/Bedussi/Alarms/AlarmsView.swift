@@ -17,37 +17,16 @@ struct AlarmsView: View {
                     .padding(.top, 120)
             }
             ForEach(profile.alarms) { alarm in
-                Panel {
-                    HStack {
-                        Button {
-                            editing = alarm
-                        } label: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(alarm.time.text)
-                                    .font(.numeral(44))
-                                    .foregroundStyle(alarm.isEnabled ? Theme.ink : Theme.faint)
-                                Text(detail(alarm))
-                                    .font(.subheadline)
-                                    .foregroundStyle(Theme.dim)
+                ScheduleCard(time: alarm.time, detail: detail(alarm), isEnabled: alarm.isEnabled,
+                             hint: "Edits this alarm", edit: { editing = alarm }) {
+                    Toggle("Alarm at \(alarm.time.text)", isOn: Binding(get: { alarm.isEnabled }, set: { isOn in
+                        store.save(profile) { profile in
+                            if let index = profile.alarms.firstIndex(where: { $0.id == alarm.id }) {
+                                profile.alarms[index].isEnabled = isOn
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(.rect)
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityHint("Edits this alarm")
-                        Toggle("Alarm at \(alarm.time.text)", isOn: Binding(get: { alarm.isEnabled }, set: { isOn in
-                            store.save(profile) { profile in
-                                if let index = profile.alarms.firstIndex(where: { $0.id == alarm.id }) {
-                                    profile.alarms[index].isEnabled = isOn
-                                }
-                            }
-                        }))
-                        .labelsHidden()
-                        .tint(Theme.cool)
-                    }
-                    .padding(.vertical, 12)
+                    }))
                 }
-                .padding(.bottom, 12)
             }
         }
         .toolbar {

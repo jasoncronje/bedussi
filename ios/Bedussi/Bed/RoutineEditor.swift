@@ -5,13 +5,19 @@ struct RoutineEditor: View {
     let snapshot: HubSnapshot
     let profile: Profile
 
-    @State var routine: BedtimeRoutine
-    @State private var setting: BedtimeSetting?
-    @State private var pickingTime = false
+    @State private var routine: BedtimeRoutine
+    @State private var date: Date
     @State private var confirmingDelete = false
     @AppStorage(SettingsKey.temperatureUnit) private var unit = TemperatureUnit.scale
     @Environment(BedStore.self) private var store
     @Environment(\.dismiss) private var dismiss
+
+    init(snapshot: HubSnapshot, profile: Profile, routine: BedtimeRoutine) {
+        self.snapshot = snapshot
+        self.profile = profile
+        _routine = State(initialValue: routine)
+        _date = State(initialValue: routine.bedtime.date(on: .now))
+    }
 
     private var isNew: Bool {
         !profile.bedtimeRoutines.contains { $0.id == routine.id }
@@ -24,135 +30,90 @@ struct RoutineEditor: View {
 
     var body: some View {
         NavigationStack {
-            Screen(isClear: true) {
-                HStack {
-                    Text("Name").foregroundStyle(.secondary)
-                    TextField("Routine name", text: $routine.name)
-                        .multilineTextAlignment(.trailing)
-                        .fontWeight(.semibold)
-                        .submitLabel(.done)
-                }
-                .frame(minHeight: 62)
-                .bedtimePanel()
-
-                Button { pickingTime = true } label: {
-                    HStack {
-                        BedtimeClock(time: routine.bedtime)
-                        Image(systemName: "chevron.down").foregroundStyle(.secondary)
-                    }
-                    .padding(.vertical, 22)
-                    .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint("Change bedtime")
-
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Repeat").foregroundStyle(.secondary)
-                    BedtimeDays(selection: routine.weekdays, multiple: true) { day in
-                        if routine.weekdays.contains(day) {
-                            routine.weekdays.remove(day)
-                        } else {
-                            routine.weekdays.insert(day)
-                        }
-                    }
-                    let moves = profile.bedtimeRoutines.moves(for: routine)
-                    if routine.weekdays.isEmpty {
-                        Text("Select at least one night.").font(.footnote).foregroundStyle(.secondary)
-                    } else if !moves.isEmpty {
-                        Text(moves).font(.footnote).foregroundStyle(.orange)
-                    }
+            Screen {
+                SchedulePicker(date: $date, weekdays: $routine.weekdays)
+                let moves = profile.bedtimeRoutines.moves(for: routine)
+                if routine.weekdays.isEmpty {
+                    Text("Select at least one night.").font(.footnote).foregroundStyle(Theme.dim)
+                } else if !moves.isEmpty {
+                    Text(moves).font(.footnote).foregroundStyle(Theme.dim)
                 }
 
-                Text("At bedtime")
-                    .font(.title3.bold())
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.top, 28)
-                    .padding(.bottom, 12)
-                VStack(spacing: 0) {
+                Panel {
+                    Row(title: "Name", showsLine: false) {
+                        TextField("Routine name", text: $routine.name)
+                            .multilineTextAlignment(.trailing)
+                            .submitLabel(.done)
+                    }
                     option(.temperature, value: temperature)
                     if !snapshot.presets.isEmpty && store.movesBaseBySchedule {
-                        Divider()
                         option(.elevation, value: snapshot.presetTitle(routine.basePresetID))
                     }
                     if !snapshot.soundscapes.isEmpty {
-                        Divider()
                         option(.audio, value: snapshot.audioTitle(routine.audio))
                     }
                 }
-                .bedtimePanel()
+                .buttonStyle(.plain)
+                .padding(.top, 24)
 
                 if !isNew {
-                    Button("Delete routine", role: .destructive) { confirmingDelete = true }
-                        .padding(.top, 28)
+                    Panel {
+                        Button(role: .destructive) {
+                            confirmingDelete = true
+                        } label: {
+                            Text("Delete routine")
+                                .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                                .contentShape(.rect)
+                        }
                         .confirmationDialog("Delete this routine?", isPresented: $confirmingDelete, titleVisibility: .visible) {
                             Button("Delete", role: .destructive) {
                                 store.save(profile) { $0.bedtimeRoutines.removeAll { $0.id == routine.id } }
                                 dismiss()
                             }
                         }
+                    }
+                    .padding(.top, 28)
                 }
             }
             .scrollDismissesKeyboard(.interactively)
-            .background(LinearGradient(colors: [Color(red: 0.11, green: 0.14, blue: 0.22), BedtimeStyle.ground],
-                                       startPoint: .top, endPoint: .center).ignoresSafeArea())
-            .navigationTitle(isNew ? "New routine" : "Edit routine")
+            .navigationTitle(isNew ? "New routine" : "Routine")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel", systemImage: "xmark", role: .cancel) { dismiss() }
+                    Button("Cancel", role: .cancel) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save", systemImage: "checkmark", action: save)
+                    Button("Done", action: save)
                         .disabled(routine.weekdays.isEmpty)
-                        .tint(BedtimeStyle.accent)
                 }
             }
-        }
-        .preferredColorScheme(.dark)
-        .sheet(isPresented: $pickingTime) {
-            TimeSheet(title: "Bedtime", time: routine.bedtime) { routine.bedtime = $0 }
-        }
-        .sheet(item: $setting) { field in
-            NavigationStack {
-                Form {
-                    switch field {
-                    case .temperature: temperatureControls
-                    case .elevation:
-                        Picker("Elevation", selection: $routine.basePresetID) {
-                            Text("No move").tag(UUID?.none)
-                            ForEach(snapshot.presets) { preset in
-                                Text(preset.name).tag(Optional(preset.id))
-                            }
-                        }
-                        .pickerStyle(.inline)
-                        .labelsHidden()
-                    case .audio: audioControls
-                    }
-                }
-                .navigationTitle(field.rawValue)
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") { setting = nil }
-                    }
-                }
-            }
-            .presentationDetents([.medium, .large])
         }
     }
 
     private func option(_ field: BedtimeSetting, value: String) -> some View {
-        Button { setting = field } label: {
-            HStack(spacing: 10) {
-                field.icon.frame(width: 24)
-                Text(field.rawValue)
-                Spacer(minLength: 0)
-                RowValue(value).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
+        NavigationLink {
+            Form {
+                switch field {
+                case .temperature: temperatureControls
+                case .elevation:
+                    Picker("Elevation", selection: $routine.basePresetID) {
+                        Text("No move").tag(UUID?.none)
+                        ForEach(snapshot.presets) { preset in
+                            Text(preset.name).tag(Optional(preset.id))
+                        }
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+                case .audio: audioControls
+                }
             }
-            .frame(minHeight: 64)
-            .contentShape(.rect)
+            .scrollContentBackground(.hidden)
+            .background { Ground() }
+            .navigationTitle(field.rawValue)
+            .navigationBarTitleDisplayMode(.inline)
+        } label: {
+            Row(title: field.rawValue) { RowValue(value) }
         }
-        .buttonStyle(.plain)
     }
 
     private var temperatureControls: some View {
@@ -208,6 +169,7 @@ struct RoutineEditor: View {
 
     private func save() {
         var saved = routine
+        saved.bedtime = TimeOfDay(date: date)
         saved.name = saved.name.trimmingCharacters(in: .whitespacesAndNewlines)
         store.save(profile) { $0.bedtimeRoutines.apply(saved) }
         dismiss()
