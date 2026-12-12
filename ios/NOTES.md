@@ -172,4 +172,4 @@ Checked: 103 BedussiKit tests (5 new in `NightStartTests`: the command, docs/API
 
 - The Bedtime row (Bed and Temperature screens) opens `BedtimeView`: week strip, routines, usual bedtime. `RoutineEditor` edits one. Jason chose this over mockup J's new Tonight panel.
 - Hub runs `routines` (docs/API.md, Bedtime routines). A hub without that code keeps the field but does not run it.
-- Left: deploy the hub, phone install, Android/web and MCP (separate Todoist task).
+- Hub deployed and the app installed on the phone (2026-12-12). Left: Android/web and MCP (separate Todoist task).
