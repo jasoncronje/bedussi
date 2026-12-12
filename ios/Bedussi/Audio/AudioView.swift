@@ -37,7 +37,7 @@ struct AudioView: View {
                     if isPlaying {
                         store.send(.stopSound)
                     } else if let shownID {
-                        store.send(.playSound(id: shownID, minutes: profile.audio.minutes))
+                        store.send(.playSound(id: shownID, minutes: profile.audio.timerMinutes))
                     }
                 }
             }
@@ -57,7 +57,7 @@ struct AudioView: View {
             ForEach(snapshot.soundscapes) { sound in
                 let isOn = sound.id == speaker.playingID
                 Button {
-                    store.send(.playSound(id: sound.id, minutes: profile.audio.minutes))
+                    store.send(.playSound(id: sound.id, minutes: profile.audio.timerMinutes))
                 } label: {
                     Row(title: sound.name, showsLine: sound.id != snapshot.soundscapes.first?.id) {
                         if isOn {
@@ -72,13 +72,13 @@ struct AudioView: View {
             }
             Menu {
                 Picker("Stop after", selection: Binding(get: { profile.audio.minutes }, set: { minutes in store.save(profile) { $0.audio.minutes = minutes } })) {
-                    ForEach([15, 30, 45, 60, 120], id: \.self) { minutes in
-                        Text(Countdown.minutesText(minutes)).tag(minutes)
+                    ForEach([15, 30, 45, 60, 120, 0], id: \.self) { minutes in
+                        Text(Countdown.stopAfterText(minutes)).tag(minutes)
                     }
                 }
             } label: {
                 Row(title: "Stop after") {
-                    RowValue(Countdown.minutesText(profile.audio.minutes))
+                    RowValue(Countdown.stopAfterText(profile.audio.minutes))
                 }
             }
             .buttonStyle(.plain)

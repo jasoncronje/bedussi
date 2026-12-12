@@ -3,7 +3,8 @@
 //!
 //! When a running profile's bedtime begins, by the clock or early
 //! (`night_start`), the schedule asks once for its sound, to play until
-//! `minutes` after the night's start. The scheduler thread takes the request
+//! `minutes` after the night's start, or all night when `minutes` is 0
+//! ("Never" in the app: it plays until stopped). The scheduler thread takes the request
 //! ([`Scheduler::take_bedtime_sound`]), checks the profile's side is on
 //! ([`zone_on`]) and hands it to the speaker, which leaves a sound the user
 //! started alone (`Speaker::bedtime`).
@@ -42,8 +43,8 @@ pub struct BedtimeSound {
     /// The profile's sides: one of them must be on.
     pub zone: Zone,
     pub sound: String,
-    /// It plays until here (Unix ms).
-    pub until_ms: i64,
+    /// It plays until here (Unix ms). None plays until stopped.
+    pub until_ms: Option<i64>,
 }
 
 /// What the scheduler keeps about bedtime sounds.
@@ -55,20 +56,20 @@ pub struct Book {
     pending: Option<BedtimeSound>,
 }
 
-/// The sound `p` plays at bedtime and for how long (ms), if it asks for one.
-fn wanted(p: &Profile) -> Option<(String, i64)> {
+/// The sound `p` plays at bedtime and for how long (ms), if it asks for
+/// one. A length of None plays until stopped (`minutes` 0).
+fn wanted(p: &Profile) -> Option<(String, Option<i64>)> {
     let audio = p.extra.get("audio")?;
     if audio.get("playsAtBedtime").and_then(serde_json::Value::as_bool) != Some(true) {
         return None;
     }
     let sound = audio.get("soundID")?.as_str().filter(|s| !s.is_empty())?;
     #[allow(clippy::cast_possible_truncation)]
-    let minutes = audio
-        .get("minutes")
-        .and_then(serde_json::Value::as_f64)
-        .map_or(DEFAULT_MINUTES, |m| m as i64)
-        .clamp(1, i64::from(MAX_MINUTES));
-    Some((sound.to_owned(), minutes * MINUTE_MS))
+    let minutes = audio.get("minutes").and_then(serde_json::Value::as_f64).map_or(DEFAULT_MINUTES, |m| m as i64);
+    if minutes == 0 {
+        return Some((sound.to_owned(), None));
+    }
+    Some((sound.to_owned(), Some(minutes.clamp(1, i64::from(MAX_MINUTES)) * MINUTE_MS)))
 }
 
 /// Whether a side of `zone` is on: this tick's `effects` switch it on, or,
@@ -90,9 +91,9 @@ impl Scheduler {
         if self.sounds.nights.get(&p.id) == Some(&bedtime) {
             return;
         }
-        let asked = BedtimeSound { profile: p.name.clone(), zone: p.zone, sound, until_ms: start + length };
+        let asked = BedtimeSound { profile: p.name.clone(), zone: p.zone, sound, until_ms: length.map(|l| start + l) };
         self.sounds.nights.insert(p.id.clone(), bedtime);
-        if asked.until_ms - now >= MIN_LEFT_MS {
+        if asked.until_ms.is_none_or(|u| u - now >= MIN_LEFT_MS) {
             // One speaker: a later bedtime replaces one not yet taken.
             self.sounds.pending = Some(asked);
         }
@@ -131,7 +132,7 @@ impl Scheduler {
     /// run out.
     pub fn take_bedtime_sound(&mut self, now: i64) -> Option<BedtimeSound> {
         let asked = self.sounds.pending.as_ref()?;
-        if asked.until_ms - now < MIN_LEFT_MS {
+        if asked.until_ms.is_some_and(|u| u - now < MIN_LEFT_MS) {
             self.sounds.pending = None;
             return None;
         }
@@ -166,9 +167,10 @@ mod tests {
     }
 
     /// Ticks at `now` and takes what is due, as the scheduler thread does.
+    /// A sound that plays until stopped ends at `i64::MAX` here.
     fn step(s: &mut Scheduler, now: i64) -> Option<(String, i64)> {
         s.tick(now, LIMITS);
-        s.take_bedtime_sound(now).map(|b| (b.sound, b.until_ms))
+        s.take_bedtime_sound(now).map(|b| (b.sound, b.until_ms.unwrap_or(i64::MAX)))
     }
 
     fn early(p: &Profile, kind: night_start::Kind, at_ms: i64) -> night_start::Event {
@@ -191,7 +193,7 @@ mod tests {
         assert_eq!(step(&mut s, at(7, 21, 59)), None);
         s.tick(at(7, 22, 0), LIMITS);
         let asked = s.take_bedtime_sound(at(7, 22, 0)).unwrap();
-        assert_eq!(asked, BedtimeSound { profile: "Alex".into(), zone: Zone::Left, sound: "ocean".into(), until_ms: at(7, 22, 45) });
+        assert_eq!(asked, BedtimeSound { profile: "Alex".into(), zone: Zone::Left, sound: "ocean".into(), until_ms: Some(at(7, 22, 45)) });
         // Once: not again that night, and again the next.
         assert_eq!(step(&mut s, at(7, 22, 1)), None);
         assert_eq!(step(&mut s, at(8, 21, 59)), None);
@@ -199,11 +201,20 @@ mod tests {
     }
 
     #[test]
+    fn never_plays_all_night_and_is_still_taken_hours_later() {
+        let mut s = with(sleeper("left", Some("ocean"), 0), at(7, 21, 59));
+        // Taken late (an alarm rang first): with no end it is never over.
+        s.tick(at(7, 22, 0), LIMITS);
+        let asked = s.take_bedtime_sound(at(7, 23, 30)).unwrap();
+        assert_eq!(asked.until_ms, None);
+    }
+
+    #[test]
     fn minutes_default_to_thirty_and_are_clamped() {
-        for (minutes, plays) in [(json!(null), 30), (json!(0), 1), (json!(100_000), 720), (json!(20.0), 20)] {
+        for (minutes, plays) in [(json!(null), Some(30)), (json!(0), None), (json!(-5), Some(1)), (json!(100_000), Some(720)), (json!(20.0), Some(20))] {
             let mut p = alex("left");
             p.extra.insert("audio".into(), json!({"playsAtBedtime": true, "soundID": "ocean", "minutes": minutes}));
-            assert_eq!(wanted(&p), Some(("ocean".into(), plays * MINUTE_MS)), "{minutes}");
+            assert_eq!(wanted(&p), Some(("ocean".into(), plays.map(|m| m * MINUTE_MS))), "{minutes}");
         }
     }
 

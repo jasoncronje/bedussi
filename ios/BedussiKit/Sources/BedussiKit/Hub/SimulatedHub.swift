@@ -410,7 +410,7 @@ public actor SimulatedHub: HubClient {
                let soundID = profile.audio.soundID,
                stored.snapshot.soundscapes.contains(where: { $0.id == soundID }) {
                 stored.snapshot.speaker.playingID = soundID
-                stored.snapshot.speaker.stopsAt = now.addingTimeInterval(Double(max(profile.audio.minutes, 1)) * 60)
+                stored.snapshot.speaker.stopsAt = profile.audio.timerMinutes.map { now.addingTimeInterval(Double($0) * 60) }
             }
         }
     }

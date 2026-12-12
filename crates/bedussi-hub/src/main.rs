@@ -396,7 +396,7 @@ fn play_bedtime_sound(
         eprintln!("bedussi-hub: bedtime of {:?}: {why}, so {} does not play", b.profile, b.sound);
         return;
     }
-    let until_ms = u64::try_from(b.until_ms).unwrap_or(0);
+    let until_ms = b.until_ms.map(|u| u64::try_from(u).unwrap_or(0));
     speaker::spawn_bedtime(shared.clone(), speaker.clone(), b.profile, b.sound, until_ms);
 }
 

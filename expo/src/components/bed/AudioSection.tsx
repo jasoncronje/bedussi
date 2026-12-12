@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react';
 import { Animated, StyleSheet, View } from 'react-native';
 
 import { useTheme } from '@/design';
-import { clockText } from '@/design/format';
+import { clockText, timerMinutes } from '@/design/format';
 import { isMockHub } from '@/dev/MockHub';
 
 import { GlassKey } from '../Controls';
@@ -66,7 +66,7 @@ export function AudioSection({ state, profile }: { state: HubState; profile: Pro
             symbol={isPlaying ? 'pause.fill' : 'play.fill'}
             label={isPlaying ? 'Stop' : `Play ${sound.name}`}
             size={56}
-            onPress={() => send(isPlaying ? { type: 'stopSound' } : { type: 'playSound', id: sound.id, minutes: profile.audio?.minutes ?? 30 })}
+            onPress={() => send(isPlaying ? { type: 'stopSound' } : { type: 'playSound', id: sound.id, minutes: timerMinutes(profile.audio?.minutes ?? 30) })}
           />
         ) : null}
       </View>

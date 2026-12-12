@@ -141,6 +141,16 @@ export function minutesText(minutes: number): string {
   return minutes === 0 ? 'Off' : minutes % 60 === 0 ? `${minutes / 60} h` : `${minutes} min`;
 }
 
+/** A sleep timer: "Never" for 0 (plays until stopped), else `minutesText`. */
+export function stopAfterText(minutes: number): string {
+  return minutes === 0 ? 'Never' : minutesText(minutes);
+}
+
+/** The sleep timer to send with `playSound`: 0 ("Never") sends none. */
+export function timerMinutes(minutes: number): number | undefined {
+  return minutes > 0 ? minutes : undefined;
+}
+
 // MARK: Days
 
 /** Calendar weekdays: 1 is Sunday. */

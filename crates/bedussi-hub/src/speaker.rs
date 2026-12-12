@@ -638,21 +638,22 @@ impl Speaker {
         self.start(id, seconds, now_ms, Why::User)
     }
 
-    /// Plays a profile's bedtime sound `id` until `until_ms`, unless it
+    /// Plays a profile's bedtime sound `id` until `until_ms` (None: until
+    /// stopped), unless it
     /// would cut off the user: their own sound plays or waits to come back,
     /// or they played or stopped something since `asked_ms` (when the
     /// bedtime began). An earlier bedtime's sound is replaced. While an
     /// alarm sounds nothing starts ([`Bedtime::Alarm`]).
-    pub fn bedtime(&self, id: &str, until_ms: u64, asked_ms: u64, now_ms: u64) -> Result<Bedtime, String> {
-        let left = until_ms.saturating_sub(now_ms) / 1000;
-        if left < BEDTIME_MIN_S {
+    pub fn bedtime(&self, id: &str, until_ms: Option<u64>, asked_ms: u64, now_ms: u64) -> Result<Bedtime, String> {
+        let left = until_ms.map(|u| u.saturating_sub(now_ms) / 1000);
+        if left.is_some_and(|l| l < BEDTIME_MIN_S) {
             return Ok(Bedtime::Over);
         }
         if let Some(b) = bedtime_blocked(&lock(&self.inner), asked_ms) {
             return Ok(b);
         }
-        let seconds = u32::try_from(left).unwrap_or(u32::MAX);
-        match self.start(id, Some(seconds), now_ms, Why::Bedtime { asked_ms }) {
+        let seconds = left.map(|l| u32::try_from(l).unwrap_or(u32::MAX));
+        match self.start(id, seconds, now_ms, Why::Bedtime { asked_ms }) {
             Ok(()) => Ok(Bedtime::Started),
             // Something started while the speaker connected.
             Err(e) if e == BEDTIME_BLOCKED => Ok(bedtime_blocked(&lock(&self.inner), asked_ms).unwrap_or(Bedtime::Kept)),
@@ -1027,8 +1028,9 @@ const BEDTIME_RETRY: Duration = Duration::from_secs(30);
 
 /// Starts `profile`'s bedtime sound on its own thread, so connecting the
 /// speaker (up to ~15 s) never holds up the scheduler. It plays until
-/// `until_ms`; see [`Speaker::bedtime`] for when it does not start.
-pub fn spawn_bedtime(shared: Arc<Shared>, speaker: Arc<Speaker>, profile: String, sound: String, until_ms: u64) {
+/// `until_ms`, or until stopped when None; see [`Speaker::bedtime`] for when
+/// it does not start.
+pub fn spawn_bedtime(shared: Arc<Shared>, speaker: Arc<Speaker>, profile: String, sound: String, until_ms: Option<u64>) {
     thread::spawn(move || {
         let asked_ms = crate::now_ms();
         for _ in 0..BEDTIME_TRIES {
@@ -1036,7 +1038,7 @@ pub fn spawn_bedtime(shared: Arc<Shared>, speaker: Arc<Speaker>, profile: String
             show(&shared, &speaker);
             match result {
                 Ok(Bedtime::Started) => {
-                    eprintln!("bedussi-hub: bedtime of {profile:?}: playing {sound} until {until_ms}");
+                    eprintln!("bedussi-hub: bedtime of {profile:?}: playing {sound} until {}", until_ms.map_or("stopped".into(), |u| u.to_string()));
                     return;
                 }
                 Ok(Bedtime::Kept) => {
@@ -1231,12 +1233,12 @@ mod tests {
         let s = Speaker::new(&dir);
         // Their sound plays.
         lock(&s.inner).playing = Some(fake("ocean", false));
-        assert_eq!(s.bedtime("pink-noise", 1_800_000, 0, 0), Ok(Bedtime::Kept));
+        assert_eq!(s.bedtime("pink-noise", Some(1_800_000), 0, 0), Ok(Bedtime::Kept));
         assert_eq!(s.view(None).playing_id.as_deref(), Some("ocean"));
         s.halt();
         // It waits to come back after a restart.
         lock(&s.inner).resume = Some(("ocean".into(), None));
-        assert_eq!(s.bedtime("pink-noise", 1_800_000, 0, 0), Ok(Bedtime::Kept));
+        assert_eq!(s.bedtime("pink-noise", Some(1_800_000), 0, 0), Ok(Bedtime::Kept));
         assert_eq!(lock(&s.inner).resume.as_ref().map(|r| r.0.as_str()), Some("ocean"));
         // A hub-started one (an earlier bedtime's) may be replaced.
         let mut g = lock(&s.inner);
@@ -1254,7 +1256,7 @@ mod tests {
         let s = Speaker::new(&dir);
         lock(&s.inner).playing = Some(fake(CHIMES, true));
         lock(&s.inner).alarm = Some(("W1".into(), CHIMES.into()));
-        assert_eq!(s.bedtime("ocean", 1_800_000, 0, 0), Ok(Bedtime::Alarm));
+        assert_eq!(s.bedtime("ocean", Some(1_800_000), 0, 0), Ok(Bedtime::Alarm));
         assert_eq!(s.view(None).playing_id.as_deref(), Some(CHIMES));
         // The alarm is over: nothing in the way.
         s.alarm(None, 0).unwrap();
@@ -1268,7 +1270,7 @@ mod tests {
         // Asked for at 1, still waiting for the speaker; then stopSound.
         assert_eq!(bedtime_blocked(&lock(&s.inner), 1), None);
         s.stop();
-        assert_eq!(s.bedtime("ocean", LATER, 1, crate::now_ms()), Ok(Bedtime::Kept));
+        assert_eq!(s.bedtime("ocean", Some(LATER), 1, crate::now_ms()), Ok(Bedtime::Kept));
         // A later bedtime (the partner's) is not held back by that stop.
         assert_eq!(bedtime_blocked(&lock(&s.inner), LATER), None);
         // The user's own play counts the same, even one that fails.
@@ -1281,9 +1283,9 @@ mod tests {
     #[test]
     fn a_bedtime_sound_with_no_time_left_does_not_start() {
         let s = Speaker::new(&files::test_dir("speaker-bedtime-over"));
-        assert_eq!(s.bedtime("ocean", 1_000_000, 0, 1_000_000), Ok(Bedtime::Over));
-        assert_eq!(s.bedtime("ocean", 1_000_000, 0, 995_000), Ok(Bedtime::Over));
-        assert_eq!(s.bedtime("ocean", 1_000_000, 0, 2_000_000), Ok(Bedtime::Over));
+        assert_eq!(s.bedtime("ocean", Some(1_000_000), 0, 1_000_000), Ok(Bedtime::Over));
+        assert_eq!(s.bedtime("ocean", Some(1_000_000), 0, 995_000), Ok(Bedtime::Over));
+        assert_eq!(s.bedtime("ocean", Some(1_000_000), 0, 2_000_000), Ok(Bedtime::Over));
     }
 
     #[test]

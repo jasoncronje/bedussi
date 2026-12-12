@@ -26,7 +26,7 @@ import { useSettings } from '@/components/settings';
 import { useBed } from '@/components/useBed';
 import { useNow } from '@/components/useNow';
 import { moodForTemperature, moods, numeral, useTheme } from '@/design';
-import { clockText, countdown, formatLevel, timeText, type TemperatureUnit } from '@/design/format';
+import { clockText, countdown, formatLevel, timeText, timerMinutes, type TemperatureUnit } from '@/design/format';
 import { hoursText, nightOf } from '@/web/loggerApi';
 
 import { DesktopPage, pageFrame, pageGutter } from './DesktopPage';
@@ -332,7 +332,7 @@ function Audio({ state, profile }: { state: HubState; profile: Profile }) {
           trailing={
             <Act
               title={isPlaying ? 'Stop' : 'Play'}
-              onPress={() => send(isPlaying ? { type: 'stopSound' } : { type: 'playSound', id: shownID, minutes: profile.audio?.minutes ?? 30 })}
+              onPress={() => send(isPlaying ? { type: 'stopSound' } : { type: 'playSound', id: shownID, minutes: timerMinutes(profile.audio?.minutes ?? 30) })}
             />
           }
         />

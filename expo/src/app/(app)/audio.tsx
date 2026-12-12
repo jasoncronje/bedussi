@@ -13,7 +13,7 @@ import { soundName } from '@/components/model';
 import { useBed } from '@/components/useBed';
 import { isMockHub } from '@/dev/MockHub';
 import { useTheme } from '@/design';
-import { clockText, minutesText } from '@/design/format';
+import { clockText, stopAfterText, timerMinutes } from '@/design/format';
 
 export default function AudioScreen() {
   const { state, profile, send, save } = useBed();
@@ -46,7 +46,7 @@ export default function AudioScreen() {
             size={52}
             onPress={() => {
               if (isPlaying) send({ type: 'stopSound' });
-              else if (shownID) send({ type: 'playSound', id: shownID, minutes: audio.minutes });
+              else if (shownID) send({ type: 'playSound', id: shownID, minutes: timerMinutes(audio.minutes) });
             }}
           />
         </View>
@@ -62,14 +62,15 @@ export default function AudioScreen() {
       <SectionLabel>Sounds</SectionLabel>
       <Panel>
         {sounds.map((sound, index) => (
-          <Pressable key={sound.id} onPress={() => send({ type: 'playSound', id: sound.id, minutes: audio.minutes })} accessibilityRole="button">
+          <Pressable key={sound.id} onPress={() => send({ type: 'playSound', id: sound.id, minutes: timerMinutes(audio.minutes) })} accessibilityRole="button">
             <Row title={sound.name} showsLine={index > 0} trailing={sound.id === speaker.playingId ? <Playing /> : null} />
           </Pressable>
         ))}
         <Dropdown
           title="Stop after"
           selection={audio.minutes}
-          options={[...new Set([15, 30, 45, 60, 120, audio.minutes])].sort((a, b) => a - b).map((m) => ({ value: m, name: minutesText(m) }))}
+          valueText={stopAfterText(audio.minutes)}
+          options={[...[...new Set([15, 30, 45, 60, 120, audio.minutes])].filter((m) => m > 0).sort((a, b) => a - b), 0].map((m) => ({ value: m, name: stopAfterText(m) }))}
           onSelect={(minutes) => save(profile, (p) => ({ ...p, audio: { ...audio, ...p.audio, minutes } }))}
         />
       </Panel>

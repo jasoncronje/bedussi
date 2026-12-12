@@ -91,6 +91,11 @@ enum Countdown {
     static func minutesText(_ minutes: Int) -> String {
         minutes == 0 ? "Off" : minutes % 60 == 0 ? "\(minutes / 60) h" : "\(minutes) min"
     }
+
+    /// A sleep timer: "Never" for 0 (plays until stopped), else `minutesText`.
+    static func stopAfterText(_ minutes: Int) -> String {
+        minutes == 0 ? "Never" : minutesText(minutes)
+    }
 }
 
 enum Span {

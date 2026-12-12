@@ -46,7 +46,7 @@ struct AudioSection: View {
                 Spacer()
                 if let sound {
                     GlassKey(symbol: isPlaying ? "pause.fill" : "play.fill", label: isPlaying ? "Stop" : "Play \(sound.name)", size: 56) {
-                        store.send(isPlaying ? .stopSound : .playSound(id: sound.id, minutes: profile.audio.minutes))
+                        store.send(isPlaying ? .stopSound : .playSound(id: sound.id, minutes: profile.audio.timerMinutes))
                     }
                 }
             }
