@@ -5,13 +5,7 @@ cd "$(dirname "$0")/../.."
 profile=${1-development}
 case "$profile" in
   development) variant=debug ;;
-  preview|production)
-    variant=release
-    if [[ ! -r ${BEDUSSI_CREDENTIALS:-expo/credentials.json} ]]; then
-      echo "Set BEDUSSI_CREDENTIALS to the absolute path of the EAS credentials.json file." >&2
-      exit 1
-    fi
-    ;;
+  preview|production) variant=release ;;
   *) echo "Choose development, preview or production." >&2; exit 2 ;;
 esac
 mkdir -p expo/.expo

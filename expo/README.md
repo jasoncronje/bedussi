@@ -40,10 +40,8 @@ Homelab compiles all three profiles. Run these commands from `expo/` on the Mac.
 | `npm run build:android:production` | `.expo/bedussi-production.apk` | Standalone release |
 
 Preview and production use the same release variant and include the JavaScript bundle.
-The Mac uses Java 21 and the existing Bedussi keystore to sign both APKs.
-Set `BEDUSSI_CREDENTIALS` to the absolute path of the Android [EAS credentials file](https://docs.expo.dev/app-signing/local-credentials/).
-The default path is `expo/credentials.json` from the repository root.
-Relative keystore paths start in the directory that contains this file.
+The Mac needs Java 21 and `~/.local/bin/op-agents` with read access to the Agents vault in 1Password.
+Each release build reads the Bedussi Android Signing item and pipes the keystore and passwords directly to Android's signing tool.
 The script verifies the release certificate before it replaces the output file.
 
 To install a release, open the APK on an ARM64 Android phone.
