@@ -28,7 +28,7 @@ Browsers can't pin a self-signed certificate, which is why the web app goes thro
   - Web: same-origin `/v1` on the container, with a session cookie; the container adds the hub token.
 - **Logging pages** (recorder status, nights, gaps) are web-only, behind a build flag. The Android build leaves them out.
 - **Pinning on Android** uses a local Expo module (`expo/modules/hub-tls`) that pins the SHA-256 of the hub's leaf certificate, like iOS, for the paired host only. This needs an Expo development build, not Expo Go.
-- **Builds** run on EAS (Expo's cloud builds), so Android builds don't load the Mac. Android installs by APK; no Play Store listing, like no App Store listing.
+- Homelab builds Android APKs for all profiles. The Mac signs preview and production APKs. EAS provides a cloud fallback.
 
 ## Matching the iOS look
 
@@ -57,5 +57,5 @@ The Metal sky (`SkyRenderer.swift`) is ported as a Skia shader, which runs on An
 6. Container: `/v1` pass-through with pinning and the hub token, login and session, serving the Expo web export. Recording stays a separate process.
 7. Web-only logging section replacing `logger/web/`, and removing the old Hub tab.
 8. Local MCP server (stdio) on the shared client. (Done: [`mcp/`](../../mcp/README.md).)
-9. Android release: EAS build, signed APK, install docs.
+9. Build and sign the Android APK with the [Homelab workflow](../../expo/README.md).
 10. Docs: README parts table, install guide, HOME-ASSISTANT note on which client to use.

@@ -31,11 +31,27 @@ The command uses the SSH alias `homelab` and the local `ssh-agents` helper when 
 The Linux host needs Docker, rsync, tar, flock and a user with UID 1000.
 Docker limits each build to six CPUs and 8 GiB of RAM.
 The host keeps the source copy, generated Android project and caches under `~/.cache/bedussi-android`.
-The script downloads the APK after signature verification.
+Homelab compiles all three profiles. Run these commands from `expo/` on the Mac.
 
-If Homelab is offline, run `npx eas-cli@latest build --profile development --platform android` from `expo/`.
+| Command | Output | Use |
+| --- | --- | --- |
+| `npm run build:android` | `.expo/bedussi-development.apk` | Development with Metro |
+| `npm run build:android:preview` | `.expo/bedussi-preview.apk` | Standalone testing |
+| `npm run build:android:production` | `.expo/bedussi-production.apk` | Standalone release |
 
-EAS profiles (`eas.json`): `development` (dev client, APK), `preview` (release APK for testing), `production` (release APK; no Play Store listing, like no App Store listing on iOS).
+Preview and production use the same release variant and include the JavaScript bundle.
+The Mac uses Java 21 and the existing Bedussi keystore to sign both APKs.
+Set `BEDUSSI_CREDENTIALS` to the absolute path of the Android [EAS credentials file](https://docs.expo.dev/app-signing/local-credentials/).
+The default path is `expo/credentials.json` from the repository root.
+Relative keystore paths start in the directory that contains this file.
+The script verifies the release certificate before it replaces the output file.
+
+To install a release, open the APK on an ARM64 Android phone.
+Android can update an existing installation with the same signing certificate.
+The development client uses a different certificate.
+
+If Homelab is offline, run `npx eas-cli@latest build --profile <profile> --platform android` from `expo/` for a cloud build.
+Replace `<profile>` with `development`, `preview` or `production`.
 
 Checks: `npm run typecheck`, `npm run doctor`.
 

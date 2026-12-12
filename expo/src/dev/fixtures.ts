@@ -82,6 +82,7 @@ export const demoState: HubState = {
   water: { hasWater: true, isPriming: false, needsPriming: false, level: 0.81 },
   room: { ambientC: 21.4, humidityPct: 46.28 },
   frank: { up: true, connected: true, ledBrightness: 10 },
+  accessories: { baseMs: Date.now(), speakerMs: Date.now() },
   base: { connected: true, head: 0, feet: 0, targetHead: 0, targetFeet: 0, isMoving: false, maxHead: 45.0, maxFeet: 20.0 },
   speaker: {
     connected: true,

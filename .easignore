@@ -7,6 +7,10 @@
 
 **/node_modules/
 /expo/.expo
+/expo/credentials.json
+/expo/credentials/
+**/*.jks
+**/*.keystore
 /expo/dist
 /expo/android
 /expo/ios

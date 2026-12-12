@@ -31,7 +31,7 @@ Run lint and typecheck before declaring any task done.
 
 ## Android builds
 
-Run `npm run build:android` from `expo/` for development APKs on Homelab. See README.md for the prerequisites and output path. Use EAS for preview and production builds. Run EAS CLI as `npx eas-cli@latest <command>`.
+Use Homelab for all Android builds. From `expo/`, run `npm run build:android`, `npm run build:android:preview` or `npm run build:android:production`. See README.md for signing and output paths. Use EAS only as an explicit fallback.
 Docs: https://docs.expo.dev/eas/index.md
 
 ## Rules
