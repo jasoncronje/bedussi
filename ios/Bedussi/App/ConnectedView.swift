@@ -34,10 +34,11 @@ struct ConnectedView: View {
         }
     }
 
+    @ViewBuilder
     private var waiting: some View {
-        VStack(spacing: 16) {
-            switch store.connection {
-            case .unauthorized, .untrusted:
+        switch store.connection {
+        case .unauthorized, .untrusted:
+            problem {
                 Text("This phone is no longer paired")
                     .font(.title3.weight(.semibold))
                 Text(store.connection == .untrusted ? "The hub's certificate changed." : "The hub removed it.")
@@ -46,7 +47,9 @@ struct ConnectedView: View {
                     session.leave()
                 }
                 .buttonStyle(ActionStyle())
-            case .offline(let reason):
+            }
+        case .offline(let reason):
+            problem {
                 Text("Can't reach the hub")
                     .font(.title3.weight(.semibold))
                 Text(reason)
@@ -57,14 +60,16 @@ struct ConnectedView: View {
                     session.leave()
                 }
                 .buttonStyle(ActionStyle())
-            default:
-                ProgressView("Connecting to the hub")
             }
+        default:
+            Screen { LoadingSkeleton.bed }
         }
-        .padding(32)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background {
-            Ground()
-        }
+    }
+
+    private func problem(@ViewBuilder content: () -> some View) -> some View {
+        VStack(spacing: 16, content: content)
+            .padding(32)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background { Ground() }
     }
 }

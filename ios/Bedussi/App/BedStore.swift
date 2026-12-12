@@ -9,6 +9,7 @@ final class BedStore {
     /// Per profile, most recent first: the hub's nights for the profile's
     /// side, plus the profile's nights imported from Eight Sleep.
     private(set) var nights: [UUID: [NightSummary]] = [:]
+    private(set) var failedNightLoads: Set<UUID> = []
     /// Presence labels, most recent first (`loadLabels`).
     private(set) var labels: [PresenceLabel] = []
     /// False when the hub is too old to keep labels; the label keys hide.
@@ -115,11 +116,13 @@ final class BedStore {
 
     func loadNights(for profile: Profile) async {
         let side = profile.zone.profileSide
+        failedNightLoads.remove(profile.id)
         do {
             var list = try await client.nights(for: side)
             if let hub = client as? NetworkHub {
                 list += try await hub.importedNights(profileID: profile.id).map { NightSummary(imported: $0, side: side) }
             }
+            guard !Task.isCancelled else { return }
             // The hub's own night wins over an imported one ending the same day.
             let day = { Calendar.current.dateComponents([.year, .month, .day], from: $0) }
             let measured = Set(list.filter { !$0.isImported && !$0.isNap }.map { day($0.bedOut) })
@@ -127,7 +130,12 @@ final class BedStore {
                 !$0.isImported || !measured.contains(day($0.bedOut))
             }
         } catch {
-            errorMessage = error.localizedDescription
+            guard !Task.isCancelled else { return }
+            if nights[profile.id] == nil {
+                failedNightLoads.insert(profile.id)
+            } else {
+                errorMessage = error.localizedDescription
+            }
         }
     }
 

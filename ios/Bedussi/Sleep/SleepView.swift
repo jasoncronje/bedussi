@@ -9,6 +9,7 @@ struct SleepView: View {
     let profile: Profile
 
     @State private var selected: Date?
+    @State private var retry = 0
     @Environment(BedStore.self) private var store
 
     private var days: [SleepDay] {
@@ -56,6 +57,17 @@ struct SleepView: View {
                     MetricRows(night: combined, ids: [combined.id])
                     SessionEditorSection(night: combined)
                 }
+            } else if store.nights[profile.id] == nil {
+                if store.failedNightLoads.contains(profile.id) {
+                    VStack(spacing: 16) {
+                        Text("Couldn’t load nights")
+                        Button("Try again") { retry += 1 }
+                            .buttonStyle(ActionStyle())
+                    }
+                    .padding(.top, 120)
+                } else {
+                    LoadingSkeleton.sleep
+                }
             } else {
                 Text("No nights yet")
                     .foregroundStyle(Theme.dim)
@@ -63,7 +75,7 @@ struct SleepView: View {
                     .padding(.bottom, 80)
             }
         }
-        .task(id: "\(profile.id)-\(profile.zone.profileSide)") {
+        .task(id: "\(profile.id)-\(profile.zone.profileSide)-\(retry)") {
             await store.loadNights(for: profile)
         }
         .task {
