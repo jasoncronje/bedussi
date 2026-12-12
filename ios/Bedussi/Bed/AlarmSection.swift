@@ -16,7 +16,7 @@ struct AlarmSection: View {
         Panel {
             SectionHeader(title: "Alarm", route: .alarms)
             Hairline()
-                .padding(.bottom, 16)
+                .padding(.bottom, 10)
             if let snoozed, let until = snoozed.snoozedUntil {
                 HStack {
                     VStack(alignment: .leading, spacing: 6) {
@@ -65,6 +65,9 @@ struct AlarmSection: View {
     private func subtitle(_ alarm: Alarm?, _ date: Date?) -> String {
         guard let alarm else { return "Add one" }
         guard let date else { return "\(alarm.daysText) · off" }
-        return "\(alarm.daysText) · \(Countdown.text(to: date, from: now))"
+        if date.timeIntervalSince(now) < 24 * 60 * 60 {
+            return "\(alarm.daysText) · \(Countdown.text(to: date, from: now))"
+        }
+        return "Next \(date.formatted(.dateTime.weekday(.wide))) · \(alarm.daysText)"
     }
 }

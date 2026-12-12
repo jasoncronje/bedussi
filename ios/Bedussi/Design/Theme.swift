@@ -4,8 +4,8 @@ import SwiftUI
 enum Theme {
     static let background = Color(.systemBackground)
     static let ink = Color(.label)
-    static let dim = Color.secondary
-    static let faint = Color.primary.opacity(0.3)
+    static let dim = Color.primary.opacity(0.76)
+    static let faint = Color.primary.opacity(0.52)
     static let line = Color.primary.opacity(0.1)
     static let key = Color.primary.opacity(0.1)
     static let cool = Color(red: 0.27, green: 0.5, blue: 0.88)

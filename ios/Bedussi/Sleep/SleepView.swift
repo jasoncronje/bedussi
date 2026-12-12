@@ -16,7 +16,7 @@ struct SleepView: View {
     var body: some View {
         let night = nights.first { $0.id == selectedID } ?? nights.last
         Screen(mood: .night) {
-            HStack(spacing: 0) {
+            HStack(spacing: 4) {
                 ForEach(nights) { item in
                     let isOn = item.id == night?.id
                     Button {
@@ -33,6 +33,8 @@ struct SleepView: View {
                                 .foregroundStyle(isOn ? Theme.ink : Theme.faint)
                         }
                         .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                        .background(Theme.ink.opacity(isOn ? 0.16 : 0), in: .rect(cornerRadius: 12))
                         .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
@@ -40,14 +42,14 @@ struct SleepView: View {
                     .accessibilityAddTraits(isOn ? .isSelected : [])
                 }
             }
-            .padding(.top, 28)
+            .padding(.top, 12)
             .animation(.smooth(duration: 0.35), value: night?.id)
             .sensoryFeedback(.selection, trigger: night?.id)
 
             if let night {
                 let minutes = Int(night.bedOut.timeIntervalSince(night.bedIn) / 60)
-                Caps("In bed")
-                    .padding(.top, 40)
+                Caps("In bed · \(night.bedOut.formatted(.dateTime.month(.abbreviated).day()))")
+                    .padding(.top, 24)
                 Text("\(minutes / 60):\(minutes % 60, format: .number.precision(.integerLength(2)))")
                     .font(.numeral(88, weight: .semibold))
                     .tracking(-2)

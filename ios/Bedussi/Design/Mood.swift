@@ -15,7 +15,7 @@ struct Mood: Equatable {
     /// No sky at all: the bed is off.
     static let off = Mood(strength: 0)
     static let cool = Mood(warmth: -0.6)
-    static let warm = Mood(warmth: 0.6)
+    static let warm = Mood(warmth: 0.32)
     static let night = Mood(night: 1)
 
     /// The sky for a temperature level: any set level reads as cool or

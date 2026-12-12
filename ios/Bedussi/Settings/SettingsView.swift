@@ -63,14 +63,7 @@ struct SettingsView: View {
                             .padding(.vertical, 3)
                             .background(Theme.cool, in: .capsule)
                     }
-                    RowValue(snapshot.hubVersion.isEmpty ? nil : snapshot.hubVersion)
-                }
-            }
-            if store.hasLabels {
-                NavigationLink(value: Route.labels) {
-                    Row(title: "In-bed labels", subtitle: "For testing how well the hub sees you") {
-                        RowValue()
-                    }
+                    RowValue()
                 }
             }
             if store.hasSessions {
@@ -129,6 +122,17 @@ struct SettingsView: View {
             }
             }
 
+            if store.hasLabels {
+                SectionLabel("Diagnostics")
+                Panel {
+                    NavigationLink(value: Route.labels) {
+                        Row(title: "In-bed labels", subtitle: "Test bed occupancy detection", showsLine: false) {
+                            RowValue()
+                        }
+                    }
+                }
+            }
+
             if let endel = snapshot.speaker.endel {
                 SectionLabel("Experimental")
                 Panel {
@@ -157,10 +161,16 @@ struct SettingsView: View {
         }
     }
 
-    private var hubStatus: String {
-        if session.isDemo { return "Demo bed" }
-        if store.isOffline { return "Offline" }
-        return store.isReadOnly ? "Read-only · Eight Sleep runs the bed" : "In control"
+    private var hubStatus: String? {
+        if session.isDemo { return nil }
+        let status = if store.isOffline {
+            "Offline"
+        } else if store.isReadOnly {
+            "Read-only · Eight Sleep runs the bed"
+        } else {
+            "In control"
+        }
+        return snapshot.hubVersion.isEmpty ? status : "\(status) · \(snapshot.hubVersion)"
     }
 
     private func subtitle(_ profile: Profile) -> String {

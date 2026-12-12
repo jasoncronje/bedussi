@@ -32,7 +32,7 @@ struct BedView: View {
                     }
                     .padding(.top, 8)
                 } else {
-                    VStack(spacing: 24) {
+                    VStack(spacing: 12) {
                         TemperatureSection(profile: profile, state: state, limits: snapshot.limits, now: context.date, pending: $pendingLevel)
                         ProfileClaimSection(profile: profile, snapshot: snapshot)
                         panels(now: context.date, showsTools: true)

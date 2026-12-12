@@ -20,6 +20,6 @@ struct Sky: View, Animatable {
 
     var body: some View {
         let isDark = colorScheme == .dark
-        SkyLayer(colors: SkyPalette.colors(warmth: warmth, night: night, strength: strength, isDark: isDark), grain: Float(strength) * (isDark ? 0.3 : 0.12))
+        SkyLayer(colors: SkyPalette.colors(warmth: warmth, night: night, strength: strength, isDark: isDark), grain: Float(strength) * (isDark ? 0.10 : 0.05))
     }
 }

@@ -71,9 +71,9 @@ struct TemperatureSection: View {
                 SectionHeader(title: "Tonight", route: .temperature)
                 Hairline()
                 phases
-                    .padding(.vertical, 16)
+                    .padding(.vertical, 12)
             }
-            .padding(.top, 24)
+            .padding(.top, 12)
         }
         .sensoryFeedback(.selection, trigger: shown)
         .sensoryFeedback(.impact(flexibility: .rigid, intensity: 0.7), trigger: limitHits)
@@ -111,10 +111,8 @@ struct TemperatureSection: View {
             Text("Tap to turn on")
         } else if let until = state.coolFastUntil {
             Text("Cool fast · until \(until, format: .dateTime.hour().minute())")
-        } else if state.currentLevel == state.targetLevel {
-            Text("Bed at \(unit.formatted(level: state.currentLevel))")
-        } else {
-            let isCooling = state.currentLevel > state.targetLevel
+        } else if state.currentLevel != shown {
+            let isCooling = state.currentLevel > shown
             Text("\(Text(isCooling ? "Cooling" : "Warming")) · bed at \(unit.formatted(level: state.currentLevel))")
                 .contentTransition(.numericText(value: Double(state.currentLevel)))
                 .animation(.snappy(duration: 0.25), value: state.currentLevel)
