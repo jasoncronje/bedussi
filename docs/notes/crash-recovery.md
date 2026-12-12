@@ -22,8 +22,8 @@ The hub tells the two apart by the Linux boot id
 | What | File in `/persistent/bedussi` | Written |
 |---|---|---|
 | Profiles, alarms, time zone, taps, presets, daily prime, night start, a nap's end | `schedule.json` | on every change |
-| **New:** levels applied tonight, Cool fast, warm-ups, alarms ringing or snoozed, effects frank missed, what frank is checked against per side (`watch`), last trusted tick, boot id | `schedule-runtime.json` (`crates/bedussi-hub/src/schedule/runtime.rs`) | by the scheduler thread when any of it changes, after that tick's commands were sent (`main.rs:224-229`) |
-| Soundscape playing and its timer, volume | `speaker.json` | on change |
+| **New:** levels applied tonight, Cool fast, warm-ups, alarms ringing or snoozed, effects frank missed, what frank is checked against per side (`watch`), the bedtimes whose sound was asked for (`bedtime_sound`), last trusted tick, boot id | `schedule-runtime.json` (`crates/bedussi-hub/src/schedule/runtime.rs`) | by the scheduler thread when any of it changes, after that tick's commands were sent (`main.rs:224-229`) |
+| Soundscape playing and its timer, whether the hub started it for a bedtime, volume | `speaker.json` | on change |
 | Hub light level | `led-brightness` | on change |
 | Clock floor | `clock` | hourly |
 

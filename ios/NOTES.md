@@ -44,7 +44,7 @@ Onboarding has "Enter manually" in place of Paste: an address and the hub's 6-di
 
 ## Speaker on the real hub (2026-12-09)
 
-`NetworkHub` sends `setVolume`, `playSound` and `stopSound` and reads the hub's `speaker` state (hub ddc5b5e), so the Audio panel and screen show on the real hub with its four sounds. "Play at bedtime" is hidden there (`BedStore.playsAudioAtBedtime`): the hub stores it but doesn't run it. Checked: the simulator read the real hub's sounds and volume. Not checked: play, stop, volume and the sleep timer on the real speaker, since that makes sound in the bedroom.
+`NetworkHub` sends `setVolume`, `playSound` and `stopSound` and reads the hub's `speaker` state (hub ddc5b5e), so the Audio panel and screen show on the real hub with its four sounds. "Play at bedtime" is hidden there (`BedStore.playsAudioAtBedtime`): the hub stored it but didn't run it. Since 2026-12-11 the hub's code runs it (`crates/bedussi-hub/src/schedule/bedtime_sound.rs`, docs/API.md "Sound at bedtime"): the switch can show once a hub build with it is installed and checked on the real speaker, which is not done yet. Checked: the simulator read the real hub's sounds and volume. Not checked: play, stop, volume and the sleep timer on the real speaker, since that makes sound in the bedroom.
 
 ## Elevation on the real hub (2026-12-09)
 

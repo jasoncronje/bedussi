@@ -13,7 +13,8 @@ struct DemoSessions {
     private var running: (endsAt: Date, run: SessionRebuild.Run)?
     private let calendar: Calendar
 
-    static let rebuildSeconds: TimeInterval = 2
+    /// Long enough to see it run.
+    static let rebuildSeconds: TimeInterval = 4
     static let maxEditSeconds: TimeInterval = 36 * 3600
 
     init(now: Date, calendar: Calendar) {

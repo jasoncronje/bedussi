@@ -85,6 +85,9 @@ struct State {
     snoozes: Vec<SavedRing>,
     #[serde(default)]
     pending: Vec<SavedEffect>,
+    /// Profile id → the bedtime whose sound was asked for (`bedtime_sound`).
+    #[serde(default)]
+    bedtime_sounds: BTreeMap<String, i64>,
     /// Per side the schedule left on: what frank is checked against
     /// (`super::watch`).
     #[serde(default)]
@@ -187,6 +190,7 @@ impl Scheduler {
             cool_fast_until_ms: self.cool_fast_until,
             ringing,
             snoozes: self.snoozes.iter().map(|(r, b)| SavedRing::of(r, b, None)).collect(),
+            bedtime_sounds: self.sounds.nights.iter().map(|(k, v)| (k.clone(), *v)).collect(),
             pending: self
                 .pending
                 .iter()
@@ -262,6 +266,8 @@ impl Scheduler {
             self.snoozes.push((ring, buzz));
         }
         self.warmups = st.warmups.into_iter().collect();
+        // Asked for before the restart: not again that night.
+        self.sounds.nights = st.bedtime_sounds.into_iter().collect();
 
         if same_boot {
             let tz = self.tz.clone();

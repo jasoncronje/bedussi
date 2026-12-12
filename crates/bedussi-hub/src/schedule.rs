@@ -34,6 +34,8 @@ pub mod runtime;
 pub mod watch;
 pub use presets::{BaseAutomation, BaseMove, BasePreset};
 pub use prime::{Conditions, DailyPrime, Presence};
+pub mod bedtime_sound;
+pub use bedtime_sound::BedtimeSound;
 pub use watch::{Report, SideReport};
 
 const MINUTE_MS: i64 = 60_000;
@@ -659,6 +661,8 @@ pub struct Scheduler {
     book: runtime::Book,
     /// Sleep verdicts and presence, for `follow_sleep`.
     follow: follow_sleep::Inputs,
+    /// Sounds at bedtime (`bedtime_sound`).
+    sounds: bedtime_sound::Book,
     /// What frank is checked against, per side (`watch`).
     watcher: watch::Watcher,
 }
@@ -711,6 +715,7 @@ impl Scheduler {
             manual_on: [None; 2],
             book: runtime::Book::default(),
             follow: follow_sleep::Inputs::default(),
+            sounds: bedtime_sound::Book::default(),
             watcher: watch::Watcher::default(),
         }
     }
@@ -1368,6 +1373,7 @@ impl Scheduler {
             changed |= self.run_alarms(alarms_from, now, &tz, limits, &mut out);
             changed |= self.run_naps(now, &tz, &mut out);
             self.run_bedtimes(last, now, &tz);
+            self.run_bedtime_sounds(alarms_from, now, &tz);
         }
         self.run_watch(now, limits, &mut out);
         self.run_ringing(now);

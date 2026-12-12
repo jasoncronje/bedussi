@@ -22,6 +22,7 @@ Presence is the hub's live presence for the profile's side ([PRESENCE.md](PRESEN
 
 - **Bedtime starts now.** Its level replaces a level set by hand, the same as any phase start. The warm-up lead is skipped, since the sleeper is already in bed.
 - **The Base moves now** to the bedtime preset, if the profile has one.
+- **The bedtime sound plays now**, if the profile has one (`audio.playsAtBedtime`), for its minutes from the real start. It plays once a night: a cancelled start that starts again, or the scheduled bedtime after a cancel, doesn't play it a second time ([API.md](API.md#schedules), Sound at bedtime).
 - **Night and Dawn count from the real start**, using the profile's `nightAfterMinutes` and `dawnAfterMinutes`.
 - **Alarms don't move.** Thermal wake and alarms keep their set times and override the phase, as today.
 - **The night ends as today**: `offAfterAlarmMinutes` after the alarm, or `fallbackMinutes`.

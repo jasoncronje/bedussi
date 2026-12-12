@@ -79,11 +79,27 @@ struct SleepView: View {
                 Text("No nights yet")
                     .foregroundStyle(Theme.dim)
                     .padding(.top, 120)
+                    .padding(.bottom, 80)
+            }
+            // Also with no nights: a nap, or a night the bed missed, is in there.
+            if store.hasSessions {
+                Panel {
+                    NavigationLink(value: Route.sessions) {
+                        Row(title: "Nights and naps", subtitle: "Fix what the bed got wrong", icon: "list.bullet", showsLine: false) {
+                            RowValue()
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.top, 16)
             }
         }
         .modifier(ProfileToolbar(snapshot: snapshot, profile: profile))
         .task(id: "\(profile.id)-\(profile.zone.profileSide)") {
             await store.loadNights(for: profile)
+        }
+        .task {
+            await store.loadSessionSettings()
         }
     }
 }

@@ -118,6 +118,7 @@ impl Scheduler {
                         reason: e.reason.unwrap_or(Reason::InBed),
                     });
                     self.base_at_early_start(&e.profile_id);
+                    self.bedtime_sound_begins(&e.profile_id, e.bedtime_ms, e.at_ms, e.at_ms);
                     changed = true;
                 }
                 Kind::Cancel => {

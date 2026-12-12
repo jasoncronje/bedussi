@@ -73,6 +73,13 @@ struct SettingsView: View {
                     }
                 }
             }
+            if store.hasSessions {
+                NavigationLink(value: Route.sessionSettings) {
+                    Row(title: "Sleep sessions", subtitle: "What counts as a night or a nap") {
+                        RowValue()
+                    }
+                }
+            }
             if !session.isDemo {
                 Button {
                     isPairing = true
@@ -135,6 +142,9 @@ struct SettingsView: View {
         .buttonStyle(.plain)
         .task {
             await admin.checkIfDue()
+        }
+        .task {
+            await store.loadSessionSettings()
         }
         .sheet(item: $editing) { profile in
             ProfileEditor(snapshot: snapshot, profile: profile)

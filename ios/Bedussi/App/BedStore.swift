@@ -179,6 +179,90 @@ final class BedStore {
         }
     }
 
+    // MARK: Sleep sessions
+
+    /// Everyone's nights and naps, newest first, deleted ones included (`loadSessions`).
+    private(set) var sessions: [SleepSession] = []
+    /// The session rules, the bed mode and the rebuild. Nil until the hub
+    /// has answered, and on a hub too old for them: their rows hide.
+    private(set) var sessionState: SessionSettingsState?
+
+    /// Whether the hub takes hand edits, session settings and rebuilds.
+    var hasSessions: Bool { sessionState != nil }
+
+    /// Asks the hub for the session settings. Quiet when it can't: this runs
+    /// as screens appear, and offline the last answer stays.
+    func loadSessionSettings() async {
+        do {
+            let wasRunning = sessionState?.rebuild.running ?? false
+            let state = try await client.sessionSettings()
+            sessionState = state
+            if wasRunning, !state.rebuild.running { await sessionsChanged() }
+        } catch HubError.notFound {
+            sessionState = nil
+        } catch {}
+    }
+
+    func loadSessions() async {
+        do {
+            sessions = try await client.sessions(for: nil, includingDeleted: true, limit: 400)
+        } catch HubError.notFound {
+            sessions = []
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// A hand edit of one session; a delete when the edit says so. Returns
+    /// the session as the hub now has it, or nil when it refused.
+    @discardableResult
+    func editSession(_ session: SleepSession, _ edit: SessionEdit) async -> SleepSession? {
+        do {
+            let updated = edit.deleted == true
+                ? try await client.deleteSession(id: session.id)
+                : try await client.editSession(id: session.id, edit)
+            if let index = sessions.firstIndex(where: { $0.id == updated.id }) {
+                sessions[index] = updated
+            }
+            await reloadNights()
+            return updated
+        } catch {
+            errorMessage = error.localizedDescription
+            return nil
+        }
+    }
+
+    /// Changes session settings. With "rebuild history" on, a changed rule
+    /// starts a rebuild, which `sessionState` then shows as running.
+    func changeSessionSettings(_ change: SessionSettingsChange) async {
+        do {
+            sessionState = try await client.setSessionSettings(change)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func rebuildSessions() async {
+        do {
+            sessionState = try await client.rebuildSessions()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// A rebuild ended: what it changed shows in the lists and on Sleep.
+    private func sessionsChanged() async {
+        await loadSessions()
+        await reloadNights()
+    }
+
+    /// The Sleep screen's nights again, for every profile it has shown.
+    private func reloadNights() async {
+        for id in nights.keys {
+            if let profile = snapshot?.profile(id) { await loadNights(for: profile) }
+        }
+    }
+
     // MARK: Eight Sleep import
 
     var canImport: Bool { client is NetworkHub }

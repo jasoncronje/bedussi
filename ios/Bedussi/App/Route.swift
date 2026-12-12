@@ -7,6 +7,10 @@ enum Route: Hashable {
     case settings
     case metric(Metric, nightID: String)
     case labels
+    /// The profile's nights and naps, to fix by hand.
+    case sessions
+    case session(Int64)
+    case sessionSettings
     case hub
     case hubLogs
     case hubDevices

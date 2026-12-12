@@ -141,6 +141,7 @@ fn spawn_scheduler(
     alarm_sound: std::sync::mpsc::Sender<Option<speaker::AlarmSound>>,
     mut clock: clock::Guard,
     base: Arc<base::Base>,
+    speaker: Arc<speaker::Speaker>,
 ) {
     let control = Mutex::new(tx);
     let start = Instant::now();
@@ -149,7 +150,7 @@ fn spawn_scheduler(
         loop {
             thread::sleep(Duration::from_secs(1));
             let limits = shared.limits();
-            let (effects, tapped, buzzes, prime, base_move, wanted) = {
+            let (effects, tapped, buzzes, prime, base_move, wanted, bedtime_sound) = {
                 let mut s = schedule.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 let now = now_ms_i64();
                 let mono = i64::try_from(start.elapsed().as_millis()).unwrap_or(i64::MAX);
@@ -175,7 +176,7 @@ fn spawn_scheduler(
                 // No prime on a clock that is not trusted.
                 let prime = check.trusted && s.prime_due(now, &shared.prime_conditions());
                 api::publish(&shared, &s);
-                (effects, tapped, s.take_buzzes(), prime, s.take_base_move(), s.alarm_sound(now))
+                (effects, tapped, s.take_buzzes(), prime, s.take_base_move(), s.alarm_sound(now), s.take_bedtime_sound(now))
             };
             // Same alarm and sound: the speaker carries on. A snooze or a
             // clock jump that moves its end does not restart it.
@@ -186,6 +187,9 @@ fn spawn_scheduler(
             sounding = wanted;
             if let Some(m) = base_move {
                 move_base(&shared, &base, m);
+            }
+            if let Some(b) = bedtime_sound {
+                play_bedtime_sound(&shared, &speaker, b, &effects);
             }
             if prime {
                 let result = api::run_frank(&control, vec![frank_proto::Command::Prime]).map_err(|(_, e)| e);
@@ -355,6 +359,41 @@ fn move_base(shared: &Arc<api::Shared>, base: &Arc<base::Base>, m: schedule::Bas
     });
 }
 
+/// Why a profile's bedtime sound does not play, if so: only in control
+/// mode (in shadow mode Eight Sleep's software runs the bed and the hub
+/// starts nothing), and only while a side of the profile is on, as frank
+/// reports it (`is_on`, left then right) or as this tick's `effects` switch it.
+fn bedtime_sound_held(
+    mode: Mode,
+    zone: control::Zone,
+    is_on: [Option<bool>; 2],
+    effects: &[schedule::Effect],
+) -> Option<&'static str> {
+    if mode != Mode::Control {
+        Some("the hub is in shadow mode")
+    } else if !schedule::bedtime_sound::zone_on(zone, is_on, effects) {
+        Some("its side is off")
+    } else {
+        None
+    }
+}
+
+/// A profile's sound at its bedtime (`schedule::bedtime_sound`).
+fn play_bedtime_sound(
+    shared: &Arc<api::Shared>,
+    speaker: &Arc<speaker::Speaker>,
+    b: schedule::BedtimeSound,
+    effects: &[schedule::Effect],
+) {
+    let mode = shared.state().hub.mode;
+    if let Some(why) = bedtime_sound_held(mode, b.zone, shared.prime_conditions().is_on, effects) {
+        eprintln!("bedussi-hub: bedtime of {:?}: {why}, so {} does not play", b.profile, b.sound);
+        return;
+    }
+    let until_ms = u64::try_from(b.until_ms).unwrap_or(0);
+    speaker::spawn_bedtime(shared.clone(), speaker.clone(), b.profile, b.sound, until_ms);
+}
+
 fn hostname() -> String {
     fs::read_to_string("/etc/hostname")
         .map(|s| s.trim().to_owned())
@@ -520,6 +559,7 @@ fn serve(args: &Args, identity: &tls::Identity, name: String) {
             alarm_sound,
             clock::Guard::load(&args.dir),
             base.clone(),
+            speaker.clone(),
         );
         Mutex::new(tx)
     });
@@ -572,6 +612,20 @@ mod tests {
     use frank_proto::Side;
     use frank_proto::fake::{FakeFrank, FakeState};
 
+    #[test]
+    fn a_bedtime_sound_plays_only_in_control_mode_on_a_side_that_is_on() {
+        use control::Zone;
+        let on = [Some(true), Some(false)];
+        assert_eq!(bedtime_sound_held(Mode::Control, Zone::Left, on, &[]), None);
+        // Shadow mode: Eight Sleep's software may have the side on.
+        assert_eq!(bedtime_sound_held(Mode::Shadow, Zone::Left, on, &[]), Some("the hub is in shadow mode"));
+        // Switched off by hand before bedtime, or the partner's side only.
+        assert_eq!(bedtime_sound_held(Mode::Control, Zone::Right, on, &[]), Some("its side is off"));
+        // Bedtime itself switches the side on in the same tick.
+        let effect = schedule::Effect { side: Side::Right, level: Some(0), seconds: 3600 };
+        assert_eq!(bedtime_sound_held(Mode::Control, Zone::Right, on, &[effect]), None);
+    }
+
     /// The scheduler drives a fake frank through the control thread: a night
     /// that starts now sets the bedtime level and a duration to the night's end.
     #[test]
@@ -592,7 +646,7 @@ mod tests {
             "alarms":[]}}"#
         );
         schedule.save_profile(serde_json::from_str(&profile).unwrap(), (-100, 100)).unwrap();
-        spawn_scheduler(shared.clone(), Arc::new(Mutex::new(schedule)), tx, std::sync::mpsc::channel().0, clock::Guard::new(None, None, 0), Arc::new(base::Base::new()));
+        spawn_scheduler(shared.clone(), Arc::new(Mutex::new(schedule)), tx, std::sync::mpsc::channel().0, clock::Guard::new(None, None, 0), Arc::new(base::Base::new()), Arc::new(speaker::Speaker::new(&dir)));
 
         let fake = FakeFrank::with_state(FakeState { ack_reply: b"0".to_vec(), ..FakeState::default() });
         for _ in 0..50 {
@@ -630,7 +684,7 @@ mod tests {
         schedule
             .set_tap_action(control::Zone::Left, taps::Gesture::Triple, Some(taps::TapAction::Warmer { steps: 2 }))
             .unwrap();
-        spawn_scheduler(shared.clone(), Arc::new(Mutex::new(schedule)), tx, std::sync::mpsc::channel().0, clock::Guard::new(None, None, 0), Arc::new(base::Base::new()));
+        spawn_scheduler(shared.clone(), Arc::new(Mutex::new(schedule)), tx, std::sync::mpsc::channel().0, clock::Guard::new(None, None, 0), Arc::new(base::Base::new()), Arc::new(speaker::Speaker::new(&dir)));
 
         let mut state = FakeState { ack_reply: b"0".to_vec(), triple_tap: Some(TapCounts { left: 7, right: 0 }), ..FakeState::default() };
         state.left.target_level = -30;
@@ -686,7 +740,7 @@ mod tests {
         }
         fake.connect(&socket).unwrap();
         thread::sleep(Duration::from_millis(1500));
-        spawn_scheduler(shared.clone(), schedule.clone(), tx, std::sync::mpsc::channel().0, clock::Guard::new(None, None, 0), Arc::new(base::Base::new()));
+        spawn_scheduler(shared.clone(), schedule.clone(), tx, std::sync::mpsc::channel().0, clock::Guard::new(None, None, 0), Arc::new(base::Base::new()), Arc::new(speaker::Speaker::new(&dir)));
         let mut ran = None;
         for _ in 0..100 {
             let last = schedule.lock().unwrap().view().daily_prime.last;
