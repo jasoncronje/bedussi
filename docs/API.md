@@ -681,7 +681,7 @@ temperature in °C (the mean of the side's `out`, `cen` and `in` sensors, as
             "br":{"avg":14.1,"low":12.9,"high":15.4,"coverage":0.85},
             "hrv":{"avg":47.0,"low":31.2,"high":66.0,"coverage":0.8},
             "bedTemp":{"avg":30.1,"low":29.6,"high":30.8,"coverage":1.0},
-            "windows":2742},
+            "movement":0.034,"windows":2742},
  "source":"hub","edited":false,"deleted":false,"original":null,
  "uncalibrated":true}
 ```
@@ -705,6 +705,15 @@ temperature in °C (the mean of the side's `out`, `cen` and `in` sensors, as
   when the session closes, and again when a hand edit or a rebuild moves
   its stretches. Units: `hr` beats a minute, `br` breaths a minute, `hrv`
   ms, `bedTemp` °C.
+- `summary.movement`: the share of the in-bed time spent moving, 0 to 1,
+  to 3 decimals (0.034 is 3.4 %): the mean of the in-bed windows'
+  `movement` (above). A plain number, not an `avg`/`low`/`high` object,
+  and not rounded to one decimal like those. Windows without a `movement`
+  are left out of the mean; for `bed`, each window takes the side that
+  moved more. Null when no window has one (points from hubs before
+  2026-12-11, imported sessions), and on sessions summarised before the
+  hub had this field, until a hand edit or a rebuild works their summary
+  out again. Older hubs leave the key out: read absent as null.
 - `edited`, `deleted`, `original`: the [hand-edit](#hand-edits) marks.
   `original` is `{"kind","inMs","outMs"}` from before the first edit, null on
   a session nobody edited.

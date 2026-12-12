@@ -242,6 +242,8 @@ fn summary(s: &Session, side: Side, readings: &[Reading]) -> Summary {
         br: of(|x| x.br),
         hrv: of(|x| x.hrv),
         bed_temp: None,
+        // free-sleep keeps no movement.
+        movement: None,
         windows: u32::try_from(n).unwrap_or(u32::MAX),
     }
 }

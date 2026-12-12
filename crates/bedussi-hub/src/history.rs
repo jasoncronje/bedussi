@@ -143,6 +143,11 @@ pub struct Summary {
     pub hrv: Option<Stat>,
     /// Bed temperature, °C.
     pub bed_temp: Option<Stat>,
+    /// The share of the measured in-bed time spent moving, 0 to 1, to 3
+    /// decimals: the mean of the windows' `movement`. None when no window
+    /// has one (hubs before 2026-12-11, imports), and on summaries stored
+    /// before this field.
+    pub movement: Option<f64>,
     /// In-bed 10 s windows the summary looked at.
     pub windows: u32,
 }
@@ -263,9 +268,11 @@ pub(crate) fn stat(mut v: Vec<f64>, windows: usize) -> Option<Stat> {
 }
 
 /// Summarises the windows of one session. With both sides (one sleeper),
-/// each window takes the side with the better quality for each measure.
+/// each window takes the side with the better quality for each measure,
+/// and for movement (which has no quality) the side that moved more.
 pub fn summarize(points: &[Point]) -> Summary {
     let (mut hr, mut br, mut hrv, mut temp) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut moved, mut measured) = (0.0, 0_u32);
     let mut windows = 0;
     let mut i = 0;
     while i < points.len() {
@@ -286,6 +293,10 @@ pub fn summarize(points: &[Point]) -> Summary {
         if !temps.is_empty() {
             temp.push(temps.iter().sum::<f64>() / temps.len() as f64);
         }
+        if let Some(m) = w.iter().filter_map(|p| p.movement).max_by(f64::total_cmp) {
+            moved += m.clamp(0.0, 1.0);
+            measured += 1;
+        }
         i = j;
     }
     Summary {
@@ -293,6 +304,8 @@ pub fn summarize(points: &[Point]) -> Summary {
         br: stat(br, windows),
         hrv: stat(hrv, windows),
         bed_temp: stat(temp, windows),
+        // Not `stat`'s one decimal: a night's share is a few hundredths.
+        movement: (measured > 0).then(|| (moved / f64::from(measured) * 1000.0).round() / 1000.0),
         windows: windows as u32,
     }
 }
@@ -670,6 +683,7 @@ mod tests {
         assert_eq!(sum.hr.map(|x| (x.avg, x.coverage)), Some((60.0, 1.0)));
         assert_eq!(sum.hrv.map(|x| x.avg), Some(50.0));
         assert_eq!(sum.bed_temp.map(|x| x.avg), Some(30.0));
+        assert_eq!(sum.movement, Some(0.0), "measured and still is 0, not null");
 
         // One sleeper: the better side per window, both temperatures.
         let b = night(t0, vec![[t0, t0 + h / 2]]);
@@ -688,6 +702,63 @@ mod tests {
         assert_eq!(store.sessions(&day("2026-12-08")).unwrap().len(), 1, "the 30 min bed session woke on the 8th");
         let late = Filter { from_ms: Some(t0 + 2 * h), limit: 10, ..Filter::default() };
         assert_eq!(store.sessions(&late).unwrap().len(), 1);
+    }
+
+    fn point(side: Side, start_ms: i64, movement: Option<f64>) -> Point {
+        Point {
+            side,
+            start_ms,
+            hr: None,
+            hr_quality: None,
+            br: None,
+            br_quality: None,
+            hrv: None,
+            hrv_quality: None,
+            movement,
+            bed_temp: None,
+        }
+    }
+
+    #[test]
+    fn movement_is_the_share_of_measured_time_spent_moving() {
+        // 3 of 300 windows with 2 s of 10 moving: 0.6 of 300 → 0.002, which
+        // one decimal would round to nothing.
+        let quiet: Vec<Point> =
+            (0..300).map(|i| point(Side::Left, i * W, Some(if i % 100 == 0 { 0.2 } else { 0.0 }))).collect();
+        let s = summarize(&quiet);
+        assert_eq!((s.movement, s.windows), (Some(0.002), 300));
+        // Three decimals, rounded: 1/3.
+        let third = [point(Side::Left, 0, Some(1.0)), point(Side::Left, W, Some(0.0)), point(Side::Left, 2 * W, Some(0.0))];
+        assert_eq!(summarize(&third).movement, Some(0.333));
+        // Windows without a figure (the first 30 s, older points) are left
+        // out of the mean rather than counted as still.
+        let partly = [point(Side::Left, 0, None), point(Side::Left, W, Some(0.5)), point(Side::Left, 2 * W, None)];
+        assert_eq!(summarize(&partly).movement, Some(0.5));
+        // None measured, or no windows: no figure, not 0.
+        assert_eq!(summarize(&[point(Side::Left, 0, None)]).movement, None);
+        assert_eq!(summarize(&[]).movement, None);
+        // One sleeper across both sides: each window takes the side that
+        // moved more, once.
+        let bed = [
+            point(Side::Left, 0, Some(0.1)),
+            point(Side::Right, 0, Some(0.4)),
+            point(Side::Left, W, Some(0.2)),
+            point(Side::Right, W, None),
+        ];
+        let s = summarize(&bed);
+        assert_eq!((s.movement, s.windows), (Some(0.3), 2));
+        // Never outside 0 to 1, whatever a stored point holds.
+        assert_eq!(summarize(&[point(Side::Left, 0, Some(1.7))]).movement, Some(1.0));
+    }
+
+    #[test]
+    fn a_summary_stored_before_movement_still_reads() {
+        let old = r#"{"hr":{"avg":58.3,"low":54.0,"high":63.1,"coverage":0.92},"br":null,"hrv":null,"bedTemp":null,"windows":12}"#;
+        let s: Summary = serde_json::from_str(old).unwrap();
+        assert_eq!((s.movement, s.windows), (None, 12));
+        let v = serde_json::to_value(summarize(&[point(Side::Left, 0, Some(0.25))])).unwrap();
+        assert_eq!(v["movement"], 0.25);
+        assert!(serde_json::to_value(s).unwrap()["movement"].is_null());
     }
 
     #[test]
