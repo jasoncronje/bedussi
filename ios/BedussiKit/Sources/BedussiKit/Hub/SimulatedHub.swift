@@ -77,7 +77,7 @@ public actor SimulatedHub: HubClient {
         changed()
     }
 
-    /// The side's sessions that count as nights, hand edits included.
+    /// The side's nights and naps, hand edits included.
     public func nights(for side: Side) -> [NightSummary] {
         demoSessions().nights(for: side)
     }

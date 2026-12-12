@@ -4,7 +4,10 @@ enum Route: Hashable {
     case alarms
     case elevation
     case audio
-    case metric(Metric, nightID: String)
+    /// One measurement over these nights and naps: one, or a whole day's.
+    case metric(Metric, nightIDs: [String])
+    /// One night or nap from a day with more than one.
+    case sleepSession(nightID: String)
     case labels
     /// Sessions deleted by hand, to bring back.
     case deletedSessions

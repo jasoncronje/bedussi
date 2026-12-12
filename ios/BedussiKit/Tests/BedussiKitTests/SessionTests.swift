@@ -194,8 +194,8 @@ import Testing
             #expect(session.inBedMs + session.exitMs == SessionEdit.milliseconds(session.bedOut) - SessionEdit.milliseconds(session.bedIn))
             #expect(session.date == DemoSessions.wakeDate(session.bedOut, calendar: utc))
         }
-        // The Sleep screen's nights are the sessions that count as nights.
-        #expect(demo.nights(for: .left).count == 14)
+        // The Sleep screen's nights are the sessions that count as nights; naps come too.
+        #expect(demo.nights(for: .left).filter { !$0.isNap }.count == 14)
         #expect(demo.list(for: .left, includingDeleted: false, limit: 3).count == 3)
     }
 
@@ -206,7 +206,7 @@ import Testing
         #expect(nap.kind == .nap)
         #expect(nap.edited)
         #expect(nap.original == SleepSession.Original(kind: .night, bedIn: night.bedIn, bedOut: night.bedOut))
-        #expect(demo.nights(for: .left).count == 13)
+        #expect(demo.nights(for: .left).filter { !$0.isNap }.count == 13)
         // A second edit keeps the first original.
         let again = try demo.edit(id: night.id, SessionEdit(bedOut: night.bedOut.addingTimeInterval(-600)))
         #expect(again.original == nap.original)
@@ -261,7 +261,7 @@ import Testing
         #expect(!gone.edited, "deleting is not an edit of kind or times")
         #expect(!demo.list(for: .left, includingDeleted: false, limit: 100).contains { $0.id == night.id })
         #expect(demo.list(for: .left, includingDeleted: true, limit: 100).contains { $0.id == night.id })
-        #expect(demo.nights(for: .left).count == 13)
+        #expect(demo.nights(for: .left).filter { !$0.isNap }.count == 13)
         // Deleted takes no other edit, and can't be deleted twice.
         #expect(throws: HubError.self) { try demo.edit(id: night.id, SessionEdit(kind: .nap)) }
         #expect(throws: HubError.self) { try demo.edit(id: night.id, SessionEdit(deleted: true)) }
@@ -272,7 +272,7 @@ import Testing
         }
         _ = try demo.edit(id: later.id, SessionEdit(bedIn: later.bedIn))
         #expect(try !demo.edit(id: night.id, SessionEdit(deleted: false)).deleted)
-        #expect(demo.nights(for: .left).count == 14)
+        #expect(demo.nights(for: .left).filter { !$0.isNap }.count == 14)
     }
 
     @Test func settingsAreCheckedLikeTheHubs() throws {

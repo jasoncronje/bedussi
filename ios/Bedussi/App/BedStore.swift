@@ -121,9 +121,10 @@ final class BedStore {
                 list += try await hub.importedNights(profileID: profile.id).map { NightSummary(imported: $0, side: side) }
             }
             // The hub's own night wins over an imported one ending the same day.
-            var seen = Set<DateComponents>()
+            let day = { Calendar.current.dateComponents([.year, .month, .day], from: $0) }
+            let measured = Set(list.filter { !$0.isImported && !$0.isNap }.map { day($0.bedOut) })
             nights[profile.id] = list.sorted { $0.bedOut > $1.bedOut }.filter {
-                seen.insert(Calendar.current.dateComponents([.year, .month, .day], from: $0.bedOut)).inserted || !$0.isImported
+                !$0.isImported || !measured.contains(day($0.bedOut))
             }
         } catch {
             errorMessage = error.localizedDescription

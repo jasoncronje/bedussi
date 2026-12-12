@@ -7,7 +7,7 @@ public enum NightSource: String, Codable, Sendable {
     case eightSleep
 }
 
-/// One side's night (PRD 5.7).
+/// One side's night or nap (PRD 5.7).
 public struct NightSummary: Codable, Equatable, Sendable, Identifiable {
     public var id: String
     public var side: Side
@@ -21,6 +21,10 @@ public struct NightSummary: Codable, Equatable, Sendable, Identifiable {
     public var reportedHeartRate: Double?
     public var reportedBreathingRate: Double?
     public var reportedHRV: Double?
+    /// Nil means a night: imported nights and older caches have none.
+    public var kind: SleepSession.Kind?
+    /// The hub session it came from, to edit it. Nil for imported nights.
+    public var sessionID: Int64?
 
     public init(id: String, side: Side, bedIn: Date, bedOut: Date, samples: [VitalSample], source: NightSource? = nil) {
         self.id = id
@@ -32,6 +36,8 @@ public struct NightSummary: Codable, Equatable, Sendable, Identifiable {
     }
 
     public var isImported: Bool { source == .eightSleep }
+
+    public var isNap: Bool { kind == .nap }
 
     public var timeInBed: Duration {
         .seconds(bedOut.timeIntervalSince(bedIn))

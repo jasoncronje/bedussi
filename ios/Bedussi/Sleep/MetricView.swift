@@ -2,10 +2,15 @@ import BedussiKit
 import Charts
 import SwiftUI
 
-/// One measurement across one night.
+/// One measurement across a night, a nap, or a day of both.
 struct MetricView: View {
     let metric: Metric
-    let night: NightSummary?
+    /// Oldest first, each drawn as its own line.
+    let nights: [NightSummary]
+
+    private var night: NightSummary? {
+        SleepDay(day: .now, sessions: nights.sorted { $0.bedIn < $1.bedIn }).combined
+    }
 
     private func chartDomain(for night: NightSummary, average: Double?) -> ClosedRange<Double> {
         var values = night.samples.map(metric.value)
@@ -30,19 +35,26 @@ struct MetricView: View {
                     .padding(.bottom, 32)
                 Panel {
                 Chart {
-                    ForEach(night.samples) { sample in
+                    ForEach(nights) { session in
+                    ForEach(session.samples) { sample in
                         AreaMark(
                             x: .value("Time", sample.time),
                             yStart: .value("Baseline", domain.lowerBound),
-                            yEnd: .value(metric.name, metric.value(sample))
+                            yEnd: .value(metric.name, metric.value(sample)),
+                            series: .value("Session", session.id)
                         )
                             .foregroundStyle(LinearGradient(colors: [Theme.ink.opacity(0.14), Theme.ink.opacity(0)], startPoint: .top, endPoint: .bottom))
                             .interpolationMethod(.catmullRom)
                             .accessibilityHidden(true)
-                        LineMark(x: .value("Time", sample.time), y: .value(metric.name, metric.value(sample)))
+                        LineMark(
+                            x: .value("Time", sample.time),
+                            y: .value(metric.name, metric.value(sample)),
+                            series: .value("Session", session.id)
+                        )
                             .foregroundStyle(Theme.ink)
                             .lineStyle(StrokeStyle(lineWidth: 1.5, lineCap: .round))
                             .interpolationMethod(.catmullRom)
+                    }
                     }
                     if let average {
                         RuleMark(y: .value("Average", average))

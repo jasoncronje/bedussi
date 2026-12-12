@@ -43,8 +43,10 @@ struct MainView: View {
         case .settingsLabs: LabsSettingsView(snapshot: snapshot)
         case .hubLogs: HubLogsView()
         case .hubDevices: HubDevicesView()
-        case .metric(let metric, let nightID):
-            MetricView(metric: metric, night: store.nights[profile.id]?.first { $0.id == nightID })
+        case .metric(let metric, let nightIDs):
+            MetricView(metric: metric, nights: store.nights[profile.id]?.filter { nightIDs.contains($0.id) } ?? [])
+        case .sleepSession(let nightID):
+            SleepSessionView(profile: profile, nightID: nightID)
         }
     }
 

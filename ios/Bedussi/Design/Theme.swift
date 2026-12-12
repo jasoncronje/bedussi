@@ -11,6 +11,8 @@ enum Theme {
     static let cool = Color(red: 0.27, green: 0.5, blue: 0.88)
     static let warm = Color(red: 0.9, green: 0.3, blue: 0.26)
     static let night = Color(red: 0.4, green: 0.38, blue: 0.78)
+    /// Naps on the Sleep screen, beside nights in ink.
+    static let nap = Color(red: 0.98, green: 0.76, blue: 0.4)
 
     /// Blue below zero, amber above, grey at zero.
     static func temperature(_ level: Int) -> Color {

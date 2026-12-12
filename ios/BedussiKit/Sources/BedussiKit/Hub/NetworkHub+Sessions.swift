@@ -39,11 +39,11 @@ extension NetworkHub {
         try await sessionReply(request("v1/sessions/rebuild", method: "POST"), as: SessionSettingsState.self)
     }
 
-    /// The side's nights as summaries: the session's averages, and for the
-    /// newest `charted` nights its 10 s points as samples for the charts.
+    /// The side's nights and naps as summaries: the session's averages, and
+    /// for the newest `charted` its 10 s points as samples for the charts.
     /// A session for the whole bed counts for both sides. A hub without the
     /// session routes has none.
-    func hubNights(for side: Side, charted: Int = 7) async throws -> [NightSummary] {
+    func hubNights(for side: Side, charted: Int = 10) async throws -> [NightSummary] {
         let all: [SleepSession]
         do {
             all = try await sessions(limit: 200)
@@ -51,7 +51,7 @@ extension NetworkHub {
             return []
         }
         let mine = all
-            .filter { $0.kind == .night && !$0.deleted && ($0.who == SleepSession.Who(side) || $0.who == .bed) }
+            .filter { !$0.deleted && ($0.who == SleepSession.Who(side) || $0.who == .bed) }
             .sorted { $0.bedOut > $1.bedOut }
         let points = await withTaskGroup(of: (Int64, [VitalSample]).self) { group in
             for session in mine.prefix(charted) {
@@ -66,6 +66,8 @@ extension NetworkHub {
             night.reportedHeartRate = session.summary?.hr?.avg
             night.reportedBreathingRate = session.summary?.br?.avg
             night.reportedHRV = session.summary?.hrv?.avg
+            night.kind = session.kind
+            night.sessionID = session.id
             return night
         }
     }

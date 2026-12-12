@@ -176,7 +176,7 @@ public actor NetworkHub: HubClient {
         try Self.check(status: status, data: data)
     }
 
-    /// The hub's own nights on this side, from its sleep sessions
+    /// The hub's own nights and naps on this side, from its sleep sessions
     /// (`docs/API.md`: Sessions and metrics). Nights imported from Eight
     /// Sleep belong to a profile: `importedNights(profileID:)`.
     public func nights(for side: Side) async throws -> [NightSummary] {

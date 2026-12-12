@@ -43,16 +43,19 @@ struct DemoSessions {
         return Array(shown.sorted { $0.bedOut > $1.bedOut }.prefix(max(limit, 1)))
     }
 
-    /// The side's nights for the Sleep screen: every session that counts as
-    /// a night now, with points from its in to its out time.
+    /// The side's nights and naps for the Sleep screen, as they count now,
+    /// with points from each one's in to its out time.
     func nights(for side: Side) -> [NightSummary] {
-        list(for: SleepSession.Who(side), includingDeleted: false, limit: .max).filter { $0.kind == .night }.map { session in
+        list(for: SleepSession.Who(side), includingDeleted: false, limit: .max).map { session in
             var random = SplitMix64(seed: UInt64(truncatingIfNeeded: session.id) &* 31 &+ 7)
             let restingRate = Double.random(in: 52...62, using: &random) + (side == .left ? 0 : 4)
             let breathing = Double.random(in: 12.5...15.5, using: &random)
             let hrv = Double.random(in: 35...65, using: &random)
             let samples = SimulatedNights.samples(from: session.bedIn, to: session.bedOut, restingRate: restingRate, breathing: breathing, hrv: hrv, using: &random)
-            return NightSummary(id: "session-\(session.id)", side: side, bedIn: session.bedIn, bedOut: session.bedOut, samples: samples)
+            var night = NightSummary(id: "session-\(session.id)", side: side, bedIn: session.bedIn, bedOut: session.bedOut, samples: samples)
+            night.kind = session.kind
+            night.sessionID = session.id
+            return night
         }
     }
 

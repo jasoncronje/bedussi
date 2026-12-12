@@ -1,31 +1,6 @@
 import BedussiKit
 import SwiftUI
 
-/// The selected day's nights and naps on the Sleep screen, each one to fix
-/// where the bed got it wrong: night or nap, when it began and ended, or not
-/// at all. Every change goes to the hub at once.
-struct DaySessions: View {
-    let profile: Profile
-    /// The day the night ended, as the day strip shows it.
-    let day: Date
-
-    @Environment(BedStore.self) private var store
-
-    private var sessions: [SleepSession] {
-        store.sessions
-            .filter { $0.who.belongs(to: profile.zone) && !$0.deleted }
-            .filter { Calendar.current.isDate($0.wakeDay(), inSameDayAs: day) }
-            .sorted { $0.bedIn < $1.bedIn }
-    }
-
-    var body: some View {
-        ForEach(sessions) { session in
-            SectionLabel(sessions.count > 1 ? "\(session.kind.name) · \(session.timesText)" : "This \(session.kind.name.lowercased())")
-            SessionEditor(session: session)
-        }
-    }
-}
-
 /// One night or nap's panel: what it counts as, when it began and ended,
 /// what the bed first saw, and delete.
 struct SessionEditor: View {
