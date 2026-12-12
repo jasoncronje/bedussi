@@ -10,18 +10,8 @@ struct SleepView: View {
     @State private var selectedID: String?
     @Environment(BedStore.self) private var store
 
-    /// The last seven days with a night. A day the hub has a night session
-    /// for but no summary (NetworkHub.nights returns none yet) still gets
-    /// one, without measurements, so it can be seen and fixed.
     private var nights: [NightSummary] {
-        let summaries = store.nights[profile.id] ?? []
-        let calendar = Calendar.current
-        let covered = Set(summaries.map { calendar.startOfDay(for: $0.bedOut) })
-        let fromSessions = store.sessions
-            .filter { $0.kind == .night && !$0.deleted && $0.who.belongs(to: profile.zone) }
-            .filter { !covered.contains($0.wakeDay()) }
-            .map { NightSummary(id: "session-\($0.id)", side: profile.zone.profileSide, bedIn: $0.bedIn, bedOut: $0.bedOut, samples: []) }
-        return Array((summaries + fromSessions).sorted { $0.bedOut > $1.bedOut }.prefix(7).reversed())
+        Array((store.nights[profile.id] ?? []).prefix(7).reversed())
     }
 
     var body: some View {
@@ -77,8 +67,6 @@ struct SleepView: View {
                     .foregroundStyle(Theme.dim)
                     .padding(.bottom, 28)
 
-                // A night known only from its session has nothing measured to show.
-                if !night.id.hasPrefix("session-") {
                 Panel {
                 // Movement only where it was measured: not on imported nights or older hubs.
                 let shown = Metric.allCases.filter { $0 != .movement || night.averageMovement != nil }
@@ -89,7 +77,6 @@ struct SleepView: View {
                         }
                     }
                     .buttonStyle(.plain)
-                }
                 }
                 }
             } else {

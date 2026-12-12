@@ -176,10 +176,11 @@ public actor NetworkHub: HubClient {
         try Self.check(status: status, data: data)
     }
 
-    /// The hub keeps no history of its own yet. Nights imported from Eight
+    /// The hub's own nights on this side, from its sleep sessions
+    /// (`docs/API.md`: Sessions and metrics). Nights imported from Eight
     /// Sleep belong to a profile: `importedNights(profileID:)`.
     public func nights(for side: Side) async throws -> [NightSummary] {
-        []
+        try await hubNights(for: side)
     }
 
     // MARK: Presence labels

@@ -39,6 +39,55 @@ extension NetworkHub {
         try await sessionReply(request("v1/sessions/rebuild", method: "POST"), as: SessionSettingsState.self)
     }
 
+    /// The side's nights as summaries: the session's averages, and for the
+    /// newest `charted` nights its 10 s points as samples for the charts.
+    /// A session for the whole bed counts for both sides. A hub without the
+    /// session routes has none.
+    func hubNights(for side: Side, charted: Int = 7) async throws -> [NightSummary] {
+        let all: [SleepSession]
+        do {
+            all = try await sessions(limit: 200)
+        } catch HubError.notFound {
+            return []
+        }
+        let mine = all
+            .filter { $0.kind == .night && !$0.deleted && ($0.who == SleepSession.Who(side) || $0.who == .bed) }
+            .sorted { $0.bedOut > $1.bedOut }
+        let points = await withTaskGroup(of: (Int64, [VitalSample]).self) { group in
+            for session in mine.prefix(charted) {
+                group.addTask { (session.id, (try? await self.samples(session: session.id, side: side)) ?? []) }
+            }
+            var found: [Int64: [VitalSample]] = [:]
+            for await (id, samples) in group { found[id] = samples }
+            return found
+        }
+        return mine.map { session in
+            var night = NightSummary(id: "hub-\(session.id)", side: side, bedIn: session.bedIn, bedOut: session.bedOut, samples: points[session.id] ?? [])
+            night.reportedHeartRate = session.summary?.hr?.avg
+            night.reportedBreathingRate = session.summary?.br?.avg
+            night.reportedHRV = session.summary?.hrv?.avg
+            return night
+        }
+    }
+
+    /// One session's 10 s points on `side` as samples. A window without a
+    /// heart rate is left out; a missing breathing rate, HRV or bed
+    /// temperature takes the last one seen, so a sample is always whole.
+    private func samples(session id: Int64, side: Side) async throws -> [VitalSample] {
+        let reply = try await sessionReply(request("v1/sessions/\(id)"), as: WirePoints.self)
+        let sideName = side == .left ? "left" : "right"
+        var last = (br: Double?.none, hrv: Double?.none, bed: Double?.none)
+        var samples: [VitalSample] = []
+        for point in reply.points where point.side == nil || point.side == sideName {
+            last.br = point.br ?? last.br
+            last.hrv = point.hrv ?? last.hrv
+            last.bed = point.bedTemp ?? last.bed
+            guard let hr = point.hr, let br = last.br, let hrv = last.hrv, let bed = last.bed else { continue }
+            samples.append(VitalSample(time: Date(timeIntervalSince1970: point.startMs / 1000), heartRate: hr, breathingRate: br, hrv: hrv, bedTemperature: bed, movement: point.movement))
+        }
+        return samples
+    }
+
     private func sessionReply<Reply: Decodable>(_ request: URLRequest, as type: Reply.Type) async throws -> Reply {
         let (data, status) = try await Self.perform(request, session: session, trust: trust)
         return try Self.sessionReply(status: status, data: data, as: type)
@@ -70,4 +119,18 @@ private struct WireSessions: Decodable {
 
 private struct WireSession: Decodable {
     var session: SleepSession
+}
+
+private struct WirePoints: Decodable {
+    struct Point: Decodable {
+        var side: String?
+        var startMs: Double
+        var hr: Double?
+        var br: Double?
+        var hrv: Double?
+        var movement: Double?
+        var bedTemp: Double?
+    }
+
+    var points: [Point]
 }
