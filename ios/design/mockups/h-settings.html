@@ -1,0 +1,132 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Bedussi H: settings structure</title><style>
+:root{--ink:#f5f5f5;--dim:#9a9a9f;--faint:#86868c;--line:rgba(255,255,255,.1);--panel:#1f1f22;--cool:#4f8ff0;--red:#ff6961}
+*{box-sizing:border-box;margin:0}
+body{background:#0c0c0d;font-family:-apple-system,"SF Pro Text",system-ui,sans-serif;color:var(--ink);padding:40px;font-variant-numeric:tabular-nums}
+.board{display:flex;gap:36px;align-items:flex-start}.col{width:390px}
+.note{margin-top:16px;font-size:14px;line-height:1.45;color:#a8a8a4}.note b{color:#f4f4f0;font-weight:600}
+.phone{width:390px;height:844px;border-radius:54px;position:relative;overflow:hidden;outline:1px solid #333;background:#111113}
+.status{position:absolute;inset:0 0 auto 0;height:54px;display:flex;justify-content:space-between;align-items:flex-end;padding:0 34px 8px;font-size:15px;font-weight:600}
+.status i{width:26px;height:12px;border:1.5px solid rgba(255,255,255,.7);border-radius:4px}
+.home{position:absolute;left:50%;bottom:8px;width:134px;height:5px;margin-left:-67px;border-radius:3px;background:rgba(255,255,255,.55)}
+.body{position:absolute;inset:58px 0 0 0;padding:0 16px}
+.glass{background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.16);box-shadow:inset 0 1px 0 rgba(255,255,255,.18)}
+.nav{height:48px;display:flex;align-items:center;gap:10px}
+.back{width:44px;height:44px;border-radius:22px;display:grid;place-items:center;font-size:22px;font-weight:400}
+.nav b{font-size:17px;font-weight:600;flex:1;text-align:center;margin-right:54px}
+h1{font-size:30px;font-weight:700;padding:6px 6px 4px}
+.lab{font-size:12px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--faint);padding:22px 6px 8px}
+.panel{background:var(--panel);border-radius:12px;padding:0 16px}
+.row{display:flex;align-items:center;gap:12px;min-height:52px;border-top:1px solid var(--line);padding:9px 0}
+.row:first-child{border-top:0}
+.row .t{flex:1;font-size:17px}.row .t small{display:block;font-size:14px;color:var(--dim);margin-top:2px}
+.row .v{font-size:17px;color:var(--dim)}
+.chev{color:var(--faint);font-size:18px;font-weight:600}
+.ic{width:30px;height:30px;border-radius:8px;background:#2c2c30;display:grid;place-items:center;flex:none}
+.ic svg{width:18px;height:18px;stroke:var(--ink);fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.badge{font-size:12px;font-weight:700;color:#fff;background:var(--cool);padding:3px 8px;border-radius:5px}
+.dot{width:8px;height:8px;border-radius:4px;background:#5bd16b;display:inline-block;margin-right:6px}
+.dot.off{background:#636368}
+.btn{font-size:15px;font-weight:600;background:#2e2e32;padding:8px 14px;border-radius:8px}
+.tg{width:51px;height:31px;border-radius:16px;background:var(--cool);position:relative;flex:none}.tg::after{content:"";position:absolute;top:2px;right:2px;width:27px;height:27px;border-radius:14px;background:#fff}
+.tg.off{background:#3a3a3e}.tg.off::after{right:auto;left:2px}
+.red{color:var(--red)}
+.foot{font-size:13px;color:var(--faint);padding:8px 6px 0}
+.tabs{position:absolute;left:50%;bottom:26px;transform:translateX(-50%);display:flex;border-radius:32px;padding:4px}
+.tabs span{padding:9px 22px;border-radius:28px;font-size:11px;font-weight:600;color:var(--dim);text-align:center}
+.tabs span::before{content:"";display:block;width:22px;height:14px;border-radius:3px;background:currentColor;margin:0 auto 4px;opacity:.9}
+.tabs .on{background:rgba(255,255,255,.14);color:var(--ink)}
+.av{width:30px;height:30px;border-radius:15px;background:#2c2c30;display:grid;place-items:center;font-size:13px;font-weight:600;flex:none}
+</style></head><body><div class="board">
+
+<!-- ROOT -->
+<div class="col"><div class="phone"><div class="status"><span>23:41</span><i></i></div><div class="body">
+<h1>Settings</h1>
+<div class="lab">Profiles</div>
+<div class="panel">
+ <div class="row"><div class="av">A</div><div class="t">Alex<small>Left · this phone</small></div><span class="chev">›</span></div>
+ <div class="row"><div class="av">S</div><div class="t">Sam<small>Right</small></div><span class="chev">›</span></div>
+ <div class="row"><div class="av" style="color:var(--cool)">+</div><div class="t" style="color:var(--cool)">Add profile</div></div>
+</div>
+<div class="lab">The bed</div>
+<div class="panel">
+ <div class="row"><div class="ic"><svg viewBox="0 0 24 24"><path d="M12 3c3 4 6 7 6 11a6 6 0 0 1-12 0c0-4 3-7 6-11z"/></svg></div><div class="t">Water<small>Primes daily at 14:00</small></div><span class="chev">›</span></div>
+ <div class="row"><div class="ic"><svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="6" rx="1"/><path d="M6 17v3M18 17v3M5 11l3-5h8l3 5"/></svg></div><div class="t">Base and speaker<small>Both connected</small></div><span class="chev">›</span></div>
+ <div class="row"><div class="ic"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg></div><div class="t">Sleep tracking<small>Sessions, history, labels</small></div><span class="chev">›</span></div>
+ <div class="row"><div class="ic"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="7" rx="1.5"/><rect x="4" y="13" width="16" height="7" rx="1.5"/><path d="M8 7.5h.01M8 16.5h.01"/></svg></div><div class="t">Hub<small>In control · 0.9.4</small></div><span class="badge">Update</span><span class="chev">›</span></div>
+</div>
+<div class="lab">This phone</div>
+<div class="panel">
+ <div class="row"><div class="t">Temperature</div><span class="v">−10 to +10</span><span class="chev">›</span></div>
+</div>
+</div><div class="tabs glass"><span>Bed</span><span>Sleep</span><span class="on">Settings</span></div><div class="home"></div></div>
+<p class="note"><b>1. Top level.</b> Fits on one screen, no scrolling. Profiles stay up top. Everything about the bed becomes four rows that each open a page; each row's grey line shows its state, so you rarely need to open it.</p></div>
+
+<!-- WATER -->
+<div class="col"><div class="phone"><div class="status"><span>23:41</span><i></i></div><div class="body">
+<div class="nav"><div class="back glass">‹</div><b>Water</b></div>
+<div class="panel" style="margin-top:14px">
+ <div class="row"><div class="t">Prime now<small>Tank is full</small></div><span class="btn">Start</span></div>
+</div>
+<div class="lab">Every day</div>
+<div class="panel">
+ <div class="row"><div class="t">Prime every day</div><div class="tg"></div></div>
+ <div class="row"><div class="t">At</div><span class="v">14:00</span><span class="chev">›</span></div>
+</div>
+<p class="foot">Skipped today: the left side was on.</p>
+</div><div class="home"></div></div>
+<p class="note"><b>2. Water.</b> Prime now and the daily prime, which today sit in the middle of the bed list.</p></div>
+
+<!-- BASE AND SPEAKER -->
+<div class="col"><div class="phone"><div class="status"><span>23:41</span><i></i></div><div class="body">
+<div class="nav"><div class="back glass">‹</div><b>Base and speaker</b></div>
+<div class="panel" style="margin-top:14px">
+ <div class="row"><div class="t">Base</div><span class="v"><span class="dot"></span>Connected</span></div>
+ <div class="row"><div class="t">Speaker</div><span class="v"><span class="dot"></span>Connected</span></div>
+</div>
+<div class="lab">Experimental</div>
+<div class="panel">
+ <div class="row"><div class="t">Endel soundscapes<small>Unofficial, may stop working</small></div><div class="tg off"></div></div>
+</div>
+</div><div class="home"></div></div>
+<p class="note"><b>3. Base and speaker.</b> Uses the new accessories status. Endel moves here, next to the speaker it plays on. The row hides on beds with neither.</p></div>
+
+<!-- SLEEP TRACKING -->
+<div class="col"><div class="phone"><div class="status"><span>23:41</span><i></i></div><div class="body">
+<div class="nav"><div class="back glass">‹</div><b>Sleep tracking</b></div>
+<div class="panel" style="margin-top:14px">
+ <div class="row"><div class="t">Nights and naps<small>What counts as a session</small></div><span class="chev">›</span></div>
+ <div class="row"><div class="t">Import Eight Sleep history</div><span class="chev">›</span></div>
+</div>
+<div class="lab">Diagnostics</div>
+<div class="panel">
+ <div class="row"><div class="t">In-bed labels<small>Test occupancy detection</small></div><span class="chev">›</span></div>
+</div>
+</div><div class="home"></div></div>
+<p class="note"><b>4. Sleep tracking.</b> Session rules, the Eight Sleep import and the in-bed labels, all about how nights get recorded.</p></div>
+
+<!-- HUB -->
+<div class="col"><div class="phone"><div class="status"><span>23:41</span><i></i></div><div class="body">
+<div class="nav"><div class="back glass">‹</div><b>Hub</b></div>
+<div class="lab" style="padding-top:12px">Updates</div>
+<div class="panel"><div class="row"><div class="t">0.9.5 is out<small>You're on 0.9.4</small></div><span class="btn">Install</span></div></div>
+<div class="lab">Status</div>
+<div class="panel">
+ <div class="row"><div class="t">Bed controller</div><span class="v">Running</span></div>
+ <div class="row"><div class="t">Storage</div><span class="v">41% used</span></div>
+</div>
+<div class="lab">Phones</div>
+<div class="panel">
+ <div class="row"><div class="t">Paired phones</div><span class="v">2</span><span class="chev">›</span></div>
+ <div class="row"><div class="t">Pair another phone</div><span class="chev">›</span></div>
+</div>
+<div class="lab">Tools</div>
+<div class="panel">
+ <div class="row"><div class="t">Logs</div><span class="chev">›</span></div>
+ <div class="row"><div class="t">Export data</div><span class="chev">›</span></div>
+ <div class="row"><div class="t">Restart the hub</div></div>
+ <div class="row"><div class="t red">Leave this hub</div></div>
+</div>
+</div><div class="home"></div></div>
+<p class="note"><b>5. Hub.</b> The existing hub page, plus Pair another phone and Leave this hub moved in from the top level.</p></div>
+
+</div></body></html>
