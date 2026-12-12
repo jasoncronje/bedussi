@@ -1,9 +1,7 @@
-/** One gesture: what it does, and how much for those that take an amount (TapRow.swift). */
+/** One gesture: what it does, and for how long for a snooze (TapRow.swift). A temperature tap moves one point. */
 
 import type { TapAction, TapGesture } from '@bedussi/hub-client';
 import { View } from 'react-native';
-
-import { tapAmount, type TemperatureUnit } from '@/design/format';
 
 import { Dropdown } from '../Controls';
 
@@ -28,14 +26,14 @@ function kindOf(action: TapAction | null | undefined): Kind {
   return action.type === 'snoozeAlarm' ? 'snooze' : action.type;
 }
 
-function actionFor(kind: Kind, steps: number): TapAction | null {
+function actionFor(kind: Kind): TapAction | null {
   switch (kind) {
     case 'nothing':
       return null;
     case 'warmer':
-      return { type: 'warmer', steps };
+      return { type: 'warmer', steps: 1 };
     case 'cooler':
-      return { type: 'cooler', steps };
+      return { type: 'cooler', steps: 1 };
     case 'stopAlarm':
       return { type: 'stopAlarm' };
     case 'snooze':
@@ -49,17 +47,13 @@ export function TapRow({
   gesture,
   action,
   onChange,
-  unit,
   showsLine,
 }: {
   gesture: TapGesture;
   action: TapAction | null;
   onChange: (action: TapAction | null) => void;
-  unit: TemperatureUnit;
   showsLine: boolean;
 }) {
-  const warmer = action?.type === 'warmer';
-
   return (
     <View>
       <Dropdown
@@ -69,20 +63,9 @@ export function TapRow({
         showsLine={showsLine}
         onSelect={(kind) => {
           if (kind === kindOf(action)) return;
-          const steps = action && (action.type === 'warmer' || action.type === 'cooler') ? action.steps : 1;
-          onChange(actionFor(kind, steps));
+          onChange(actionFor(kind));
         }}
       />
-      {action && (action.type === 'warmer' || action.type === 'cooler') ? (
-        <View style={{ paddingLeft: 16 }}>
-          <Dropdown
-            title="By"
-            selection={action.steps}
-            options={sortedWith([1, 2, 3, 4, 5], action.steps).map((steps) => ({ value: steps, name: tapAmount(unit, steps, warmer) }))}
-            onSelect={(steps) => onChange(actionFor(kindOf(action), steps))}
-          />
-        </View>
-      ) : null}
       {action && action.type === 'snoozeAlarm' ? (
         <View style={{ paddingLeft: 16 }}>
           <Dropdown

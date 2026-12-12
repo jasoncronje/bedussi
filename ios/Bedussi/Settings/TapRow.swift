@@ -1,11 +1,11 @@
 import BedussiKit
 import SwiftUI
 
-/// One gesture: what it does, and how much for those that take an amount.
+/// One gesture: what it does, and for how long for a snooze. A temperature
+/// tap moves one point; a larger step set elsewhere is kept until changed.
 struct TapRow: View {
     let gesture: BedGesture
     @Binding var action: TapAction?
-    let unit: TemperatureUnit
     let showsLine: Bool
 
     var body: some View {
@@ -17,13 +17,6 @@ struct TapRow: View {
                 showsLine: showsLine
             )
             switch action {
-            case .warmer(let steps), .cooler(let steps):
-                Dropdown(
-                    title: "By",
-                    selection: Binding(get: { steps }, set: { action = Kind(action).action(steps: $0) }),
-                    options: Set([1, 2, 3, 4, 5, steps]).sorted().map { ($0, amount(steps: $0, warmer: Kind(action) == .warmer)) }
-                )
-                .padding(.leading, 16)
             case .snoozeAlarm(let minutes):
                 Dropdown(
                     title: "For",
@@ -31,27 +24,11 @@ struct TapRow: View {
                     options: Set([5, 9, 10, 15, 20, minutes]).sorted().map { ($0, "\($0) min") }
                 )
                 .padding(.leading, 16)
-            case .stopAlarm, nil:
+            case .warmer, .cooler, .stopAlarm, nil:
                 EmptyView()
             }
         }
         .animation(.snappy(duration: 0.25), value: Kind(action))
-    }
-
-    /// A step is ten levels: one point, or about that in degrees. A level is
-    /// worth more degrees warm than cool, so the two directions differ.
-    private func amount(steps: Int, warmer: Bool) -> String {
-        let levels = steps * TapAction.levelsPerStep * (warmer ? 1 : -1)
-        switch unit {
-        case .scale:
-            return steps == 1 ? "1 point" : "\(steps) points"
-        case .celsius:
-            let degrees = abs(Temperature.celsius(level: levels) - Temperature.celsius(level: 0))
-            return "\(degrees.formatted(.number.precision(.fractionLength(1)))) °C"
-        case .fahrenheit:
-            let degrees = abs(Temperature.fahrenheit(level: levels) - Temperature.fahrenheit(level: 0))
-            return "\(degrees.formatted(.number.precision(.fractionLength(0)))) °F"
-        }
     }
 }
 
@@ -79,20 +56,16 @@ private enum Kind: CaseIterable, Hashable {
         }
     }
 
-    /// This kind, keeping the old action's amount where it has one.
+    /// This kind; the old action when it is the same kind.
     func action(from old: TapAction?) -> TapAction? {
-        if Kind(old) == self { return old }
-        return switch old {
-        case .warmer(let steps), .cooler(let steps): action(steps: steps)
-        default: action(steps: 1)
-        }
+        Kind(old) == self ? old : action
     }
 
-    func action(steps: Int) -> TapAction? {
+    private var action: TapAction? {
         switch self {
         case .nothing: nil
-        case .warmer: TapAction.warmer(steps: steps)
-        case .cooler: .cooler(steps: steps)
+        case .warmer: TapAction.warmer(steps: 1)
+        case .cooler: .cooler(steps: 1)
         case .stopAlarm: .stopAlarm
         case .snooze: TapAction.snoozeAlarm(minutes: HubCommand.snoozeMinutes)
         }

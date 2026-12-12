@@ -93,21 +93,6 @@ export function formatLevel(unit: TemperatureUnit, level: number): string {
   }
 }
 
-/** A tap gesture's step is ten levels (HubCommand.levelsPerStep). */
-export const levelsPerTapStep = 10;
-
-/**
- * What `steps` tap-gesture steps come to: "2 points", "1.8 °C", "3 °F". A
- * level is worth more degrees warm than cool, so the two directions differ.
- */
-export function tapAmount(unit: TemperatureUnit, steps: number, warmer: boolean): string {
-  if (unit === 'scale') return steps === 1 ? '1 point' : `${steps} points`;
-  const levels = steps * levelsPerTapStep * (warmer ? 1 : -1);
-  return unit === 'celsius'
-    ? `${Math.abs(celsiusOf(levels) - celsiusOf(0)).toFixed(1)} °C`
-    : `${Math.abs(fahrenheitOf(levels) - fahrenheitOf(0)).toFixed(0)} °F`;
-}
-
 // MARK: Time
 
 /** A wall-clock time in minutes after midnight, on the day containing `day`. */

@@ -11,7 +11,6 @@ struct ProfileEditor: View {
     @State private var pausing: [Profile] = []
     @State private var isSaving = false
     @State private var saveError: String?
-    @AppStorage(SettingsKey.temperatureUnit) private var unit = TemperatureUnit.scale
     private let isNew: Bool
     @AppStorage(SettingsKey.profileID) private var profileID = ""
     @AppStorage(SettingsKey.ringProfileID) private var ringProfileID = ""
@@ -153,7 +152,6 @@ struct ProfileEditor: View {
                                 profile.taps = taps
                             }
                         ),
-                        unit: unit,
                         showsLine: gesture != .double
                     )
                 }

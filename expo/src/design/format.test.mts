@@ -13,7 +13,6 @@ import {
   levelOfFahrenheit,
   roundHalfAway,
   stepped,
-  tapAmount,
   unitStep,
   unitValue,
   type TemperatureUnit,
@@ -99,13 +98,3 @@ test("a tap moves one display step each way and stops at the limits", () => {
   assert.equal(stepped("scale", 100, 1, limits), 100);
 });
 
-test("a tap gesture's amount depends on the direction", () => {
-  assert.equal(tapAmount("celsius", 1, true), "1.8 °C");
-  assert.equal(tapAmount("celsius", 1, false), "1.2 °C");
-  assert.equal(tapAmount("celsius", 5, true), "9.2 °C");
-  assert.equal(tapAmount("celsius", 5, false), "6.0 °C");
-  assert.equal(tapAmount("fahrenheit", 1, true), "3 °F");
-  assert.equal(tapAmount("fahrenheit", 1, false), "2 °F");
-  assert.equal(tapAmount("scale", 1, true), "1 point");
-  assert.equal(tapAmount("scale", 3, false), "3 points");
-});

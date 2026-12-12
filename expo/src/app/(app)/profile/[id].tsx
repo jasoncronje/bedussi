@@ -196,7 +196,6 @@ export default function ProfileEditor() {
                 gesture={gesture}
                 action={(profile.taps ?? noTaps)[gesture]}
                 onChange={(action) => edit({ taps: { ...(profile.taps ?? noTaps), [gesture]: action } })}
-                unit={settings.unit}
                 showsLine={gesture !== 'double'}
               />
             ))}
