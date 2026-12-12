@@ -119,18 +119,23 @@ impl TapAction {
     }
 }
 
-fn stop_alarm() -> Option<TapAction> {
-    Some(TapAction::StopAlarm)
+fn cooler() -> Option<TapAction> {
+    Some(TapAction::Cooler { steps: 1 })
 }
 
-/// One side's gestures. `null` is no action. A double tap stops a ringing
-/// alarm unless set otherwise.
+fn warmer() -> Option<TapAction> {
+    Some(TapAction::Warmer { steps: 1 })
+}
+
+/// One side's gestures. `null` is no action. By default a double tap cools
+/// by one step and a triple tap warms by one. Whatever is set, a double tap
+/// while an alarm rings on that side stops it (`Scheduler::tap`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SideTaps {
-    #[serde(default = "stop_alarm")]
+    #[serde(default = "cooler")]
     pub double: Option<TapAction>,
-    #[serde(default)]
+    #[serde(default = "warmer")]
     pub triple: Option<TapAction>,
     #[serde(default)]
     pub quad: Option<TapAction>,
@@ -138,7 +143,19 @@ pub struct SideTaps {
 
 impl Default for SideTaps {
     fn default() -> Self {
-        SideTaps { double: stop_alarm(), triple: None, quad: None }
+        SideTaps { double: cooler(), triple: warmer(), quad: None }
+    }
+}
+
+impl SideTaps {
+    /// The defaults before 2026-12-12: a double tap stopped the alarm, the
+    /// rest did nothing.
+    const OLD_DEFAULT: SideTaps = SideTaps { double: Some(TapAction::StopAlarm), triple: None, quad: None };
+
+    /// The old defaults become the new ones; anything else set by hand stays.
+    #[must_use]
+    pub fn upgraded(self) -> SideTaps {
+        if self == Self::OLD_DEFAULT { SideTaps::default() } else { self }
     }
 }
 
@@ -184,6 +201,12 @@ pub struct TapSettings {
 }
 
 impl TapSettings {
+    /// [`SideTaps::upgraded`] on both sides.
+    #[must_use]
+    pub fn upgraded(self) -> TapSettings {
+        TapSettings { left: self.left.upgraded(), right: self.right.upgraded() }
+    }
+
     fn side(&mut self, side: Side) -> &mut SideTaps {
         match side {
             Side::Left => &mut self.left,
@@ -252,18 +275,30 @@ mod tests {
     }
 
     #[test]
-    fn settings_default_to_stopping_an_alarm_with_a_double_tap() {
+    fn settings_default_to_double_cooler_and_triple_warmer() {
         let s = TapSettings::default();
-        assert_eq!(s.get(tap(Side::Left, Gesture::Double)), Some(TapAction::StopAlarm));
-        assert_eq!(s.get(tap(Side::Right, Gesture::Triple)), None);
+        assert_eq!(s.get(tap(Side::Left, Gesture::Double)), Some(TapAction::Cooler { steps: 1 }));
+        assert_eq!(s.get(tap(Side::Right, Gesture::Triple)), Some(TapAction::Warmer { steps: 1 }));
+        assert_eq!(s.get(tap(Side::Right, Gesture::Quad)), None);
         // Missing fields take the defaults; an explicit null clears.
         let s: TapSettings = serde_json::from_str(r#"{"left":{"double":null,"quad":{"type":"warmer","steps":2}}}"#).unwrap();
         assert_eq!(s.left.double, None);
         assert_eq!(s.left.quad, Some(TapAction::Warmer { steps: 2 }));
         assert_eq!(s.right, SideTaps::default());
         let json = serde_json::to_value(TapSettings::default()).unwrap();
-        assert_eq!(json["left"]["double"]["type"], "stopAlarm");
-        assert!(json["left"]["triple"].is_null());
+        assert_eq!(json["left"]["double"]["type"], "cooler");
+        assert_eq!(json["left"]["triple"]["type"], "warmer");
+        assert!(json["left"]["quad"].is_null());
+    }
+
+    #[test]
+    fn the_old_defaults_upgrade_and_hand_set_taps_stay() {
+        let old = SideTaps { double: Some(TapAction::StopAlarm), triple: None, quad: None };
+        assert_eq!(old.upgraded(), SideTaps::default());
+        let mine = SideTaps { double: Some(TapAction::StopAlarm), triple: None, quad: Some(TapAction::Warmer { steps: 2 }) };
+        assert_eq!(mine.upgraded(), mine);
+        let none = SideTaps { double: None, triple: None, quad: None };
+        assert_eq!(none.upgraded(), none);
     }
 
     #[test]

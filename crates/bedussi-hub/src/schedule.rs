@@ -686,11 +686,11 @@ impl Scheduler {
         let mut s = Scheduler::new(stored, now_ms);
         s.path = Some(path);
         // Profiles from before per-profile taps take their side's.
+        // The tap defaults from before 2026-12-12 become today's.
+        s.stored.taps = s.stored.taps.upgraded();
         let taps = s.stored.taps;
         for p in &mut s.stored.profiles {
-            if p.taps.is_none() {
-                p.taps = Some(taps.side_taps(p.zone.sides()[0]));
-            }
+            p.taps = Some(p.taps.map_or_else(|| taps.side_taps(p.zone.sides()[0]), SideTaps::upgraded));
         }
         Ok(s)
     }
@@ -1311,12 +1311,19 @@ impl Scheduler {
     /// Runs a tap gesture's action. `target_level` is the side's set point
     /// as frank last reported it. Returns what frank should do, if anything.
     /// The side's unpaused profile decides what a gesture does; a side
-    /// nobody has uses the bed's tap settings.
+    /// nobody has uses the bed's tap settings. While an alarm rings on the
+    /// side, a double tap stops it (or snoozes it, if that is its action)
+    /// instead of its usual action.
     pub fn tap(&mut self, tap: Tap, target_level: Option<i32>, now: i64, limits: (i32, i32)) -> Option<TapEffect> {
-        let action = match self.owner(tap.side) {
+        let set = match self.owner(tap.side) {
             Some(p) => p.taps.unwrap_or_default().get(tap.gesture),
             None => self.stored.taps.get(tap),
-        }?;
+        };
+        let action = match set {
+            Some(snooze @ TapAction::SnoozeAlarm { .. }) => snooze,
+            _ if tap.gesture == Gesture::Double && self.ringing_on(tap.side, now).is_some() => TapAction::StopAlarm,
+            other => other?,
+        };
         match action {
             TapAction::StopAlarm | TapAction::SnoozeAlarm { .. } => {
                 let alarm = self.ringing_on(tap.side, now)?.ring.alarm.clone();
@@ -1968,25 +1975,42 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_double_tap_stops_a_ringing_alarm_and_nothing_else() {
+    fn a_double_tap_stops_a_ringing_alarm_and_cools_otherwise() {
         let mut s = scheduler(at(8, 6, 58));
         s.save_profile(alex("left"), LIMITS).unwrap();
         let double = tap(Side::Left, Gesture::Double);
-        // Before the alarm: nothing to stop, and no temperature change.
-        assert_eq!(s.tap(double, Some(0), at(8, 6, 59), LIMITS), None);
+        let cooler = Some(TapEffect::SetLevel { side: Side::Left, level: -10 });
+        // Before the alarm: the default double tap cools.
+        assert_eq!(s.tap(double, Some(0), at(8, 6, 59), LIMITS), cooler);
         s.tick(at(8, 7, 0), LIMITS);
         assert_eq!(s.take_buzzes().len(), 1);
         assert_eq!(s.view().alarm_ringing_until_ms, [Some(at(8, 7, 30)), None]);
-        // The other side's tap does not stop it.
-        assert_eq!(s.tap(tap(Side::Right, Gesture::Double), Some(0), at(8, 7, 1), LIMITS), None);
+        // The other side's tap does not stop it: it cools that side.
+        assert_eq!(
+            s.tap(tap(Side::Right, Gesture::Double), Some(0), at(8, 7, 1), LIMITS),
+            Some(TapEffect::SetLevel { side: Side::Right, level: -10 })
+        );
+        assert_eq!(s.view().alarm_ringing_until_ms[0], Some(at(8, 7, 30)));
+        // A triple tap still warms while it rings.
+        assert_eq!(
+            s.tap(tap(Side::Left, Gesture::Triple), Some(0), at(8, 7, 1), LIMITS),
+            Some(TapEffect::SetLevel { side: Side::Left, level: 10 })
+        );
         assert_eq!(s.tap(double, Some(0), at(8, 7, 1), LIMITS), Some(TapEffect::StopAlarm));
         assert_eq!(s.view().alarm_ringing_until_ms, [None, None]);
-        assert_eq!(s.tap(double, Some(0), at(8, 7, 2), LIMITS), None);
+        assert_eq!(s.tap(double, Some(0), at(8, 7, 2), LIMITS), cooler);
         // After the vibration has run out there is nothing to stop.
         let mut s = scheduler(at(8, 6, 58));
         s.save_profile(alex("left"), LIMITS).unwrap();
         s.tick(at(8, 7, 0), LIMITS);
-        assert_eq!(s.tap(double, Some(0), at(8, 7, 30), LIMITS), None);
+        assert_eq!(s.tap(double, Some(0), at(8, 7, 30), LIMITS), cooler);
+        // A double tap set to nothing still stops a ringing alarm.
+        let mut s = scheduler(at(8, 6, 58));
+        let mut p = alex("left");
+        p.taps = Some(SideTaps { double: None, ..SideTaps::default() });
+        s.save_profile(p, LIMITS).unwrap();
+        s.tick(at(8, 7, 0), LIMITS);
+        assert_eq!(s.tap(double, Some(0), at(8, 7, 1), LIMITS), Some(TapEffect::StopAlarm));
     }
 
     #[test]
@@ -2363,7 +2387,7 @@ pub(crate) mod tests {
         s.set_tap_action(Zone::Left, Gesture::Quad, Some(TapAction::Cooler { steps: 3 })).unwrap();
         let back = Scheduler::load(&dir, 0).unwrap().view().taps;
         assert_eq!(back.right.double, None);
-        assert_eq!(back.left.double, Some(TapAction::StopAlarm));
+        assert_eq!(back.left.double, Some(TapAction::Cooler { steps: 1 }));
         assert_eq!(back.left.quad, Some(TapAction::Cooler { steps: 3 }));
         // A schedule.json from before taps existed loads with the defaults.
         let old: Stored = serde_json::from_str(r#"{"timeZone":null,"profiles":[]}"#).unwrap();

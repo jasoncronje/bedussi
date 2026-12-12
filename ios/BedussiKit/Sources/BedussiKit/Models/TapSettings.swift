@@ -77,8 +77,9 @@ public struct SideTaps: Codable, Equatable, Sendable {
     public var triple: TapAction?
     public var quad: TapAction?
 
-    /// The hub's defaults: a double tap stops a ringing alarm.
-    public init(double: TapAction? = .stopAlarm, triple: TapAction? = nil, quad: TapAction? = nil) {
+    /// The hub's defaults: a double tap cools one step, a triple tap warms
+    /// one. Whatever is set, the hub stops a ringing alarm on a double tap.
+    public init(double: TapAction? = .cooler(steps: 1), triple: TapAction? = .warmer(steps: 1), quad: TapAction? = nil) {
         self.double = double
         self.triple = triple
         self.quad = quad

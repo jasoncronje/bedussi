@@ -349,7 +349,7 @@ Actions:
 | `{"type":"stopAlarm"}` | Stops the alarm ringing on this side, vibration and sound (frank `16`). Nothing if none rings there. |
 | `{"type":"snoozeAlarm","minutes":9}` | Stops it and rings it again after `minutes` (1–30). Nothing if none rings there. |
 
-By default a double tap stops a ringing alarm; triple and quad do nothing.
+By default a double tap is `cooler` 1 and a triple tap `warmer` 1; quad does nothing. **A double tap while an alarm rings on that side stops it**, whatever the double tap is set to (a double tap set to `snoozeAlarm` snoozes it instead); the double tap's own action runs only when no alarm rings there. Triple and quad taps keep their actions while an alarm rings. Taps stored with the old defaults (double `stopAlarm`, triple and quad nothing) take the new defaults when the hub starts; anything else set by hand is kept.
 
 frank's stop has no side, so stopping one person's alarm would also stop the partner's: the hub rings the partner's again at once for the rest of its time. An alarm on a `both` profile stops on both sides. Tap actions are stored in `schedule.json` and kept in shadow mode, where Eight Sleep's software handles taps.
 

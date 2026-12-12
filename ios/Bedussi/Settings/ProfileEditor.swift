@@ -158,14 +158,12 @@ struct ProfileEditor: View {
                     )
                 }
             }
-            if store.isReadOnly {
-                Text("Eight Sleep handles taps while it runs the bed.")
-                    .font(.footnote)
-                    .foregroundStyle(Theme.dim)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.top, 12)
-                    .padding(.horizontal, 20)
-            }
+            Text(store.isReadOnly ? "Eight Sleep handles taps while it runs the bed." : "While an alarm rings, a double tap stops it.")
+                .font(.footnote)
+                .foregroundStyle(Theme.dim)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 12)
+                .padding(.horizontal, 20)
         }
     }
 

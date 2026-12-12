@@ -25,6 +25,8 @@ import { namesList, zoneNames, zonePhrase } from '@/design/format';
 
 const zones: Zone[] = ['left', 'right', 'both'];
 const noTaps: SideTaps = { double: null, triple: null, quad: null };
+/** The hub's defaults. A double tap also stops a ringing alarm, whatever it is set to. */
+const defaultTaps: SideTaps = { double: { type: 'cooler', steps: 1 }, triple: { type: 'warmer', steps: 1 }, quad: null };
 
 function blankProfile(): Profile {
   return {
@@ -47,7 +49,7 @@ function blankProfile(): Profile {
     alarms: [],
     base: { movesAtBedtime: false, flatAfterAlarm: false },
     audio: { playsAtBedtime: false, soundID: null, minutes: 30 },
-    taps: { ...noTaps },
+    taps: { ...defaultTaps },
   };
 }
 
@@ -199,11 +201,9 @@ export default function ProfileEditor() {
               />
             ))}
           </Panel>
-          {isReadOnly ? (
-            <T variant="footnote" tone="dim" style={styles.note}>
-              Eight Sleep handles taps while it runs the bed.
-            </T>
-          ) : null}
+          <T variant="footnote" tone="dim" style={styles.note}>
+            {isReadOnly ? 'Eight Sleep handles taps while it runs the bed.' : 'While an alarm rings, a double tap stops it.'}
+          </T>
         </>
       ) : null}
 
