@@ -128,12 +128,6 @@ struct BedView: View {
             }
         }
 
-        Toggle(isOn: Binding(get: { profile.isAway }, set: { isAway in store.save(profile) { $0.isAway = isAway } })) {
-            Row(title: "Away", subtitle: "Pauses everything", showsLine: false)
-        }
-        .tint(Theme.cool)
-        .overlay(alignment: .top) {
-            Hairline()
-        }
+        SwitchRow(isOn: Binding(get: { profile.isAway }, set: { isAway in store.save(profile) { $0.isAway = isAway } }), title: "Away", subtitle: "Pauses everything")
     }
 }

@@ -141,10 +141,7 @@ struct AlarmVibrationPage: View {
     var body: some View {
         Screen(title: "Vibration") {
             Panel {
-                Toggle(isOn: $alarm.vibrates) {
-                    Row(title: "Vibrate the bed", showsLine: false)
-                }
-                .tint(Theme.cool)
+                SwitchRow(isOn: $alarm.vibrates, title: "Vibrate the bed", showsLine: false)
                 if alarm.vibrates {
                     Dropdown(
                         title: "Vibration pattern",
@@ -177,10 +174,7 @@ struct ThermalAlarmPage: View {
     var body: some View {
         Screen(title: "Thermal alarm") {
             Panel {
-                Toggle(isOn: Binding(get: { alarm.thermalWakeMinutes > 0 }, set: { alarm.thermalWakeMinutes = $0 ? 30 : 0 })) {
-                    Row(title: "Warm the bed first", showsLine: false)
-                }
-                .tint(Theme.cool)
+                SwitchRow(isOn: Binding(get: { alarm.thermalWakeMinutes > 0 }, set: { alarm.thermalWakeMinutes = $0 ? 30 : 0 }), title: "Warm the bed first", showsLine: false)
                 if alarm.thermalWakeMinutes > 0 {
                     Row(title: "Warm to") {
                         HStack(spacing: 0) {

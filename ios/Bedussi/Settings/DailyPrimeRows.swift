@@ -10,14 +10,8 @@ struct DailyPrimeRows: View {
     @Environment(BedStore.self) private var store
 
     var body: some View {
-        Toggle(isOn: Binding(get: { setting.enabled }, set: { store.send(.setDailyPrime(enabled: $0, time: setting.time)) })) {
-            Row(title: "Prime every day", subtitle: subtitle, showsLine: false)
-        }
-        .tint(Theme.cool)
+        SwitchRow(isOn: Binding(get: { setting.enabled }, set: { store.send(.setDailyPrime(enabled: $0, time: setting.time)) }), title: "Prime every day", subtitle: subtitle)
         .disabled(store.isOffline)
-        .overlay(alignment: .top) {
-            Hairline()
-        }
         if setting.enabled {
             Button {
                 isPickingTime = true

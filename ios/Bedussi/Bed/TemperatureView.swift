@@ -51,13 +51,7 @@ struct TemperatureView: View {
             }
             .buttonStyle(.plain)
             minutesRow("Start early", "before bedtime", [0, 15, 30, 45, 60], \.leadMinutes)
-            Toggle(isOn: Binding(get: { profile.night.followSleep }, set: { on in store.save(profile) { $0.night.followSleep = on } })) {
-                Row(title: "Follow sleep", subtitle: "Night starts at sleep", showsLine: false)
-            }
-            .tint(Theme.cool)
-            .overlay(alignment: .top) {
-                Hairline()
-            }
+            SwitchRow(isOn: Binding(get: { profile.night.followSleep }, set: { on in store.save(profile) { $0.night.followSleep = on } }), title: "Follow sleep", subtitle: "Night starts at sleep")
             minutesRow(profile.night.followSleep ? "Night fallback" : "Night starts", "after bedtime", [30, 60, 90, 120], \.nightAfterMinutes)
             minutesRow("Dawn starts", profile.night.followSleep ? "after sleep" : "after Night", [120, 180, 240, 300, 360], \.dawnAfterMinutes)
             minutesRow("Turn off", "after the alarm", [0, 15, 30, 60], \.offAfterAlarmMinutes)

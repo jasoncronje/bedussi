@@ -132,10 +132,7 @@ struct SettingsView: View {
             if let endel = snapshot.speaker.endel {
                 SectionLabel("Experimental")
                 Panel {
-                Toggle(isOn: Binding(get: { endel }, set: { store.send(.setEndel($0)) })) {
-                    Row(title: "Endel soundscapes", subtitle: "Endel Sleep and Rainy Outside on the speaker. Unofficial, so it may stop working.", showsLine: false)
-                }
-                .tint(Theme.cool)
+                SwitchRow(isOn: Binding(get: { endel }, set: { store.send(.setEndel($0)) }), title: "Endel soundscapes", subtitle: "Endel Sleep and Rainy Outside on the speaker. Unofficial, so it may stop working.", showsLine: false)
                 }
             }
         }

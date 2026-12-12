@@ -87,15 +87,12 @@ struct AudioView: View {
             if store.playsAudioAtBedtime {
                 SectionLabel("Automatic")
                 Panel {
-                Toggle(isOn: Binding(get: { profile.audio.playsAtBedtime }, set: { isOn in
+                SwitchRow(isOn: Binding(get: { profile.audio.playsAtBedtime }, set: { isOn in
                     store.save(profile) {
                         $0.audio.playsAtBedtime = isOn
                         if $0.audio.soundID == nil { $0.audio.soundID = shownID }
                     }
-                })) {
-                    Row(title: "Play at bedtime", showsLine: false)
-                }
-                .tint(Theme.cool)
+                }), title: "Play at bedtime", showsLine: false)
                 if profile.audio.playsAtBedtime {
                     Menu {
                         Picker("Plays", selection: Binding(get: { profile.audio.soundID }, set: { id in store.save(profile) { $0.audio.soundID = id } })) {

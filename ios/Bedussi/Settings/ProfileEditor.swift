@@ -69,14 +69,8 @@ struct ProfileEditor: View {
                 taps
 
                 Panel {
-                Toggle(isOn: Binding(get: { profile.isPaused }, set: { profile.isPaused = $0 })) {
-                    Row(title: "Paused", subtitle: "The bed does nothing for \(displayName)", showsLine: false)
-                }
-                .tint(Theme.cool)
-                Toggle(isOn: Binding(get: { ringProfileID == profile.id.uuidString }, set: { ringProfileID = $0 ? profile.id.uuidString : "" })) {
-                    Row(title: "Alarms ring on this phone")
-                }
-                .tint(Theme.cool)
+                SwitchRow(isOn: Binding(get: { profile.isPaused }, set: { profile.isPaused = $0 }), title: "Paused", subtitle: "The bed does nothing for \(displayName)", showsLine: false)
+                SwitchRow(isOn: Binding(get: { ringProfileID == profile.id.uuidString }, set: { ringProfileID = $0 ? profile.id.uuidString : "" }), title: "Alarms ring on this phone")
 
                 if !isNew, snapshot.profiles.count > 1 {
                     Button(role: .destructive) {
