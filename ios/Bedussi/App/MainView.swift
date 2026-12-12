@@ -38,6 +38,10 @@ struct MainView: View {
         case .session(let id): SessionView(sessionID: id)
         case .sessionSettings: SessionSettingsView()
         case .hub: HubView(snapshot: snapshot)
+        case .settingsStatus: StatusSettingsView(snapshot: snapshot)
+        case .settingsData: DataSettingsView()
+        case .settingsApp: AppSettingsView()
+        case .settingsLabs: LabsSettingsView(snapshot: snapshot)
         case .hubLogs: HubLogsView()
         case .hubDevices: HubDevicesView()
         case .metric(let metric, let nightID):

@@ -1,18 +1,17 @@
 import BedussiKit
 import SwiftUI
 
-/// Profiles, then what belongs to this phone, then what belongs to the bed.
+/// Profiles, then one row per category: Status, Data, Hub, App and Labs.
+/// Each row's second line says how that category stands, so most visits
+/// end here.
 struct SettingsView: View {
     let snapshot: HubSnapshot
 
     @AppStorage(SettingsKey.temperatureUnit) private var unit = TemperatureUnit.scale
     @AppStorage(SettingsKey.profileID) private var profileID = ""
-    @State private var isPairing = false
-    @State private var isImporting = false
     @Environment(HubSession.self) private var session
     @State private var editing: Profile?
     @State private var isAdding = false
-    @State private var isConfirmingLeave = false
     @Environment(BedStore.self) private var store
     @Environment(HubAdminModel.self) private var admin
 
@@ -26,133 +25,60 @@ struct SettingsView: View {
 
             SectionLabel("Profiles")
             Panel {
-            ForEach(snapshot.profiles) { profile in
-                Button {
-                    editing = profile
-                } label: {
-                    Row(title: profile.name, subtitle: subtitle(profile), showsLine: profile.id != snapshot.profiles.first?.id) {
-                        RowValue()
+                ForEach(snapshot.profiles) { profile in
+                    Button {
+                        editing = profile
+                    } label: {
+                        Row(title: profile.name, subtitle: subtitle(profile), showsLine: profile.id != snapshot.profiles.first?.id) {
+                            RowValue()
+                        }
                     }
                 }
-            }
-            Button {
-                isAdding = true
-            } label: {
-                Row(title: "Add profile")
-            }
+                Button {
+                    isAdding = true
+                } label: {
+                    Row(title: "Add profile", showsLine: !snapshot.profiles.isEmpty)
+                }
             }
 
-            SectionLabel("This phone")
             Panel {
-            Menu {
-                Picker("Temperature", selection: $unit) {
-                    ForEach(TemperatureUnit.allCases) { option in
-                        Text(option.name).tag(option)
-                    }
-                }
-            } label: {
-                Row(title: "Temperature", showsLine: false) {
-                    RowValue(unit.name)
-                }
-            }
-            }
-
-            SectionLabel("The bed")
-            Panel {
-            NavigationLink(value: Route.hub) {
-                Row(title: snapshot.hubName, subtitle: hubStatus, icon: "server.rack", showsLine: false) {
-                    if admin.availableRelease != nil {
-                        Text("Update")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(Theme.cool, in: .capsule)
-                    }
-                    RowValue()
-                }
-            }
-            if store.hasSessions {
-                NavigationLink(value: Route.sessionSettings) {
-                    Row(title: "Sleep sessions", subtitle: "What counts as a night or a nap") {
+                NavigationLink(value: Route.settingsStatus) {
+                    Row(title: "Status", subtitle: statusLine, icon: "waveform.path.ecg", showsLine: false) {
                         RowValue()
                     }
                 }
-            }
-            if !session.isDemo {
-                Button {
-                    isPairing = true
-                } label: {
-                    Row(title: "Pair another phone") {
+                NavigationLink(value: Route.settingsData) {
+                    Row(title: "Data", subtitle: "Sessions, import, export", icon: "cylinder.split.1x2") {
                         RowValue()
                     }
                 }
-            }
-            if store.canImport {
-                Button {
-                    isImporting = true
-                } label: {
-                    Row(title: "Eight Sleep history") {
+                NavigationLink(value: Route.hub) {
+                    Row(title: "Hub", subtitle: hubStatus, icon: "server.rack") {
+                        if admin.availableRelease != nil {
+                            Text("Update")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Theme.cool, in: .capsule)
+                        }
                         RowValue()
                     }
                 }
-            }
-            Row(title: "Prime the water", subtitle: snapshot.hasWater ? nil : "The tank is empty") {
-                Button(snapshot.isPriming ? "Priming" : "Start") {
-                    store.send(.prime)
-                }
-                .disabled(snapshot.isPriming || !store.canControl)
-                .buttonStyle(ActionStyle())
-            }
-            if let dailyPrime = snapshot.dailyPrime {
-                DailyPrimeRows(setting: dailyPrime)
-            }
-            Button(role: .destructive) {
-                isConfirmingLeave = true
-            } label: {
-                Text("Leave this hub")
-                    .foregroundStyle(.red)
-                    .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-                            .contentShape(.rect)
-                    .overlay(alignment: .top) { Hairline() }
-            }
-            .confirmationDialog("Leave this hub?", isPresented: $isConfirmingLeave, titleVisibility: .visible) {
-                Button("Leave", role: .destructive) {
-                    Task {
-                        await store.unpair()
-                        session.leave()
+                NavigationLink(value: Route.settingsApp) {
+                    Row(title: "App", subtitle: "Temperature \(unit.name)", icon: "iphone") {
+                        RowValue()
                     }
                 }
-            } message: {
-                Text("The bed keeps running. This phone forgets it and has to pair again.")
-            }
-            }
-
-            if let accessories = snapshot.accessories {
-                SectionLabel("Accessories")
-                Panel {
-                    AccessoryRow(name: "Adjustable Base", icon: "bed.double", accessory: accessories.base, showsLine: false)
-                    AccessoryRow(name: "Speaker", icon: "hifispeaker", accessory: accessories.speaker, showsLine: true)
-                }
-            }
-
-            if store.hasLabels {
-                SectionLabel("Diagnostics")
-                Panel {
-                    NavigationLink(value: Route.labels) {
-                        Row(title: "In-bed labels", subtitle: "Test bed occupancy detection", showsLine: false) {
+                if hasLabs {
+                    NavigationLink(value: Route.settingsLabs) {
+                        Row(title: "Labs", subtitle: "Experimental", icon: "flask") {
                             RowValue()
                         }
                     }
                 }
             }
-
-            if let endel = snapshot.speaker.endel {
-                SectionLabel("Experimental")
-                Panel {
-                SwitchRow(isOn: Binding(get: { endel }, set: { store.send(.setEndel($0)) }), title: "Endel soundscapes", subtitle: "Endel Sleep and Rainy Outside on the speaker. Unofficial, so it may stop working.", showsLine: false)
-                }
-            }
+            .padding(.top, 22)
         }
         .buttonStyle(.plain)
         .task {
@@ -164,19 +90,31 @@ struct SettingsView: View {
         .sheet(item: $editing) { profile in
             ProfileEditor(snapshot: snapshot, profile: profile)
         }
-        .sheet(isPresented: $isPairing) {
-            PairingCodeView()
-        }
-        .sheet(isPresented: $isImporting) {
-            EightSleepImportSheet()
-        }
         .sheet(isPresented: $isAdding) {
             ProfileEditor(snapshot: snapshot, profile: nil)
         }
     }
 
+    private var hasLabs: Bool {
+        store.hasLabels || snapshot.speaker.endel != nil
+    }
+
+    /// Water first, then any accessory that needs a look.
+    private var statusLine: String {
+        var parts = [snapshot.isPriming ? "Priming" : snapshot.hasWater ? "Water full" : "Tank empty"]
+        if let accessories = snapshot.accessories {
+            let offline = [("Base", accessories.base), ("speaker", accessories.speaker)]
+                .filter { $0.1.isOffline }
+                .map(\.0)
+            if !offline.isEmpty {
+                parts.append("\(offline.joined(separator: " and ")) offline")
+            }
+        }
+        return parts.joined(separator: " · ")
+    }
+
     private var hubStatus: String? {
-        if session.isDemo { return nil }
+        if session.isDemo { return snapshot.hubName }
         let status = if store.isOffline {
             "Offline"
         } else if store.isReadOnly {

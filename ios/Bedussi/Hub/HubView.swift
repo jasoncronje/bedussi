@@ -2,7 +2,7 @@ import BedussiKit
 import SwiftUI
 
 /// Settings → the hub: what runs, updates, its log, the phones paired with
-/// it, a copy of its data, and a restart (PRD 5.13, 5.16).
+/// it, a restart, and leaving it (PRD 5.13, 5.16).
 struct HubView: View {
     let snapshot: HubSnapshot
 
@@ -11,8 +11,9 @@ struct HubView: View {
     @State private var confirmingInstall: AvailableRelease?
     @State private var isConfirmingRollback = false
     @State private var isConfirmingRestart = false
-    @State private var isExporting = false
-    @State private var exportFile: ExportFile?
+    @State private var isPairing = false
+    @State private var isConfirmingLeave = false
+    @Environment(HubSession.self) private var session
 
     var body: some View {
         @Bindable var model = model
@@ -26,8 +27,10 @@ struct HubView: View {
                     confirmRollback: { isConfirmingRollback = true }
                 )
             }
-            SectionLabel("Status")
+            SectionLabel("Health")
             statusPanel
+            SectionLabel("Phones")
+            phonesPanel
             SectionLabel("Tools")
             toolsPanel
             Text("Restarting or updating never switches the bed off. It keeps its setting until the hub is back.")
@@ -36,6 +39,18 @@ struct HubView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, 14)
                 .padding(.horizontal, 20)
+            Panel {
+                Button(role: .destructive) {
+                    isConfirmingLeave = true
+                } label: {
+                    Text("Leave this hub")
+                        .foregroundStyle(.red)
+                        .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.top, 22)
         }
         .task {
             await model.refresh()
@@ -73,9 +88,18 @@ struct HubView: View {
         } message: {
             Text("The hub program starts again, which takes about 10 seconds. The bed keeps its setting meanwhile.")
         }
-        .sheet(item: $exportFile) { file in
-            ShareSheet(items: [file.url])
-                .presentationDetents([.medium, .large])
+        .confirmationDialog("Leave this hub?", isPresented: $isConfirmingLeave, titleVisibility: .visible) {
+            Button("Leave", role: .destructive) {
+                Task {
+                    await store.unpair()
+                    session.leave()
+                }
+            }
+        } message: {
+            Text("The bed keeps running. This phone forgets it and has to pair again.")
+        }
+        .sheet(isPresented: $isPairing) {
+            PairingCodeView()
         }
         .alert("That didn't work", isPresented: $model.isShowingError) {
             Button("OK") {}
@@ -213,29 +237,34 @@ struct HubView: View {
                     }
                 }
             }
-            NavigationLink(value: Route.hubDevices) {
-                Row(title: "Paired phones", icon: "iphone", showsLine: model.hasLogs) {
-                    RowValue(model.devices.map { String($0.devices.count) })
-                }
-            }
-            Button {
-                Task {
-                    isExporting = true
-                    defer { isExporting = false }
-                    if let url = await model.export() { exportFile = ExportFile(url: url) }
-                }
-            } label: {
-                Row(title: "Export data", subtitle: "One SQLite file", icon: "square.and.arrow.up") {
-                    if isExporting { ProgressView() }
-                }
-            }
-            .disabled(isExporting)
-            Row(title: "Restart the hub", icon: "arrow.clockwise") {
+            Row(title: "Restart the hub", icon: "arrow.clockwise", showsLine: model.hasLogs) {
                 Button(model.isRestarting ? "Restarting" : "Restart") {
                     isConfirmingRestart = true
                 }
                 .buttonStyle(ActionStyle())
                 .disabled(model.isRestarting || model.isInstalling || store.isOffline)
+            }
+        }
+    }
+
+    // MARK: Phones
+
+    private var phonesPanel: some View {
+        Panel {
+            NavigationLink(value: Route.hubDevices) {
+                Row(title: "Paired phones", icon: "iphone", showsLine: false) {
+                    RowValue(model.devices.map { String($0.devices.count) })
+                }
+            }
+            if !session.isDemo {
+                Button {
+                    isPairing = true
+                } label: {
+                    Row(title: "Pair another phone", icon: "plus") {
+                        RowValue()
+                    }
+                }
+                .buttonStyle(.plain)
             }
         }
         .task {
@@ -252,7 +281,3 @@ struct HubView: View {
     }
 }
 
-private struct ExportFile: Identifiable {
-    let url: URL
-    var id: URL { url }
-}

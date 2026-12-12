@@ -10,6 +10,10 @@ enum Route: Hashable {
     case sessions
     case session(Int64)
     case sessionSettings
+    case settingsStatus
+    case settingsData
+    case settingsApp
+    case settingsLabs
     case hub
     case hubLogs
     case hubDevices
