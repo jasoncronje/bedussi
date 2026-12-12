@@ -19,6 +19,7 @@ struct BedView: View {
         TimelineView(.periodic(from: .now, by: 20)) { context in
             let isWide = sizeClass == .regular
             Screen(isClear: true, maxWidth: isWide ? 920 : 560) {
+                ProfileToolbar(snapshot: snapshot, profile: profile)
                 if isWide {
                     HStack(alignment: .top, spacing: 16) {
                         VStack(spacing: 12) {
@@ -44,7 +45,6 @@ struct BedView: View {
         .background {
             Ground(mood: state.isOn ? .temperature(pendingLevel ?? state.targetLevel, limits: snapshot.limits) : .off)
         }
-        .modifier(ProfileToolbar(snapshot: snapshot, profile: profile))
         .sensoryFeedback(.success, trigger: starts)
         .sheet(isPresented: $isPickingBedtime) {
             TimeSheet(title: "Bedtime", time: profile.night.bedtime) { time in

@@ -33,7 +33,7 @@ struct Screen<Content: View>: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbarVisibility(.hidden, for: .tabBar)
         } else {
-            // The profile picker hides as the content scrolls away from the top.
+            // The profile picker scrolls with the content on both tabs.
             scroll
                 .scrollEdgeEffectHidden(true, for: .top)
         }

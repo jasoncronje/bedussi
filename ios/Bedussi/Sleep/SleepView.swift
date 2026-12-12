@@ -16,6 +16,7 @@ struct SleepView: View {
     var body: some View {
         let night = nights.first { $0.id == selectedID } ?? nights.last
         Screen(mood: .night) {
+            ProfileToolbar(snapshot: snapshot, profile: profile)
             HStack(spacing: 4) {
                 ForEach(nights) { item in
                     let isOn = item.id == night?.id
@@ -96,7 +97,6 @@ struct SleepView: View {
                 .padding(.top, 16)
             }
         }
-        .modifier(ProfileToolbar(snapshot: snapshot, profile: profile))
         .task(id: "\(profile.id)-\(profile.zone.profileSide)") {
             await store.loadNights(for: profile)
         }
