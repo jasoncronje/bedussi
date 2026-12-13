@@ -1,15 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
+import { AlarmClock } from 'lucide-react'
 import { Collapse, Count, Phone, Prompt, Stage, States, Window, type Act } from './kit'
 import './hero.css'
 
-// Bedussi's hero, a device pair on the page's navy ground. The hub's log is
-// the hero window, pinned top-left and running off the bottom; the phone
-// straddles its right edge over the log's empty margin. On its own it plays
-// one story: a finger taps cooler twice, then warmer twice, and the hub logs
-// each command exactly as bedussi-hub writes it (api.rs: `command {cmd:?}
-// done`). The log is a conveyor: each loop appends the same four lines, so
-// the window reads the same at every seam.
-//
+// The phone sits behind a short, scrolling view of the hub journal.
+// The demo taps cooler twice and warmer twice. Each tap logs the command
+// in the same format as bedussi-hub (api.rs: `command {cmd:?} done`).
 // The keys are real buttons. The first press stops the story and hands the
 // phone to the visitor: each press logs the command the app would send, and
 // the bed follows the set level a step at a time.
@@ -32,16 +28,9 @@ const MAX = 10
 // One loop's lines: two taps cooler, two warmer
 const PATTERN = [-3, -4, -3, -2]
 
-const WINDOW = { wide: 14, compact: 4 }
-
-// The opening log is the tail of the pattern repeated: after a loop appends
-// the pattern again, the last lines read exactly as these do. The log lives
-// outside the scene state: it only ever grows, so the loop needs no reset
-// for it.
-const OPENING: Line[] = Array.from({ length: 5 }, () => PATTERN)
-  .flat()
-  .slice(-WINDOW.wide - 2)
-  .map((level, i) => ({ id: i, level, open: true }))
+const LOG_ROWS = 3
+// Seed the journal with the end of a loop so the next loop continues it.
+const OPENING: Line[] = PATTERN.map((level, id) => ({ id, level, open: true }))
 
 const initial: S = { level: -2, bed: -2, on: true }
 
@@ -132,7 +121,6 @@ async function play(a: Act<S>, log: Logger) {
 function LogLine({ line }: { line: Line }) {
   return (
     <div className="bh-line">
-      <span className="bh-dim bh-unit">bedussi-hub: </span>
       <span>
         command{' '}
         {'level' in line ? (
@@ -150,11 +138,11 @@ function LogLine({ line }: { line: Line }) {
   )
 }
 
-function Log({ lines, show }: { lines: Line[]; show: number }) {
+function Log({ lines }: { lines: Line[] }) {
   // Keep two lines above the window mounted so they scroll away, not vanish
-  const kept = lines.slice(-(show + 2))
+  const kept = lines.slice(-(LOG_ROWS + 2))
   return (
-    <div className="bh-log" style={{ height: show * 22 }}>
+    <div className="bh-log" style={{ height: LOG_ROWS * 22 }}>
       <div className="bh-log__track">
         {kept.map((l) => (
           <Collapse key={l.id} open={l.open}>
@@ -166,7 +154,7 @@ function Log({ lines, show }: { lines: Line[]; show: number }) {
   )
 }
 
-function App({ s, layout, onStep, onPower }: { s: S; layout: 'wide' | 'compact'; onStep: (step: -1 | 1) => void; onPower: () => void }) {
+function App({ s, onStep, onPower }: { s: S; onStep: (step: -1 | 1) => void; onPower: () => void }) {
   const shown = s.level
   const status = statusOf(s)
   return (
@@ -188,7 +176,7 @@ function App({ s, layout, onStep, onPower }: { s: S; layout: 'wide' | 'compact';
             <path d="M5 11h12" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
           </svg>
         </button>
-        <div className="bh-number">
+        <div className="bh-number" data-wide={shown <= -10 || undefined}>
           <States value={s.on ? 'on' : 'off'} states={{ on: <Level value={shown} />, off: <span className="bh-off">Off</span> }} />
         </div>
         <button type="button" className="bh-key" data-target="warmer" aria-label="Warmer" disabled={!s.on || shown >= MAX} onClick={() => onStep(1)}>
@@ -220,17 +208,11 @@ function App({ s, layout, onStep, onPower }: { s: S; layout: 'wide' | 'compact';
           ))}
         </div>
       </div>
-      {layout === 'wide' && (
-        <div className="bh-panel">
-          <div className="bh-panel__head">
-            <span>Alarm</span>
-          </div>
-          <div className="bh-alarm">
-            <span className="bh-alarm__time">6:30 AM</span>
-            <span className="bh-switch" aria-hidden />
-          </div>
-        </div>
-      )}
+      <div className="bh-panel bh-alarm">
+        <AlarmClock size={24} aria-label="Alarm" />
+        <span>6:30 AM</span>
+        <span className="bh-switch" aria-hidden />
+      </div>
     </div>
   )
 }
@@ -280,26 +262,25 @@ export default function Hero() {
 
   return (
     <Stage<S>
-      width={960}
-      height={470}
-      compact={{ below: 720, width: 358, height: 560 }}
+      width={416}
+      height={544}
+      compact={{ below: 390, width: 358, height: 518 }}
       theme="dark"
       initial={initial}
-      poster={{ level: -4, bed: -3, on: true }}
       script={live ? undefined : script}
-      cursor={live ? undefined : { at: { wide: { x: 760, y: 440 }, compact: { x: 300, y: 330 } }, style: 'touch' }}
+      cursor={live ? undefined : { at: { wide: { x: 320, y: 300 }, compact: { x: 284, y: 282 } }, style: 'touch' }}
       className="bh"
     >
       {(s, _rect, layout) => {
         if (!live) scene.current = s
         return (
           <>
-            <Window chrome="terminal" title="root@pod — ssh" className="bh-term">
+            <Window chrome="terminal" title="root@pod" className="bh-term">
               <Prompt path="~">journalctl -fu bedussi-hub -o cat</Prompt>
-              <Log lines={log} show={WINDOW[layout]} />
+              <Log lines={log} />
             </Window>
-            <Phone width={layout === 'compact' ? 326 : 340} frame="pro" dark className="bh-phone" time="10:41" style={skyFor((live ?? s).on ? (live ?? s).level : 0)}>
-              <App s={live ?? s} layout={layout} onStep={step} onPower={power} />
+            <Phone width={layout === 'compact' ? 270 : 288} frame="pro" dark className="bh-phone" time="10:41" style={skyFor((live ?? s).on ? (live ?? s).level : 0)}>
+              <App s={live ?? s} onStep={step} onPower={power} />
             </Phone>
             <span className="bh-rest" data-target="rest" />
           </>

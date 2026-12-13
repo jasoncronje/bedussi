@@ -10,8 +10,7 @@
   --ok: #5fd39a;
   --mono: ui-monospace, 'SF Mono', Menlo, monospace;
   container-type: inline-size;
-  padding: 72px 0 80px;
-  border-top: 1px solid var(--faint);
+  padding: 24px 0 var(--section-gap);
 }
 
 .ft-grid {

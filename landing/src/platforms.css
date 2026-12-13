@@ -10,11 +10,11 @@
   --ok: #5fd39a;
   --mono: ui-monospace, 'SF Mono', Menlo, monospace;
   container-type: inline-size;
-  padding: 72px 0 0;
+  padding-top: var(--section-gap);
   border-top: 1px solid var(--faint);
 }
 
-.pf-head { max-width: 620px; margin: 0 auto 40px; text-align: center; }
+.pf-head { max-width: 620px; margin: 0 auto clamp(24px, 4vw, 40px); text-align: center; text-wrap: balance; }
 
 .pf-head h2 {
   margin: 0;
