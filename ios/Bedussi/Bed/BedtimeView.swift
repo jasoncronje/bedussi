@@ -28,22 +28,17 @@ struct BedtimeView: View {
     var body: some View {
         Screen(title: "Bedtime", mood: .cool) {
             if profile.bedtimeRoutines.isEmpty {
-                ContentUnavailableView {
-                    Label("No bedtime schedules", systemImage: "moon")
-                } actions: {
-                    Button("Add schedule", action: addRoutine)
-                }
-                .padding(.top, 80)
+                Text("No bedtime schedules")
+                    .foregroundStyle(Theme.dim)
+                    .padding(.top, 120)
             }
             ForEach(profile.bedtimeRoutines) { routine in
                 routineRow(routine)
             }
         }
         .toolbar {
-            if !profile.bedtimeRoutines.isEmpty {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Add schedule", systemImage: "plus", action: addRoutine)
-                }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Add schedule", systemImage: "plus", action: addRoutine)
             }
         }
         .sheet(item: $editing) { routine in
