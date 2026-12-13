@@ -12,8 +12,8 @@ const INSTALL = '/docs/install/'
 const FAQ = [
   ['How does my phone connect?', 'Scan a QR code to pair your phone. The app pins the hub’s certificate and encrypts every request on your home network.'],
   ['Where does my data go?', 'One small Rust program runs the bed and stores data on the hub. Bedussi sends no telemetry. An optional Docker logger saves sensor data beyond the hub’s 30-day window.'],
-  ['What else can the hub do?', 'Turn each side on or off, prime the Pod and install signed updates. Shadow mode lets you observe the bed before Bedussi takes control.'],
-  ['Can I switch back to Eight Sleep?', 'If Bedussi stops, the bed keeps its last state. To return to Eight Sleep, run the restore script, reset the firmware and set up the Pod again in the Eight Sleep app.'],
+  ['What happens if Bedussi stops?', 'In a Pod 4 test, we disconnected the control software for 90 seconds. The active side kept cooling at its set level, and its timer kept counting down. The Pod reconnected when Eight Sleep’s software restarted.'],
+  ['What does a factory firmware reset undo?', 'On Pod 4, a firmware reset restores Eight Sleep’s software and removes the password and SSH changes used for root access. Set up the Pod again in the Eight Sleep app. A firmware update can leave Bedussi files on the card.'],
 ]
 
 function GitHubMark() {
@@ -33,6 +33,7 @@ export default function Page() {
         </a>
         <nav>
           <a href="#features">Features</a>
+          <a href="#recovery">Recovery</a>
           <a href="#faq">FAQ</a>
           <a href={DOCS}>Docs</a>
           <a href={REPO} className="pg-gh">
