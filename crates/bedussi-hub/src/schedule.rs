@@ -84,7 +84,7 @@ pub struct NightPlan {
     pub extra: Map<String, Value>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Phase {
     Bedtime,
@@ -707,9 +707,8 @@ pub struct Scheduler {
     stored: Stored,
     tz: Option<TimeZone>,
     path: Option<PathBuf>,
-    /// The level each profile's night last applied. Absent: none. A manual
-    /// change holds until the night moves to another level.
-    applied: HashMap<String, i32>,
+    /// A manual change holds until the scheduled phase or its level changes.
+    applied: HashMap<String, (Phase, i32)>,
     wakes: wakes::Progress,
     cool_fast_until: [Option<i64>; 2],
     /// Effects frank did not take, sent again at the next tick.
@@ -1686,13 +1685,13 @@ impl Scheduler {
 
     fn run_nights(&mut self, now: i64, tz: &TimeZone, limits: (i32, i32), out: &mut [Option<Effect>; 2]) {
         for p in self.stored.profiles.iter().filter(|p| !p.is_paused) {
-            let wanted = if p.is_away { None } else { p.target(now, tz, &self.stored).map(|t| t.1) };
+            let wanted = if p.is_away { None } else { p.target(now, tz, &self.stored) };
             let before = self.applied.get(&p.id).copied();
             if wanted == before {
                 continue;
             }
             match wanted {
-                Some(l) => self.applied.insert(p.id.clone(), l),
+                Some(target) => self.applied.insert(p.id.clone(), target),
                 None => self.applied.remove(&p.id),
             };
             for &side in p.zone.sides() {
@@ -1708,7 +1707,7 @@ impl Scheduler {
                     }
                 }
                 let effect = match wanted {
-                    Some(l) => Effect {
+                    Some((_, l)) => Effect {
                         side,
                         level: Some(l.clamp(limits.0, limits.1)),
                         seconds: self.on_seconds(Some(p), side, now),
@@ -1918,6 +1917,23 @@ pub(crate) mod tests {
         s.manual(Zone::Left);
         assert!(run(&mut s, at(7, 22, 11), at(7, 22, 59)).is_empty());
         assert_eq!(s.tick(at(7, 23, 0), LIMITS).0[0].level, Some(-20));
+    }
+
+    #[test]
+    fn equal_levels_reset_manual_temperature_once_per_phase_and_respect_off() {
+        let mut s = scheduler(at(7, 22, 10));
+        let mut p = alex("both");
+        p.night.night_level = 0;
+        s.save_profile(p, LIMITS).unwrap();
+        assert_eq!(s.tick(at(7, 22, 10), LIMITS).0.len(), 2);
+        s.turned_off(Zone::Right, at(7, 22, 11));
+        for boundary in [at(7, 23, 0), at(8, 3, 0)] {
+            s.manual(Zone::Left);
+            assert!(s.tick(boundary - MINUTE_MS, LIMITS).0.is_empty());
+            let seconds = ((at(8, 7, 30) - boundary) / 1000) as u32;
+            assert_eq!(s.tick(boundary, LIMITS).0, [on(Side::Left, 0, seconds)]);
+            assert!(s.tick(boundary + MINUTE_MS, LIMITS).0.is_empty());
+        }
     }
 
     #[test]

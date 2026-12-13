@@ -2,7 +2,7 @@
 //! (PRD 5.10, `docs/notes/crash-recovery.md`).
 //!
 //! `schedule.json` holds the plan; this file holds the night's progress:
-//! the level each profile last applied (so a manual change holds), Cool
+//! the phase and level each profile last applied, Cool
 //! fast, warm-ups, alarms ringing or snoozed, skipped and handled wakes,
 //! pending commands and the last tick on a trusted clock. The scheduler
 //! saves changed state after dispatch. One-time alarms and tap cancellations
@@ -24,7 +24,7 @@
 //!   a nap or Cool fast is sent again.
 //! - The level a profile applied is kept only when the Pod did not reboot
 //!   (same Linux boot id) and it is still the same night. Then a restart
-//!   sends frank nothing, and a manual change made tonight holds. After a
+//!   within a phase keeps manual changes until the next phase. After a
 //!   reboot, or another night, the current phase is applied again.
 
 use std::collections::BTreeMap;
@@ -33,7 +33,7 @@ use std::path::Path;
 use frank_proto::Side;
 use serde::{Deserialize, Serialize};
 
-use super::{Buzz, Effect, PREVIEW, RING_MS, Ring, Ringing, Scheduler, side_index, watch};
+use super::{Buzz, Effect, PREVIEW, Phase, RING_MS, Ring, Ringing, Scheduler, side_index, watch};
 use crate::files;
 
 pub const FILE: &str = "schedule-runtime.json";
@@ -74,6 +74,9 @@ struct State {
     /// Profile id → the level its night last applied.
     #[serde(default)]
     applied: BTreeMap<String, i32>,
+    /// Keep the numeric applied map readable by older hubs.
+    #[serde(default)]
+    applied_phases: BTreeMap<String, Phase>,
     /// Older hubs shared warm-ups across the profile's sides.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     warmups: BTreeMap<String, i64>,
@@ -206,7 +209,8 @@ impl Scheduler {
             .map(|r| SavedRing::of(&r.ring, &r.buzz, Some(r.until)))
             .collect();
         State {
-            applied: self.applied.iter().map(|(k, v)| (k.clone(), *v)).collect(),
+            applied: self.applied.iter().map(|(id, &(_, level))| (id.clone(), level)).collect(),
+            applied_phases: self.applied.iter().map(|(id, &(phase, _))| (id.clone(), phase)).collect(),
             warmups: BTreeMap::new(),
             wakes: self.wakes.clone(),
             cool_fast_until_ms: self.cool_fast_until,
@@ -346,13 +350,20 @@ impl Scheduler {
         self.sounds.nights = st.bedtime_sounds.into_iter().collect();
 
         if same_boot {
-            let tz = self.tz.clone();
             for (id, level) in st.applied {
+                let Some(tz) = &self.tz else { continue };
                 let Some(p) = self.stored.profiles.iter().find(|p| p.id == id) else { continue };
-                let night = |t: i64| tz.as_ref().and_then(|tz| p.night_at(t, tz, &self.stored));
-                if night(saved.saved_at_ms).is_some() && night(saved.saved_at_ms) == night(now) {
-                    log.push(format!("{:?} keeps level {level} (same night)", p.name));
-                    self.applied.insert(id, level);
+                let Some(night) = p.night_at(saved.saved_at_ms, tz, &self.stored) else { continue };
+                if p.night_at(now, tz, &self.stored) != Some(night) {
+                    continue;
+                }
+                // Older files only recorded the level. Infer the phase before downtime.
+                let phase = st.applied_phases.get(&id).copied().or_else(|| {
+                    p.target(saved.saved_at_ms, tz, &self.stored).map(|(phase, _)| phase)
+                });
+                if let Some(phase) = phase {
+                    log.push(format!("{:?} keeps {phase:?} level {level} (same night)", p.name));
+                    self.applied.insert(id, (phase, level));
                 }
             }
             if now - saved.saved_at_ms < PENDING_FOR_MS {
@@ -625,6 +636,34 @@ mod tests {
         }
         // Dawn at 03:00 still comes.
         assert_eq!(step(&mut s, at(8, 3, 0))[0].level, Some(0));
+    }
+
+    #[test]
+    fn restart_respects_equal_level_boundaries_with_and_without_saved_phases() {
+        for legacy in [false, true] {
+            let now = at(7, 22, 30);
+            let (mut s, dir) = hub("rt-equal-level", "left", now);
+            let mut p = alex("left");
+            p.night.night_level = 0;
+            s.save_profile(p, LIMITS).unwrap();
+            step(&mut s, now);
+            s.manual(Zone::Left);
+            s.save_runtime(now);
+            let file = dir.join(FILE);
+            let mut saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+            assert_eq!(saved["applied"]["A1"], 0);
+            assert_eq!(saved["appliedPhases"]["A1"], "bedtime");
+            if legacy {
+                saved.as_object_mut().unwrap().remove("appliedPhases");
+                std::fs::write(&file, serde_json::to_vec(&saved).unwrap()).unwrap();
+            }
+            let mut s = restart(&dir, BOOT, at(7, 22, 45));
+            assert!(s.tick(at(7, 22, 45), LIMITS).0.is_empty());
+            let mut s = restart(&dir, BOOT, at(7, 23, 5));
+            assert_eq!(step(&mut s, at(7, 23, 5))[0].level, Some(0));
+            let mut s = restart(&dir, BOOT, at(7, 23, 6));
+            assert!(step(&mut s, at(7, 23, 6)).is_empty());
+        }
     }
 
     #[test]
