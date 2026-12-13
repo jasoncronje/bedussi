@@ -34,6 +34,11 @@ struct BedtimeRoutineTests {
         #expect(profile.nextNight(after: at(13, 1), calendar: calendar)?.bedtime == at(19, 0, 30))
     }
 
+    @Test func tonightDoesNotSkipAheadToTheNextSchedule() {
+        #expect(profile.night(onEvening: at(10, 20), calendar: calendar) == nil)
+        #expect(profile.night(onEvening: at(11, 20), calendar: calendar)?.bedtime == at(12, 0, 30))
+    }
+
     @Test func noRoutineMeansNoNight() {
         var p = profile
         p.bedtimeRoutines[0].isEnabled = false

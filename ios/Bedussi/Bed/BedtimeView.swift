@@ -7,10 +7,10 @@ struct BedtimeRow: View {
     var showsLine = true
 
     var body: some View {
-        let next = profile.nextNight(after: now)
+        let tonight = profile.night(onEvening: now)
         NavigationLink(value: Route.bedtime) {
-            Row(title: "Bedtime", subtitle: next.map { "\($0.bedtime.formatted(.dateTime.weekday(.wide))) · \($0.routine.title)" }, showsLine: showsLine) {
-                RowValue(next.map { $0.bedtime.formatted(date: .omitted, time: .shortened) } ?? "Off")
+            Row(title: "Bedtime", showsLine: showsLine) {
+                RowValue(tonight?.bedtime.formatted(date: .omitted, time: .shortened) ?? "Off")
             }
         }
         .buttonStyle(.plain)
