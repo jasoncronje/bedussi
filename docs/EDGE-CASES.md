@@ -55,6 +55,20 @@ Manual Off skips existing alarms on that side for 12 hours or until the current 
 
 The controller stops vibration on both sides at once. If it rejects the stop, the hub retries for up to three minutes. Each retry restores vibration for the other sleeper. See `a_failed_clear_retries_only_while_the_cancelled_side_can_still_vibrate`.
 
+### Alarm heat and naps
+
+| Scenario | Expected result | Regression test |
+|---|---|---|
+| [Away during a standalone warm-up](https://app.todoist.com/app/task/6j99p8qfXPJF4Rpm) | The hub sends Off on its next tick. A newer manual command takes priority. | `away_stops_only_active_standalone_heat_on_the_next_tick` |
+| [Dawn begins during a warm-up](https://app.todoist.com/app/task/6j99p8rrFw5Xg94F) | The alarm keeps its temperature through the tick that starts the alarm. The other side follows its own schedule. | `dawn_respects_alarm_heat_only_on_the_warming_side` |
+| [A one-time alarm ends a scheduled night](https://app.todoist.com/app/task/6j99p92VM8M2Hp8F) | With a 30-minute delay, the 8:30 AM alarm keeps its 9:00 AM shutoff across a restart. | `a_one_time_alarm_keeps_its_end_across_restarts_and_only_for_that_night` |
+| [A nap ends](https://app.todoist.com/app/task/6j99m6V2MwC378wm) | The hub starts vibration and chimes. Stop and Snooze use the same nap ID across restarts. | `nap_wake_keeps_its_id_and_remaining_side_across_reboots` |
+| [Off and On during a nap](https://app.todoist.com/app/task/6j99p9h7Fmc76H2m) | The old timer leaves the new session alone. The other side keeps its nap and alarm. | `off_then_on_during_a_shared_nap_keeps_the_new_session` |
+
+If Dawn and a one-time alarm start together, the alarm keeps its heat even when the hub restarts half a second late. See `dawn_on_a_late_tick_preserves_one_time_alarm_heat_and_shutoff`.
+
+Older hubs saved standalone timers without a profile ID. After an upgrade, Away cannot identify those timers. Manual Off still works.
+
 ## Open cases
 
 The last column describes the proposed behavior. Each task records the current failure or the risk found during code review.
@@ -63,11 +77,6 @@ The last column describes the proposed behavior. Each task records the current f
 
 | Scenario | Current behavior | Expected result |
 |---|---|---|
-| [Away during a standalone warm-up](https://app.todoist.com/app/task/6j99p8qfXPJF4Rpm) | The timer keeps running after Away cancels the alarm. | Away stops the heat immediately. |
-| [Dawn begins during a warm-up](https://app.todoist.com/app/task/6j99p8rrFw5Xg94F) | Dawn replaces the alarm temperature. | The warm-up keeps its temperature through the alarm. |
-| [A one-time alarm ends a scheduled night](https://app.todoist.com/app/task/6j99p92VM8M2Hp8F) | The hub disables the alarm and recalculates the end. Heat can stop at 8:30 AM. | With a 30-minute delay, the 8:30 AM alarm keeps its 9:00 AM shutoff. |
-| [A nap ends](https://app.todoist.com/app/task/6j99m6V2MwC378wm) | The demo rings. The real hub only ends the timer. | The nap alarm rings and offers Stop and Snooze. |
-| [Off and On during a nap](https://app.todoist.com/app/task/6j99p9h7Fmc76H2m) | The old nap timer turns off the new session. | Manual On keeps its own timer. |
 | [Cool fast ends during a nap](https://app.todoist.com/app/task/6j99p9jv5wr8xVhF) | Cooling can turn the bed off early. | The nap resumes for the time left. |
 | [Away during Cool fast](https://app.todoist.com/app/task/6j99p9QqH829RpMm) | Cooling continues until its timer expires. | Away stops cooling immediately. |
 | [The hub lacks a time zone](https://app.todoist.com/app/task/6j99p9vhWhm2X7hF) | Five minutes of cooling can last the full hour of a nap. | Each timer ends after its own duration. |
@@ -102,6 +111,8 @@ The last column describes the proposed behavior. Each task records the current f
 ## Tests on the bed
 
 The [alarm test](https://app.todoist.com/app/task/6j8HfrJv2m9vP3Cm), [Android notification test](https://app.todoist.com/app/task/6j8qc6vXJmh9cjJm) and [overnight restart test](https://app.todoist.com/app/task/6j8mjpj75rmqMpVm) await device results. For the [Saturday alarm test](https://app.todoist.com/app/task/6j9CRMf9X2xP4fHm), record the controller countdown at warm-up, after Stop and at shutoff.
+
+For the [nap test](https://app.todoist.com/app/task/6j9CXrpmRQ3WcgRm), start a nap on both sides. Turn one side off and back on. At the end, make sure that only the other side vibrates. Try Snooze and Stop from each app.
 
 ## Updating this guide
 
