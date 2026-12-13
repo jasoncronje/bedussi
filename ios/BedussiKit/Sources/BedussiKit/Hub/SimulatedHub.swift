@@ -54,6 +54,9 @@ public actor SimulatedHub: HubClient {
         } else {
             stored = Stored(snapshot: initial, lastTick: now)
         }
+        for index in stored.snapshot.profiles.indices where stored.snapshot.profiles[index].revision == nil {
+            stored.snapshot.profiles[index].revision = UUID().uuidString
+        }
     }
 
     public var snapshot: HubSnapshot { stored.snapshot }
@@ -226,49 +229,10 @@ public actor SimulatedHub: HubClient {
             // Stored only: the demo bed primes when asked, never by itself.
             stored.snapshot.dailyPrime = DailyPrime(enabled: enabled, time: time, last: stored.snapshot.dailyPrime?.last)
 
-        case .saveProfile(var profile):
-            profile.taps = profile.taps.map(\.checked)
-            profile.name = profile.name.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !profile.name.isEmpty else {
-                throw HubError.rejected("A profile needs a name.")
-            }
-            let limits = stored.snapshot.limits
-            for phase in NightPhase.allCases {
-                profile.night[phase] = limits.clamped(profile.night[phase])
-            }
-            for index in profile.alarms.indices {
-                profile.alarms[index].vibrationIntensity = min(max(profile.alarms[index].vibrationIntensity, 1), 100)
-                profile.alarms[index].thermalWakeLevel = limits.clamped(profile.alarms[index].thermalWakeLevel)
-            }
-            if stored.snapshot.profileWithSameName(as: profile) != nil {
-                throw HubError.rejected(HubSnapshot.duplicateNameMessage(profile.name))
-            }
-            let existing = stored.snapshot.profiles.firstIndex { $0.id == profile.id }
-            // Like the hub: a new profile, a resume or a side change may not
-            // share a side with another active profile. Same side and paused
-            // state keeps whatever conflict was already stored.
-            let isUnchanged = existing.map {
-                let old = stored.snapshot.profiles[$0]
-                return old.zone == profile.zone && old.isPaused == profile.isPaused
-            } ?? false
-            if !isUnchanged, let other = stored.snapshot.profiles.first(where: { profile.conflicts(with: $0) }) {
-                throw HubError.rejected(HubSnapshot.conflictMessage(profile, blockedBy: other))
-            }
-            if let index = existing {
-                let old = stored.snapshot.profiles[index]
-                profile.napEndsAt = old.napEndsAt
-                profile.taps = profile.taps ?? old.taps
-                if profile.isPaused {
-                    stored.scheduledLevels[profile.id.uuidString] = nil
-                }
-                for alarm in old.alarms where !profile.alarms.contains(alarm) {
-                    stored.thermalWakes[alarm.id.uuidString] = nil
-                    stored.snapshot.activeAlarms.removeAll { $0.id == alarm.id && !profile.alarms.contains { $0.id == alarm.id } }
-                }
-                stored.snapshot.profiles[index] = profile
-            } else {
-                stored.snapshot.profiles.append(profile)
-            }
+        case .saveProfile(let profile):
+            try save(profile, conflicts: nil)
+        case .claimProfile(let profile, let conflicts):
+            try save(profile, conflicts: conflicts)
 
         case .deleteProfile(let id):
             guard stored.snapshot.profiles.count > 1 else {
@@ -380,6 +344,68 @@ public actor SimulatedHub: HubClient {
         }
     }
 
+    private func save(_ draft: Profile, conflicts: [HubCommand.ConfirmedOwner]?) throws {
+        var profile = draft
+        profile.taps = profile.taps.map(\.checked)
+        profile.name = profile.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !profile.name.isEmpty else {
+            throw HubError.rejected("A profile needs a name.")
+        }
+        let limits = stored.snapshot.limits
+        for phase in NightPhase.allCases {
+            profile.night[phase] = limits.clamped(profile.night[phase])
+        }
+        for index in profile.alarms.indices {
+            profile.alarms[index].vibrationIntensity = min(max(profile.alarms[index].vibrationIntensity, 1), 100)
+            profile.alarms[index].thermalWakeLevel = limits.clamped(profile.alarms[index].thermalWakeLevel)
+        }
+        if stored.snapshot.profileWithSameName(as: profile) != nil {
+            throw HubError.rejected(HubSnapshot.duplicateNameMessage(profile.name))
+        }
+        let existing = stored.snapshot.profiles.firstIndex { $0.id == profile.id }
+        // Like the hub: a new profile, a resume or a side change may not
+        // share a side with another active profile. Same side and paused
+        // state keeps whatever conflict was already stored.
+        let isUnchanged = existing.map {
+            let old = stored.snapshot.profiles[$0]
+            return old.zone == profile.zone && old.isPaused == profile.isPaused
+        } ?? false
+        let stale = HubError.rejected("Profiles changed. Reopen the profile and review the latest settings.")
+        guard stored.snapshot.profile(profile.id)?.revision == profile.revision else { throw stale }
+        if let conflicts {
+            let owners = stored.snapshot.profiles.filter { profile.conflicts(with: $0) }
+            let expected = try owners.map(HubCommand.ConfirmedOwner.init)
+            guard !owners.isEmpty, conflicts.count == expected.count, Set(conflicts) == Set(expected) else {
+                throw stale
+            }
+            // All checks passed. Commit both sides before publishing a snapshot.
+            for index in stored.snapshot.profiles.indices where profile.conflicts(with: stored.snapshot.profiles[index]) {
+                let id = stored.snapshot.profiles[index].id
+                stored.snapshot.profiles[index].isPaused = true
+                stored.snapshot.profiles[index].revision = UUID().uuidString
+                stored.scheduledLevels[id.uuidString] = nil
+            }
+        } else if !isUnchanged, let other = stored.snapshot.profiles.first(where: { profile.conflicts(with: $0) }) {
+            throw HubError.rejected(HubSnapshot.conflictMessage(profile, blockedBy: other))
+        }
+        profile.revision = UUID().uuidString
+        if let index = existing {
+            let old = stored.snapshot.profiles[index]
+            profile.napEndsAt = old.napEndsAt
+            profile.taps = profile.taps ?? old.taps
+            if profile.isPaused {
+                stored.scheduledLevels[profile.id.uuidString] = nil
+            }
+            for alarm in old.alarms where !profile.alarms.contains(alarm) {
+                stored.thermalWakes[alarm.id.uuidString] = nil
+                stored.snapshot.activeAlarms.removeAll { $0.id == alarm.id && !profile.alarms.contains { $0.id == alarm.id } }
+            }
+            stored.snapshot.profiles[index] = profile
+        } else {
+            stored.snapshot.profiles.append(profile)
+        }
+    }
+
     // MARK: Time
 
     /// Moves the simulation forward to `now`. Public so tests can drive the clock.
@@ -472,6 +498,7 @@ public actor SimulatedHub: HubClient {
                     if alarm.weekdays.isEmpty,
                        let index = profile.alarms.firstIndex(where: { $0.id == alarm.id }) {
                         stored.snapshot.profiles[profileIndex].alarms[index].isEnabled = false
+                        stored.snapshot.profiles[profileIndex].revision = UUID().uuidString
                     }
                 } else if alarm.thermalWakeMinutes > 0,
                           now >= fire.addingTimeInterval(-Double(alarm.thermalWakeMinutes) * 60),

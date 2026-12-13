@@ -27,9 +27,30 @@ public enum HubCommand: Equatable, Sendable {
     /// only logs when it would have.
     case setNightStart(NightStart.Mode)
 
-    /// Adds the profile, or replaces the one with the same id. A profile that takes
-    /// a side pauses any other profile on it.
     case saveProfile(Profile)
+    case claimProfile(Profile, conflicts: [ConfirmedOwner])
+
+    public struct ConfirmedOwner: Encodable, Hashable, Sendable {
+        public let id: UUID
+        public let revision: String
+
+        init(_ profile: Profile) throws {
+            guard let revision = profile.revision, !revision.isEmpty else {
+                throw HubError.rejected("Update the hub before switching profiles on an occupied side.")
+            }
+            self.id = profile.id
+            self.revision = revision
+        }
+    }
+
+    public static func claim(_ profile: Profile, pausing owners: [Profile], isNew: Bool = false) throws -> HubCommand {
+        guard !owners.isEmpty else { return .saveProfile(profile) }
+        if !isNew, (profile.revision ?? "").isEmpty {
+            throw HubError.rejected("Update the hub and reopen the profile before switching sides.")
+        }
+        return .claimProfile(profile, conflicts: try owners.map(ConfirmedOwner.init))
+    }
+
     case deleteProfile(id: UUID)
     case startNap(profileID: UUID, minutes: Int)
     case cancelNap(profileID: UUID)

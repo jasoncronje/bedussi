@@ -125,7 +125,25 @@ public actor NetworkHub: HubClient {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try HubJSON.encoder.encode(wire)
         let (data, status) = try await Self.perform(request, session: session, trust: trust)
+        if status == 409, wire.profile != nil {
+            // Keep the original refusal if the refresh also fails.
+            try? await reloadProfiles()
+            let reason = try? JSONDecoder().decode(WireError.self, from: data).error
+            throw HubError.rejected(reason ?? "Profiles changed. Reopen the profile and review the latest settings.")
+        }
         try Self.check(status: status, data: data)
+    }
+
+    private func reloadProfiles() async throws {
+        let previous = snapshot.profiles
+        let (data, status) = try await Self.perform(request("v1/state"), session: session, trust: trust)
+        try Self.check(status: status, data: data)
+        // A newer stream update wins over an in-flight read.
+        guard snapshot.profiles == previous else { return }
+        let state = try HubJSON.decoder.decode(WireState.self, from: data)
+        guard let profiles = state.profiles?.compactMap(\.value), !profiles.isEmpty, profiles != previous else { return }
+        snapshot.profiles = profiles
+        for subscriber in snapshotSubscribers.values { subscriber.yield(snapshot) }
     }
 
     /// Sends the presets this phone kept before the hub stored them, once:

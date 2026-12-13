@@ -330,8 +330,26 @@ import Testing
         #expect(unknown == DailyPrime(enabled: true))
     }
 
+    @Test func claimUsesTheConfirmedRevisions() throws {
+        var draft = Profile(name: "Sam", zone: .both)
+        var owner = Profile(name: "Alex", zone: .left)
+        #expect(try HubCommand.claim(draft, pausing: []) == .saveProfile(draft))
+        #expect(throws: HubError.self) { try HubCommand.claim(draft, pausing: [owner], isNew: true) }
+        owner.revision = "confirmed"
+        #expect(throws: HubError.self) { try HubCommand.claim(draft, pausing: [owner]) }
+        draft.revision = "original"
+        let command = try HubCommand.claim(draft, pausing: [owner])
+        let wire = try #require(WireCommand(command))
+        let data = try HubJSON.encoder.encode(wire)
+        let body = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(body["type"] as? String == "claimProfile")
+        #expect((body["profile"] as? [String: Any])?["revision"] as? String == "original")
+        #expect(body["conflicts"] as? [[String: String]] == [["id": owner.id.uuidString, "revision": "confirmed"]])
+    }
+
     @Test func profilesComeBackFromTheHub() throws {
         var profile = try #require(HubSnapshot.demo.profiles.first)
+        profile.revision = "original"
         profile.napEndsAt = Date(timeIntervalSince1970: 1_796_786_728.488)
         let sent = try HubJSON.encoder.encode(try #require(WireCommand(.saveProfile(profile))))
         let object = try #require(try JSONSerialization.jsonObject(with: sent) as? [String: Any])
@@ -405,7 +423,7 @@ import Testing
         var profile = try #require(HubSnapshot.demo.profiles.first)
         profile.id = UUID()
         profile.name = "BedussiKit test"
-        profile.isPaused = false
+        profile.isPaused = true
         try await hub.send(.saveProfile(profile))
         var stored: Profile?
         for _ in 0..<50 where stored == nil {
@@ -414,6 +432,7 @@ import Testing
         }
         let saved = try #require(stored, "the saved profile did not come back")
         print("live profile:", saved.name, saved.zone, saved.isPaused, saved.night.bedtime.minutes)
+        profile.revision = saved.revision
         profile.isPaused = saved.isPaused
         #expect(saved == profile)
         try await hub.send(.deleteProfile(id: profile.id))

@@ -12,7 +12,7 @@ import Testing
         profile.alarms = [Alarm(time: TimeOfDay(hour: 6, minute: 30), thermalWakeMinutes: 30, thermalWakeLevel: 40, soundID: "chimes")]
         edit(&profile)
         try await hub.apply(.saveProfile(profile), now: date(7, 12))
-        return (hub, profile)
+        return (hub, try #require(await hub.snapshot.profile(profile.id)))
     }
 
     @Test func tapActionsAreStoredPerSide() async throws {
@@ -41,6 +41,7 @@ import Testing
         try await hub.apply(.saveProfile(profile), now: date(7, 12))
         #expect(await hub.snapshot.profile(profile.id)?.taps == SideTaps(double: nil, triple: .cooler(steps: 10)))
         // A save without taps (an older app) keeps them.
+        profile = try #require(await hub.snapshot.profile(profile.id))
         profile.taps = nil
         try await hub.apply(.saveProfile(profile), now: date(7, 12))
         #expect(await hub.snapshot.profile(profile.id)?.taps?.triple == .cooler(steps: 10))
@@ -175,16 +176,60 @@ import Testing
         away.isAway = true
         try await hub.apply(.saveProfile(away), now: date(7, 12))
         await #expect(throws: HubError.self) { try await hub.apply(.saveProfile(profile), now: date(7, 12)) }
+        away = try #require(await hub.snapshot.profile(away.id))
         away.isPaused = true
         try await hub.apply(.saveProfile(away), now: date(7, 12))
         try await hub.apply(.saveProfile(profile), now: date(7, 12))
         #expect(await hub.snapshot.profileConflicts.isEmpty)
         // Resuming the partner now would share the right side: refused, and
         // nobody is paused or resumed by the hub.
+        away = try #require(await hub.snapshot.profile(away.id))
         away.isPaused = false
         await #expect(throws: HubError.self) { try await hub.apply(.saveProfile(away), now: date(7, 12)) }
         #expect(await hub.snapshot.profiles.last?.isPaused == true)
         #expect(await hub.snapshot.blockers(for: away).map(\.id) == [profile.id])
+    }
+
+    @Test func claimRequiresEveryCurrentOwnerAndCommitsBothSidesTogether() async throws {
+        let (hub, _) = try await makeHub()
+        let owners = await hub.snapshot.profiles
+        let draft = Profile(name: "Guest", zone: .both)
+        let confirmed = try HubCommand.claim(draft, pausing: owners, isNew: true)
+        var changed = owners[1]
+        changed.isAway.toggle()
+        try await hub.send(.saveProfile(changed))
+        let current = await hub.snapshot
+        let incomplete = try HubCommand.claim(draft, pausing: [owners[0]], isNew: true)
+        let duplicate = try HubCommand.claim(draft, pausing: [owners[0], owners[0]], isNew: true)
+        for invalid in [confirmed, incomplete, duplicate] {
+            await #expect(throws: HubError.self) { try await hub.send(invalid) }
+            #expect(await hub.snapshot == current)
+        }
+
+        try await hub.send(.claim(draft, pausing: current.profiles, isNew: true))
+        let result = await hub.snapshot
+        #expect(result.profiles.filter { !$0.isPaused }.map(\.id) == [draft.id])
+        #expect(result.profile(draft.id)?.revision != nil)
+        for owner in current.profiles {
+            let paused = try #require(result.profile(owner.id))
+            #expect(paused.isPaused)
+            #expect(paused.revision != owner.revision)
+            #expect(paused.isAway == owner.isAway)
+        }
+    }
+
+    @Test func staleTargetCannotOverwriteEditsOrPauseAnotherOwner() async throws {
+        let (hub, original) = try await makeHub()
+        var newer = original
+        newer.name = "Updated"
+        try await hub.send(.saveProfile(newer))
+        let current = await hub.snapshot
+        var stale = original
+        stale.zone = .both
+        let claim = try HubCommand.claim(stale, pausing: current.blockers(for: stale))
+        await #expect(throws: HubError.self) { try await hub.send(claim) }
+        await #expect(throws: HubError.self) { try await hub.send(.saveProfile(original)) }
+        #expect(await hub.snapshot == current)
     }
 
     @Test func conflictRule() {

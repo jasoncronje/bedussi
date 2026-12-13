@@ -113,6 +113,8 @@ struct ProfileEditor: View {
                 }
                 .padding(.top, 24)
             }
+            .onChange(of: profile.zone) { pausing = [] }
+            .onChange(of: profile.isPaused) { pausing = [] }
             .animation(.smooth(duration: 0.3), value: blockers.map(\.id))
             .animation(.smooth(duration: 0.3), value: hasChosenToPause)
             .animation(.smooth(duration: 0.2), value: nameTaken?.id)
@@ -208,16 +210,18 @@ struct ProfileEditor: View {
         }
     }
 
-    /// Pauses whoever the user chose to, then saves. Stays open with the
-    /// hub's words if it refuses.
+    /// Keep the exact owners and revisions shown when the user confirmed.
     private func save() {
-        let others = blockers.filter { b in pausing.contains { $0.id == b.id } }
+        guard !isSaving, !isUnsettled else { return }
+        let others = pausing
+        let draft = profile
         isSaving = true
         saveError = nil
         Task {
-            let error = await store.claim(profile, pausing: others)
+            let error = await store.claim(draft, pausing: others, isNew: isNew)
             isSaving = false
             if let error {
+                pausing = []
                 saveError = error
                 return
             }

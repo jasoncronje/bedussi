@@ -4,7 +4,7 @@ import SwiftUI
 /// Everything one alarm does.
 struct AlarmEditor: View {
     let snapshot: HubSnapshot
-    let profile: Profile
+    @State private var profile: Profile
 
     @State private var alarm: Alarm
     @State private var date: Date
@@ -15,7 +15,7 @@ struct AlarmEditor: View {
 
     init(snapshot: HubSnapshot, profile: Profile, alarm: Alarm) {
         self.snapshot = snapshot
-        self.profile = profile
+        _profile = State(initialValue: profile)
         _alarm = State(initialValue: alarm)
         _date = State(initialValue: alarm.time.date(on: .now))
     }

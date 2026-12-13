@@ -274,6 +274,7 @@ struct WireCommand: Encodable, Equatable {
     var id: String?
     var profileId: String?
     var profile: Profile?
+    var conflicts: [HubCommand.ConfirmedOwner]?
     var timeZone: String?
     var head: Double?
     var feet: Double?
@@ -312,6 +313,9 @@ struct WireCommand: Encodable, Equatable {
             self.mode = mode.rawValue
         case .saveProfile(let profile):
             self.init(type: "saveProfile", profile: profile)
+        case .claimProfile(let profile, let conflicts):
+            self.init(type: "claimProfile", profile: profile)
+            self.conflicts = conflicts
         case .deleteProfile(let id):
             self.init(type: "deleteProfile", id: id.uuidString)
         case .startNap(let profileID, let minutes):
