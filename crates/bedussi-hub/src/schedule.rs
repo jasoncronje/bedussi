@@ -542,6 +542,8 @@ pub enum TapEffect {
     StopAlarm,
     /// A manual level change on one side, within the limits.
     SetLevel { side: Side, level: i32 },
+    /// A tap ends cooling and restores the nap or night countdown.
+    SetLevelFor { side: Side, level: i32, seconds: u32 },
 }
 
 /// What rings for an alarm on one side.
@@ -712,6 +714,8 @@ pub struct Scheduler {
     applied: HashMap<String, i32>,
     wakes: wakes::Progress,
     cool_fast_until: [Option<i64>; 2],
+    /// Target before the first cooling command, retained across extensions.
+    before_cooling: [Option<i32>; 2],
     /// Effects frank did not take, sent again at the next tick.
     pending: [Option<Effect>; 2],
     /// Vibrations due, taken by `take_buzzes`.
@@ -778,6 +782,7 @@ impl Scheduler {
             applied: HashMap::new(),
             wakes: wakes::Progress::default(),
             cool_fast_until: [None; 2],
+            before_cooling: [None; 2],
             pending: [None; 2],
             buzzes: Vec::new(),
             ringing: Vec::new(),
@@ -890,30 +895,36 @@ impl Scheduler {
             .clamp(limits.0, limits.1)
     }
 
-    /// How long frank should keep a side on for `profile` from `now`: to the
-    /// end of its night, nap or Cool fast, whichever is last. If the hub
-    /// stops, the bed still switches off on time.
+    /// Never leave frank at maximum cooling past the override deadline.
     fn on_seconds(&self, profile: Option<&Profile>, side: Side, now: i64) -> u32 {
         self.scheduled_seconds(profile, side, now).unwrap_or(MANUAL_ON_SECONDS)
     }
 
     fn scheduled_seconds(&self, profile: Option<&Profile>, side: Side, now: i64) -> Option<u32> {
-        let mut end = self.cool_fast_until[side_index(side)];
-        if let Some(p) = profile {
-            if let Some(tz) = &self.tz
-                && let Some((_, night_end)) = p.night_at(now, tz, &self.stored)
-            {
-                end = end.max(Some(night_end));
-            }
-            end = end.max(p.nap_end_on(side));
+        if let Some(end) = self.cool_fast_until[side_index(side)].filter(|&end| end > now) {
+            return Some(Self::remaining_seconds(end, now));
         }
-        let end = end.filter(|&e| e > now)?;
+        self.night_or_nap_seconds(profile, side, now)
+    }
+
+    pub fn duration_after_cooling(&self, side: Side, now: i64) -> Option<u32> {
+        self.cool_fast_until[side_index(side)]?;
+        self.night_or_nap_seconds(self.owner(side), side, now)
+    }
+
+    fn night_or_nap_seconds(&self, profile: Option<&Profile>, side: Side, now: i64) -> Option<u32> {
+        let p = profile?;
+        let night = self.tz.as_ref().and_then(|tz| p.night_at(now, tz, &self.stored)).map(|(_, end)| end);
+        let nap = p.nap_end_on(side);
+        let end = night.max(nap).filter(|&e| e > now)?;
+        if nap == Some(end) {
+            return Some(Self::remaining_seconds(end, now));
+        }
         Some(u32::try_from((end - now) / 1000).ok()?.clamp(60, 24 * 3600))
     }
 
-    /// A standalone warm-up can start in the last minute. Round up to
-    /// frank's next whole second, without adding a full minute of heat.
-    fn warmup_seconds(until: i64, now: i64) -> u32 {
+    /// Round up to frank's next whole second, even in the last minute.
+    fn remaining_seconds(until: i64, now: i64) -> u32 {
         u32::try_from((until - now + 999) / 1000).unwrap_or(0)
     }
 
@@ -1021,6 +1032,7 @@ impl Scheduler {
     pub fn manual(&mut self, zone: Zone) {
         for &side in zone.sides() {
             self.cool_fast_until[side_index(side)] = None;
+            self.before_cooling[side_index(side)] = None;
             self.pending[side_index(side)] = None;
             self.unwatch(side);
         }
@@ -1055,7 +1067,12 @@ impl Scheduler {
             .sides()
             .iter()
             .map(|&side| {
-                self.cool_fast_until[side_index(side)] = Some(until);
+                let i = side_index(side);
+                if self.cool_fast_until[i].is_none() {
+                    self.before_cooling[i] = self.watcher.target_before_cooling(i);
+                }
+                self.pending[i] = None;
+                self.cool_fast_until[i] = Some(until);
                 let seconds = self.on_seconds(self.owner(side), side, now);
                 Effect { side, level: Some(limits.0), seconds }
             })
@@ -1483,11 +1500,15 @@ impl Scheduler {
                 if level == current {
                     return None;
                 }
+                let duration = self.duration_after_cooling(tap.side, now);
                 self.manual(match tap.side {
                     Side::Left => Zone::Left,
                     Side::Right => Zone::Right,
                 });
-                Some(TapEffect::SetLevel { side: tap.side, level })
+                Some(match duration {
+                    Some(seconds) => TapEffect::SetLevelFor { side: tap.side, level, seconds },
+                    None => TapEffect::SetLevel { side: tap.side, level },
+                })
             }
         }
     }
@@ -1515,11 +1536,18 @@ impl Scheduler {
     /// Reuse the deadline that the controller watch saved on the first send.
     fn retry_effect(&self, mut effect: Effect, now: i64) -> Option<Effect> {
         let side = effect.side;
-        if effect.seconds == 0 || self.scheduled_seconds(self.owner(side), side, now).is_some() {
+        if effect.seconds == 0 {
+            return Some(effect);
+        }
+        let owner = self.owner(side);
+        if let Some(seconds) = self.scheduled_seconds(owner, side, now) {
+            if self.cool_fast_until[side_index(side)].is_some() || owner.is_some_and(|p| p.nap_end_on(side).is_some()) {
+                effect.seconds = effect.seconds.min(seconds);
+            }
             return Some(effect);
         }
         let watch = self.watcher.sides[side_index(side)].as_ref()?;
-        effect.seconds = effect.seconds.min(Self::warmup_seconds(watch.until, now));
+        effect.seconds = effect.seconds.min(Self::remaining_seconds(watch.until, now));
         (effect.seconds > 0).then_some(effect)
     }
 
@@ -1554,9 +1582,12 @@ impl Scheduler {
         let before = self.stored.night_ends.len();
         self.stored.night_ends.retain(|e| e.bedtime_ms > now - 24 * 60 * MINUTE_MS);
         changed |= before != self.stored.night_ends.len();
-        if let Some(tz) = self.tz.clone() {
-            self.run_cool_fast(now, &tz, &mut out, &mut changed);
-            changed |= self.run_follow_sleep(now, &tz);
+        let tz = self.tz.clone();
+        if let Some(tz) = &tz {
+            changed |= self.run_follow_sleep(now, tz);
+        }
+        changed |= self.run_cool_fast(now, limits, &mut out);
+        if let Some(tz) = tz {
             self.run_nights(now, &tz, limits, &mut out);
             consumed_alarm = self.run_alarms(alarms_from, now, &tz, limits, &mut out);
             self.run_bedtimes(last, now, &tz);
@@ -1663,25 +1694,39 @@ impl Scheduler {
         }
     }
 
-    fn run_cool_fast(&mut self, now: i64, tz: &TimeZone, out: &mut [Option<Effect>; 2], changed: &mut bool) {
+    fn run_cool_fast(&mut self, now: i64, limits: (i32, i32), out: &mut [Option<Effect>; 2]) -> bool {
+        let mut changed = false;
         for side in Side::BOTH {
             let i = side_index(side);
-            if self.cool_fast_until[i].is_none_or(|u| now < u) {
+            let Some(until) = self.cool_fast_until[i] else { continue };
+            if now < until && !self.owner(side).is_some_and(|p| p.is_away) {
                 continue;
             }
             self.cool_fast_until[i] = None;
-            *changed = true;
-            let owner = self.owner(side);
-            if let Some(p) = owner {
-                let id = p.id.clone();
-                let off = p.is_away || p.target(now, tz, &self.stored).is_none();
-                self.applied.remove(&id);
-                if !off {
-                    continue;
+            let previous = self.before_cooling[i].take();
+            changed = true;
+            // Restore only this side. Invalidating the whole profile would
+            // undo a manual adjustment on the other side of a shared bed.
+            let owner = self.owner(side).filter(|p| p.is_running());
+            let level = owner.and_then(|p| {
+                if let Some(tz) = &self.tz
+                    && let Some((_, level)) = p.target(now, tz, &self.stored)
+                {
+                    let progress = self.wakes.side(side);
+                    if !progress.holds_night(p, now, tz, &self.stored) && !progress.warming(p, now, tz) {
+                        return Some(level);
+                    }
                 }
-            }
-            out[i] = Some(Effect { side, level: None, seconds: 0 });
+                p.nap_end_on(side).filter(|&end| end > now)?;
+                Some(previous.unwrap_or_else(|| self.start_level(side, Some(&p.id), now, limits)))
+            });
+            out[i] = Some(Effect {
+                side,
+                level: level.map(|l| l.clamp(limits.0, limits.1)),
+                seconds: level.map_or(0, |_| self.on_seconds(owner, side, now)),
+            });
         }
+        changed
     }
 
     fn run_nights(&mut self, now: i64, tz: &TimeZone, limits: (i32, i32), out: &mut [Option<Effect>; 2]) {
@@ -1788,12 +1833,13 @@ impl Scheduler {
                         }
                         progress.warmed.insert(alarm.id.clone(), fire);
                         self.cool_fast_until[side_index(side)] = None;
+                        self.before_cooling[side_index(side)] = None;
                         let seconds = self.scheduled_seconds(Some(p), side, now).unwrap_or_else(|| {
                             let end = fire + i64::from(p.night.off_after_alarm_minutes) * MINUTE_MS;
                             let mut watch = watch::Watch::new(Some(level), end, now);
                             watch.standalone_profile = Some(p.id.clone());
                             self.watcher.sides[side_index(side)] = Some(watch);
-                            Self::warmup_seconds(end, now)
+                            Self::remaining_seconds(end, now)
                         });
                         out[side_index(side)] = Some(Effect { side, level: Some(level), seconds });
                     }
@@ -2121,6 +2167,85 @@ pub(crate) mod tests {
         let mut s = scheduler(at(8, 12, 0));
         s.cool_fast(Zone::Right, 5, at(8, 12, 0), LIMITS);
         assert_eq!(run(&mut s, at(8, 12, 1), at(8, 12, 6)), [(at(8, 12, 5), off(Side::Right))]);
+    }
+
+    #[test]
+    fn cool_fast_restores_the_nap_target_and_countdown_without_a_zone() {
+        let start = at(8, 12, 0);
+        let mut s = Scheduler::new(Stored::default(), start);
+        s.save_profile(alex("both"), LIMITS).unwrap();
+        s.start_nap("A1", 30, start).unwrap();
+        let report = |level| Some(Report {
+            priming: None,
+            sides: [SideReport { is_on: Some(true), target_level: Some(level) }; 2],
+        });
+        s.frank_reported(report(17));
+        let cooling = s.cool_fast(Zone::Left, 5, start, LIMITS);
+        assert_eq!(cooling, [on(Side::Left, -100, 300)]);
+        s.failed(&cooling);
+        assert_eq!(s.tick(at(8, 12, 1), LIMITS).0, [on(Side::Left, -100, 240)]);
+        s.frank_reported(report(-100));
+        s.cool_fast(Zone::Both, 10, at(8, 12, 2), LIMITS);
+        s.turned_off(Zone::Right, at(8, 12, 3));
+        let effects = s.tick(at(8, 12, 12), LIMITS).0;
+        assert_eq!(effects, [on(Side::Left, 17, 18 * 60)]);
+        s.failed(&effects);
+        assert_eq!(s.tick(at(8, 12, 13), LIMITS).0, [on(Side::Left, 17, 17 * 60)]);
+        assert_eq!(s.tick(at(8, 12, 30), LIMITS).0, [off(Side::Left)]);
+        assert_eq!(s.take_buzzes().len(), 1);
+    }
+
+    #[test]
+    fn nap_started_during_cool_fast_keeps_both_deadlines_without_a_zone() {
+        for minutes in [5, 20] {
+            let start = at(8, 12, 0);
+            let mut s = Scheduler::new(Stored::default(), start);
+            let mut p = alex("left");
+            p.night.bedtime_level = -25;
+            s.save_profile(p, LIMITS).unwrap();
+            s.cool_fast(Zone::Left, 10, start, LIMITS);
+            let nap = s.start_nap("A1", minutes, at(8, 12, 2)).unwrap();
+            assert_eq!(nap, [Effect { side: Side::Left, level: None, seconds: 480 }]);
+            if minutes == 5 {
+                assert!(s.tick(at(8, 12, 7), LIMITS).0.is_empty());
+                assert_eq!(s.tick(at(8, 12, 10), LIMITS).0, [off(Side::Left)]);
+            } else {
+                assert_eq!(s.tick(at(8, 12, 10), LIMITS).0, [on(Side::Left, -25, 720)]);
+                assert_eq!(s.tick(at(8, 12, 22), LIMITS).0, [off(Side::Left)]);
+            }
+            assert_eq!(s.take_buzzes()[0].at_ms, start + i64::from(minutes + 2) * MINUTE_MS);
+            assert_eq!(s.view().cool_fast_until_ms, [None; 2]);
+        }
+    }
+
+    #[test]
+    fn away_cancels_cool_fast_on_the_next_tick_only_on_its_side() {
+        let start = at(8, 12, 0);
+        let mut s = scheduler(start);
+        let mut p = alex("left");
+        s.save_profile(p.clone(), LIMITS).unwrap();
+        s.start_nap("A1", 30, start).unwrap();
+        s.cool_fast(Zone::Both, 10, start, LIMITS);
+        p.is_away = true;
+        s.save_profile(p.clone(), LIMITS).unwrap();
+        assert_eq!(s.tick(start + 1000, LIMITS).0, [off(Side::Left)]);
+        assert_eq!(s.view().cool_fast_until_ms, [None, Some(at(8, 12, 10))]);
+        p.is_away = false;
+        s.save_profile(p, LIMITS).unwrap();
+        assert_eq!(run(&mut s, at(8, 12, 1), at(8, 12, 31)), [(at(8, 12, 10), off(Side::Right))]);
+        assert!(s.take_buzzes().is_empty());
+    }
+
+    #[test]
+    fn a_temperature_tap_restores_the_nap_duration_after_cooling() {
+        let start = at(8, 12, 0);
+        let mut s = scheduler(start);
+        s.save_profile(alex("left"), LIMITS).unwrap();
+        s.start_nap("A1", 20, start).unwrap();
+        s.cool_fast(Zone::Left, 5, start, LIMITS);
+        let effect = s.tap(tap(Side::Left, Gesture::Double), Some(-80), at(8, 12, 1), LIMITS);
+        assert_eq!(effect, Some(TapEffect::SetLevelFor { side: Side::Left, level: -90, seconds: 1140 }));
+        assert!(s.tick(at(8, 12, 5), LIMITS).0.is_empty());
     }
 
     #[test]
