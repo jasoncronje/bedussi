@@ -1,54 +1,57 @@
-<p align="center"><img src="docs/brand/banner.png" alt="Bedussi: sleep on your own network. Local control for the Eight Sleep Pod." width="100%"></p>
+<p align="center"><a href="https://bedussi.app/"><img src="docs/brand/banner.png" alt="Bedussi. Your bed. Your rules. Local control for the Eight Sleep Pod." width="100%"></a></p>
 
-Bedussi replaces the Eight Sleep Pod software with a program on the Pod's own hub and a native iPhone app. The bed runs at home: no cloud, no account, no subscription, no telemetry.
+Run your Eight Sleep Pod on your own network. Set each side’s temperature, nightly routine and vibration alarms from iPhone, Android or the web.
+
+**No cloud. No account. No subscription. Open source.**
+
+[Try the demo](https://bedussi.app/) · [Get started](https://bedussi.app/docs/install/) · [Switch from Free Sleep](https://bedussi.app/docs/migrating-from-free-sleep/)
+
+## Sleep on your own terms
+
+- **Two sleepers, two routines.** Fall asleep cool and wake up warm. Your partner sets their own temperatures for bedtime, night and dawn.
+- **Let your partner sleep in.** Set a quiet vibration alarm on your side of the bed.
+- **Dead phone? Your alarm still works.** The Pod runs your routines and alarms on its own, even when the internet goes down.
+- **Settle in for the night.** Raise the Base to read, return to your favorite sleep position and choose a soundscape.
+- **Automate bedtime.** Have [Home Assistant](docs/HOME-ASSISTANT.md) turn off the lights once you’re both in bed.
+
+## Built to run on your Pod
+
+One 4.6 MB program runs the bed. Once you finish setup, you can shut down your computer. Your data stays on the hub and Bedussi sends no telemetry.
+
+- **You decide who has access.** Pair each phone with a one-time QR code. Revoke one phone’s access without reconnecting the others.
+- **Try it before you switch.** Shadow mode shows live readings while Eight Sleep still runs the bed.
+- **A bad update rolls back automatically.** The hub verifies each update’s signature. If the new version fails to start within 90 seconds, the hub restores the previous version.
+- **Switch back to Eight Sleep.** One command hands control back. A factory firmware reset restores the stock software and removes root access. [Recovery guide](docs/install.md#undo)
+
+## Already running Free Sleep?
+
+You can leave your Pod 4 hub closed. Preview your schedules and alarms, then choose whether to import your sleep history. The same script can switch you back to Free Sleep.
+
+[Preview the migration](https://bedussi.app/docs/migrating-from-free-sleep/)
+
+## Get started
 
 > [!WARNING]
-> Bedussi needs root on the hub, which means opening it and using its serial console. That likely voids your warranty. It is built for one bed (a Pod 4 hub with a Pod 5 Base) and comes with no support. To undo it, reset the firmware and set the Pod up again in the Eight Sleep app.
+> Bedussi was built for a Pod 4 hub with a Pod 5 Base. A fresh install requires opening the hub and using its serial console to get root access. This likely voids your warranty. Incorrect wiring can permanently damage the hub. Bedussi comes without support.
 
-## Why
+[Installation guide](https://bedussi.app/docs/install/) · [Pair your phone](docs/pair.md) · [Read the docs](https://bedussi.app/docs/)
 
-The Pod is a good bed run from someone else's servers. Bedussi keeps the hardware and moves the software home:
+<details>
+<summary>For developers</summary>
 
-- **Local.** The hub runs the bed and keeps its data. Bedussi sends nothing off your network.
-- **Paired, not open.** Phones pair by QR code. Every request is encrypted and pinned to the hub's certificate, and unpaired devices are refused.
-- **Small.** One Rust program on the hub, instead of several runtimes.
-- **Safe to stop.** If Bedussi stops, the bed keeps its current state. Eight Sleep's software can be put back with one script.
+Build your own controls with the [local HTTPS API](docs/API.md) or connect an assistant through the [MCP server](mcp/README.md).
 
-## What works today
+| Directory | What it contains |
+| --- | --- |
+| [`crates/bedussi-hub`](crates/bedussi-hub) | Rust controller and HTTPS API |
+| [`ios`](ios) | Native iPhone app and BedussiKit |
+| [`expo`](expo) | Android and web apps |
+| [`hub-client`](hub-client) | Shared TypeScript client |
+| [`tools/hub`](tools/hub) | Installation, pairing and recovery scripts |
 
-- **Temperature per side**, from −10 to +10, with on, off and priming.
-- **Profiles that run the night on the hub:** bedtime, night and dawn temperatures for each side, or one sleeper across both.
-- **Vibration alarms** on the hub.
-- **The iPhone app**, paired with the real hub and following it live. It works in light and dark mode and supports the unfolded Duo display.
-- **Shadow mode**, where Eight Sleep's software still runs the bed and Bedussi only watches. This is useful for trying it out before taking over.
+[Release process](docs/RELEASES.md) · [Roadmap](docs/PRD.md) · [Deferred features](docs/DEFERRED.md)
 
-## Coming in v1
-
-- Base control (head and feet angles, presets) and the speaker (soundscapes, alarm sounds).
-- Nightly metrics: time in bed, heart rate, breathing rate and bed temperature, all labelled uncalibrated.
-- Signed releases with rollback, installed from the app.
-- Home Assistant integration, through HACS ([setup](docs/HOME-ASSISTANT.md)).
-
-The full plan is in [docs/PRD.md](docs/PRD.md). What waits until later, and why, is in [docs/DEFERRED.md](docs/DEFERRED.md).
-
-## How it fits together
-
-| Part | Where | What it does |
-|---|---|---|
-| `crates/bedussi-hub` | Pod hub | Runs the bed and serves the app's API over HTTPS |
-| `ios/` | iPhone | The SwiftUI app and `BedussiKit` |
-| `crates/*-proto`, `stm32-frame`, `raw-sensor` | both | Decoders for the Pod's protocols, tested against recorded traffic |
-| `tools/` | Mac | Pairing, takeover and restore, and night recording |
-
-## Start here
-
-1. Root the hub: [docs/runbooks/root-pod4.md](docs/runbooks/root-pod4.md).
-2. Read the hub API and its two modes: [docs/API.md](docs/API.md).
-3. Pair the app with `tools/hub/pair.sh`.
-
-Already running free-sleep? See [Moving from free-sleep](docs/migrating-from-free-sleep.md): no rooting, one script that brings your schedules and sleep history along, and a way back.
-
-Want an AI coding agent to do it with you, hands free? See [Install, With an AI coding agent](docs/install.md#with-an-ai-coding-agent-recommended).
+</details>
 
 ## Credits
 
