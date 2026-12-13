@@ -141,7 +141,7 @@ public actor NetworkHub: HubClient {
         // A newer stream update wins over an in-flight read.
         guard snapshot.profiles == previous else { return }
         let state = try HubJSON.decoder.decode(WireState.self, from: data)
-        guard let profiles = state.profiles?.compactMap(\.value), !profiles.isEmpty, profiles != previous else { return }
+        guard let profiles = state.readableProfiles, profiles != previous else { return }
         snapshot.profiles = profiles
         for subscriber in snapshotSubscribers.values { subscriber.yield(snapshot) }
     }

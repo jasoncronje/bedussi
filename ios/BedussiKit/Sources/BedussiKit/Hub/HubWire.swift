@@ -85,6 +85,7 @@ struct WireState: Decodable, Equatable {
     var presets: [Lossy<BasePreset>]?
     /// Alarms ringing or snoozed. Nil from a hub that does not list them.
     var alarms: [Lossy<Alarm>]?
+    var skippedAlarms: [Lossy<SkippedAlarm>]?
     /// Tap actions per side. Nil from a hub older than tap gestures.
     var taps: TapSettings?
     /// Priming once a day. Nil from a hub older than it.
@@ -163,6 +164,14 @@ struct WireState: Decodable, Equatable {
     /// True when the hub runs the bed and accepts temperature commands.
     var isControlling: Bool { hub?.mode == "control" }
 
+    /// An explicit empty list clears the last profile. Older hubs can omit
+    /// the list, and a newer profile format can make every entry unreadable.
+    var readableProfiles: [Profile]? {
+        guard let profiles else { return nil }
+        let readable = profiles.compactMap(\.value)
+        return profiles.isEmpty || !readable.isEmpty ? readable : nil
+    }
+
     /// Lays the hub's values over `snapshot`. What the hub does not serve yet
     /// stays as the app has it.
     func apply(to snapshot: inout HubSnapshot) {
@@ -177,8 +186,9 @@ struct WireState: Decodable, Equatable {
             snapshot.left.coolFastUntil = coolFastUntilMs[0].map { Date(timeIntervalSince1970: $0 / 1000) }
             snapshot.right.coolFastUntil = coolFastUntilMs[1].map { Date(timeIntervalSince1970: $0 / 1000) }
         }
-        let readable = profiles?.compactMap(\.value) ?? []
-        if !readable.isEmpty { snapshot.profiles = readable }
+        if let readableProfiles { snapshot.profiles = readableProfiles }
+        if hub?.mode != nil { snapshot.isControlling = isControlling }
+        snapshot.skippedAlarms = skippedAlarms?.compactMap(\.value)
         if let base { base.apply(to: &snapshot) }
         if let speaker { speaker.apply(to: &snapshot, seen: accessories?.speakerMs != nil) }
         if let accessories {

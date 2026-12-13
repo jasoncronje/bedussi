@@ -1,0 +1,140 @@
+import Foundation
+import Testing
+@testable import BedussiKit
+
+@MainActor
+private final class PendingAlerts: PhoneAlarmCenter {
+    var ids: Set<String> = ["unrelated"]
+    var reads = 0
+    var onAdd: (() throws -> Void)?
+
+    func pendingIDs() async -> [String] {
+        reads += 1
+        return Array(ids)
+    }
+
+    func remove(_ ids: [String]) {
+        self.ids.subtract(ids)
+    }
+
+    func add(_ alarm: PhoneAlarm, id: String) async throws {
+        try onAdd?()
+        ids.insert(id)
+    }
+}
+
+@MainActor
+@Suite struct PhoneAlarmTests {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+    private let profile = Profile(name: "Alex", zone: .left, alarms: [Alarm(weekdays: [.tuesday, .friday])])
+
+    private func snapshot() -> HubSnapshot {
+        var bed = HubSnapshot(hubName: "Bed", hubVersion: "", profiles: [profile])
+        bed.isControlling = true
+        return bed
+    }
+
+    private func apply(_ json: String, to bed: inout HubSnapshot) throws {
+        try HubJSON.decoder.decode(WireState.self, from: Data(json.utf8)).apply(to: &bed)
+    }
+
+    @Test func coldLaunchRemovesOnlyObsoleteBedussiRequests() async {
+        var bed = snapshot()
+        bed.profiles[0].alarms[0].isEnabled = false
+        let center = PendingAlerts()
+        center.ids.insert(PhoneAlarm.prefix + "stale")
+        let sync = PhoneAlarmSync()
+        let plan = bed.phoneAlarms(for: profile.id, now: now)
+        sync.update(plan, center: center)
+        await sync.worker?.value
+        #expect(center.ids == ["unrelated"])
+        sync.update(plan, center: center)
+        #expect(center.reads == 1)
+        #expect(sync.worker == nil)
+    }
+
+    @Test func removingTheLastProfileClearsPendingRequestsAcrossRelaunch() async throws {
+        var bed = snapshot()
+        let center = PendingAlerts()
+        let sync = PhoneAlarmSync()
+        sync.update(bed.phoneAlarms(for: profile.id, now: now), center: center)
+        await sync.worker?.value
+        #expect(center.ids.count == 3)
+        try apply("{}", to: &bed)
+        try apply(#"{"profiles":[{"id":"unreadable"}]}"#, to: &bed)
+        #expect(bed.profiles == [profile])
+        try apply(#"{"profiles":[]}"#, to: &bed)
+        #expect(bed.profiles.isEmpty)
+        for launch in [sync, PhoneAlarmSync()] {
+            launch.update(bed.phoneAlarms(for: profile.id, now: now), center: center)
+            await launch.worker?.value
+            #expect(center.ids == ["unrelated"])
+        }
+    }
+
+    @Test func shadowModeClearsRepeatsAndSnoozesUntilControlReturns() async throws {
+        var bed = snapshot()
+        bed.activeAlarms = [ActiveAlarm(id: UUID(), profileID: profile.id, startedAt: now,
+                                        snoozedUntil: now.addingTimeInterval(540), isNap: true)]
+        let center = PendingAlerts()
+        let sync = PhoneAlarmSync()
+        for mode in ["control", "shadow", "control"] {
+            try apply(#"{"hub":{"mode":"\#(mode)"}}"#, to: &bed)
+            let plan = bed.phoneAlarms(for: profile.id, now: now)
+            sync.update(plan, center: center)
+            await sync.worker?.value
+            #expect(center.ids.count == (mode == "control" ? 4 : 1))
+        }
+        #expect(bed.phoneAlarms(for: nil, now: now).isEmpty)
+    }
+
+    @Test func offSkipsOneWakeAndKeepsOtherDaysAndNewAlarms() throws {
+        var bed = snapshot()
+        let weekly = profile.alarms[0]
+        let once = Alarm(time: weekly.time)
+        let added = Alarm(time: weekly.time)
+        bed.profiles[0].alarms += [once, added]
+        let original = bed.phoneAlarms(for: profile.id, now: now)
+        #expect(original.count == 4)
+        let next = Date(timeIntervalSince1970: 1_800_608_400)
+        try apply("""
+        {"skippedAlarms":[
+          {"profileId":"\(profile.id)","alarmId":"\(weekly.id)","fireMs":1800003600000,"weekday":3,"nextWeekMs":1800608400000},
+          {"profileId":"\(profile.id)","alarmId":"\(once.id)","fireMs":1800003600000,"weekday":3,"nextWeekMs":null}
+        ]}
+        """, to: &bed)
+        let plan = bed.phoneAlarms(for: profile.id, now: now)
+        #expect(plan.count == 3)
+        #expect(plan[PhoneAlarm.prefix + "\(weekly.id).3"]?.trigger == .once(next))
+        #expect(plan[PhoneAlarm.prefix + "\(weekly.id).6"]?.trigger == .weekly(.friday, weekly.time))
+        #expect(plan.values.contains { $0.alarmID == added.id })
+        #expect(!plan.values.contains { $0.alarmID == once.id })
+        try apply(#"{"skippedAlarms":[]}"#, to: &bed)
+        #expect(bed.phoneAlarms(for: profile.id, now: now) == original)
+    }
+
+    @Test func anOlderAddCannotRestoreAlertsAfterCleanup() async {
+        let sync = PhoneAlarmSync()
+        let center = PendingAlerts()
+        center.onAdd = { sync.update([:], center: center) }
+        sync.update(snapshot().phoneAlarms(for: profile.id, now: now), center: center)
+        await sync.worker?.value
+        center.onAdd = nil
+        #expect(center.ids == ["unrelated"])
+        #expect(center.reads == 2)
+    }
+
+    @Test func failedRequestsRetryOnTheNextSnapshot() async {
+        let sync = PhoneAlarmSync()
+        let center = PendingAlerts()
+        let wanted = snapshot().phoneAlarms(for: profile.id, now: now)
+        center.onAdd = { throw CancellationError() }
+        sync.update(wanted, center: center)
+        await sync.worker?.value
+        #expect(center.ids == ["unrelated"])
+        center.onAdd = nil
+        sync.update(wanted, center: center)
+        await sync.worker?.value
+        #expect(center.ids.count == 3)
+    }
+}

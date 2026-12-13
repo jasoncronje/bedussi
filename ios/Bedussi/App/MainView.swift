@@ -51,7 +51,39 @@ struct MainView: View {
         }
     }
 
+    private func syncAlarms() {
+        AlarmNotifications.shared.update(snapshot, profile: store.isDemo ? nil : ringProfile)
+    }
+
     var body: some View {
+        content
+            .overlay {
+                if let ringing {
+                    AlarmRingingView(active: ringing, snapshot: snapshot)
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeOut(duration: 0.4), value: ringing?.id)
+            .onChange(of: snapshot, initial: true) {
+                syncAlarms()
+            }
+            .onChange(of: ringProfile?.id) { syncAlarms() }
+            .onChange(of: scenePhase) {
+                if scenePhase == .active { AlarmNotifications.shared.clearDelivered() }
+            }
+            .onChange(of: AlarmNotifications.shared.pending?.alarmID, initial: true) {
+                guard let pending = AlarmNotifications.shared.pending else { return }
+                AlarmNotifications.shared.pending = nil
+                guard snapshot.isControlling == true, !store.isDemo else { return }
+                switch pending.action {
+                case .stop: store.send(.stopAlarm(id: pending.alarmID))
+                case .snooze: store.send(.snoozeAlarm(id: pending.alarmID))
+                }
+            }
+    }
+
+    @ViewBuilder
+    private var content: some View {
         if let profile {
             TabView(selection: $tab) {
                 Tab(AppTab.bed.rawValue, systemImage: AppTab.bed.symbol, value: AppTab.bed) {
@@ -71,29 +103,6 @@ struct MainView: View {
                         SettingsView(snapshot: snapshot)
                             .navigationDestination(for: Route.self) { destination($0, profile) }
                     }
-                }
-            }
-            .overlay {
-                if let ringing {
-                    AlarmRingingView(active: ringing, snapshot: snapshot)
-                        .transition(.opacity)
-                }
-            }
-            .animation(.easeOut(duration: 0.4), value: ringing?.id)
-            .onChange(of: snapshot, initial: true) {
-                // The demo bed rings nothing on the phone.
-                let ringsHere = store.isDemo ? nil : ringProfile
-                AlarmNotifications.shared.update(snapshot, profile: ringsHere)
-            }
-            .onChange(of: scenePhase) {
-                if scenePhase == .active { AlarmNotifications.shared.clearDelivered() }
-            }
-            .onChange(of: AlarmNotifications.shared.pending?.alarmID, initial: true) {
-                guard let pending = AlarmNotifications.shared.pending else { return }
-                AlarmNotifications.shared.pending = nil
-                switch pending.action {
-                case .stop: store.send(.stopAlarm(id: pending.alarmID))
-                case .snooze: store.send(.snoozeAlarm(id: pending.alarmID))
                 }
             }
             .onAppear {

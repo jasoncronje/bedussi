@@ -19,6 +19,9 @@ public struct HubSnapshot: Codable, Equatable, Sendable {
     public var alarmTones: [Soundscape]
     public var profiles: [Profile]
     public var activeAlarms: [ActiveAlarm]
+    /// Keep the mode with the alarms, even while the connection recovers.
+    public var isControlling: Bool?
+    var skippedAlarms: [SkippedAlarm]?
     /// Whether the hub moves the Base at bedtime and flattens it after an
     /// alarm, as each profile's `base` asks. Nil means it does (the demo
     /// bed); a hub that does not store presets yet says false.
