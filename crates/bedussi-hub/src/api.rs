@@ -1025,6 +1025,7 @@ pub fn publish(shared: &Shared, schedule: &Scheduler) {
     #[allow(clippy::cast_possible_wrap)]
     let now = crate::now_ms() as i64;
     view.next_alarms_ms = schedule.next_alarms(now);
+    view.skipped_alarms = schedule.skipped_alarms(now);
     view.profile_stages = schedule.stages(now);
     view.sleep_verdicts = schedule.sleep_verdicts(now);
     shared.update(|s| s.set_schedule(view, crate::now_ms()));
@@ -1762,6 +1763,7 @@ pub(crate) mod tests {
         assert_eq!(s["presence"]["left"]["why"], "noCap");
         assert_eq!(s["presence"]["uncalibrated"], true);
         assert_eq!(s["nextAlarmsMs"], json!([null, null]), "no time zone, no alarm");
+        assert_eq!(s["skippedAlarms"], json!([]));
     }
 
     #[test]
@@ -1913,8 +1915,20 @@ pub(crate) mod tests {
         assert_eq!(call(&a, "POST", "/v1/commands", Some(&token), body).0, 502);
         worker.join().unwrap();
         assert_eq!(lock(&a.schedule).next_alarms(now), [None, Some(fire)]);
+        let state = || call(&a, "GET", "/v1/state", Some(&token), "").1;
+        assert_eq!(state()["skippedAlarms"], json!([]));
         let mut restarted = Scheduler::load(&a.dir, now).unwrap();
         restarted.restore_runtime(&a.dir, None, now);
+        {
+            let mut schedule = lock(&a.schedule);
+            schedule.turned_off(crate::control::Zone::Right, now);
+            publish(&a.shared, &schedule);
+        }
+        let skipped = state()["skippedAlarms"].clone();
+        assert_eq!(skipped[0]["profileId"], "A1");
+        assert_eq!(skipped[0]["alarmId"], "W1");
+        assert_eq!(skipped[0]["fireMs"], fire);
+        assert_eq!(skipped[0]["nextWeekMs"], json!(null));
         restarted.tick(fire, limits);
         let buzzes = restarted.take_buzzes();
         assert_eq!(buzzes.len(), 1);

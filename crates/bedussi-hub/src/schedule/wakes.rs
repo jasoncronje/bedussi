@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use super::{Alarm, BUZZ_SECONDS, Buzz, MINUTE_MS, Profile, RING_MS, Ring, Scheduler, Stored, night_start, side_index};
 use crate::control::Zone;
 use frank_proto::Side;
+use jiff::ToSpan;
 use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 
@@ -203,6 +204,40 @@ impl Progress {
 }
 
 impl Scheduler {
+    pub fn skipped_alarms(&self, now: i64) -> Vec<super::SkippedAlarm> {
+        let mut skipped = Vec::new();
+        let Some(tz) = self.tz.as_ref() else { return skipped };
+        for profile in self.stored.profiles.iter().filter(|p| p.is_running()) {
+            let sides = profile.zone.sides();
+            let first = self.wakes.side(sides[0]);
+            if first.skipped.is_empty() {
+                continue;
+            }
+            for alarm in &profile.alarms {
+                let Some(&fire) = first.skipped.get(&alarm.id) else { continue };
+                if fire <= now || !sides.iter().all(|&side| self.wakes.side(side).skips(alarm, fire))
+                    || alarm.next_fire(now, tz) != Some(fire)
+                {
+                    continue;
+                }
+                let Some(day) = super::local_date(fire, tz) else { continue };
+                let next_week_ms = if alarm.weekdays.is_empty() {
+                    None
+                } else {
+                    day.checked_add(7.days()).ok().and_then(|date| alarm.time.on(date, tz))
+                };
+                skipped.push(super::SkippedAlarm {
+                    profile_id: profile.id.clone(),
+                    alarm_id: alarm.id.clone(),
+                    fire_ms: fire,
+                    weekday: day.weekday().to_sunday_one_offset(),
+                    next_week_ms,
+                });
+            }
+        }
+        skipped
+    }
+
     /// A level change can follow a successful Off before the next status poll.
     pub fn has_cancelled_wake(&self, side: Side) -> bool {
         let progress = self.wakes.side(side);

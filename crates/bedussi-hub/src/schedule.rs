@@ -514,6 +514,18 @@ fn default_preview_seconds() -> i32 {
     10
 }
 
+/// An upcoming wake that no side of the profile will ring. A repeating
+/// phone alert can skip this weekday once and resume on the next date.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkippedAlarm {
+    profile_id: String,
+    alarm_id: String,
+    fire_ms: i64,
+    weekday: i8,
+    next_week_ms: Option<i64>,
+}
+
 /// An alarm ringing or snoozed, as the API shows it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -667,6 +679,7 @@ pub struct View {
     /// Per side, left then right: when the next alarm rings there (Unix ms,
     /// `Scheduler::next_alarms`). Filled by `api::publish`.
     pub next_alarms_ms: [Option<i64>; 2],
+    pub skipped_alarms: Vec<SkippedAlarm>,
     /// Alarms ringing or snoozed, by alarm. Previews are left out.
     pub alarms: Vec<ActiveAlarm>,
     /// What each tap gesture does, per side.
@@ -818,6 +831,7 @@ impl Scheduler {
                 self.ringing.iter().filter(|r| r.buzz.side == side && r.ring.alarm != PREVIEW).map(|r| r.until).max()
             }),
             next_alarms_ms: [None, None],
+            skipped_alarms: Vec::new(),
             alarms: self.active_alarms(),
             taps: self.stored.taps,
             daily_prime: self.prime_view(),
@@ -2533,6 +2547,33 @@ pub(crate) mod tests {
         let buzzes = s.take_buzzes();
         assert_eq!(buzzes.len(), 1);
         assert_eq!(buzzes[0].side, Side::Right);
+    }
+
+    #[test]
+    fn phone_alerts_skip_only_the_cancelled_occurrence_on_all_profile_sides() {
+        let now = at(8, 6, 30);
+        let mut s = scheduler(now);
+        let mut p = alex("both");
+        let mut once = p.alarms[0].clone();
+        once.id = "once".into();
+        once.weekdays.clear();
+        p.alarms.push(once);
+        s.save_profile(p.clone(), LIMITS).unwrap();
+        s.turned_off(Zone::Left, now);
+        assert!(s.skipped_alarms(now).is_empty());
+        s.turned_off(Zone::Right, now);
+        let mut added = p.alarms[0].clone();
+        added.id = "new".into();
+        p.alarms.push(added);
+        s.save_profile(p, LIMITS).unwrap();
+        assert_eq!(s.next_alarms(now), [Some(at(8, 7, 0)); 2]);
+        assert_eq!(serde_json::json!(s.skipped_alarms(now)), serde_json::json!([
+            {"profileId":"A1","alarmId":"W1","fireMs":at(8, 7, 0),"weekday":3,"nextWeekMs":at(15, 7, 0)},
+            {"profileId":"A1","alarmId":"once","fireMs":at(8, 7, 0),"weekday":3,"nextWeekMs":null}
+        ]));
+        assert!(s.skipped_alarms(at(8, 7, 1)).is_empty());
+        s.turned_on(Zone::Left, now);
+        assert!(s.skipped_alarms(now).is_empty());
     }
 
     #[test]
