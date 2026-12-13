@@ -306,6 +306,12 @@ No two profiles share a name, compared trimmed and in any case (`Alex`, ` alex `
 
 ## Schedules
 
+Phones use `skippedAlarms` to cancel a specific occurrence after manual Off. Two alarms can share a time, so clients match both the profile ID and the alarm ID.
+
+For a one-time alarm, `nextWeekMs` is null. For a repeat, it gives the next occurrence on the same weekday. The phone schedules that date once and keeps the other weekdays. The hub removes the entry when the wake passes or manual On restores it. The next sync restores the weekly repeat.
+
+Older hubs omit `skippedAlarms`. A phone needs a state update from a compatible hub before the wake to cancel an existing local alert.
+
 In control mode the hub runs each unpaused profile's night once a second, the way BedussiKit's `SimulatedHub` does (`crates/bedussi-hub/src/schedule.rs`):
 
 - A night starts `leadMinutes` before bedtime. If an alarm rings within 16 hours of bedtime, the night ends `offAfterAlarmMinutes` after that alarm. Otherwise, the hub uses `fallbackMinutes`.
@@ -476,6 +482,7 @@ Dawn starts `dawnAfterMinutes` after the sleep onset (`sinceMs`, at most 30 minu
   },
   "alarmRingingUntilMs": [null, null],
   "nextAlarmsMs": [1796886000000, null],
+  "skippedAlarms": [],
   "profileStages": [{"stage": "night", "profileId": "...", "profileName": "Alex"}, null],
   "alarms": [{"id": "<alarm id>", "sides": ["left"], "startedAtMs": 1796853600000,
               "ringingUntilMs": 1796853780000, "snoozedUntilMs": null}],
@@ -527,6 +534,7 @@ Every value can be `null` until the hub has seen its source (within ~10 s).
 | `dailyPrime` | The setting, and `last`: `null` or the last day's result, `outcome` `ran`, `skipped` or `failed`, with `reason` unless it ran | Same, never runs |
 | `alarmRingingUntilMs` | Left, right: an alarm rings (vibrates, sounds, or both) until (Unix ms) | `[null, null]` |
 | `nextAlarmsMs` | The next alarm on each side in Unix ms, left first. The hub includes snoozes and excludes skipped alarms. It reports `null` without a time zone, a running profile or an eligible alarm. The hub updates this value each second in control mode. | Same, worked out only when the schedule changes |
+| `skippedAlarms` | Each entry identifies a wake that manual Off cancels on every side of its profile. The fields are `profileId`, `alarmId`, `fireMs`, `weekday` and `nextWeekMs`. Times use Unix milliseconds. Sunday is 1 in the time zone of the bed. | Phones clear alerts in shadow mode. |
 | `profileStages` | Left, right: what the side's running profile (not paused, not Away) runs now, `null` when nothing does. `stage` is `bedtime`, `night` or `dawn` (the night's phase), `alarm` from an alarm's warm-up start until it stops ringing (a pending snooze counts), or `nap`; `profileId` and `profileName` name the profile. `null` while the clock is not trusted. Worked out when the schedule is published (each second in control mode) | `[null, null]` |
 | `followSleep` | Tonight for each running profile ([Follow sleep](#follow-sleep)); each stays 24 h | `[]` |
 | `sleepVerdicts` | Left, right: the sleep detector's last verdict (`state`, `sinceMs`, `atMs`), `null` when none arrived in the last 5 minutes. Refreshed when the schedule is published, so check `atMs` | `[null, null]` |
@@ -566,9 +574,11 @@ Files in the state directory: `presence.json` (baselines, last automatic try, tr
 | `left/right.isOn`, `targetLevel`, `currentLevel` | Same names (null → false / keep last) |
 | `limits` | `limits` |
 | `isPriming`, `hasWater` | `water.isPriming`, `water.hasWater` |
-| `profiles` | `profiles`, when the hub has any |
+| `profiles` | An empty `profiles` list clears the profiles in the snapshot. An omitted list preserves the previous profiles. |
+| `isControlling` | `hub.mode` equals `control`. A mode change updates the snapshot even if all profiles stay the same. |
 | `left/right.coolFastUntil` | `coolFastUntilMs` |
-| `activeAlarms` | The app matches scheduled alarms by saved alarm ID and naps by `profileId`. It omits alarms without a matching profile. |
+| `activeAlarms` | The app matches scheduled alarms by saved alarm ID and naps by `profileId`. Shadow mode clears the list. |
+| `unmatchedRing` | The first live alarm without a matching profile. Stop sends `stopAlarm` with the original `alarmId`. The app excludes previews and snoozes. |
 | Tap settings | Each profile's `taps` (the profile editor) |
 | Base | `base` |
 | `presets` | `presets`; the app sends `savePreset`/`deletePreset` and shows "Automatic" when the state has them (see [notes/base-presets.md](notes/base-presets.md)) |

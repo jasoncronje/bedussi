@@ -22,7 +22,7 @@ The regression tests use a simulated controller and clock. See `saturday_warmup_
 
 ## Cases with passing tests
 
-These results cover the hub in the repository. The [device tests](#tests-on-the-bed) track physical behavior separately.
+These tests cover the hub and the apps. The phone tests use simulated notification centers. The [device tests](#tests-on-the-bed) track physical behavior separately.
 
 ### Manual power and wake alarms
 
@@ -101,6 +101,22 @@ A failed save, switch or deletion also keeps the current nap and snooze. See `fa
 
 The [import preview](migrating-from-free-sleep.md#what-carries-over) lists differences between nights. A Sunday start at 12:30 AM belongs to Saturday evening. See `after_midnight_power_on_uses_the_previous_evening`.
 
+### Phone alerts and Stop
+
+| Scenario | Expected result | Regression test |
+|---|---|---|
+| [A ringing alarm loses its profile](https://app.todoist.com/app/task/6j99p82RcrPxvC8m) | The app shows Stop even with no profiles. Stop targets the live alarm by ID. A partner keeps their own alarm. | `deletingTheLastProfileKeepsStopForTheLiveAlarm` |
+| [Off on the hub](https://app.todoist.com/app/task/6j99WVVrvCCX2WGm) | A connected phone skips the wake only if every side of that profile skips it. A new alarm at the same time still works. | `phone_alerts_skip_only_the_cancelled_occurrence_on_all_profile_sides`, `offSkipsOneWakeAndKeepsOtherDaysAndNewAlarms` |
+| [iOS launches with no alarms](https://app.todoist.com/app/task/6j99pC8XC22RMJxm) | At the first sync, iOS removes obsolete Bedussi alerts even when the current schedule is empty. | `coldLaunchRemovesOnlyObsoleteBedussiRequests` |
+| [The last profile disappears](https://app.todoist.com/app/task/6j99pCPRwH67mPqF) | The phone removes pending alerts when the hub sends an empty profile list. They stay gone after relaunch. | `removingTheLastProfileClearsPendingRequestsAcrossRelaunch` |
+| [The hub runs in shadow mode](https://app.todoist.com/app/task/6j99pCh5hCwRpqqF) | Phones clear Bedussi alerts in shadow mode. When control returns, the phones schedule current alarms and snoozes. | `shadowModeClearsRepeatsAndSnoozesUntilControlReturns` |
+
+For example, you turn both sides off before a Tuesday alarm. The phone replaces the Tuesday repeat with one alert for next Tuesday. Other weekdays keep their repeats. The first sync after the skipped wake restores the Tuesday repeat.
+
+The hub cannot wake a disconnected phone to cancel a local alert. The phone needs the [skipped alarm data](API.md#schedules) before the alarm time.
+
+The [iOS tests](../ios/BedussiKit/Tests/BedussiKitTests/PhoneAlarmTests.swift) and [Android tests](../expo/src/components/alarms/notifications.test.mts) cover changes during a save. An older request cannot restore an alert after cleanup. The [iOS controls](../ios/BedussiKit/Tests/BedussiKitTests/NetworkHubTests.swift) and [shared client tests](../hub-client/test/alarms.test.ts) cover simultaneous rings.
+
 ## Open cases
 
 The last column describes the proposed behavior. Each task records the current failure or the risk found during code review.
@@ -117,17 +133,16 @@ The last column describes the proposed behavior. Each task records the current f
 
 | Scenario | Current behavior | Expected result |
 |---|---|---|
-| [Off on the hub](https://app.todoist.com/app/task/6j99WVVrvCCX2WGm) | A phone can still announce the skipped alarm. | Connected phones use the next eligible wake for that side. |
-| [A ringing alarm loses its profile](https://app.todoist.com/app/task/6j99p82RcrPxvC8m) | iOS can hide the Stop control. | Stop stays available while the hub reports an active alarm. |
 | [All alarm outputs are off](https://app.todoist.com/app/task/6j99m7PM46xhx8cm) | The alarm appears active but the bed stays silent and cold. | The app warns that the bed has no way to wake the sleeper. |
-| [iOS launches with no alarms](https://app.todoist.com/app/task/6j99pC8XC22RMJxm) | Old system alerts can survive a cold launch. | The app removes obsolete alerts at launch. |
-| [The last profile disappears](https://app.todoist.com/app/task/6j99pCPRwH67mPqF) | The phone can keep alerts for the deleted profile. | The phone clears those alerts. |
 | [The phone travels to another time zone](https://app.todoist.com/app/task/6j99pCQ6rXFFXx9F) | The phone and hub can ring at different times. | The phone follows the time zone of the bed. |
-| [The hub runs in shadow mode](https://app.todoist.com/app/task/6j99pCh5hCwRpqqF) | Bedussi can send alerts while another system controls the bed. | The phone suppresses Bedussi alarm alerts in this mode. |
 
 ## Tests on the bed
 
 The [alarm test](https://app.todoist.com/app/task/6j8HfrJv2m9vP3Cm), [Android notification test](https://app.todoist.com/app/task/6j8qc6vXJmh9cjJm) and [overnight restart test](https://app.todoist.com/app/task/6j8mjpj75rmqMpVm) await device results. For the [Saturday alarm test](https://app.todoist.com/app/task/6j9CRMf9X2xP4fHm), record the controller countdown at warm-up, after Stop and at shutoff.
+
+For the phone tests, use a test profile on a connected phone. Turn the bed off before an alarm and wait for the app to sync. Put the app in the background. Make sure that the skipped wake stays quiet and the next eligible wake rings.
+
+Repeat with shadow mode active. Return to control mode and make sure that alerts resume. Close the app and disable the last alarm from another phone. Reopen the app and make sure that the old alert stays quiet. Repeat after removal of the last test profile.
 
 For the [nap test](https://app.todoist.com/app/task/6j9CXrpmRQ3WcgRm), start a nap on both sides. Turn one side off and back on. At the end, make sure that only the other side vibrates. Try Snooze and Stop from each app.
 
@@ -143,3 +158,5 @@ For the [prime test](https://app.todoist.com/app/task/6j8FqMXqRJvR7JwF), record 
 4. For public docs, use the confirmed examples and omit internal links and test names.
 
 Run `cargo test --locked -p bedussi-hub` from the repository root. The tests live in the [scheduler](../crates/bedussi-hub/src/schedule.rs), [recovery code](../crates/bedussi-hub/src/schedule/runtime.rs), [API](../crates/bedussi-hub/src/api.rs), [routines](../crates/bedussi-hub/src/schedule/routines.rs) and [importer](../crates/bedussi-hub/src/free_sleep.rs).
+
+Run `swift test --package-path ios/BedussiKit` from the repository root for the iOS cases. Run `node --test expo/src/components/alarms/notifications.test.mts` for Android and `npm --prefix hub-client test` for the shared client.
