@@ -16,6 +16,7 @@ import { Dialog } from '@/components/Dialog';
 import { Glass, Panel } from '@/components/Glass';
 import * as Haptics from '@/components/haptics';
 import { KeyPress } from '@/components/Press';
+import { AlarmWarning } from '@/components/alarms/AlarmWarning';
 import { LinkRow, Row, SectionLabel } from '@/components/Row';
 import { SheetScreen } from '@/components/Sheet';
 import { T } from '@/components/Text';
@@ -39,9 +40,6 @@ const strengths = [
 ];
 /** Vibration strength as three steps over the hub's 1-100. */
 const strengthOf = (intensity: number) => (intensity < 38 ? 25 : intensity < 75 ? 50 : 100);
-
-/** The alarm's volume, or the speaker's (rounded to the slider's steps) until it has its own. */
-const volumeOf = (alarm: Alarm, speaker: number) => alarm.soundVolume ?? Math.min(100, Math.max(10, Math.round(speaker / 10) * 10));
 
 /** Built-in tones and Chimes (HubSnapshot.alarmSounds). */
 const alarmSounds = (state: HubState): SoundInfo[] => [
@@ -113,7 +111,7 @@ function AlarmForm({ id, state, initialProfile }: { id: string; state: HubState;
   const soundSummary = () => {
     if (!alarm.soundID) return 'None';
     const name = soundName(state, alarm.soundID) ?? capitalized(alarm.soundID);
-    return `${name} · ${volumeOf(alarm, state.speaker.volume)}%`;
+    return `${name} · ${alarm.soundVolume ?? state.speaker.volume}%`;
   };
   const vibrationSummary = () => {
     if (alarm.vibrates === false) return 'Off';
@@ -198,6 +196,7 @@ function AlarmForm({ id, state, initialProfile }: { id: string; state: HubState;
         <LinkRow title="Thermal alarm" value={thermalSummary()} onPress={() => setPage('thermal')} />
       </Panel>
 
+      <AlarmWarning alarm={alarm} state={state} profile={profile} />
       {!isNew ? (
         <Panel style={{ marginTop: 28 }}>
           <T color={colors.red} style={styles.destructive} onPress={() => setConfirmingDelete(true)} accessibilityRole="button">
@@ -262,7 +261,7 @@ function SoundPage({
   if (alarm.soundID && !choices.some((s) => s.id === alarm.soundID) && !alarm.soundID.startsWith('custom-')) {
     choices.push({ id: alarm.soundID, name: soundName(state, alarm.soundID) ?? capitalized(alarm.soundID), symbol: 'speaker.wave.2' });
   }
-  const volume = volumeOf(alarm, state.speaker.volume);
+  const volume = alarm.soundVolume ?? state.speaker.volume;
   const [shown, setShown] = useState(volume);
   const [seenVolume, setSeenVolume] = useState(volume);
   if (seenVolume !== volume) {
@@ -297,7 +296,7 @@ function SoundPage({
               Quiet
             </T>
             <View style={{ flex: 1 }}>
-              <CommitSlider label="Volume" value={volume} min={10} max={100} step={10} onChange={setShown} onCommit={(soundVolume) => edit({ soundVolume })} />
+              <CommitSlider label="Volume" value={Math.max(10, volume)} min={10} max={100} step={10} onChange={setShown} onCommit={(soundVolume) => edit({ soundVolume })} />
             </View>
             <T variant="caption" tone="dim">
               Loud

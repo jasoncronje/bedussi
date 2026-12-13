@@ -49,6 +49,13 @@ struct AlarmEditor: View {
                 }
                 .buttonStyle(.plain)
 
+                if let warning = alarm.bedOutputWarning(in: snapshot, for: profile, isDemo: store.isDemo) {
+                    Text(warning)
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.warm)
+                        .padding(.top, 8)
+                }
+
                 if !isNew {
                     Panel {
                     Button(role: .destructive) {
@@ -86,7 +93,7 @@ struct AlarmEditor: View {
     private var soundSummary: String {
         guard let id = alarm.soundID else { return "None" }
         let name = snapshot.soundName(id) ?? id.capitalized
-        return "\(name) · \(alarm.soundVolume(speaker: snapshot.speaker.volume))%"
+        return "\(name) · \(alarm.soundVolume ?? snapshot.speaker.volume)%"
     }
 
     private var vibrationSummary: String {

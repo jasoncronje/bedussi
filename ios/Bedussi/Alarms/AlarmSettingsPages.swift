@@ -33,14 +33,6 @@ enum VibrationStrength: Int, CaseIterable {
     }
 }
 
-extension Alarm {
-    /// The alarm's volume, or the speaker's (rounded to the slider's steps)
-    /// until it has its own.
-    func soundVolume(speaker: Int) -> Int {
-        soundVolume ?? min(100, max(10, Int((Double(speaker) / 10).rounded()) * 10))
-    }
-}
-
 /// The alarm's sound: none, a tone or Chimes, and its volume.
 struct AlarmSoundPage: View {
     let snapshot: HubSnapshot
@@ -73,7 +65,7 @@ struct AlarmSoundPage: View {
     /// list below doesn't jump.
     private var volume: some View {
         Panel {
-            let volume = alarm.soundVolume(speaker: snapshot.speaker.volume)
+            let volume = alarm.soundVolume ?? snapshot.speaker.volume
             HStack {
                 Text("Volume")
                     .foregroundStyle(Theme.ink)
@@ -85,7 +77,7 @@ struct AlarmSoundPage: View {
             }
             .padding(.top, 16)
             Slider(
-                value: Binding(get: { Double(volume) }, set: { alarm.soundVolume = Int($0) }),
+                value: Binding(get: { Double(max(10, volume)) }, set: { alarm.soundVolume = Int($0) }),
                 in: 10...100,
                 step: 10
             ) {

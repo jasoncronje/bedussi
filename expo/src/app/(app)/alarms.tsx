@@ -4,6 +4,7 @@ import type { Alarm } from '@bedussi/hub-client';
 import { router } from 'expo-router';
 import { Pressable, StyleSheet, View } from 'react-native';
 
+import { AlarmWarning } from '@/components/alarms/AlarmWarning';
 import { RingOnTime } from '@/components/alarms/RingOnTime';
 import { Toggle } from '@/components/Controls';
 import { Panel } from '@/components/Glass';
@@ -14,9 +15,9 @@ import { moods, numeral, useTheme } from '@/design';
 import { daysText, timeText } from '@/design/format';
 
 export default function AlarmsScreen() {
-  const { profile, save, error } = useBed();
+  const { state, profile, save, error } = useBed();
   const { colors } = useTheme();
-  if (!profile) return null;
+  if (!state || !profile) return null;
 
   const detail = (alarm: Alarm) => (alarm.thermalWakeMinutes > 0 ? `${daysText(alarm)} · warms first` : daysText(alarm));
   const setEnabled = (alarm: Alarm, isEnabled: boolean) =>
@@ -50,6 +51,7 @@ export default function AlarmsScreen() {
               <T variant="subheadline" tone="dim">
                 {detail(alarm)}
               </T>
+              <AlarmWarning alarm={alarm} state={state} profile={profile} />
             </Pressable>
             <Toggle value={alarm.isEnabled} onChange={(on) => setEnabled(alarm, on)} label={`Alarm at ${timeText(alarm.time.minutes)}`} />
           </View>
