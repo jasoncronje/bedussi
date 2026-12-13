@@ -65,6 +65,8 @@ public enum HubCommand: Equatable, Sendable {
     case snoozeAlarm(id: UUID)
     /// Stops the alarm, ringing or snoozed.
     case stopAlarm(id: UUID)
+    /// Stops one live alarm by its original hub ID.
+    case stopHubAlarm(id: String)
 
     case moveBase(head: Double, feet: Double)
     case savePreset(BasePreset)

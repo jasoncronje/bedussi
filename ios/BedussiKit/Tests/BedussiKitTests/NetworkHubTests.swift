@@ -154,6 +154,64 @@ import Testing
         #expect(WireCommand(.stopAlarm(id: later.id))?.alarmId == id.uuidString)
     }
 
+    @Test func stopsAnUnmatchedRingWithItsOriginalIDAndNoProfiles() throws {
+        var snapshot = HubSnapshot(hubName: "Bed", hubVersion: "1")
+        let json = """
+        {"alarms":[{"id":"W1","sides":["right"],"startedAtMs":1800000,"ringingUntilMs":3600000},
+                   {"id":"W2","snoozedUntilMs":4000000}]}
+        """
+        try HubJSON.decoder.decode(WireState.self, from: Data(json.utf8)).apply(to: &snapshot)
+        let ring = try #require(snapshot.ringingAlarm(for: nil))
+        #expect(ring.profileID == nil && ring.snoozeID == nil)
+        #expect(ring.zone == .right && ring.ringsUntil == Date(timeIntervalSince1970: 3600))
+        let command = try #require(WireCommand(ring.stopCommand))
+        #expect(command.type == "stopAlarm" && command.alarmId == "W1")
+        try HubJSON.decoder.decode(WireState.self, from: Data(#"{"alarms":[]}"#.utf8)).apply(to: &snapshot)
+        #expect(snapshot.ringingAlarm(for: nil) == nil)
+    }
+
+    @Test func prioritizesOwnRingAndNeverOffersStopForAPartner() throws {
+        var snapshot = HubSnapshot.demo
+        let mine = try #require(snapshot.profiles.first)
+        let partner = try #require(snapshot.profiles.last)
+        let scheduled = try #require(mine.alarms.first)
+        let removed = UUID().uuidString.lowercased()
+        let nap = UUID()
+        let json = """
+        {"alarms":[{"id":"\(removed)"},{"id":"\(nap)","isNap":true,"profileId":"\(partner.id)"},
+                   {"id":"\(scheduled.id)"}]}
+        """
+        try HubJSON.decoder.decode(WireState.self, from: Data(json.utf8)).apply(to: &snapshot)
+        #expect(snapshot.ringingAlarm(for: mine.id)?.snoozeID == scheduled.id)
+        #expect(snapshot.ringingAlarm(for: partner.id)?.snoozeID == nap)
+        snapshot.activeAlarms.removeAll { $0.id == scheduled.id }
+        let fallback = try #require(snapshot.ringingAlarm(for: mine.id))
+        #expect(fallback.profileID == nil && fallback.snoozeID == nil)
+        #expect(WireCommand(fallback.stopCommand)?.alarmId == removed)
+        snapshot.unmatchedRing = nil
+        #expect(snapshot.ringingAlarm(for: mine.id) == nil)
+        #expect(snapshot.ringingAlarm(for: nil) == nil)
+    }
+
+    @Test func ignoresPreviewsBlankIDsAndUnmatchedSnoozes() throws {
+        var snapshot = HubSnapshot.demo
+        let json = #"{"alarms":[{"id":"preview"},{"id":" "},{"id":"gone","snoozedUntilMs":4000000}]}"#
+        try HubJSON.decoder.decode(WireState.self, from: Data(json.utf8)).apply(to: &snapshot)
+        #expect(snapshot.ringingAlarm(for: snapshot.profiles.first?.id) == nil)
+        #expect(WireCommand(.stopHubAlarm(id: "")) == nil)
+    }
+
+    @Test func offersOnlyStopAfterTheNapOwnerDisappears() throws {
+        var snapshot = HubSnapshot.demo
+        let owner = try #require(snapshot.profiles.popLast()?.id)
+        let nap = UUID().uuidString
+        let json = #"{"alarms":[{"id":"\#(nap)","isNap":true,"profileId":"\#(owner)"}]}"#
+        try HubJSON.decoder.decode(WireState.self, from: Data(json.utf8)).apply(to: &snapshot)
+        let ring = try #require(snapshot.ringingAlarm(for: snapshot.profiles.first?.id))
+        #expect(ring.isNap && ring.profileID == nil && ring.snoozeID == nil)
+        #expect(WireCommand(ring.stopCommand)?.alarmId == nap)
+    }
+
     @Test func followsTheBase() throws {
         func applied(_ json: String) throws -> HubSnapshot {
             var snapshot = HubSnapshot.demo

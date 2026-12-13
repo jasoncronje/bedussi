@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Takes over the phone while this profile's alarm rings on the bed.
 struct AlarmRingingView: View {
-    let active: ActiveAlarm
+    let active: RingingAlarm
     let snapshot: HubSnapshot
 
     @Environment(BedStore.self) private var store
@@ -11,7 +11,7 @@ struct AlarmRingingView: View {
     @State private var isSending = false
 
     private var profile: Profile? { snapshot.profile(active.profileID) }
-    private var alarm: Alarm? { profile?.alarms.first { $0.id == active.id } }
+    private var alarm: Alarm? { profile?.alarms.first { $0.id == active.snoozeID } }
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
@@ -52,6 +52,7 @@ struct AlarmRingingView: View {
                 .ignoresSafeArea()
         }
         .sensoryFeedback(.warning, trigger: active.startedAt)
+        .onChange(of: active.id) { isSending = false }
         .onChange(of: active.startedAt) { isSending = false }
         .onChange(of: store.errorMessage) { if store.errorMessage != nil { isSending = false } }
     }
@@ -63,7 +64,9 @@ struct AlarmRingingView: View {
     }
 
     private var whoAndWhere: String {
-        guard let profile else { return "Ringing on the bed" }
+        guard let profile else {
+            return active.zone.map { "Ringing on " + $0.phrase } ?? "Ringing on the bed"
+        }
         return "\(profile.name) · ringing on \((active.zone ?? profile.zone).phrase)"
     }
 
@@ -104,26 +107,28 @@ struct AlarmRingingView: View {
 
     private var buttons: some View {
         VStack(spacing: 12) {
-            Button {
-                isSending = true
-                store.send(.snoozeAlarm(id: active.id))
-            } label: {
-                VStack(spacing: 2) {
-                    Text("Snooze")
-                        .font(.headline)
-                    Text("Rings again in \(HubCommand.snoozeMinutes) min")
-                        .font(.footnote)
-                        .foregroundStyle(Theme.dim)
+            if let id = active.snoozeID {
+                Button {
+                    isSending = true
+                    store.send(.snoozeAlarm(id: id))
+                } label: {
+                    VStack(spacing: 2) {
+                        Text("Snooze")
+                            .font(.headline)
+                        Text("Rings again in \(HubCommand.snoozeMinutes) min")
+                            .font(.footnote)
+                            .foregroundStyle(Theme.dim)
+                    }
+                    .foregroundStyle(Theme.ink)
+                    .frame(maxWidth: .infinity, minHeight: 72)
+                    .contentShape(.rect)
                 }
-                .foregroundStyle(Theme.ink)
-                .frame(maxWidth: .infinity, minHeight: 72)
-                .contentShape(.rect)
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 12))
             }
-            .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 12))
             Button {
                 isSending = true
-                store.send(.stopAlarm(id: active.id))
+                store.send(active.stopCommand)
             } label: {
                 Text("Stop")
                     .font(.headline)
