@@ -47,6 +47,14 @@ impl Profile {
 }
 
 impl SideProgress {
+    pub(super) fn warming(&self, p: &Profile, now: i64, tz: &TimeZone) -> bool {
+        p.alarms.iter().any(|alarm| {
+            let Some(&fire) = self.warmed.get(&alarm.id) else { return false };
+            // A profile edit can reach disk before the runtime checkpoint.
+            alarm.warmup_started(now, fire) && !self.skips(alarm, fire) && alarm.next_fire(now - 1, tz) == Some(fire)
+        })
+    }
+
     pub(super) fn skips(&self, alarm: &Alarm, fire: i64) -> bool {
         self.skipped.get(&alarm.id) == Some(&fire)
     }

@@ -830,6 +830,46 @@ mod tests {
     }
 
     #[test]
+    fn dawn_preserves_alarm_heat_across_a_restart() {
+        let (mut s, dir) = hub("rt-dawn", "both", at(8, 6, 39));
+        let mut p = alex("both");
+        p.night.dawn_after_minutes = 470;
+        s.save_profile(p, LIMITS).unwrap();
+        assert_eq!(step(&mut s, at(8, 6, 40)).len(), 2);
+        s.turned_off(Zone::Left, at(8, 6, 41));
+        s.save_runtime(at(8, 6, 41));
+        let mut s = restart(&dir, BOOT, at(8, 6, 51));
+        assert!(step(&mut s, at(8, 6, 51)).is_empty());
+        assert!(step(&mut s, at(8, 7, 0)).is_empty());
+        assert_eq!(s.take_buzzes().iter().map(|b| b.side).collect::<Vec<_>>(), [Side::Right]);
+    }
+
+    #[test]
+    fn dawn_ignores_a_warmup_removed_since_the_last_checkpoint() {
+        let (mut s, dir) = hub("rt-dawn-edit", "left", at(8, 6, 39));
+        let mut p = alex("left");
+        p.night.dawn_after_minutes = 470;
+        s.save_profile(p.clone(), LIMITS).unwrap();
+        step(&mut s, at(8, 6, 40));
+        p.alarms[0].thermal_wake_minutes = 0;
+        s.save_profile(p, LIMITS).unwrap();
+        let mut s = restart(&dir, BOOT, at(8, 6, 51));
+        assert_eq!(step(&mut s, at(8, 6, 51))[0].level, Some(0));
+    }
+
+    #[test]
+    fn dawn_recovers_alarm_heat_after_a_pod_reboot() {
+        let (mut s, dir) = hub("rt-dawn-reboot", "left", at(8, 6, 39));
+        let mut p = alex("left");
+        p.night.dawn_after_minutes = 470;
+        s.save_profile(p, LIMITS).unwrap();
+        step(&mut s, at(8, 6, 40));
+        let mut s = restart(&dir, "boot-2", at(8, 6, 51));
+        let effects = minute(&mut s, at(8, 6, 51), frank(false, 27));
+        assert_eq!(effects.iter().map(|e| e.level).collect::<Vec<_>>(), [Some(30)]);
+    }
+
+    #[test]
     fn a_warm_up_is_not_sent_twice() {
         let (mut s, dir) = hub("rt-warmup", "left", at(8, 6, 39));
         assert_eq!(step(&mut s, at(8, 6, 40))[0].level, Some(30));
