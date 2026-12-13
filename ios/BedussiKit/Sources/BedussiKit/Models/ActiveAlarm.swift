@@ -26,3 +26,30 @@ public struct ActiveAlarm: Codable, Equatable, Sendable, Identifiable {
 
     public var isRinging: Bool { snoozedUntil == nil }
 }
+
+/// A ring this phone can control. The hub also accepts IDs outside the UUID format.
+public struct RingingAlarm: Codable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public let profileID: UUID?
+    public let startedAt: Date
+    public let ringsUntil: Date?
+    public let isNap: Bool
+    public let zone: Zone?
+
+    public var snoozeID: UUID? { profileID == nil ? nil : UUID(uuidString: id) }
+
+    public var stopCommand: HubCommand {
+        if let snoozeID { return .stopAlarm(id: snoozeID) }
+        return .stopHubAlarm(id: id)
+    }
+}
+
+extension HubSnapshot {
+    public func ringingAlarm(for profileID: UUID?) -> RingingAlarm? {
+        if let profileID, let active = activeAlarms.first(where: { $0.isRinging && $0.profileID == profileID }) {
+            return RingingAlarm(id: active.id.uuidString, profileID: profileID, startedAt: active.startedAt,
+                                ringsUntil: active.ringsUntil, isNap: active.isNap, zone: active.zone)
+        }
+        return unmatchedRing
+    }
+}

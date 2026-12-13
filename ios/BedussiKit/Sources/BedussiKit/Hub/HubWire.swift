@@ -154,7 +154,7 @@ struct WireState: Decodable, Equatable {
     struct Alarm: Decodable, Equatable {
         var id: String
         var isNap: Bool?
-        var profileId: UUID?
+        var profileId: String?
         var sides: [BedussiKit.Side]?
         var startedAtMs: Double?
         var ringingUntilMs: Double?
@@ -197,7 +197,12 @@ struct WireState: Decodable, Equatable {
                 speaker: .from(connected: speaker?.connected, seenMs: accessories.speakerMs)
             )
         }
-        if let alarms { snapshot.activeAlarms = Self.activeAlarms(alarms.compactMap(\.value), in: snapshot.profiles) }
+        if snapshot.isControlling == false {
+            snapshot.activeAlarms = []
+            snapshot.unmatchedRing = nil
+        } else if let alarms {
+            Self.applyAlarms(alarms.compactMap(\.value), to: &snapshot)
+        }
         if let taps { snapshot.taps = taps }
         if let dailyPrime { snapshot.dailyPrime = dailyPrime.value }
         if let nightStart { snapshot.nightStart = nightStart.value }
@@ -211,14 +216,16 @@ struct WireState: Decodable, Equatable {
 
 extension WireState {
     /// Nap alarms have a temporary ID. The hub supplies their owner directly.
-    static func activeAlarms(_ alarms: [Alarm], in profiles: [Profile]) -> [ActiveAlarm] {
-        alarms.compactMap { alarm -> ActiveAlarm? in
-            guard let id = UUID(uuidString: alarm.id) else { return nil }
+    static func applyAlarms(_ alarms: [Alarm], to snapshot: inout HubSnapshot) {
+        snapshot.activeAlarms = []
+        snapshot.unmatchedRing = nil
+        for alarm in alarms {
+            guard !alarm.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  alarm.id.lowercased() != "preview" else { continue }
+            let id = UUID(uuidString: alarm.id)
             let isNap = alarm.isNap == true
-            let owner = isNap
-                ? profiles.first { $0.id == alarm.profileId }
-                : profiles.first { $0.alarms.contains { $0.id == id } }
-            guard let profile = owner else { return nil }
+            let declaredOwner = snapshot.profile(alarm.profileId.flatMap(UUID.init(uuidString:)))
+            let owner = isNap ? declaredOwner : snapshot.profiles.first { $0.alarms.contains { $0.id == id } }
             let date = { (ms: Double) in Date(timeIntervalSince1970: ms / 1000) }
             let snoozed = alarm.snoozedUntilMs.map(date)
             let started = alarm.startedAtMs.map(date) ?? snoozed ?? .now
@@ -228,8 +235,14 @@ extension WireState {
             case [.left, .right], [.right, .left]: .both
             default: nil
             }
-            return ActiveAlarm(id: id, profileID: profile.id, startedAt: started, snoozedUntil: snoozed,
-                               ringsUntil: alarm.ringingUntilMs.map(date), isNap: isNap, zone: zone)
+            let until = alarm.ringingUntilMs.map(date)
+            if let id, let owner {
+                snapshot.activeAlarms.append(ActiveAlarm(id: id, profileID: owner.id, startedAt: started,
+                                                        snoozedUntil: snoozed, ringsUntil: until, isNap: isNap, zone: zone))
+            } else if snoozed == nil, snapshot.unmatchedRing == nil, declaredOwner == nil {
+                snapshot.unmatchedRing = RingingAlarm(id: alarm.id, profileID: nil, startedAt: started,
+                                                      ringsUntil: until, isNap: isNap, zone: zone)
+            }
         }
     }
 }
@@ -357,6 +370,10 @@ struct WireCommand: Encodable, Equatable {
         case .stopAlarm(let id):
             self.init(type: "stopAlarm")
             alarmId = id.uuidString
+        case .stopHubAlarm(let id):
+            guard !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            self.init(type: "stopAlarm")
+            alarmId = id
         case .stopPreview:
             self.init(type: "stopAlarm")
             alarmId = "preview"

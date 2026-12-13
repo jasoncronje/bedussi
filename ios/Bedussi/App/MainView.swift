@@ -22,8 +22,8 @@ struct MainView: View {
         snapshot.profile(UUID(uuidString: ringProfileID)) ?? profile
     }
 
-    private var ringing: ActiveAlarm? {
-        snapshot.activeAlarms.first { $0.isRinging && $0.profileID == ringProfile?.id }
+    private var ringing: RingingAlarm? {
+        snapshot.ringingAlarm(for: ringProfile?.id)
     }
 
     @ViewBuilder

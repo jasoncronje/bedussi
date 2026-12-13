@@ -74,17 +74,35 @@ private final class PendingAlerts: PhoneAlarmCenter {
 
     @Test func shadowModeClearsRepeatsAndSnoozesUntilControlReturns() async throws {
         var bed = snapshot()
-        bed.activeAlarms = [ActiveAlarm(id: UUID(), profileID: profile.id, startedAt: now,
-                                        snoozedUntil: now.addingTimeInterval(540), isNap: true)]
+        let nap = UUID()
         let center = PendingAlerts()
         let sync = PhoneAlarmSync()
         for mode in ["control", "shadow", "control"] {
-            try apply(#"{"hub":{"mode":"\#(mode)"}}"#, to: &bed)
+            try apply("""
+            {"hub":{"mode":"\(mode)"},"alarms":[
+                {"id":"\(nap)","isNap":true,"profileId":"\(profile.id)","snoozedUntilMs":1800000540000},
+                {"id":"missing","startedAtMs":1800000000000}
+            ]}
+            """, to: &bed)
+            #expect((bed.ringingAlarm(for: profile.id) == nil) == (mode == "shadow"))
             let plan = bed.phoneAlarms(for: profile.id, now: now)
             sync.update(plan, center: center)
             await sync.worker?.value
             #expect(center.ids.count == (mode == "control" ? 4 : 1))
         }
+        #expect(bed.phoneAlarms(for: nil, now: now).isEmpty)
+    }
+
+    @Test func deletingTheLastProfileKeepsStopForTheLiveAlarm() throws {
+        var bed = snapshot()
+        let alarm = profile.alarms[0].id
+        let ring = #"{"id":"\#(alarm)","sides":["left"],"startedAtMs":1800000000000}"#
+        try apply(#"{"alarms":[\#(ring)]}"#, to: &bed)
+        #expect(bed.ringingAlarm(for: profile.id)?.snoozeID == alarm)
+        try apply(#"{"profiles":[],"alarms":[\#(ring)]}"#, to: &bed)
+        let orphan = try #require(bed.ringingAlarm(for: nil))
+        #expect(orphan.snoozeID == nil)
+        #expect(WireCommand(orphan.stopCommand)?.alarmId == alarm.uuidString)
         #expect(bed.phoneAlarms(for: nil, now: now).isEmpty)
     }
 

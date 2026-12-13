@@ -286,6 +286,10 @@ public actor SimulatedHub: HubClient {
             stored.snapshot.activeAlarms[index].ringsUntil = nil
             stopAlarmSound(for: stored.snapshot.activeAlarms[index])
 
+        case .stopHubAlarm(let id):
+            guard stored.snapshot.unmatchedRing?.id == id else { throw HubError.notFound("a ringing alarm") }
+            stored.snapshot.unmatchedRing = nil
+
         case .stopAlarm(let id):
             guard let index = stored.snapshot.activeAlarms.firstIndex(where: { $0.id == id }) else {
                 throw HubError.notFound("a ringing alarm")
