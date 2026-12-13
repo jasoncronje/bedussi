@@ -3,6 +3,8 @@ import Foundation
 /// One sleeper: a name, where they sleep, and everything the bed does for them.
 public struct Profile: Codable, Equatable, Sendable, Identifiable {
     public var id: UUID
+    /// The hub revision of the snapshot this edit started from.
+    public var revision: String?
     public var name: String
     /// Left, right, or the whole bed.
     public var zone: Zone
@@ -37,9 +39,11 @@ public struct Profile: Codable, Equatable, Sendable, Identifiable {
         audio: AudioAutomation = AudioAutomation(),
         napEndsAt: Date? = nil,
         taps: SideTaps? = SideTaps(),
-        routines: [BedtimeRoutine]? = []
+        routines: [BedtimeRoutine]? = [],
+        revision: String? = nil
     ) {
         self.id = id
+        self.revision = revision
         self.name = name
         self.zone = zone
         self.isPaused = isPaused

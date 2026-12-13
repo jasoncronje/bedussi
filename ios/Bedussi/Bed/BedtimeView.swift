@@ -22,7 +22,7 @@ struct BedtimeView: View {
     let profile: Profile
 
     @State private var editing: BedtimeRoutine?
-    @State private var enabling: BedtimeRoutine?
+    @State private var enabling: (profile: Profile, routine: BedtimeRoutine)?
     @Environment(BedStore.self) private var store
 
     var body: some View {
@@ -56,19 +56,21 @@ struct BedtimeView: View {
                 if enabled && routine.weekdays.isEmpty {
                     editing = changed
                 } else if enabled && !profile.bedtimeRoutines.moves(for: changed).isEmpty {
-                    enabling = changed
+                    enabling = (profile, changed)
                 } else {
                     save(changed)
                 }
             }))
             .confirmationDialog("Enable \(routine.title)?", isPresented: Binding(
-                get: { enabling?.id == routine.id },
+                get: { enabling?.routine.id == routine.id },
                 set: { if !$0 { enabling = nil } }
             ), titleVisibility: .visible, presenting: enabling) { changed in
-                Button("Enable") { save(changed) }
+                Button("Enable") {
+                    store.save(changed.profile) { $0.bedtimeRoutines.apply(changed.routine) }
+                }
                 Button("Cancel", role: .cancel) {}
             } message: { changed in
-                Text(profile.bedtimeRoutines.moves(for: changed))
+                Text(changed.profile.bedtimeRoutines.moves(for: changed.routine))
             }
         }
     }

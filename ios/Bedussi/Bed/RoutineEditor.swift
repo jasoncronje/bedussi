@@ -3,7 +3,7 @@ import SwiftUI
 
 struct RoutineEditor: View {
     let snapshot: HubSnapshot
-    let profile: Profile
+    @State private var profile: Profile
 
     @State private var routine: BedtimeRoutine
     @State private var date: Date
@@ -14,7 +14,7 @@ struct RoutineEditor: View {
 
     init(snapshot: HubSnapshot, profile: Profile, routine: BedtimeRoutine) {
         self.snapshot = snapshot
-        self.profile = profile
+        _profile = State(initialValue: profile)
         _routine = State(initialValue: routine)
         _date = State(initialValue: routine.bedtime.date(on: .now))
     }
