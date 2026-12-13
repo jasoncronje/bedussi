@@ -1,5 +1,6 @@
 /** Home: temperature, the next alarm, then Elevation, Audio and a short list (BedView.swift). */
 
+import { router } from 'expo-router';
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
@@ -11,18 +12,17 @@ import { TemperatureSection } from '@/components/bed/TemperatureSection';
 import { ToggleRow } from '@/components/Controls';
 import { Panel } from '@/components/Glass';
 import * as Haptics from '@/components/haptics';
-import { isRunning, profileSide, target } from '@/components/model';
+import { bedtimeText, isRunning, profileSide, target } from '@/components/model';
 import { ProfileToolbar } from '@/components/ProfileToolbar';
 import { Action, Hairline, LinkRow, Row, SectionHeader } from '@/components/Row';
 import { Screen } from '@/components/Screen';
 import { Ground } from '@/components/Sky';
-import { TimeSheet } from '@/components/TimeSheet';
 import { useBed } from '@/components/useBed';
 import { useNow } from '@/components/useNow';
 import { DesktopBed } from '@/desktop/DesktopBed';
 import { useDesktop } from '@/desktop/useDesktop';
 import { moodForTemperature, moods } from '@/design';
-import { countdown, timeText } from '@/design/format';
+import { countdown } from '@/design/format';
 
 export default function BedScreen() {
   // The web's desktop layout has its own Bed page (always false on native).
@@ -33,7 +33,6 @@ function PhoneBed() {
   const { state, profile, send, save, canControl } = useBed();
   const now = useNow();
   const [pending, setPending] = useState<number | null>(null);
-  const [pickingBedtime, setPickingBedtime] = useState(false);
   if (!state || !profile) return null;
 
   const side = state[profileSide(profile.zone)];
@@ -69,7 +68,7 @@ function PhoneBed() {
             ) : null}
             {state.speaker.soundscapes.length > 0 ? <AudioSection state={state} profile={profile} /> : null}
             <Panel>
-              <LinkRow title="Bedtime" showsLine={false} value={timeText(profile.night.bedtime.minutes)} onPress={() => setPickingBedtime(true)} />
+              <LinkRow title="Bedtime" showsLine={false} value={bedtimeText(profile, now)} onPress={() => router.push('/bedtime')} />
               {profile.napEndsAt ? (
                 <Row
                   title="Nap"
@@ -128,16 +127,6 @@ function PhoneBed() {
           </View>
         </View>
       </Screen>
-      <TimeSheet
-        visible={pickingBedtime}
-        title="Bedtime"
-        minutes={profile.night.bedtime.minutes}
-        onCancel={() => setPickingBedtime(false)}
-        onDone={(minutes) => {
-          setPickingBedtime(false);
-          save(profile, (p) => ({ ...p, night: { ...p.night, bedtime: { minutes } } }));
-        }}
-      />
     </View>
   );
 }

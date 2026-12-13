@@ -7,7 +7,6 @@ import { Animated, StyleSheet, View } from 'react-native';
 
 import { useTheme } from '@/design';
 import { clockText, timerMinutes } from '@/design/format';
-import { isMockHub } from '@/dev/MockHub';
 
 import { GlassKey } from '../Controls';
 import { Panel } from '../Glass';
@@ -47,7 +46,6 @@ export function AudioSection({ state, profile }: { state: HubState; profile: Pro
   let status = 'Off';
   if (isPlaying && speaker.stopsAtMs) status = `Stops ${clockText(new Date(speaker.stopsAtMs))}`;
   else if (isPlaying) status = 'Playing';
-  else if (profile.audio?.playsAtBedtime && isMockHub) status = 'Starts at bedtime';
 
   return (
     <Panel>

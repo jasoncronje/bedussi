@@ -24,10 +24,11 @@ import { soundName } from '@/components/model';
 import { useBed } from '@/components/useBed';
 import { useSettings } from '@/components/settings';
 import { newID } from '@/components/uuid';
+import { WeekdayPicker } from '@/components/WeekdayPicker';
 import { Act } from '@/desktop/ui';
 import { useDesktopScale } from '@/desktop/useDesktop';
 import { numeral, useTheme } from '@/design';
-import { formatLevel, orderedWeekdays, stepped, weekdayName, type TemperatureUnit } from '@/design/format';
+import { formatLevel, stepped, type TemperatureUnit } from '@/design/format';
 
 type Page = 'alarm' | 'sound' | 'vibration' | 'thermal' | 'tone';
 
@@ -83,7 +84,6 @@ function AlarmForm({ id, state, initialProfile }: { id: string; state: HubState;
       },
   );
   const [page, setPage] = useState<Page>('alarm');
-  const desk = useDesktopScale();
   /** The custom tone whose options are open. */
   const [toneOptions, setToneOptions] = useState<SoundInfo | null>(null);
   const [isConfirmingDelete, setConfirmingDelete] = useState(false);
@@ -168,29 +168,7 @@ function AlarmForm({ id, state, initialProfile }: { id: string; state: HubState;
       {saveError ? <T variant="subheadline" tone="warm">{saveError}</T> : null}
       <TimeWheel minutes={alarm.time.minutes} onChange={(minutes) => edit({ time: { minutes } })} />
 
-      <View style={[styles.weekdays, desk && styles.deskWeekdays]}>
-        {orderedWeekdays.map((day) => {
-          const isOn = alarm.weekdays.includes(day);
-          return (
-            <Pressable
-              key={day}
-              style={styles.weekday}
-              onPress={() => {
-                Haptics.selection();
-                edit({ weekdays: isOn ? alarm.weekdays.filter((d) => d !== day) : [...alarm.weekdays, day].sort() });
-              }}
-              accessibilityRole="button"
-              accessibilityLabel={weekdayName(day)}
-              accessibilityState={{ selected: isOn }}
-            >
-              <T weight={isOn ? 'semibold' : 'regular'} tone={isOn ? 'ink' : 'faint'}>
-                {weekdayName(day).charAt(0)}
-              </T>
-              <View style={[styles.dot, { backgroundColor: isOn ? colors.ink : 'transparent' }]} />
-            </Pressable>
-          );
-        })}
-      </View>
+      <WeekdayPicker weekdays={alarm.weekdays} onChange={(weekdays) => edit({ weekdays })} />
 
       <Panel>
         <LinkRow title="Sound" showsLine={false} value={soundSummary()} onPress={() => setPage('sound')} />
@@ -489,10 +467,6 @@ function PreviewKey({ alarm, zone }: { alarm: Alarm; zone: Zone }) {
 }
 
 const styles = StyleSheet.create({
-  weekdays: { flexDirection: 'row', paddingTop: 8, paddingBottom: 24 },
-  deskWeekdays: { width: 420, alignSelf: 'center' },
-  weekday: { flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', gap: 6 },
-  dot: { width: 4, height: 4, borderRadius: 2 },
   destructive: { minHeight: 56, lineHeight: 56 },
   volumeHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingTop: 16 },
   slider: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingBottom: 12, paddingTop: 8 },

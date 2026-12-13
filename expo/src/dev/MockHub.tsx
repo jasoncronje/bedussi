@@ -32,6 +32,7 @@ import type {
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 
 import { sha256Hex } from '@/components/hub/sha256';
+import { isRunning, startLevel, zoneSides } from '@/components/model';
 import { HubProvider, type HubConnection, type HubContextValue } from '@/hub/context';
 import { SignInError } from '@/hub/webAuth';
 
@@ -78,7 +79,11 @@ function apply(state: HubState, cmd: HubCommand): HubState {
       for (const s of sides(cmd.zone)) next[s] = { ...state[s], targetLevel: cmd.level, currentLevel: cmd.level };
       break;
     case 'setPower':
-      for (const s of sides(cmd.zone)) next[s] = { ...state[s], isOn: cmd.isOn };
+      for (const side of sides(cmd.zone)) {
+        const profile = state.profiles.find((p) => isRunning(p) && zoneSides(p.zone).includes(side));
+        const level = cmd.isOn && profile ? startLevel(profile, new Date()) : state[side].targetLevel;
+        next[side] = { ...state[side], isOn: cmd.isOn, targetLevel: level };
+      }
       break;
     case 'claimProfile':
     case 'saveProfile': {

@@ -1,9 +1,9 @@
-/** Play a sound now, and choose what starts at bedtime (AudioView.swift). */
+/** Play a sound now (AudioView.swift). */
 
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Pressable, StyleSheet, View } from 'react-native';
 
-import { CommitSlider, Dropdown, GlassKey, ToggleRow } from '@/components/Controls';
+import { CommitSlider, Dropdown, GlassKey } from '@/components/Controls';
 import { Panel } from '@/components/Glass';
 import { Row, SectionLabel } from '@/components/Row';
 import { Screen } from '@/components/Screen';
@@ -11,7 +11,6 @@ import { T } from '@/components/Text';
 import { Playing } from '@/components/bed/AudioSection';
 import { soundName } from '@/components/model';
 import { useBed } from '@/components/useBed';
-import { isMockHub } from '@/dev/MockHub';
 import { useTheme } from '@/design';
 import { clockText, stopAfterText, timerMinutes } from '@/design/format';
 
@@ -25,9 +24,6 @@ export default function AudioScreen() {
   const audio = profile.audio ?? { playsAtBedtime: false, soundID: null, minutes: 30 };
   const shownID = speaker.playingId ?? audio.soundID ?? sounds[0]?.id ?? null;
   const isPlaying = speaker.playingId !== null;
-  /** The demo bed plays its sound at bedtime itself; a real hub only stores the choice (BedStore.playsAudioAtBedtime). */
-  const playsAudioAtBedtime = isMockHub;
-
   return (
     <Screen title="Audio">
       <Panel>
@@ -74,31 +70,6 @@ export default function AudioScreen() {
           </Pressable>
         ))}
       </Panel>
-
-      {playsAudioAtBedtime ? (
-        <>
-          <SectionLabel>Automatic</SectionLabel>
-          <Panel>
-            <ToggleRow
-              title="Play at bedtime"
-              showsLine={false}
-              value={audio.playsAtBedtime}
-              onChange={(isOn) =>
-                save(profile, (p) => ({ ...p, audio: { ...audio, ...p.audio, playsAtBedtime: isOn, soundID: p.audio?.soundID ?? shownID } }))
-              }
-            />
-            {audio.playsAtBedtime ? (
-              <Dropdown
-                title="Plays"
-                selection={audio.soundID ?? ''}
-                valueText={sounds.find((s) => s.id === audio.soundID)?.name ?? 'Choose'}
-                options={sounds.map((s) => ({ value: s.id, name: s.name }))}
-                onSelect={(id) => save(profile, (p) => ({ ...p, audio: { ...audio, ...p.audio, soundID: id } }))}
-              />
-            ) : null}
-          </Panel>
-        </>
-      ) : null}
     </Screen>
   );
 }

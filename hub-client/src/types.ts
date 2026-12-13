@@ -153,6 +153,18 @@ export interface TimeOfDay {
   minutes: number;
 }
 
+export interface BedtimeRoutine {
+  id: string;
+  name?: string;
+  isEnabled?: boolean;
+  /** Evening weekdays, 1 is Sunday. Times before noon fall on the next day. */
+  weekdays: number[];
+  bedtime: TimeOfDay;
+  bedtimeLevel?: number;
+  basePresetID?: string;
+  audio?: { soundID: string; minutes: number };
+}
+
 export interface NightPlan {
   bedtime: TimeOfDay;
   bedtimeLevel: number;
@@ -232,6 +244,7 @@ export interface Profile {
   isPaused: boolean;
   isAway: boolean;
   night: NightPlan;
+  routines?: BedtimeRoutine[];
   alarms: Alarm[];
   /** A nap in progress ends here. */
   napEndsAt?: UnixMs;
