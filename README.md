@@ -8,11 +8,22 @@ Run your Eight Sleep Pod on your own network. Set each side’s temperature, nig
 
 <p align="center">
   <a href="docs/media/ios/bed.webp"><img src="docs/media/ios/bed.webp" width="31%" alt="Bed controls with cooling set to −4, tonight’s temperatures and Base presets"></a>&nbsp;
-  <a href="docs/media/ios/heart-rate.webp"><img src="docs/media/ios/heart-rate.webp" width="31%" alt="Overnight heart rate chart with an average of 59 beats per minute"></a>&nbsp;
-  <a href="docs/media/ios/alarms.webp"><img src="docs/media/ios/alarms.webp" width="31%" alt="Separate alarms for weekdays at 6:30 AM and weekends at 8:30 AM"></a>
+  <a href="docs/media/ios/sleep.webp"><img src="docs/media/ios/sleep.webp" width="31%" alt="Sleep summary with 7 hours and 45 minutes in bed, heart rate and movement"></a>&nbsp;
+  <a href="docs/media/ios/alarm-editor.webp"><img src="docs/media/ios/alarm-editor.webp" width="31%" alt="Weekday alarm at 6:30 AM with chimes, gradual vibration and 30 minutes of warming"></a>
   <br>
   <sub>Bedussi for iPhone · Demo data</sub>
 </p>
+
+<details>
+<summary>See the iPhone Duo layout</summary>
+
+<p align="center">
+  <a href="docs/media/ios/duo-bed.webp"><img src="docs/media/ios/duo-bed.webp" width="31%" alt="Duo bed controls with cooling, tonight’s temperatures and Base presets"></a>&nbsp;
+  <a href="docs/media/ios/heart-rate.webp"><img src="docs/media/ios/heart-rate.webp" width="31%" alt="Overnight heart rate chart with an average of 59 beats per minute"></a>&nbsp;
+  <a href="docs/media/ios/alarms.webp"><img src="docs/media/ios/alarms.webp" width="31%" alt="Separate alarms for weekdays at 6:30 AM and weekends at 8:30 AM"></a>
+</p>
+
+</details>
 
 ## Sleep on your own terms
 
