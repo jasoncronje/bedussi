@@ -400,8 +400,7 @@ impl Occupancy {
         }
         self.rebuilding = true;
         let t = &self.stored.trackers;
-        // A tracker the live mode doesn't feed has nothing open worth keeping.
-        let live = t.mode == mode;
+        // Profiles can change before the next bucket applies the new mode.
         let open = mode
             .whos()
             .iter()
@@ -411,7 +410,8 @@ impl Occupancy {
                     Who::Right => &t.right,
                     Who::Bed => &t.bed,
                 };
-                (w, live.then(|| tracker.live(now).map(|l| l.in_at)).flatten())
+                let live = tracker.live(now).filter(|_| t.mode.whos().contains(&w));
+                (w, live.map(|l| l.in_at))
             })
             .collect();
         Ok(Plan {
@@ -513,11 +513,19 @@ impl Occupancy {
     }
 
     fn set_mode(&mut self, mode: BedMode) {
-        if self.stored.trackers.mode != mode {
-            eprintln!("bedussi-hub: presence: bed mode {:?} → {mode:?}; open sessions dropped", self.stored.trackers.mode);
-            self.stored.trackers = Trackers { mode, ..Trackers::default() };
-            self.dirty = true;
+        let t = &mut self.stored.trackers;
+        if t.mode == mode {
+            return;
         }
+        eprintln!("bedussi-hub: presence: bed mode {:?} → {mode:?}", t.mode);
+        // Keep a continuing side's full history. A whole-bed tracker is a distinct sleeper.
+        for &who in t.mode.whos() {
+            if !mode.whos().contains(&who) {
+                *t.of(who) = Tracker::default();
+            }
+        }
+        t.mode = mode;
+        self.dirty = true;
     }
 
     /// Advances the trackers with no reading, so sessions close and data
@@ -800,6 +808,61 @@ pub(crate) mod tests {
         // Nobody counts: track both sides, as with no profiles.
         assert_eq!(mode(&[with("left", false, true), with("right", true, false)]), BedMode::TwoSleepers);
         assert_eq!(mode(&[]), BedMode::TwoSleepers);
+    }
+
+    #[test]
+    fn partner_keeps_one_night_through_away_and_return() {
+        use crate::schedule::tests::alex;
+
+        for (away, partner) in [(1, Who::Left), (0, Who::Right)] {
+            let dir = files::test_dir("occupancy-away");
+            let mut o = Occupancy::load(&dir, Config::default());
+            let mut profiles = [alex("left"), alex("right")];
+            let mode = o.mode_for(BedMode::from_profiles(&profiles));
+            feed(&mut o, both(0, 600, [1000.0; 2], [500.0; 2]), mode);
+            o.auto_calibrate(600_000, |_| false);
+
+            // Both trackers have 40 minutes. Only the partner's can continue.
+            let mut closed = feed(&mut o, both(600, 3000, [1100.0; 2], [50_000.0; 2]), mode);
+            profiles[away].is_away = true;
+            let solo = o.mode_for(BedMode::from_profiles(&profiles));
+            let plan = o.begin_rebuild(solo, 3_000_000).unwrap();
+            assert_eq!(plan.open, vec![(partner, Some(600_000))]);
+            closed.extend(feed(&mut o, both(3000, 4200, [1100.0; 2], [50_000.0; 2]), solo));
+            o.save(4_200_000).unwrap();
+            let mut o = Occupancy::load(&dir, Config::default());
+
+            profiles[away].is_away = false;
+            let restored = o.mode_for(BedMode::from_profiles(&profiles));
+            let mut cap = [1100.0; 2];
+            let mut piezo = [50_000.0; 2];
+            cap[away] = 1000.0;
+            piezo[away] = 500.0;
+            closed.extend(feed(&mut o, both(4200, 11400, cap, piezo), restored));
+            closed.extend(feed(&mut o, both(11400, 22200, [1000.0; 2], [500.0; 2]), restored));
+            let [early, final_write] = closed.as_slice() else { panic!("{closed:?}") };
+            assert!(early.early && !final_write.early);
+            assert_eq!((early.who, final_write.who), (partner, partner));
+            assert_eq!(early.session, final_write.session);
+            assert_eq!(final_write.session.kind, crate::sessions::Kind::Night);
+            assert_eq!(final_write.session.stretches, vec![[600_000, 11_400_000]]);
+        }
+    }
+
+    #[test]
+    fn switching_between_distinct_sleepers_clears_old_trackers() {
+        let dir = files::test_dir("occupancy-switch");
+        let mut o = Occupancy::load(&dir, Config::default());
+        feed(&mut o, both(0, 600, [1000.0; 2], [500.0; 2]), BedMode::LeftOnly);
+        o.auto_calibrate(600_000, |_| false);
+        for (i, mode) in [BedMode::LeftOnly, BedMode::RightOnly, BedMode::OneSleeper].into_iter().enumerate() {
+            let start = 600 + i as i64 * 2400;
+            feed(&mut o, both(start, start + 2400, [1100.0; 2], [50_000.0; 2]), mode);
+            let tracker = o.stored.trackers.of(mode.whos()[0]);
+            assert_eq!(tracker.live((start + 2400) * 1000).unwrap().in_at, start * 1000);
+        }
+        o.set_mode(BedMode::TwoSleepers);
+        assert_eq!(o.stored.trackers, Trackers::default());
     }
 
     #[test]
