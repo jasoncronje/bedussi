@@ -4,7 +4,7 @@ Run your Eight Sleep Pod on your own network. Set each side’s temperature, nig
 
 **No cloud. No account. No subscription. Open source.**
 
-[Try the demo](https://bedussi.app/) · [Get started](https://bedussi.app/docs/install/) · [Switch from Free Sleep](https://bedussi.app/docs/migrating-from-free-sleep/)
+[Try the demo](https://bedussi.app/) · [Get started](https://bedussi.app/docs/install/) · [Why switch from Free Sleep?](#why-switch-from-free-sleep)
 
 ## Sleep on your own terms
 
@@ -23,11 +23,16 @@ One 4.6 MB program runs the bed. Once you finish setup, you can shut down your c
 - **A bad update rolls back automatically.** The hub verifies each update’s signature. If the new version fails to start within 90 seconds, the hub restores the previous version.
 - **Switch back to Eight Sleep.** One command hands control back. A factory firmware reset restores the stock software and removes root access. [Recovery guide](docs/install.md#undo)
 
-## Already running Free Sleep?
+## Why switch from Free Sleep?
 
-You can leave your Pod 4 hub closed. Preview your schedules and alarms, then choose whether to import your sleep history. The same script can switch you back to Free Sleep.
+Free Sleep already gives you local control through a browser. Bedussi keeps that option and adds dedicated iPhone and Android apps.
 
-[Preview the migration](https://bedussi.app/docs/migrating-from-free-sleep/)
+- **Your alarm goes to your phone.** Choose which sleeper’s alarms you get. Tap Stop or Snooze on the notification when the bed starts vibrating.
+- **One routine can set up the whole bed.** At 10:30 on weeknights, have the Pod cool your side, raise the Base to your reading position and play ocean sounds for 30 minutes. On weekends, start an hour later.
+
+**Try it without starting over.** On a Pod 4, you can preview how schedules and alarms transfer and choose whether to import sleep history. The migration script keeps your Free Sleep setup intact so you can switch back without reopening the hub.
+
+[See what carries over and how to switch back](https://bedussi.app/docs/migrating-from-free-sleep/)
 
 ## Get started
 
