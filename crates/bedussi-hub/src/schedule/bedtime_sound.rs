@@ -111,7 +111,7 @@ impl Scheduler {
             self.sounds.pending = None;
             return None;
         }
-        if self.ringing.iter().flatten().any(|r| now < r.until) {
+        if self.ringing.iter().any(|r| now < r.until) {
             return None;
         }
         self.sounds.pending.take()

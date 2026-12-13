@@ -259,7 +259,7 @@ impl Scheduler {
 
     fn renew_surviving_vibrations(&mut self, now: i64) {
         self.buzzes.clear();
-        for r in self.ringing.iter_mut().flatten() {
+        for r in &mut self.ringing {
             if r.ring.vibrates && r.until > now {
                 r.next_ms = now;
             }
@@ -270,6 +270,7 @@ impl Scheduler {
     /// so queue fresh vibrations for anyone still ringing on the other side.
     pub fn turned_off(&mut self, zone: Zone, now: i64) -> bool {
         self.manual(zone);
+        self.cancel_nap_sides(zone);
         let mut clear = false;
         for &side in zone.sides() {
             let i = side_index(side);
@@ -284,9 +285,13 @@ impl Scheduler {
             self.woke_on(side, now);
             self.snoozes.retain(|(_, buzz)| buzz.side != side);
             self.buzzes.retain(|buzz| buzz.side != side);
-            if let Some(r) = self.ringing[i].take() {
+            self.ringing.retain(|r| {
+                if r.buzz.side != side {
+                    return true;
+                }
                 clear |= r.ring.vibrates && r.until > now;
-            }
+                false
+            });
         }
         if clear {
             self.request_alarm_clear(now);
