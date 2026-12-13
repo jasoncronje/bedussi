@@ -63,6 +63,50 @@ const off = { ...control, skippedAlarms: [
 const shadow = { ...control, hub: { mode: 'shadow' } };
 const sunday = 'bedussi.alarm.A.1';
 
+test('bed time determines both one-time and repeating alerts across DST and travel', () => {
+  for (const [timeZone, start, minutes, expected, following] of [
+    ['America/New_York', '2026-03-08T06:55Z', 150, '2026-03-08T07:30Z', '2026-03-15T06:30Z'],
+    ['America/New_York', '2026-11-01T04:55Z', 90, '2026-11-01T05:30Z', '2026-11-08T06:30Z'],
+    ['Asia/Tokyo', '2026-12-12T23:55Z', 540, '2026-12-13T00:00Z', '2026-12-20T00:00Z'],
+  ] as const) {
+    const repeat = { ...alarm, weekdays: [1], time: { minutes } };
+    const selected = { ...profile, alarms: [repeat, { ...repeat, id: 'B', weekdays: [] }] };
+    const state = { ...control, timeZone, alarms: [] };
+    const wanted = plan(state, selected, new Date(start));
+    const fireMs = Date.parse(expected);
+    const nextWeekMs = Date.parse(following);
+    assert.equal(wanted.get('bedussi.alarm.B.once').trigger.date.getTime(), fireMs);
+    assert.equal(wanted.get('bedussi.alarm.A.' + fireMs).trigger.date, fireMs);
+    assert.equal(wanted.get('bedussi.alarm.A.' + nextWeekMs).trigger.date, nextWeekMs);
+    assert.equal(wanted.size, 9);
+    const skipped = plan({ ...state, skippedAlarms: [{ ...skip, fireMs, nextWeekMs }] }, selected, new Date(start));
+    wanted.delete('bedussi.alarm.A.' + fireMs);
+    assert.deepEqual(skipped, wanted);
+  }
+});
+
+test('a new hub zone replaces old dates and preserves absolute snoozes', async () => {
+  const date = new Date('2026-12-13T06:00Z');
+  const state = { ...control, timeZone: 'America/New_York', alarms: [{ id: 'a', snoozedUntilMs: date.getTime() + 60000 }] };
+  update(state, profile, date);
+  await setImmediate();
+  const east = 'bedussi.alarm.A.' + Date.parse('2026-12-13T12:00Z');
+  assert.ok(pending.has(east));
+  const before = schedules;
+  update(state, profile, date);
+  await setImmediate();
+  assert.equal(schedules, before);
+  update({ ...state, timeZone: 'America/Los_Angeles' }, profile, date);
+  await setImmediate();
+  assert.ok(!pending.has(east));
+  assert.ok(pending.has('bedussi.alarm.A.' + Date.parse('2026-12-13T15:00Z')));
+  assert.equal(pending.get('bedussi.alarm.A.snooze').date, date.getTime() + 60000);
+  update(shadow, profile, date);
+  await setImmediate();
+  assert.deepEqual([...pending.keys()], ['other']);
+  assert.equal(plan({ ...control, timeZone: 'bad/zone' }, profile, now).get(sunday).trigger.type, 'weekly');
+});
+
 test('Off replaces only the skipped weekday and drops only the skipped one-off', () => {
   const legacy = plan(control, profile, now);
   assert.equal(legacy.size, 5);

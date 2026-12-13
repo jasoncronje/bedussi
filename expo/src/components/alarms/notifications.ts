@@ -3,9 +3,7 @@
  * ported from the iOS app's AlarmNotifications.swift.
  *
  * The hub has no way to wake a phone (no push), so the phone schedules its
- * own local notifications from the alarms it knows: one per weekday of each
- * enabled alarm of the profile whose alarms ring on this phone, one for a
- * one-time alarm, and one for a snooze's ring-again time. They fire at the
+ * own local notifications from the alarms it knows. They fire at the
  * same minute the hub rings the bed, so they also stand in when the hub is
  * down. Stop and Snooze on a notification open the app, which sends them to
  * the hub. A notification whose alarm no longer rings is cleared when the app
@@ -20,7 +18,7 @@ import { Platform } from 'react-native';
 
 import { timeText } from '@/design/format';
 
-import { isRunning, nextFireDate } from '../model';
+import { bedAlarmDate, bedDay, isRunning, nextFireDate } from '../model';
 
 export const isSupported = Platform.OS === 'android';
 
@@ -30,6 +28,10 @@ export const snoozeMinutes = 9;
 const channel = 'alarms';
 const category = 'alarm';
 const prefix = 'bedussi.alarm.';
+// Android's weekly trigger follows the phone on trips. Queue absolute dates
+// instead, leaving space under AlarmManager's limit for snoozes and one-offs.
+const daysAhead = 56;
+const maxRepeats = 336;
 
 export type Action = 'stop' | 'snooze';
 
@@ -45,7 +47,7 @@ export function plan(state: HubState, profile: Profile | null, now: Date): Map<s
   if (!profile || state.hub.mode !== 'control') return out;
   const skips = state.skippedAlarms?.filter((row) => row.profileId.toLowerCase() === profile.id.toLowerCase());
   const add = (key: string, alarm: Alarm | ActiveAlarm, trigger: Notifications.NotificationTriggerInput, signature: string) => {
-    const body = `${profile.name}'s alarm is ringing on the bed.`;
+    const body = `${profile.name}'s alarm.`;
     out.set(prefix + key, {
       content: {
         title: 'time' in alarm ? `Alarm · ${timeText(alarm.time.minutes)}` : 'Nap over',
@@ -61,6 +63,8 @@ export function plan(state: HubState, profile: Profile | null, now: Date): Map<s
   };
 
   if (isRunning(profile)) {
+    const today = bedDay(now, state.timeZone);
+    const repeats: Alarm[] = [];
     for (const alarm of profile.alarms) {
       if (!alarm.isEnabled) continue;
       const skipped = skips?.filter((row) => row.alarmId.toLowerCase() === alarm.id.toLowerCase());
@@ -68,9 +72,11 @@ export function plan(state: HubState, profile: Profile | null, now: Date): Map<s
       const minute = alarm.time.minutes % 60;
       if (alarm.weekdays.length === 0) {
         if (skipped?.some((row) => row.nextWeekMs === null)) continue;
-        const date = nextFireDate(alarm, now);
+        const date = nextFireDate(alarm, now, state.timeZone);
         if (!date) continue;
         add(`${alarm.id}.once`, alarm, { type: Notifications.SchedulableTriggerInputTypes.DATE, date, channelId: channel, delivery: 'alarmClock' }, String(date.getTime()));
+      } else if (today) {
+        repeats.push(alarm);
       } else {
         for (const weekday of alarm.weekdays) {
           const nextWeek = skipped?.find((row) => row.weekday === weekday)?.nextWeekMs;
@@ -90,6 +96,22 @@ export function plan(state: HubState, profile: Profile | null, now: Date): Map<s
             { type: Notifications.SchedulableTriggerInputTypes.WEEKLY, weekday, hour, minute, channelId: channel, delivery: 'alarmClock' },
             `${hour}:${minute}`,
           );
+        }
+      }
+    }
+    if (today && state.timeZone && repeats.length) {
+      let count = 0;
+      for (let offset = 0; offset < daysAhead && count < maxRepeats; offset++) {
+        const day = today.add({ days: offset });
+        for (const alarm of repeats) {
+          const date = bedAlarmDate(alarm, day, state.timeZone);
+          if (!date || date <= now) continue;
+          const fire = date.getTime();
+          if (skips?.some((row) => row.alarmId.toLowerCase() === alarm.id.toLowerCase() && row.fireMs === fire)) continue;
+          add(`${alarm.id}.${fire}`, alarm, {
+            type: Notifications.SchedulableTriggerInputTypes.DATE, date: fire, channelId: channel, delivery: 'alarmClock',
+          }, String(fire));
+          if (++count === maxRepeats) break;
         }
       }
     }
@@ -113,6 +135,7 @@ let pendingWrites = Promise.resolve();
 let deliveredWrites = Promise.resolve();
 /** What update() last saw, for reschedule(). */
 let last: { state: HubState; profile: Profile | null } | null = null;
+let lastPlanKey: string | undefined;
 /** Undefined before sync, null when this phone must stay silent. */
 let ringing: string | null | undefined;
 
@@ -156,6 +179,12 @@ async function installChannel() {
 export function update(state: HubState, profile: Profile | null, now: Date = new Date()): void {
   if (!isSupported) return;
   last = { state, profile };
+  // Sensor updates are frequent. Recompute the calendar only for a changed
+  // schedule, a new minute, or a failed native write.
+  const planKey = JSON.stringify([Math.floor(now.getTime() / 60000), state.hub.mode, state.timeZone,
+    profile?.id, profile?.name, profile?.isPaused, profile?.isAway, profile?.alarms, state.alarms, state.skippedAlarms]);
+  if (requested && planKey === lastPlanKey && ringing !== undefined) return;
+  lastPlanKey = planKey;
   const wanted = plan(state, profile, now);
   const changed = wanted.size !== requested?.size || [...wanted].some(([id, p]) => requested?.get(id)?.signature !== p.signature);
   if (changed) {
@@ -182,6 +211,9 @@ export function update(state: HubState, profile: Profile | null, now: Date = new
 async function reconcile(wanted: Map<string, Planned>) {
   if (requested !== wanted) return;
   const old = await Notifications.getAllScheduledNotificationsAsync();
+  for (const id of applied.keys()) {
+    if (!wanted.has(id)) applied.delete(id);
+  }
   const remaining = new Map(wanted);
   for (const { identifier } of old) {
     if (requested !== wanted) return;
@@ -212,7 +244,12 @@ async function reconcile(wanted: Map<string, Planned>) {
   if (failed && requested === wanted) requested = null;
 }
 
-/** Also refresh on foreground if the hub state stayed the same while the app slept. */
+/** Refill the rolling window even if the hub state stayed the same while the app slept. */
+export function onForeground(): void {
+  if (last) update(last.state, last.profile);
+  clearDelivered();
+}
+
 export function clearDelivered(): void {
   if (!isSupported) return;
   deliveredWrites = deliveredWrites.then(async () => {

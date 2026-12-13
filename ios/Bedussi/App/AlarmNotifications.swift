@@ -94,7 +94,7 @@ final class AlarmNotifications: NSObject, UNUserNotificationCenterDelegate, Phon
     func add(_ alarm: PhoneAlarm, id: String) async throws {
         let content = UNMutableNotificationContent()
         content.title = alarm.time.map { "Alarm · \($0.text)" } ?? "Nap over"
-        content.body = "\(alarm.name)'s alarm is ringing on the bed."
+        content.body = "\(alarm.name)'s alarm."
         content.sound = .default
         content.interruptionLevel = .timeSensitive
         content.categoryIdentifier = Self.category
@@ -102,8 +102,8 @@ final class AlarmNotifications: NSObject, UNUserNotificationCenterDelegate, Phon
 
         let trigger: UNNotificationTrigger
         switch alarm.trigger {
-        case .weekly(let day, let time):
-            let parts = DateComponents(hour: time.hour, minute: time.minute, weekday: day.rawValue)
+        case .weekly(let day, let time, let zone):
+            let parts = DateComponents(timeZone: zone, hour: time.hour, minute: time.minute, weekday: day.rawValue)
             trigger = UNCalendarNotificationTrigger(dateMatching: parts, repeats: true)
         case .once(let date):
             let interval = date.timeIntervalSinceNow

@@ -38,6 +38,48 @@ private final class PendingAlerts: PhoneAlarmCenter {
         try HubJSON.decoder.decode(WireState.self, from: Data(json.utf8)).apply(to: &bed)
     }
 
+    @Test func phoneAlarmsFollowTheBedAcrossZoneChanges() throws {
+        var bed = snapshot()
+        let start = try Date("2026-12-14T00:30:00Z", strategy: .iso8601)
+        let time = TimeOfDay(hour: 21)
+        let once = Alarm(time: time)
+        let repeatAlarm = Alarm(time: time, weekdays: [.sunday])
+        bed.profiles[0].alarms = [once, repeatAlarm]
+        for (id, expected) in [("America/New_York", "2026-12-14T02:00:00Z"),
+                               ("Asia/Tokyo", "2026-12-14T12:00:00Z")] {
+            try apply(#"{"timeZone":"\#(id)"}"#, to: &bed)
+            let plan = bed.phoneAlarms(for: profile.id, now: start)
+            let date = try Date(expected, strategy: .iso8601)
+            #expect(plan[PhoneAlarm.prefix + "\(once.id).once"]?.trigger == .once(date))
+            #expect(plan[PhoneAlarm.prefix + "\(repeatAlarm.id).1"]?.trigger == .weekly(.sunday, time, timeZone: TimeZone(identifier: id)))
+        }
+        try apply(#"{"timeZone":"unknown"}"#, to: &bed)
+        #expect(bed.alarmCalendar == Calendar.current)
+    }
+
+    @Test func phoneAlarmsUseTheFirstFoldAndPreserveMinutesAcrossTheGap() throws {
+        var bed = snapshot()
+        try apply(#"{"timeZone":"America/New_York"}"#, to: &bed)
+        for (start, hour, expected) in [("2026-03-08T06:55:00Z", 2, "2026-03-08T07:30:00Z"),
+                                        ("2026-11-01T04:55:00Z", 1, "2026-11-01T05:30:00Z")] {
+            let time = TimeOfDay(hour: hour, minute: 30)
+            let once = Alarm(time: time)
+            let weekly = Alarm(time: time, weekdays: [.sunday])
+            bed.profiles[0].alarms = [once, weekly]
+            let now = try Date(start, strategy: .iso8601)
+            let date = try Date(expected, strategy: .iso8601)
+            let plan = bed.phoneAlarms(for: profile.id, now: now)
+            #expect(plan[PhoneAlarm.prefix + "\(once.id).once"]?.trigger == .once(date))
+            #expect(weekly.nextFireDate(after: now, calendar: bed.alarmCalendar) == date)
+            if hour == 2 {
+                let key = PhoneAlarm.prefix + "\(weekly.id).1"
+                #expect(plan[key]?.trigger == .once(date))
+                let restored = bed.phoneAlarms(for: profile.id, now: date)
+                #expect(restored[key]?.trigger == .weekly(.sunday, time, timeZone: bed.alarmCalendar.timeZone))
+            }
+        }
+    }
+
     @Test func coldLaunchRemovesOnlyObsoleteBedussiRequests() async {
         var bed = snapshot()
         bed.profiles[0].alarms[0].isEnabled = false

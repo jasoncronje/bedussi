@@ -8,7 +8,7 @@ import { isMockHub } from '@/dev/MockHub';
 
 import { useSettings } from '../settings';
 import { useBed } from '../useBed';
-import { actionOf, clearDelivered, isSupported, snoozeMinutes, update } from './notifications';
+import { actionOf, isSupported, onForeground, snoozeMinutes, update } from './notifications';
 
 export function AlarmNotifier() {
   return isSupported ? <Notifier /> : null;
@@ -27,7 +27,7 @@ function Notifier() {
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (s) => {
-      if (s === 'active') clearDelivered();
+      if (s === 'active') onForeground();
     });
     return () => sub.remove();
   }, []);

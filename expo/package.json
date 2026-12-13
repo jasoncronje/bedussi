@@ -6,6 +6,7 @@
     "@bedussi/hub-client": "file:../hub-client",
     "@expo-google-fonts/inter": "^0.4.3",
     "@expo/vector-icons": "^15.0.2",
+    "@js-temporal/polyfill": "^0.5.1",
     "@shopify/react-native-skia": "2.14.0",
     "expo": "~58.1.2",
     "expo-blur": "~58.0.6",

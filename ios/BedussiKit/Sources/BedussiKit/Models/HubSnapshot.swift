@@ -21,6 +21,7 @@ public struct HubSnapshot: Codable, Equatable, Sendable {
     public var activeAlarms: [ActiveAlarm]
     /// Keep the mode with the alarms, even while the connection recovers.
     public var isControlling: Bool?
+    public var timeZone: String?
     var skippedAlarms: [SkippedAlarm]?
     /// The first live ring without a saved alarm or nap owner. Only Stop applies.
     public var unmatchedRing: RingingAlarm?

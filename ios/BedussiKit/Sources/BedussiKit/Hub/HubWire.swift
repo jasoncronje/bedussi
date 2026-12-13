@@ -188,6 +188,7 @@ struct WireState: Decodable, Equatable {
         }
         if let readableProfiles { snapshot.profiles = readableProfiles }
         if hub?.mode != nil { snapshot.isControlling = isControlling }
+        snapshot.timeZone = timeZone
         snapshot.skippedAlarms = skippedAlarms?.compactMap(\.value)
         if let base { base.apply(to: &snapshot) }
         if let speaker { speaker.apply(to: &snapshot, seen: accessories?.speakerMs != nil) }

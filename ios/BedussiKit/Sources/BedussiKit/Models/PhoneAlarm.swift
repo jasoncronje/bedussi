@@ -14,7 +14,7 @@ struct SkippedAlarm: Codable, Equatable, Sendable {
 public struct PhoneAlarm: Equatable, Sendable {
     public enum Trigger: Equatable, Sendable {
         case once(Date)
-        case weekly(Weekday, TimeOfDay)
+        case weekly(Weekday, TimeOfDay, timeZone: TimeZone? = nil)
     }
 
     public static let prefix = "bedussi.alarm."
@@ -25,8 +25,17 @@ public struct PhoneAlarm: Equatable, Sendable {
 }
 
 extension HubSnapshot {
+    public var alarmCalendar: Calendar {
+        guard let zone = timeZone.flatMap(TimeZone.init(identifier:)) else { return .current }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        return calendar
+    }
+
     public func phoneAlarms(for profileID: UUID?, now: Date = .now) -> [String: PhoneAlarm] {
         guard isControlling == true, let profile = profile(profileID) else { return [:] }
+        let calendar = alarmCalendar
+        let zone = timeZone.flatMap(TimeZone.init(identifier:))
         let name = sentenceName(profile)
         var plan: [String: PhoneAlarm] = [:]
         func add(_ id: UUID, _ key: String, _ time: TimeOfDay?, _ trigger: PhoneAlarm.Trigger) {
@@ -37,7 +46,7 @@ extension HubSnapshot {
             for alarm in profile.alarms where alarm.isEnabled {
                 let skip = skippedAlarms?.first { $0.profileId == profile.id && $0.alarmId == alarm.id }
                 if alarm.weekdays.isEmpty {
-                    if skip == nil, let date = alarm.nextFireDate(after: now) {
+                    if skip == nil, let date = alarm.nextFireDate(after: now, calendar: calendar) {
                         add(alarm.id, "once", alarm.time, .once(date))
                     }
                     continue
@@ -48,8 +57,17 @@ extension HubSnapshot {
                         if let next = skip.nextWeekMs {
                             add(alarm.id, key, alarm.time, .once(Date(timeIntervalSince1970: next / 1000)))
                         }
+                        continue
+                    }
+                    // A repeating calendar trigger cannot match a missing wall time.
+                    // Use the hub's shifted instant until the following sync.
+                    var repeatDay = alarm
+                    repeatDay.weekdays = [day]
+                    if let next = repeatDay.nextFireDate(after: now, calendar: calendar),
+                       TimeOfDay(date: next, calendar: calendar) != alarm.time {
+                        add(alarm.id, key, alarm.time, .once(next))
                     } else {
-                        add(alarm.id, key, alarm.time, .weekly(day, alarm.time))
+                        add(alarm.id, key, alarm.time, .weekly(day, alarm.time, timeZone: zone))
                     }
                 }
             }

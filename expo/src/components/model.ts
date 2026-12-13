@@ -5,6 +5,7 @@
  */
 
 import type { Alarm, BasePreset, HubState, NightPlan, Profile, Side, SideState, Zone } from '@bedussi/hub-client';
+import { Temporal } from '@js-temporal/polyfill';
 
 import { dateAt } from '@/design/format';
 
@@ -34,10 +35,34 @@ const addDays = (date: Date, days: number) => {
   return d;
 };
 
+export function bedDay(now: Date, timeZone?: string | null) {
+  if (!timeZone) return null;
+  try {
+    return Temporal.Instant.fromEpochMilliseconds(now.getTime()).toZonedDateTimeISO(timeZone).toPlainDate();
+  } catch {
+    // Older hubs and zones unknown to this device use the local clock.
+    return null;
+  }
+}
+
+/** Match the hub's civil time, including the first repeated hour and gaps at DST. */
+export function bedAlarmDate(alarm: Alarm, day: Temporal.PlainDate, timeZone: string): Date | null {
+  if (alarm.weekdays.length && !alarm.weekdays.includes(day.dayOfWeek % 7 + 1)) return null;
+  const minutes = alarm.time.minutes;
+  const plainTime = { hour: Math.floor(minutes / 60), minute: minutes % 60 };
+  return new Date(day.toZonedDateTime({ timeZone, plainTime }).epochMilliseconds);
+}
+
 /** The next time an alarm rings after `date`, or null when it is off. */
-export function nextFireDate(alarm: Alarm, after: Date): Date | null {
+export function nextFireDate(alarm: Alarm, after: Date, timeZone?: string | null): Date | null {
   if (!alarm.isEnabled) return null;
+  const day = bedDay(after, timeZone);
   for (let offset = 0; offset <= 7; offset++) {
+    if (day && timeZone) {
+      const date = bedAlarmDate(alarm, day.add({ days: offset }), timeZone);
+      if (date && date > after) return date;
+      continue;
+    }
     const candidate = dateAt(alarm.time.minutes, addDays(after, offset));
     if (candidate <= after) continue;
     if (alarm.weekdays.length === 0 || alarm.weekdays.includes(candidate.getDay() + 1)) return candidate;
@@ -46,10 +71,10 @@ export function nextFireDate(alarm: Alarm, after: Date): Date | null {
 }
 
 /** The next time any of this profile's alarms rings. */
-export function nextAlarm(profile: Profile, after: Date): { alarm: Alarm; date: Date } | null {
+export function nextAlarm(profile: Profile, after: Date, timeZone?: string | null): { alarm: Alarm; date: Date } | null {
   let best: { alarm: Alarm; date: Date } | null = null;
   for (const alarm of profile.alarms) {
-    const date = nextFireDate(alarm, after);
+    const date = nextFireDate(alarm, after, timeZone);
     if (date && (!best || date < best.date)) best = { alarm, date };
   }
   return best;

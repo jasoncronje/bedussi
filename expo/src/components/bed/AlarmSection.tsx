@@ -18,7 +18,7 @@ export function AlarmSection({ state, profile, now }: { state: HubState; profile
   const { colors } = useTheme();
   const { send, save, error } = useBed();
   const snoozed = state.alarms.find((a) => a.snoozedUntilMs !== null && alarmBelongsTo(a, profile));
-  const next = nextAlarm(profile, now);
+  const next = nextAlarm(profile, now, state.timeZone);
   const shown = next?.alarm ?? profile.alarms[0] ?? null;
 
   const subtitle = !shown ? 'Add one' : !next ? `${daysText(shown)} · off` : `${daysText(shown)} · ${countdown(next.date, now)}`;
