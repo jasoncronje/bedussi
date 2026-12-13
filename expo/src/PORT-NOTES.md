@@ -16,10 +16,10 @@ bedussi://pair link opened in another app (app/+native-intent.tsx; a phone
 already paired just opens the bed). Alarm notifications' Stop and Snooze
 buttons are untested too: that needs an alarm ringing on the real bed.
 
-Alarm notifications (components/alarms/notifications.ts, AlarmNotifier),
-checked on the emulator with dev build 81c5ed3e and the real hub: the
-permission prompt shows, one notification per weekday is scheduled at the
-alarm's time. Android 14+ denies exact alarms by default, which lets
+The emulator showed the notification prompt with dev build 81c5ed3e and the real hub.
+The current app queues dates in the time zone of the bed. It queues up to 56 days or 336 repeat alerts.
+The app refills the queue on return and on hub updates. The new schedule and bedtime editor still need device tests.
+Android 14+ denies exact alarms by default, which lets
 Android deliver up to an hour late; the Alarms page then offers "Allow
 exact alarms" (components/alarms/RingOnTime.tsx), which opens the system
 setting and reschedules on time once allowed (checked: window=0).

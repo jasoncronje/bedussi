@@ -308,7 +308,9 @@ No two profiles share a name, compared trimmed and in any case (`Alex`, ` alex `
 
 Phones use `skippedAlarms` to cancel a specific occurrence after manual Off. Two alarms can share a time, so clients match both the profile ID and the alarm ID.
 
-For a one-time alarm, `nextWeekMs` is null. For a repeat, it gives the next occurrence on the same weekday. The phone schedules that date once and keeps the other weekdays. The hub removes the entry when the wake passes or manual On restores it. The next sync restores the weekly repeat.
+For a one-time alarm, `nextWeekMs` is null. For a repeat, it gives the next occurrence on the same weekday. The hub removes the entry when the wake passes or manual On restores it.
+
+Phones use the hub’s `timeZone` for alarms and the phone clock if the zone is missing or unknown. iOS replaces a skipped repeat with one alert at `nextWeekMs`. After the skipped wake, the next sync restores the repeat. Android queues individual dates and omits the matching `fireMs`. Both platforms keep other weekdays and absolute snooze deadlines.
 
 Older hubs omit `skippedAlarms`. A phone needs a state update from a compatible hub before the wake to cancel an existing local alert.
 

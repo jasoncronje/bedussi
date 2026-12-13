@@ -94,6 +94,9 @@ The hub also skips priming if either side reports [bed occupancy](https://app.to
 | [A profile switch fails](https://app.todoist.com/app/task/6j99pC4fcQFjPMgm) | The previous sleeper keeps the side and alarms if either profile changes or the hub rejects the new name. | `a_switch_requires_current_revisions_for_both_sleepers`, `claim_requires_exact_owners_and_commits_both_sides_together` |
 | [Upgrade an older profile](https://app.todoist.com/app/task/6j99p968Hh8hjGFm) | A missing list becomes a daily routine with the original time, temperature, Base preset and sound. An empty list stays empty. | `load_upgrades_only_missing_routines_and_keeps_the_night_across_restarts` |
 | [Import an enabled free-sleep bedtime](https://app.todoist.com/app/task/6j99m6ppF28jpRhm) | The first night starts at 10 PM. The temperature changes at 11 PM and 5 AM. Disabled nights stay off. | `the_first_imported_night_runs_its_phases_and_skips_disabled_nights` |
+| [Edit bedtime on Android or the web](https://app.todoist.com/app/task/6j94HmMM5695vCPF) | A Friday routine at 12:30 AM starts on Saturday morning. The apps and MCP use the first enabled routine for each evening. | `Friday after midnight belongs to Friday evening, even when the clock reads Saturday`, `list_profiles follows the first enabled routine on each evening` |
+| [A running profile changes sides](https://app.todoist.com/app/task/6j99m6rqHf95wwRm) | The new side takes over at the current temperature with the time left. The hub stops scheduled heat on the old side. Manual controls and Cool fast stay on their original side. | `a_running_night_moves_across_schedule_and_runtime_writes`, `shared_night_transfers_only_the_changed_side` |
+| [One sleeper enables Away](https://app.todoist.com/app/task/6j99m77wq52P82Qm) | The partner keeps one continuous night across Away, a restart and the other sleeper’s return. | `partner_keeps_one_night_through_away_and_return` |
 
 When a one-time alarm fires, the hub rejects an older draft that still shows the alarm as enabled. See `a_consumed_alarm_invalidates_an_open_profile_editor`.
 
@@ -110,8 +113,14 @@ The [import preview](migrating-from-free-sleep.md#what-carries-over) lists diffe
 | [iOS launches with no alarms](https://app.todoist.com/app/task/6j99pC8XC22RMJxm) | At the first sync, iOS removes obsolete Bedussi alerts even when the current schedule is empty. | `coldLaunchRemovesOnlyObsoleteBedussiRequests` |
 | [The last profile disappears](https://app.todoist.com/app/task/6j99pCPRwH67mPqF) | The phone removes pending alerts when the hub sends an empty profile list. They stay gone after relaunch. | `removingTheLastProfileClearsPendingRequestsAcrossRelaunch` |
 | [The hub runs in shadow mode](https://app.todoist.com/app/task/6j99pCh5hCwRpqqF) | Phones clear Bedussi alerts in shadow mode. When control returns, the phones schedule current alarms and snoozes. | `shadowModeClearsRepeatsAndSnoozesUntilControlReturns` |
+| [All alarm outputs are off](https://app.todoist.com/app/task/6j99m7PM46xhx8cm) | The apps warn when the bed cannot vibrate, play sound or warm up. A muted speaker counts as silent. The sleeper can still save a phone-only alarm. | `bedOutputs`, `phoneOnly`, `an explicit volume overrides the speaker volume, including zero` |
+| [The phone travels to another time zone](https://app.todoist.com/app/task/6j99pCQ6rXFFXx9F) | The phone uses the time zone of the bed for one-time alarms and repeats. Snoozes keep their original deadline. | `phoneAlarmsFollowTheBedAcrossZoneChanges`, `phoneAlarmsUseTheFirstFoldAndPreserveMinutesAcrossTheGap`, `bed time determines both one-time and repeating alerts across DST and travel` |
 
-For example, you turn both sides off before a Tuesday alarm. The phone replaces the Tuesday repeat with one alert for next Tuesday. Other weekdays keep their repeats. The first sync after the skipped wake restores the Tuesday repeat.
+For example, you turn both sides off before a Tuesday alarm. The phone skips this Tuesday and keeps next Tuesday. Other weekdays keep their alerts.
+
+When clocks jump from 2 AM to 3 AM, a 2:30 AM alarm rings at 3:30 AM. When 1:30 AM occurs twice, the hub uses the first occurrence.
+
+iOS schedules a single alert for a skipped week’s replacement or a missing clock time. The next sync after that alert restores the weekly repeat. Android queues up to 56 days or 336 repeat alerts. Opening the app or receiving a hub update refills the queue.
 
 The hub cannot wake a disconnected phone to cancel a local alert. The phone needs the [skipped alarm data](API.md#schedules) before the alarm time.
 
@@ -119,28 +128,15 @@ The [iOS tests](../ios/BedussiKit/Tests/BedussiKitTests/PhoneAlarmTests.swift) a
 
 ## Open cases
 
-The last column describes the proposed behavior. Each task records the current failure or the risk found during code review.
-
-### Profiles, routines and sleep history
-
-| Scenario | Current behavior | Expected result |
-|---|---|---|
-| [Edit bedtime on Android or the web](https://app.todoist.com/app/task/6j94HmMM5695vCPF) | The editor and MCP can use an older bedtime field. | Each client uses the same enabled routines as the hub. |
-| [A running profile changes sides](https://app.todoist.com/app/task/6j99m6rqHf95wwRm) | The previous side stays on until a later change. | The old side stops and the new side takes over immediately. |
-| [One sleeper enables Away](https://app.todoist.com/app/task/6j99m77wq52P82Qm) | The partner can lose an open sleep session. | The partner keeps one continuous session. |
-
-### Apps and phone alerts
-
-| Scenario | Current behavior | Expected result |
-|---|---|---|
-| [All alarm outputs are off](https://app.todoist.com/app/task/6j99m7PM46xhx8cm) | The alarm appears active but the bed stays silent and cold. | The app warns that the bed has no way to wake the sleeper. |
-| [The phone travels to another time zone](https://app.todoist.com/app/task/6j99pCQ6rXFFXx9F) | The phone and hub can ring at different times. | The phone follows the time zone of the bed. |
+Automated tests cover every case from the December 13 review. The [tests on the bed](#tests-on-the-bed) still need device results.
 
 ## Tests on the bed
 
 The [alarm test](https://app.todoist.com/app/task/6j8HfrJv2m9vP3Cm), [Android notification test](https://app.todoist.com/app/task/6j8qc6vXJmh9cjJm) and [overnight restart test](https://app.todoist.com/app/task/6j8mjpj75rmqMpVm) await device results. For the [Saturday alarm test](https://app.todoist.com/app/task/6j9CRMf9X2xP4fHm), record the controller countdown at warm-up, after Stop and at shutoff.
 
 For the phone tests, use a test profile on a connected phone. Turn the bed off before an alarm and wait for the app to sync. Put the app in the background. Make sure that the skipped wake stays quiet and the next eligible wake rings.
+
+Set the phone to a different time zone from the bed. Schedule a one-time alarm and a weekly alarm. Make sure that each phone alert matches the time when the bed rings. Repeat with all bed outputs off. Make sure that the app warns you before you save. Test the phone alert with notifications enabled.
 
 Repeat with shadow mode active. Return to control mode and make sure that alerts resume. Close the app and disable the last alarm from another phone. Reopen the app and make sure that the old alert stays quiet. Repeat after removal of the last test profile.
 
@@ -159,4 +155,4 @@ For the [prime test](https://app.todoist.com/app/task/6j8FqMXqRJvR7JwF), record 
 
 Run `cargo test --locked -p bedussi-hub` from the repository root. The tests live in the [scheduler](../crates/bedussi-hub/src/schedule.rs), [recovery code](../crates/bedussi-hub/src/schedule/runtime.rs), [API](../crates/bedussi-hub/src/api.rs), [routines](../crates/bedussi-hub/src/schedule/routines.rs) and [importer](../crates/bedussi-hub/src/free_sleep.rs).
 
-Run `swift test --package-path ios/BedussiKit` from the repository root for the iOS cases. Run `node --test expo/src/components/alarms/notifications.test.mts` for Android and `npm --prefix hub-client test` for the shared client.
+Run `swift test --package-path ios/BedussiKit` from the repository root for the iOS cases. Run `node --test 'expo/src/**/*.test.mts'` for Android and web. Run `npm --prefix hub-client test` for the shared client. Run `npm --prefix mcp test` for MCP.
