@@ -174,6 +174,10 @@ pub fn buzz_commands(buzzes: &[Buzz]) -> Vec<Command> {
 pub fn tap_commands(effect: TapEffect) -> Vec<Command> {
     match effect {
         TapEffect::StopAlarm => vec![Command::AlarmClear],
+        TapEffect::SetLevelFor { side, level, seconds } => vec![
+            Command::TempLevel { side, level: Level::clamped(level) },
+            Command::TempDuration { side, seconds },
+        ],
         TapEffect::SetLevel { side, level } => vec![Command::TempLevel { side, level: Level::clamped(level) }],
     }
 }

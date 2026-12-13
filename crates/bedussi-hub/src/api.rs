@@ -1095,6 +1095,11 @@ fn manual_control(
             _ => unreachable!("manual power or temperature command"),
         };
         cmds.extend(control::frank_commands(&command, limits.0, limits.1).map_err(|e| (400, e))?);
+        if matches!(command, Cmd::SetLevel { .. })
+            && let Some(seconds) = lock(&app.schedule).duration_after_cooling(side, crate::now_ms_i64())
+        {
+            cmds.push(Command::TempDuration { side, seconds });
+        }
         if let Err(error) = run_frank(control, cmds) {
             result = Err(error);
             break;
@@ -1239,7 +1244,10 @@ pub fn command(app: &App, body: &[u8]) -> Reply {
     } else {
         let mut schedule = lock(&app.schedule);
         let effects: Result<Vec<Effect>, String> = match &cmd {
-            Cmd::CoolFast { zone, minutes } => Ok(schedule.cool_fast(*zone, *minutes, now, limits)),
+            Cmd::CoolFast { zone, minutes } => {
+                schedule.frank_reported(app.shared.frank_report());
+                Ok(schedule.cool_fast(*zone, *minutes, now, limits))
+            }
             Cmd::StartNap { profile_id, minutes } => schedule.start_nap(profile_id, *minutes, now),
             Cmd::StopAlarm { alarm_id: None } => {
                 schedule.alarm_stopped(now);
@@ -1258,7 +1266,7 @@ pub fn command(app: &App, body: &[u8]) -> Reply {
             Cmd::PreviewAlarm { zone, preview } => Some(schedule.preview(*zone, preview, now)),
             _ => None,
         };
-        if matches!(cmd, Cmd::StopAlarm { .. } | Cmd::SnoozeAlarm { .. } | Cmd::StartNap { .. }) {
+        if matches!(cmd, Cmd::StopAlarm { .. } | Cmd::SnoozeAlarm { .. } | Cmd::StartNap { .. } | Cmd::CoolFast { .. }) {
             schedule.save_runtime(now);
         }
         publish(&app.shared, &schedule);
@@ -1282,6 +1290,7 @@ pub fn command(app: &App, body: &[u8]) -> Reply {
         let live = app.shared.state().live;
         let start_levels: Vec<frank_proto::Command> = starting
             .into_iter()
+            .filter(|(side, _)| schedule.duration_after_cooling(*side, now).is_none())
             .filter(|(side, _)| match side {
                 frank_proto::Side::Left => live.left.is_on != Some(true),
                 frank_proto::Side::Right => live.right.is_on != Some(true),

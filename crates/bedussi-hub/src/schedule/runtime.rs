@@ -86,6 +86,8 @@ struct State {
     #[serde(default)]
     cool_fast_until_ms: [Option<i64>; 2],
     #[serde(default)]
+    before_cooling: [Option<i32>; 2],
+    #[serde(default)]
     ringing: Vec<SavedRing>,
     #[serde(default)]
     snoozes: Vec<SavedRing>,
@@ -214,6 +216,7 @@ impl Scheduler {
             warmups: BTreeMap::new(),
             wakes: self.wakes.clone(),
             cool_fast_until_ms: self.cool_fast_until,
+            before_cooling: self.before_cooling,
             ringing,
             snoozes: self.snoozes.iter().map(|(r, b)| SavedRing::of(r, b, None)).collect(),
             bedtime_sounds: self.sounds.nights.iter().map(|(k, v)| (k.clone(), *v)).collect(),
@@ -387,14 +390,13 @@ impl Scheduler {
             self.watcher.sides[side_index(s)] = Some(restored);
         }
 
+        // Keep expired overrides until the first tick can hand back to
+        // a nap or night with the current temperature limits.
+        self.cool_fast_until = st.cool_fast_until_ms;
+        self.before_cooling = st.before_cooling;
         for s in Side::BOTH {
-            let Some(until) = st.cool_fast_until_ms[side_index(s)] else { continue };
-            if until > now {
+            if let Some(until) = self.cool_fast_until[side_index(s)].filter(|&end| end > now) {
                 log.push(format!("Cool fast on {s:?} until {until}"));
-                self.cool_fast_until[side_index(s)] = Some(until);
-            } else if let Some(id) = self.owner(s).map(|p| p.id.clone()) {
-                // It ended while the hub was down: back to the night.
-                self.applied.remove(&id);
             }
         }
         log
@@ -800,6 +802,26 @@ mod tests {
         }
         step(&mut s, at(8, 7, 4));
         assert_eq!(s.take_buzzes().len(), 1);
+    }
+
+    #[test]
+    fn cool_fast_restores_the_nap_after_a_restart_during_or_after_cooling() {
+        for minute in [3, 12] {
+            let start = at(8, 12, 0);
+            let (mut s, dir) = hub("rt-cooling-nap", "left", start);
+            s.start_nap("A1", 30, start).unwrap();
+            s.frank_reported(frank(true, 23));
+            s.cool_fast(Zone::Left, 10, start, LIMITS);
+            s.save_runtime(start);
+            let mut s = restart(&dir, "boot-2", at(8, 12, minute));
+            if minute < 10 {
+                assert!(step(&mut s, at(8, 12, minute)).is_empty());
+            }
+            let resume = minute.max(10);
+            let effects = step(&mut s, at(8, 12, resume));
+            let seconds = u32::try_from(30 - resume).unwrap() * 60;
+            assert_eq!(effects, [Effect { side: Side::Left, level: Some(23), seconds }]);
+        }
     }
 
     #[test]

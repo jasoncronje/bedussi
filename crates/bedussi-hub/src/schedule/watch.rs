@@ -113,6 +113,16 @@ pub struct Watcher {
     pub(super) sides: [Option<Watch>; 2],
 }
 
+impl Watcher {
+    pub(super) fn target_before_cooling(&self, index: usize) -> Option<i32> {
+        self.report
+            .map(|report| report.sides[index])
+            .filter(|side| side.is_on == Some(true))
+            .and_then(|side| side.target_level)
+            .or_else(|| self.sides[index].as_ref()?.level)
+    }
+}
+
 impl Scheduler {
     /// frank's status for the next tick. `None`: not in control mode, or
     /// frank is not connected; nothing is compared then.
