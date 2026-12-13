@@ -20,6 +20,7 @@ mod clock;
 mod control;
 mod devices;
 mod files;
+mod flash;
 mod free_sleep;
 mod free_sleep_history;
 mod history;

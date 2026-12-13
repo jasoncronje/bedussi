@@ -80,3 +80,18 @@ export async function call<T>(client: HubClient | null, run: (c: HubClient) => P
   if (!client) throw new Error("This phone isn't paired with a hub.");
   return run(client);
 }
+
+/** The flash wear gauge in words: "10–20% used", "Past rated life" (FlashRow, HubView.flashStatus). */
+export function flashWear(step: number | null | undefined): string {
+  if (!step) return '–';
+  if (step >= 11) return 'Past rated life';
+  return `${(step - 1) * 10}–${step * 10}% used`;
+}
+
+/** The flash row's second line: spare blocks, then the write rate. */
+export function flashDetail(flash: { preEol: number | null; writesPerDay: number | null }): string {
+  const spare =
+    flash.preEol === 3 ? 'Spare blocks nearly gone' : flash.preEol === 2 ? 'Spare blocks running low' : flash.preEol === 1 ? 'Spare blocks normal' : null;
+  const writes = flash.writesPerDay === null ? null : `${byteCount(flash.writesPerDay)} a day`;
+  return [spare, writes].filter(Boolean).join(' · ');
+}

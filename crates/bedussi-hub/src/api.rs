@@ -374,7 +374,11 @@ pub fn route(app: &App, req: &Request, now_ms: u64) -> Reply {
             Err(e) => err(400, &e),
         },
         ("GET", "/v1/storage") => match app.store.stats() {
-            Ok(s) => ok(&json!({"retentionDays": crate::store::RETENTION_DAYS, "stats": s})),
+            Ok(s) => ok(&json!({
+                "retentionDays": crate::store::RETENTION_DAYS,
+                "stats": s,
+                "flash": crate::flash::read(std::path::Path::new("/")),
+            })),
             Err(e) => err(500, &e.to_string()),
         },
         ("GET", "/v1/export") => {

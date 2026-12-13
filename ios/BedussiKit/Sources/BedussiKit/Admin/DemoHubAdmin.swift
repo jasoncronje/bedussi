@@ -51,6 +51,10 @@ public actor DemoHubAdmin: HubAdmin {
     public func storage() async throws -> HubStorage {
         HubStorage(retentionDays: 30, stats: .init(
             buckets: 155_520, oldest: Date.now.addingTimeInterval(-18 * 86_400), newest: .now, fileBytes: 37_400_000
+        ), flash: .init(
+            device: "mmcblk0", name: "PJ3032", maker: "Kingston", made: "2024-03", sizeBytes: 10_418_651_136,
+            lifeA: 1, lifeB: 3, preEol: 1, wearStep: 3, level: .good,
+            writtenBytes: 783_437_824, uptimeSecs: 190_987, writesPerDay: 354_000_000
         ))
     }
 

@@ -9,6 +9,7 @@ import { ActivityIndicator, RefreshControl, StyleSheet, View } from 'react-nativ
 
 import { Dialog } from '@/components/Dialog';
 import { Panel } from '@/components/Glass';
+import { FlashRow } from '@/components/hub/FlashRow';
 import { byteCount, dayMonthTime, duration, timeWithSeconds } from '@/components/hub/format';
 import { channelNames, isDev, isNightly, parseVersion, versionCore, type AvailableRelease } from '@/components/hub/release';
 import { systemGreen, UpdatePanel } from '@/components/hub/UpdatePanel';
@@ -156,8 +157,14 @@ export default function HubScreen() {
           <Row title="Bed controller" subtitle={frankDetail} showsLine={false} trailing={<T>{frankStatus}</T>} />
           <Row title="Clock" subtitle={clockDetail} trailing={<T style={tabular}>{clockStatus}</T>} />
           {storage ? <Row title="Storage" subtitle={storageDetail} trailing={<T style={tabular}>{byteCount(storage.stats.fileBytes)}</T>} /> : null}
+          {storage?.flash ? <FlashRow flash={storage.flash} /> : null}
           {model.logs ? <Row title="Running since" trailing={<T style={tabular}>{dayMonthTime(new Date(model.logs.startedMs))}</T>} /> : null}
         </Panel>
+        {storage?.flash && storage.flash.level !== 'good' ? (
+          <T variant="footnote" tone="dim" style={styles.footer}>
+            Worn flash can fail without warning. Export your data now and then.
+          </T>
+        ) : null}
 
         <LoggerChecks />
 

@@ -518,6 +518,30 @@ export interface PresenceLabelsQuery {
 export interface StorageReply {
   retentionDays: number;
   stats: { buckets: number; oldestMs: UnixMs | null; newestMs: UnixMs | null; fileBytes: number };
+  /** How worn the hub's eMMC is. Null where no chip reports it; absent on hubs before 0.4. */
+  flash?: FlashHealth | null;
+}
+
+/** The eMMC's own wear gauges (docs/API.md, `GET /v1/storage`). */
+export interface FlashHealth {
+  device: string;
+  name: string | null;
+  maker: string | null;
+  /** Month made, `YYYY-MM`. */
+  made: string | null;
+  sizeBytes: number;
+  /** 10% steps: 1..10 used up to that many tenths of rated life, 11 past it. */
+  lifeA: number | null;
+  lifeB: number | null;
+  /** Spare blocks: 1 normal, 2 warning, 3 urgent. */
+  preEol: number | null;
+  /** The worse of lifeA and lifeB. */
+  wearStep: number | null;
+  level: 'good' | 'aging' | 'worn';
+  /** Since the hub booted. */
+  writtenBytes: number;
+  uptimeSecs: number;
+  writesPerDay: number | null;
 }
 
 // MARK: Sessions and metrics

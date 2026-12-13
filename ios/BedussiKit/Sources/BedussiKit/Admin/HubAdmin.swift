@@ -115,9 +115,82 @@ public struct HubStorage: Decodable, Equatable, Sendable {
         }
     }
 
-    public init(retentionDays: Int, stats: Stats) {
+    /// How worn the hub's eMMC is. Nil where no chip reports it, and on
+    /// hubs before 0.4.
+    public var flash: Flash?
+
+    /// The eMMC's own wear gauges (docs/API.md, `GET /v1/storage`).
+    public struct Flash: Decodable, Equatable, Sendable {
+        public enum Level: String, Decodable, Sendable {
+            case good, aging, worn
+        }
+
+        public var device: String
+        public var name: String?
+        public var maker: String?
+        /// Month made, `YYYY-MM`.
+        public var made: String?
+        public var sizeBytes: Int64
+        /// 10% steps: 1...10 used up to that many tenths of rated life, 11 past it.
+        public var lifeA: Int?
+        public var lifeB: Int?
+        /// Spare blocks: 1 normal, 2 warning, 3 urgent.
+        public var preEol: Int?
+        /// The worse of `lifeA` and `lifeB`.
+        public var wearStep: Int?
+        public var level: Level
+        /// Since the hub booted.
+        public var writtenBytes: Int64
+        public var uptimeSecs: Int64
+        public var writesPerDay: Int64?
+
+        public init(
+            device: String, name: String? = nil, maker: String? = nil, made: String? = nil, sizeBytes: Int64,
+            lifeA: Int?, lifeB: Int?, preEol: Int?, wearStep: Int?, level: Level,
+            writtenBytes: Int64, uptimeSecs: Int64, writesPerDay: Int64?
+        ) {
+            self.device = device
+            self.name = name
+            self.maker = maker
+            self.made = made
+            self.sizeBytes = sizeBytes
+            self.lifeA = lifeA
+            self.lifeB = lifeB
+            self.preEol = preEol
+            self.wearStep = wearStep
+            self.level = level
+            self.writtenBytes = writtenBytes
+            self.uptimeSecs = uptimeSecs
+            self.writesPerDay = writesPerDay
+        }
+
+        /// "10–20% used", "Past rated life".
+        public var wearText: String {
+            guard let step = wearStep, step > 0 else { return "–" }
+            if step >= 11 { return "Past rated life" }
+            return "\((step - 1) * 10)–\(step * 10)% used"
+        }
+
+        /// Spare blocks, then the write rate.
+        public var detail: String {
+            let spare: String? = switch preEol {
+            case 3: "Spare blocks nearly gone"
+            case 2: "Spare blocks running low"
+            case 1: "Spare blocks normal"
+            default: nil
+            }
+            let writes = writesPerDay.map { "\($0.formatted(.byteCount(style: .file))) a day" }
+            return [spare, writes].compactMap { $0 }.joined(separator: " · ")
+        }
+
+        /// How full the bar is, 0...1.
+        public var fraction: Double { Double(min(wearStep ?? 0, 10)) / 10 }
+    }
+
+    public init(retentionDays: Int, stats: Stats, flash: Flash? = nil) {
         self.retentionDays = retentionDays
         self.stats = stats
+        self.flash = flash
     }
 }
 

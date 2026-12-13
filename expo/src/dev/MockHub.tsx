@@ -406,7 +406,25 @@ function mockClient(onBedMode: (setting: BedModeSetting, inUse: BedMode) => void
       bytes.set(Array.from('SQLite format 3\0', (c) => c.charCodeAt(0)));
       return new Response(bytes, { headers: { 'Content-Type': 'application/vnd.sqlite3' } });
     },
-    storage: async () => ({ retentionDays: 30, stats: { buckets: 2600, oldestMs: now - 30 * 86400000, newestMs: now, fileBytes: 48_000_000 } }),
+    storage: async () => ({
+      retentionDays: 30,
+      stats: { buckets: 2600, oldestMs: now - 30 * 86400000, newestMs: now, fileBytes: 48_000_000 },
+      flash: {
+        device: 'mmcblk0',
+        name: 'PJ3032',
+        maker: 'Kingston',
+        made: '2024-03',
+        sizeBytes: 10_418_651_136,
+        lifeA: 1,
+        lifeB: 3,
+        preEol: 1,
+        wearStep: 3,
+        level: 'good' as const,
+        writtenBytes: 783_437_824,
+        uptimeSecs: 190_987,
+        writesPerDay: 354_000_000,
+      },
+    }),
     createPairingCode: async () => ({ code: '0123456789abcdef0123456789abcdef', shortCode: '482913', expiresMs: now + 10 * 60000, url: 'bedussi://pair?demo=1' }),
     restart: async () => ({ restarting: true, inSeconds: 3 }),
     eightSleepImports: async () => ({ profiles: {} }),
