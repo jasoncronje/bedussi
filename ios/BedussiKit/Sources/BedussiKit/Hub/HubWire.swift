@@ -154,6 +154,7 @@ struct WireState: Decodable, Equatable {
         var id: String
         var isNap: Bool?
         var profileId: UUID?
+        var sides: [BedussiKit.Side]?
         var startedAtMs: Double?
         var ringingUntilMs: Double?
         var snoozedUntilMs: Double?
@@ -201,7 +202,7 @@ struct WireState: Decodable, Equatable {
 extension WireState {
     /// Nap alarms have a temporary ID. The hub supplies their owner directly.
     static func activeAlarms(_ alarms: [Alarm], in profiles: [Profile]) -> [ActiveAlarm] {
-        alarms.compactMap { alarm in
+        alarms.compactMap { alarm -> ActiveAlarm? in
             guard let id = UUID(uuidString: alarm.id) else { return nil }
             let isNap = alarm.isNap == true
             let owner = isNap
@@ -211,8 +212,14 @@ extension WireState {
             let date = { (ms: Double) in Date(timeIntervalSince1970: ms / 1000) }
             let snoozed = alarm.snoozedUntilMs.map(date)
             let started = alarm.startedAtMs.map(date) ?? snoozed ?? .now
+            let zone: Zone? = switch alarm.sides ?? [] {
+            case [.left]: .left
+            case [.right]: .right
+            case [.left, .right], [.right, .left]: .both
+            default: nil
+            }
             return ActiveAlarm(id: id, profileID: profile.id, startedAt: started, snoozedUntil: snoozed,
-                               ringsUntil: alarm.ringingUntilMs.map(date), isNap: isNap)
+                               ringsUntil: alarm.ringingUntilMs.map(date), isNap: isNap, zone: zone)
         }
     }
 }

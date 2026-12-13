@@ -38,7 +38,8 @@ function Ringing({ state, active }: { state: HubState; active: ActiveAlarm }) {
   const profile = state.profiles.find((p) => alarmBelongsTo(active, p));
   const alarm = profile?.alarms.find((a) => a.id.toLowerCase() === active.id.toLowerCase());
   const heading = active.isNap ? 'Nap over' : alarm ? `Alarm · ${timeText(alarm.time.minutes)}` : 'Alarm';
-  const who = profile ? `${profile.name} · ringing on ${zonePhrase(profile.zone)}` : 'Ringing on the bed';
+  const zone = active.sides?.length === 1 ? active.sides[0] : profile?.zone;
+  const who = profile ? `${profile.name} · ringing on ${zonePhrase(zone)}` : 'Ringing on the bed';
   const sound = alarm?.soundID ? (soundName(state, alarm.soundID) ?? alarm.soundID) : null;
   const vibrates = alarm?.vibrates ?? true;
   const what = !alarm ? null : vibrates && sound ? `Vibration and ${sound}` : vibrates ? 'Vibration' : sound;

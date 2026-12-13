@@ -51,7 +51,9 @@ impl SideProgress {
         p.alarms.iter().any(|alarm| {
             let Some(&fire) = self.warmed.get(&alarm.id) else { return false };
             // A profile edit can reach disk before the runtime checkpoint.
-            alarm.warmup_started(now, fire) && !self.skips(alarm, fire) && alarm.next_fire(now - 1, tz) == Some(fire)
+            alarm.warmup_started(now, fire)
+                && !self.skips(alarm, fire)
+                && alarm.next_fire(fire.saturating_sub(1), tz) == Some(fire)
         })
     }
 
@@ -144,7 +146,7 @@ impl Progress {
         self.handled.retain(|w| w.fire <= last);
     }
 
-    pub(super) fn prune(&mut self, now: i64) {
+    pub(super) fn prune(&mut self, now: i64, alarms_from: i64) {
         self.handled.retain(|w| w.fire > now - RING_MS);
         self.clear_until_ms = self.clear_until_ms.filter(|&end| end > now);
         for side in &mut self.sides {
@@ -156,7 +158,9 @@ impl Progress {
                 side.off_night = None;
             }
             side.skipped.retain(|_, fire| *fire > now - RING_MS);
-            side.warmed.retain(|_, fire| *fire >= now);
+            // Night phases run first. Keep the heat until run_alarms handles
+            // this tick's entire interval, even if the tick is slightly late.
+            side.warmed.retain(|_, fire| *fire > alarms_from);
         }
     }
 

@@ -68,7 +68,9 @@ impl Scheduler {
         let mut changed = false;
         for i in 0..self.stored.profiles.len() {
             let p = &mut self.stored.profiles[i];
-            let Some(end) = p.nap_end().filter(|&end| now >= end) else { continue };
+            let Some(end) = p.nap_end().filter(|&end| now >= end) else {
+                continue;
+            };
             let sides = p.nap_sides();
             p.clear_nap();
             changed = true;
@@ -76,7 +78,10 @@ impl Scheduler {
                 continue;
             }
             let p = &self.stored.profiles[i];
-            let night = self.tz.as_ref().is_some_and(|tz| p.target(now, tz, &self.stored).is_some());
+            let night = self
+                .tz
+                .as_ref()
+                .is_some_and(|tz| p.target(now, tz, &self.stored).is_some());
             let until = end.saturating_add(RING_MS);
             if now >= until {
                 continue;
@@ -91,7 +96,11 @@ impl Scheduler {
             for &side in sides {
                 let index = side_index(side);
                 if !night && self.cool_fast_until[index].is_none() && out[index].is_none() {
-                    out[index] = Some(Effect { side, level: None, seconds: 0 });
+                    out[index] = Some(Effect {
+                        side,
+                        level: None,
+                        seconds: 0,
+                    });
                 }
                 let buzz = Buzz {
                     side,
@@ -172,7 +181,11 @@ mod tests {
                     s.save_profile(alex("left"), LIMITS).unwrap();
                 }
             }
-            let now = if action == "stale" { at(8, 14, 50) } else { at(8, 14, 20) };
+            let now = if action == "stale" {
+                at(8, 14, 50)
+            } else {
+                at(8, 14, 20)
+            };
             assert!(s.tick(now, LIMITS).0.is_empty(), "{action}");
             assert!(s.take_buzzes().is_empty(), "{action}");
             assert!(s.view().alarms.is_empty(), "{action}");

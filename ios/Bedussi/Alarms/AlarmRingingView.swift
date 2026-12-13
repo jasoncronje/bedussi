@@ -64,7 +64,7 @@ struct AlarmRingingView: View {
 
     private var whoAndWhere: String {
         guard let profile else { return "Ringing on the bed" }
-        return "\(profile.name) · ringing on \(profile.zone.phrase)"
+        return "\(profile.name) · ringing on \((active.zone ?? profile.zone).phrase)"
     }
 
     /// "Vibration and Chimes", from the alarm's settings and the hub's sound names.

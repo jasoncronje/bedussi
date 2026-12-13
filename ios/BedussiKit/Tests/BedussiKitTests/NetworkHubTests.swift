@@ -118,7 +118,7 @@ import Testing
         try HubJSON.decoder.decode(WireState.self, from: Data(json.utf8)).apply(to: &snapshot)
         #expect(snapshot.activeAlarms == [ActiveAlarm(
             id: alarm.id, profileID: profile.id, startedAt: Date(timeIntervalSince1970: 1_796_853_600),
-            ringsUntil: Date(timeIntervalSince1970: 1_796_853_780)
+            ringsUntil: Date(timeIntervalSince1970: 1_796_853_780), zone: .left
         )])
         let snoozedJSON = #"{"alarms":[{"id":"\#(id)","sides":["left"],"startedAtMs":null,"ringingUntilMs":null,"snoozedUntilMs":1796854000000}]}"#
         try HubJSON.decoder.decode(WireState.self, from: Data(snoozedJSON.utf8)).apply(to: &snapshot)
@@ -135,11 +135,12 @@ import Testing
         let id = UUID()
         let ringing = """
         {"alarms":[{"id":"\(id.uuidString.lowercased())","isNap":true,"profileId":"\(owner.uuidString.lowercased())",
-        "startedAtMs":1796853600000,"ringingUntilMs":1796855400000,"snoozedUntilMs":null}]}
+        "sides":["right"],"startedAtMs":1796853600000,"ringingUntilMs":1796855400000,"snoozedUntilMs":null}]}
         """
         try HubJSON.decoder.decode(WireState.self, from: Data(ringing.utf8)).apply(to: &snapshot)
         let nap = try #require(snapshot.activeAlarms.first)
         #expect(nap.id == id && nap.profileID == owner && nap.isNap && nap.isRinging)
+        #expect(nap.zone == .right)
         #expect(WireCommand(.snoozeAlarm(id: nap.id))?.alarmId == id.uuidString)
 
         let snoozed = """

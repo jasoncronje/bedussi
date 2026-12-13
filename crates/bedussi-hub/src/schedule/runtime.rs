@@ -423,6 +423,22 @@ mod tests {
     }
 
     #[test]
+    fn off_then_on_during_a_shared_nap_keeps_the_new_session() {
+        let start = at(8, 14, 0);
+        let (mut s, dir) = hub("nap-off-on", "both", start);
+        s.start_nap("A1", 30, start).unwrap();
+        s.turned_off(Zone::Left, at(8, 14, 5));
+        s.manual(Zone::Left);
+        s.turned_on(Zone::Left, at(8, 14, 10));
+        s.save_runtime(at(8, 14, 10));
+        let mut s = restart(&dir, BOOT, at(8, 14, 15));
+        assert!(step(&mut s, at(8, 14, 15)).is_empty());
+        assert_eq!(step(&mut s, at(8, 14, 30)), [Effect { side: Side::Right, level: None, seconds: 0 }]);
+        assert_eq!(s.view().alarms[0].sides, ["right"]);
+        assert_eq!(s.take_buzzes().iter().map(|b| b.side).collect::<Vec<_>>(), [Side::Right]);
+    }
+
+    #[test]
     fn nap_wake_keeps_its_id_and_remaining_side_across_reboots() {
         let start = at(8, 14, 0);
         let (mut s, dir) = hub("nap-reboot", "both", start);
@@ -921,6 +937,23 @@ mod tests {
         assert_eq!(retry[0].seconds, 25 * 60);
         let mut s = restart(&dir, BOOT, at(8, 7, 10));
         assert!(minute(&mut s, at(8, 7, 10), frank(false, 27)).is_empty());
+    }
+
+    #[test]
+    fn dawn_on_a_late_tick_preserves_one_time_alarm_heat_and_shutoff() {
+        let (mut s, dir) = hub("late-dawn", "left", at(8, 6, 39));
+        let mut p = alex("left");
+        p.alarms[0].weekdays.clear();
+        p.night.dawn_after_minutes = 480;
+        s.save_profile(p, LIMITS).unwrap();
+        assert_eq!(step(&mut s, at(8, 6, 40))[0].level, Some(30));
+        let fire = at(8, 7, 0);
+        step(&mut s, fire - 500);
+        let mut s = restart(&dir, BOOT, fire + 500);
+        assert!(step(&mut s, fire + 500).is_empty());
+        assert_eq!(s.take_buzzes().len(), 1);
+        assert!(step(&mut s, at(8, 7, 29)).is_empty());
+        assert_eq!(step(&mut s, at(8, 7, 30)), [Effect { side: Side::Left, level: None, seconds: 0 }]);
     }
 
     #[test]

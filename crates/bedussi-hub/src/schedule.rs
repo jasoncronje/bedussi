@@ -1534,7 +1534,7 @@ impl Scheduler {
         // After a restart, alarms due while the hub was down ring late.
         let recovery = self.book.catch_up_from.take();
         let alarms_from = recovery.map_or(last, |c| c.min(last).max(now - RING_MS));
-        self.wakes.prune(now);
+        self.wakes.prune(now, alarms_from);
         let mut out = std::mem::take(&mut self.pending).map(|pending| self.retry_effect(pending?, now));
         // Replace even a failed warm-up with Off. A newer manual command
         // already removed the watch, and run_watch clears it on Off.
