@@ -78,6 +78,8 @@ pub struct Report {
 /// What the schedule last had frank do with a side that it left on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Watch {
+    /// The alarm can finish before its standalone heating timer does.
+    pub(super) standalone_profile: Option<String>,
     /// None: on at whatever level the side has (a nap).
     pub(super) level: Option<i32>,
     /// frank was told to run the side until here (Unix ms).
@@ -93,6 +95,7 @@ pub(super) struct Watch {
 impl Watch {
     pub(super) fn new(level: Option<i32>, until: i64, now: i64) -> Watch {
         Watch {
+            standalone_profile: None,
             level,
             until,
             next_ms: now + SETTLE_MS,
@@ -120,6 +123,7 @@ impl Scheduler {
     /// The schedule had frank do `e`: that is what its side is checked
     /// against from now on. An off ends the check.
     pub(super) fn watch_effect(&mut self, e: &Effect, now: i64) {
+        let scheduled = self.scheduled_seconds(self.owner(e.side), e.side, now).is_some();
         let slot = &mut self.watcher.sides[side_index(e.side)];
         if e.seconds == 0 {
             *slot = None;
@@ -130,6 +134,7 @@ impl Scheduler {
         let level = e.level.or_else(|| slot.as_ref().and_then(|w| w.level));
         if let Some(w) = slot
             && w.level == level
+            && (w.standalone_profile.is_none() || !scheduled)
             && (w.until - until).abs() <= SAME_END_MS
         {
             return;
@@ -165,7 +170,10 @@ impl Scheduler {
             }
             let Some(w) = &mut self.watcher.sides[i] else { continue };
             if w.until - now < END_MARGIN_MS {
-                self.watcher.sides[i] = None;
+                // Stop comparing, but keep ownership until Away can no longer cancel heat.
+                if w.standalone_profile.is_none() || w.until <= now {
+                    self.watcher.sides[i] = None;
+                }
                 continue;
             }
             let Some(report) = self.watcher.report.filter(|_| !priming) else {
