@@ -731,6 +731,8 @@ pub struct Scheduler {
     path: Option<PathBuf>,
     /// A manual change holds until the scheduled phase or its level changes.
     applied: HashMap<String, (Phase, i32)>,
+    /// Owners at the last tick. Several edits can swap sides between ticks.
+    tick_owners: [Option<String>; 2],
     wakes: wakes::Progress,
     cool_fast_until: [Option<i64>; 2],
     /// Target before the first cooling command, retained across extensions.
@@ -800,6 +802,7 @@ impl Scheduler {
             tz,
             path: None,
             applied: HashMap::new(),
+            tick_owners: [None, None],
             wakes: wakes::Progress::default(),
             cool_fast_until: [None; 2],
             before_cooling: [None; 2],
@@ -1063,7 +1066,7 @@ impl Scheduler {
         self.write_schedule(&next)?;
         // Old indices stay valid until all runtime changes are complete.
         for i in changed {
-            self.profile_changed(i, Some(&next.profiles[i]));
+            self.profile_changed(i, Some(&next.profiles[i]), confirmed.is_some());
         }
         self.stored = next;
         self.book.invalidate();
@@ -1076,13 +1079,13 @@ impl Scheduler {
         let p = next.profiles.remove(i);
         next.night_ends.retain(|e| e.profile_id != p.id);
         self.write_schedule(&next)?;
-        self.profile_changed(i, None);
+        self.profile_changed(i, None, false);
         self.stored = next;
         self.book.invalidate();
         Ok(())
     }
 
-    fn profile_changed(&mut self, i: usize, new: Option<&Profile>) {
+    fn profile_changed(&mut self, i: usize, new: Option<&Profile>, claim: bool) {
         let old = &self.stored.profiles[i];
         if !new.is_some_and(|p| p.is_running() && old.is_running() && p.zone == old.zone) {
             self.cancel_nap_wake(i, self.last_ms);
@@ -1091,10 +1094,15 @@ impl Scheduler {
         self.wakes.profile_changed(old, new, &mut self.snoozes);
         if new.is_none_or(|p| p.is_paused) {
             self.applied.remove(&old.id);
-        }
-        if new.is_none_or(|p| p.is_paused || p.zone != old.zone) {
-            for &side in old.zone.sides() {
-                self.unwatch(side);
+            // A plain pause or deletion leaves the bed as it is. A claim
+            // needs the old watch until we know which sides are vacant.
+            if !claim {
+                for &side in old.zone.sides() {
+                    let i = side_index(side);
+                    if self.tick_owners[i].as_ref() == Some(&old.id) && self.cool_fast_until[i].is_none() {
+                        self.watcher.sides[i] = None;
+                    }
+                }
             }
         }
     }
@@ -1189,6 +1197,8 @@ impl Scheduler {
             .map(|&side| Effect { side, level: None, seconds: self.on_seconds(Some(p), side, now) })
             .collect();
         for e in &effects {
+            // A new nap supersedes any failed command for the previous sleeper.
+            self.pending[side_index(e.side)] = None;
             self.watch_effect(e, now);
         }
         Ok(effects)
@@ -1631,6 +1641,26 @@ impl Scheduler {
         (effect.seconds > 0).then_some(effect)
     }
 
+    /// Resolve the final owners before retrying old commands. A manual
+    /// change clears the watch, and Cool fast belongs to the physical side.
+    fn transfer_sides(&mut self, now: i64) -> [bool; 2] {
+        Side::BOTH.map(|side| {
+            let i = side_index(side);
+            let owner = self.owner(side);
+            if owner.map(|p| &p.id) == self.tick_owners[i].as_ref() {
+                return false;
+            }
+            let nap = owner.is_some_and(|p| p.nap_end_on(side).is_some());
+            self.tick_owners[i] = owner.map(|p| p.id.clone());
+            if !nap && self.cool_fast_until[i].is_none() {
+                let watched = self.watcher.sides[i].take().is_some_and(|w| w.until > now);
+                self.pending[i] = (watched && self.tick_owners[i].is_none())
+                    .then_some(Effect { side, level: None, seconds: 0 });
+            }
+            true
+        })
+    }
+
     /// Moves the schedule to `now`. Returns what frank should do, at most
     /// one effect per side (the last one wins). Call about once a second.
     pub fn tick(&mut self, now: i64, limits: (i32, i32)) -> (Vec<Effect>, bool) {
@@ -1643,6 +1673,7 @@ impl Scheduler {
         let recovery = self.book.catch_up_from.take();
         let alarms_from = recovery.map_or(last, |c| c.min(last).max(now - RING_MS));
         self.wakes.prune(now, alarms_from);
+        let transferred = self.transfer_sides(now);
         let mut out = std::mem::take(&mut self.pending).map(|pending| self.retry_effect(pending?, now));
         // Replace even a failed warm-up with Off. A newer manual command
         // already removed the watch, and run_watch clears it on Off.
@@ -1668,7 +1699,7 @@ impl Scheduler {
         }
         changed |= self.run_cool_fast(now, limits, &mut out);
         if let Some(tz) = tz {
-            self.run_nights(now, &tz, limits, &mut out);
+            self.run_nights(now, &tz, limits, transferred, &mut out);
             consumed_alarm = self.run_alarms(alarms_from, now, &tz, limits, &mut out);
             self.run_bedtimes(last, now, &tz);
             // A stale alarm checkpoint does not authorize a late bedtime sound.
@@ -1810,19 +1841,29 @@ impl Scheduler {
         changed
     }
 
-    fn run_nights(&mut self, now: i64, tz: &TimeZone, limits: (i32, i32), out: &mut [Option<Effect>; 2]) {
+    fn run_nights(
+        &mut self,
+        now: i64,
+        tz: &TimeZone,
+        limits: (i32, i32),
+        transferred: [bool; 2],
+        out: &mut [Option<Effect>; 2],
+    ) {
         for p in self.stored.profiles.iter().filter(|p| !p.is_paused) {
             let wanted = if p.is_away { None } else { p.target(now, tz, &self.stored) };
             let before = self.applied.get(&p.id).copied();
-            if wanted == before {
-                continue;
+            if wanted != before {
+                match wanted {
+                    Some(target) => self.applied.insert(p.id.clone(), target),
+                    None => self.applied.remove(&p.id),
+                };
             }
-            match wanted {
-                Some(target) => self.applied.insert(p.id.clone(), target),
-                None => self.applied.remove(&p.id),
-            };
             for &side in p.zone.sides() {
-                if self.cool_fast_until[side_index(side)].is_some() {
+                let i = side_index(side);
+                // A new side needs the current phase even at the same level.
+                // An ending night can only turn off a side it already had.
+                let needs_update = if transferred[i] { wanted.is_some() } else { wanted != before };
+                if !needs_update || self.cool_fast_until[i].is_some() {
                     continue;
                 }
                 if wanted.is_some() {
@@ -2120,6 +2161,89 @@ pub(crate) mod tests {
     fn paused(mut p: Profile) -> Profile {
         p.is_paused = true;
         p
+    }
+
+    #[test]
+    fn shared_night_transfers_only_the_changed_side() {
+        let now = at(7, 23, 0);
+        let mut s = scheduler(now);
+        s.save_profile(alex("right"), LIMITS).unwrap();
+        s.tick(now, LIMITS);
+        s.manual(Zone::Right);
+        s.save_profile(alex("both"), LIMITS).unwrap();
+        assert_eq!(s.tick(now + MINUTE_MS, LIMITS).0, [on(Side::Left, -20, 509 * 60)]);
+        s.save_profile(alex("left"), LIMITS).unwrap();
+        assert!(s.tick(now + 2 * MINUTE_MS, LIMITS).0.is_empty());
+        s.save_profile(alex("both"), LIMITS).unwrap();
+        assert_eq!(s.tick(now + 3 * MINUTE_MS, LIMITS).0, [on(Side::Right, -20, 507 * 60)]);
+        s.save_profile(alex("right"), LIMITS).unwrap();
+        assert_eq!(s.tick(now + 4 * MINUTE_MS, LIMITS).0, [off(Side::Left)]);
+    }
+
+    #[test]
+    fn a_failed_release_cannot_stop_the_next_sleepers_nap() {
+        let now = at(7, 23, 0);
+        let mut s = scheduler(now);
+        s.save_profile(alex("left"), LIMITS).unwrap();
+        s.tick(now, LIMITS);
+        s.save_profile(alex("right"), LIMITS).unwrap();
+        let effects = s.tick(now + MINUTE_MS, LIMITS).0;
+        assert_eq!(effects[0], off(Side::Left));
+        s.failed(&effects[..1]);
+        let mut partner = sam("left");
+        partner.routines = Some(vec![]);
+        s.save_profile(partner, LIMITS).unwrap();
+        s.start_nap("B2", 20, now + MINUTE_MS).unwrap();
+        assert!(s.tick(now + MINUTE_MS + 1000, LIMITS).0.is_empty());
+        assert!(s.watcher.sides[0].is_some());
+    }
+
+    #[test]
+    fn moving_during_cool_fast_leaves_the_override_on_its_side() {
+        let now = at(7, 23, 0);
+        let mut s = scheduler(now);
+        s.save_profile(alex("right"), LIMITS).unwrap();
+        s.tick(now, LIMITS);
+        s.cool_fast(Zone::Right, 20, now, LIMITS);
+        s.save_profile(alex("left"), LIMITS).unwrap();
+        assert_eq!(s.tick(now + MINUTE_MS, LIMITS).0, [on(Side::Left, -20, 509 * 60)]);
+        assert_eq!(s.tick(now + 20 * MINUTE_MS, LIMITS).0, [off(Side::Right)]);
+    }
+
+    #[test]
+    fn a_claim_and_swap_supersede_old_retries() {
+        let now = at(7, 23, 0);
+        let mut s = scheduler(now);
+        s.save_profile(alex("left"), LIMITS).unwrap();
+        let mut partner = sam("right");
+        partner.night.night_level = 15;
+        s.save_profile(partner.clone(), LIMITS).unwrap();
+        let first = s.tick(now, LIMITS).0;
+        s.failed(&first);
+        let owners = [ProfileConflict { id: partner.id.clone(), revision: partner.revision() }];
+        s.claim_profile(alex("right"), &owners, LIMITS).unwrap();
+        partner.zone = Zone::Left;
+        s.save_profile(partner, LIMITS).unwrap();
+        assert_eq!(s.tick(now + MINUTE_MS, LIMITS).0, [
+            on(Side::Left, 15, 509 * 60),
+            on(Side::Right, -20, 509 * 60),
+        ]);
+        assert!(s.tick(now + MINUTE_MS + 1000, LIMITS).0.is_empty());
+    }
+
+    #[test]
+    fn a_claim_releases_the_unused_half_and_manual_control_cancels_the_retry() {
+        let now = at(7, 23, 0);
+        let mut s = scheduler(now);
+        s.save_profile(alex("both"), LIMITS).unwrap();
+        s.tick(now, LIMITS);
+        let owners = [ProfileConflict { id: "A1".into(), revision: alex("both").revision() }];
+        s.claim_profile(sam("left"), &owners, LIMITS).unwrap();
+        let effects = s.tick(now + MINUTE_MS, LIMITS).0;
+        assert_eq!(effects, [on(Side::Left, -20, 509 * 60), off(Side::Right)]);
+        s.failed(&effects);
+        s.manual(Zone::Both);
+        assert!(s.tick(now + MINUTE_MS + 1000, LIMITS).0.is_empty());
     }
 
     #[test]

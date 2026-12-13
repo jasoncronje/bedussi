@@ -74,6 +74,9 @@ struct State {
     /// Profile id → the level its night last applied.
     #[serde(default)]
     applied: BTreeMap<String, i32>,
+    /// Missing in older checkpoints, which assumed the current assignments.
+    #[serde(default)]
+    tick_owners: Option<[Option<String>; 2]>,
     /// Keep the numeric applied map readable by older hubs.
     #[serde(default)]
     applied_phases: BTreeMap<String, Phase>,
@@ -212,6 +215,7 @@ impl Scheduler {
             .collect();
         State {
             applied: self.applied.iter().map(|(id, &(_, level))| (id.clone(), level)).collect(),
+            tick_owners: Some(self.tick_owners.clone()),
             applied_phases: self.applied.iter().map(|(id, &(phase, _))| (id.clone(), phase)).collect(),
             warmups: BTreeMap::new(),
             wakes: self.wakes.clone(),
@@ -293,6 +297,7 @@ impl Scheduler {
         // A quiet night can leave a checkpoint hours old. Clamp the search
         // at the first trusted tick, independently of checkpoint age.
         self.book.catch_up_from = saved.last_tick_ms;
+        self.tick_owners = st.tick_owners.unwrap_or_else(|| Side::BOTH.map(|side| self.owner(side).map(|p| p.id.clone())));
         self.wakes = st.wakes;
         if let Some(tz) = &self.tz
             && self.wakes.finish_consumed(&mut self.stored, tz)
@@ -433,6 +438,36 @@ mod tests {
         let (effects, _) = s.tick(now, LIMITS);
         s.save_runtime(now);
         effects
+    }
+
+    #[test]
+    fn a_running_night_moves_across_schedule_and_runtime_writes() {
+        let start = at(7, 23, 0);
+        let now = at(7, 23, 1);
+        for checkpoint in [false, true] {
+            let (mut s, dir) = hub("night-transfer", "left", start);
+            assert_eq!(step(&mut s, start)[0].level, Some(-20));
+            s.save_profile(alex("right"), LIMITS).unwrap();
+            // A crash can also fall between schedule.json and the API checkpoint.
+            if checkpoint {
+                s.save_runtime(now);
+            }
+            let mut s = restart(&dir, BOOT, now);
+            let effects = s.tick(now, LIMITS).0;
+            assert_eq!(effects, [
+                Effect { side: Side::Left, level: None, seconds: 0 },
+                Effect { side: Side::Right, level: Some(-20), seconds: 509 * 60 },
+            ]);
+            s.failed(&effects);
+            s.save_runtime(now);
+            let mut s = restart(&dir, BOOT, now + 1000);
+            assert_eq!(step(&mut s, now + 1000), effects);
+            let mut s = restart(&dir, BOOT, now + 2000);
+            assert!(step(&mut s, now + 2000).is_empty());
+            assert!(s.watcher.sides[0].is_none());
+            assert_eq!(s.watcher.sides[1].as_ref().unwrap().level, Some(-20));
+            std::fs::remove_dir_all(dir).unwrap();
+        }
     }
 
     #[test]
