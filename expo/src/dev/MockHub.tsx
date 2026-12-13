@@ -80,9 +80,16 @@ function apply(state: HubState, cmd: HubCommand): HubState {
     case 'setPower':
       for (const s of sides(cmd.zone)) next[s] = { ...state[s], isOn: cmd.isOn };
       break;
+    case 'claimProfile':
     case 'saveProfile': {
-      const exists = state.profiles.some((p) => p.id === cmd.profile.id);
-      next.profiles = exists ? state.profiles.map((p) => (p.id === cmd.profile.id ? cmd.profile : p)) : [...state.profiles, cmd.profile];
+      const owners = cmd.type === 'claimProfile' ? cmd.conflicts : [];
+      const updated = (p: Profile) => ({ ...p, revision: String(Number(p.revision ?? 0) + 1) });
+      next.profiles = state.profiles.map((p) => {
+        if (p.id === cmd.profile.id) return updated(cmd.profile);
+        if (owners.some((owner) => owner.id === p.id)) return updated({ ...p, isPaused: true });
+        return p;
+      });
+      if (!state.profiles.some((p) => p.id === cmd.profile.id)) next.profiles.push(updated(cmd.profile));
       break;
     }
     case 'deleteProfile':

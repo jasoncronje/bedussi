@@ -73,10 +73,12 @@ export default function ProfileEditor() {
 
   /** Active profiles this one would share a side with, while it is on. */
   const blockers = profile.isPaused ? [] : blockersOf(state, profile).filter((p) => p.id !== profile.id);
-  const ids = (list: Profile[]) => list.map((p) => p.id).sort().join();
+  const confirmed = blockers.length === pausing.length && blockers.every((owner) =>
+    pausing.some((p) => p.id === owner.id && p.revision === owner.revision),
+  );
   const isUnchanged = original?.zone === profile.zone && original?.isPaused === profile.isPaused;
-  const isUnsettled = !isUnchanged && blockers.length > 0 && ids(blockers) !== ids(pausing);
-  const hasChosenToPause = blockers.length > 0 && ids(blockers) === ids(pausing);
+  const isUnsettled = !isUnchanged && blockers.length > 0 && !confirmed;
+  const hasChosenToPause = blockers.length > 0 && confirmed;
   const trimmed = profile.name.trim();
   const displayName = trimmed === '' ? 'this profile' : trimmed;
   /** Another profile already called this (trimmed, any case). A name kept
@@ -89,10 +91,9 @@ export default function ProfileEditor() {
       );
 
   const save = async () => {
-    const others = blockers.filter((b) => pausing.some((p) => p.id === b.id));
     setSaving(true);
     setSaveError(null);
-    const error = await claim(profile, others);
+    const error = await claim(profile, hasChosenToPause ? pausing : []);
     setSaving(false);
     if (error) {
       setSaveError(error);

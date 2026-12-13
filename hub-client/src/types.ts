@@ -225,6 +225,8 @@ export interface TapSettings {
  */
 export interface Profile {
   id: string;
+  /** Echo the revision from the snapshot that the user edited. Omit for new profiles. */
+  revision?: string;
   name: string;
   zone: Zone;
   isPaused: boolean;
@@ -441,6 +443,7 @@ export type HubCommand =
   | { type: "setEndel"; enabled: boolean }
   | { type: "coolFast"; zone: Zone; minutes: number }
   | { type: "saveProfile"; profile: Profile }
+  | { type: "claimProfile"; profile: Profile; conflicts: { id: string; revision: string }[] }
   | { type: "deleteProfile"; id: string }
   | { type: "savePreset"; preset: BasePreset }
   | { type: "deletePreset"; id: string }

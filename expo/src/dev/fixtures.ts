@@ -36,6 +36,7 @@ const night = {
 
 export const me: Profile = {
   id: ME_ID,
+  revision: '1',
   name: 'Me',
   zone: 'left',
   isPaused: false,

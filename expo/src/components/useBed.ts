@@ -3,7 +3,7 @@
  * shows, and the store's helpers (send, save, canControl), like BedStore.
  */
 
-import type { HubCommand, HubState, Profile } from '@bedussi/hub-client';
+import { HubHttpError, profileSaveCommand, type HubCommand, type HubState, type Profile } from '@bedussi/hub-client';
 import { useCallback, useState } from 'react';
 
 import { useHub } from '@/hub/context';
@@ -32,16 +32,14 @@ export function useBed() {
   /** Saves a copy of `profile` with `edit` applied. */
   const save = useCallback((p: Profile, edit: (copy: Profile) => Profile) => send({ type: 'saveProfile', profile: edit(p) }), [send]);
 
-  /** Pauses `others`, then saves `profile`, waiting for the hub at each step. Returns an error or null. */
+  /** The hub checks the original revisions before it switches either sleeper. */
   const claim = useCallback(
-    async (p: Profile, others: Profile[]): Promise<string | null> => {
+    async (p: Profile, others: Profile[] = []): Promise<string | null> => {
       try {
-        for (const other of others) {
-          if (!other.isPaused) await hub.send({ type: 'saveProfile', profile: { ...other, isPaused: true } });
-        }
-        await hub.send({ type: 'saveProfile', profile: p });
+        await hub.send(profileSaveCommand(p, others));
         return null;
       } catch (e) {
+        if (e instanceof HubHttpError && e.detail) return e.detail;
         return e instanceof Error ? e.message : String(e);
       }
     },

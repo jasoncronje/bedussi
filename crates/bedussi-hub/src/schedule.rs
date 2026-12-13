@@ -212,6 +212,12 @@ pub struct Profile {
 }
 
 impl Profile {
+    /// Hash the stored profile, including alarm changes made by the scheduler.
+    /// The revision only travels on the wire, never in schedule.json.
+    pub(crate) fn revision(&self) -> String {
+        files::sha256_hex(&serde_json::to_vec(self).expect("profile is JSON"))
+    }
+
     fn is_running(&self) -> bool {
         !self.is_paused && !self.is_away
     }
@@ -862,6 +868,15 @@ impl Scheduler {
             .profiles
             .iter()
             .position(|p| p.id.eq_ignore_ascii_case(id))
+    }
+
+    /// A missing revision can only create a new profile. A deleted profile
+    /// must not reappear when another phone submits an old editor.
+    pub(crate) fn matches_revision(&self, id: &str, expected: Option<&str>) -> bool {
+        match self.index(id) {
+            Some(i) => expected.is_some_and(|token| self.stored.profiles[i].revision() == token),
+            None => expected.is_none(),
+        }
     }
 
     /// The unpaused profile that has `side`.

@@ -1019,6 +1019,9 @@ fn imports_route(app: &App, m: &str, path: &str, query: &str, body: &[u8]) -> Re
 /// Shows the scheduler's state in the API state.
 pub fn publish(shared: &Shared, schedule: &Scheduler) {
     let mut view = schedule.view();
+    for profile in &mut view.profiles {
+        profile.extra.insert("revision".into(), profile.revision().into());
+    }
     #[allow(clippy::cast_possible_wrap)]
     let now = crate::now_ms() as i64;
     view.next_alarms_ms = schedule.next_alarms(now);
@@ -1126,7 +1129,7 @@ fn manual_control(
 /// `POST /v1/commands`. The MQTT bridge sends Home Assistant's commands
 /// here too, so they get the same checks.
 pub fn command(app: &App, body: &[u8]) -> Reply {
-    let cmd: Cmd = match serde_json::from_slice(body) {
+    let mut cmd: Cmd = match serde_json::from_slice(body) {
         Ok(c) => c,
         Err(e) => return err(400, &format!("bad command: {e}")),
     };
@@ -1144,6 +1147,18 @@ pub fn command(app: &App, body: &[u8]) -> Reply {
     // controls the bed.
     let stored = {
         let mut schedule = lock(&app.schedule);
+        // Compare and save under the same lock, even for commands from MQTT.
+        if let Cmd::SaveProfile { profile } = &mut cmd {
+            let revision = profile.extra.remove("revision");
+            let expected = match &revision {
+                Some(serde_json::Value::String(s)) => Some(s.as_str()),
+                None | Some(serde_json::Value::Null) => None,
+                _ => return err(400, "The profile revision must be a string."),
+            };
+            if !schedule.matches_revision(&profile.id, expected) {
+                return err(409, "This profile changed. Reopen it and try again.");
+            }
+        }
         let result = match &cmd {
             Cmd::SaveProfile { profile } => Some(schedule.save_profile((**profile).clone(), limits)),
             Cmd::DeleteProfile { id } => Some(schedule.delete_profile(id)),
@@ -1961,6 +1976,66 @@ pub(crate) mod tests {
         assert_eq!((r.sides[1].is_on, r.sides[1].target_level), (Some(false), Some(27)));
         shared.update(|s| s.set_frank_connected(false));
         assert_eq!(shared.frank_report(), None);
+    }
+
+    #[test]
+    fn stale_saves_cannot_restore_disabled_alarms_or_undo_a_rename() {
+        for disable_first in [true, false] {
+            let a = app(None);
+            let token = paired(&a);
+            let state = || call(&a, "GET", "/v1/state", Some(&token), "").1["profiles"][0].clone();
+            let save = |profile: &serde_json::Value| {
+                let body = json!({"type":"saveProfile","profile":profile});
+                call(&a, "POST", "/v1/commands", Some(&token), &body.to_string()).0
+            };
+            let original = json!(crate::schedule::tests::alex("left"));
+            assert_eq!(save(&original), 200);
+            let mut first = state();
+            let mut second = first.clone();
+            let (disable, rename) = if disable_first { (&mut first, &mut second) } else { (&mut second, &mut first) };
+            disable["alarms"][0]["isEnabled"] = false.into();
+            rename["name"] = "Sam".into();
+            assert_eq!(save(&first), 200);
+            assert_eq!(save(&second), 409);
+            assert_eq!(save(&original), 409);
+            let mut latest = state();
+            assert_eq!(latest["name"], first["name"]);
+            assert_eq!(latest["alarms"], first["alarms"]);
+            assert_ne!(latest["revision"], first["revision"]);
+
+            // The current revision survives restart. Reapply only the intended edit.
+            *lock(&a.schedule) = Scheduler::load(&a.dir, crate::now_ms_i64()).unwrap();
+            latest["name"] = "Sam".into();
+            latest["alarms"][0]["isEnabled"] = false.into();
+            assert_eq!(save(&latest), 200);
+            assert_eq!(state()["alarms"][0]["isEnabled"], false);
+            assert_eq!(state()["name"], "Sam");
+            let deleted = state();
+            assert_eq!(call(&a, "POST", "/v1/commands", Some(&token), r#"{"type":"deleteProfile","id":"A1"}"#).0, 200);
+            assert_eq!(save(&deleted), 409);
+            assert!(state().is_null());
+        }
+    }
+
+    #[test]
+    fn a_consumed_alarm_invalidates_an_open_profile_editor() {
+        let a = app(None);
+        let mut s = lock(&a.schedule);
+        let limits = a.shared.limits();
+        s.set_time_zone("UTC").unwrap();
+        let mut p = crate::schedule::tests::alex("left");
+        p.alarms[0].weekdays.clear();
+        s.save_profile(p, limits).unwrap();
+        let fire = 7 * 60 * 60 * 1000;
+        s.hold(fire - 1000);
+        publish(&a.shared, &s);
+        let mut draft = a.shared.state().schedule.profiles[0].clone();
+        draft.name = "New name".into();
+        s.tick(fire, limits);
+        drop(s);
+        let body = json!({"type":"saveProfile","profile":draft});
+        assert_eq!(json_of(command(&a, &serde_json::to_vec(&body).unwrap())).0, 409);
+        assert!(!lock(&a.schedule).view().profiles[0].alarms[0].is_enabled);
     }
 
     #[test]

@@ -4,7 +4,7 @@
  * pages open inside it, as they do in the sheet's NavigationStack on iOS.
  */
 
-import type { Alarm, HubState, SoundInfo, VibrationPattern, Zone } from '@bedussi/hub-client';
+import type { Alarm, HubState, Profile, SoundInfo, VibrationPattern, Zone } from '@bedussi/hub-client';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
@@ -53,10 +53,20 @@ const capitalized = (id: string) => id.charAt(0).toUpperCase() + id.slice(1);
 
 export default function AlarmEditor() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { state, profile, save } = useBed();
+  const { state, profile } = useBed();
+  if (!state || !profile) return null;
+  return <AlarmForm key={id} id={id} state={state} initialProfile={profile} />;
+}
+
+function AlarmForm({ id, state, initialProfile }: { id: string; state: HubState; initialProfile: Profile }) {
+  // A live update must not give an old alarm draft a newer revision.
+  const [profile] = useState(initialProfile);
+  const { claim } = useBed();
+  const [isSaving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const { unit } = useSettings();
   const { colors } = useTheme();
-  const existing = profile?.alarms.find((a) => a.id === id) ?? null;
+  const existing = profile.alarms.find((a) => a.id === id) ?? null;
   const [alarm, setAlarm] = useState<Alarm>(
     () =>
       existing ?? {
@@ -69,7 +79,7 @@ export default function AlarmEditor() {
         vibrationPattern: 'rise',
         thermalWakeMinutes: 0,
         thermalWakeLevel: 30,
-        soundID: state ? alarmSounds(state)[0]?.id : undefined,
+        soundID: alarmSounds(state)[0]?.id,
       },
   );
   const [page, setPage] = useState<Page>('alarm');
@@ -87,19 +97,18 @@ export default function AlarmEditor() {
     });
     return () => sub.remove();
   }, [page]);
-  if (!state || !profile) return null;
-
-  const isNew = !profile.alarms.some((a) => a.id === alarm.id);
+  const isNew = existing === null;
   const edit = (change: Partial<Alarm>) => setAlarm((a) => ({ ...a, ...change }));
   const dismiss = () => (router.canGoBack() ? router.back() : router.replace('/alarms'));
 
-  const done = () => {
-    save(profile, (p) => ({
-      ...p,
-      alarms: p.alarms.some((a) => a.id === alarm.id) ? p.alarms.map((a) => (a.id === alarm.id ? alarm : a)) : [...p.alarms, alarm],
-    }));
-    dismiss();
+  const saveAlarms = async (alarms: Alarm[]) => {
+    setSaving(true);
+    const error = await claim({ ...profile, alarms });
+    setSaving(false);
+    if (error) setSaveError(error);
+    else dismiss();
   };
+  const done = () => saveAlarms(isNew ? [...profile.alarms, alarm] : profile.alarms.map((a) => (a.id === alarm.id ? alarm : a)));
 
   const soundSummary = () => {
     if (!alarm.soundID) return 'None';
@@ -155,7 +164,8 @@ export default function AlarmEditor() {
   }
 
   return (
-    <SheetScreen title={isNew ? 'New alarm' : 'Alarm'} onCancel={dismiss} confirm={{ title: 'Done', onPress: done }}>
+    <SheetScreen title={isNew ? 'New alarm' : 'Alarm'} onCancel={dismiss} confirm={{ title: 'Done', onPress: done, disabled: isSaving }}>
+      {saveError ? <T variant="subheadline" tone="warm">{saveError}</T> : null}
       <TimeWheel minutes={alarm.time.minutes} onChange={(minutes) => edit({ time: { minutes } })} />
 
       <View style={[styles.weekdays, desk && styles.deskWeekdays]}>
@@ -204,10 +214,7 @@ export default function AlarmEditor() {
           {
             title: 'Delete',
             destructive: true,
-            onPress: () => {
-              save(profile, (p) => ({ ...p, alarms: p.alarms.filter((a) => a.id !== alarm.id) }));
-              dismiss();
-            },
+            onPress: () => saveAlarms(profile.alarms.filter((a) => a.id !== alarm.id)),
           },
           { title: 'Cancel', cancel: true, onPress: () => {} },
         ]}

@@ -7,5 +7,6 @@ export * from "./alarms.js";
 export * from "./errors.js";
 export * from "./events.js";
 export * from "./pairing.js";
+export * from "./profiles.js";
 export * from "./client.js";
 export * from "./watch.js";
