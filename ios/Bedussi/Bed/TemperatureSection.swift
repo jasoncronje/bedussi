@@ -33,43 +33,10 @@ struct TemperatureSection: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                GlassKey(symbol: "minus", label: "Cooler", size: 68) {
-                    step(-1)
-                }
-                Button {
-                    if state.isOn {
-                        isConfirmingOff = true
-                    } else {
-                        setPower(true)
-                    }
-                } label: {
-                    Text(state.isOn ? unit.formatted(level: shown) : "Off")
-                        .font(.numeral(state.isOn ? 112 : 72, weight: .semibold))
-                        .tracking(-3)
-                        .frame(height: 124)
-                        .minimumScaleFactor(0.5)
-                        .lineLimit(1)
-                        .foregroundStyle(state.isOn ? Theme.ink : Theme.dim)
-                        .contentTransition(.numericText(value: Double(shown)))
-                        .animation(.snappy(duration: 0.25), value: shown)
-                        .frame(maxWidth: .infinity)
-                        .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(state.isOn ? "Temperature \(unit.formatted(level: shown))" : "Temperature off")
-                .accessibilityHint(state.isOn ? "Turns the bed off" : "Turns the bed on")
-                .confirmationDialog("Turn the bed off?", isPresented: $isConfirmingOff, titleVisibility: .visible) {
-                    Button("Turn off", role: .destructive) {
-                        setPower(false)
-                    }
-                }
-                GlassKey(symbol: "plus", label: "Warmer", size: 68) {
-                    step(1)
-                }
-            }
-            .disabled(!canControl)
-            .padding(.horizontal, 4)
+            controls
+                .frame(maxWidth: .infinity, minHeight: 124)
+                .disabled(!canControl)
+                .padding(.horizontal, 4)
 
             status
                 .font(.callout.weight(.medium))
@@ -112,6 +79,59 @@ struct TemperatureSection: View {
     }
 
     @ViewBuilder
+    private var controls: some View {
+        if state.isOn {
+            HStack {
+                GlassKey(symbol: "minus", label: "Cooler", size: 68) {
+                    step(-1)
+                }
+                Button {
+                    isConfirmingOff = true
+                } label: {
+                    Text(unit.formatted(level: shown))
+                        .font(.numeral(112, weight: .semibold))
+                        .tracking(-3)
+                        .frame(height: 124)
+                        .minimumScaleFactor(0.5)
+                        .lineLimit(1)
+                        .foregroundStyle(Theme.ink)
+                        .contentTransition(.numericText(value: Double(shown)))
+                        .animation(.snappy(duration: 0.25), value: shown)
+                        .frame(maxWidth: .infinity)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Temperature \(unit.formatted(level: shown))")
+                .accessibilityHint("Turns the bed off")
+                .confirmationDialog("Turn the bed off?", isPresented: $isConfirmingOff, titleVisibility: .visible) {
+                    Button("Turn off", role: .destructive) {
+                        setPower(false)
+                    }
+                }
+                GlassKey(symbol: "plus", label: "Warmer", size: 68) {
+                    step(1)
+                }
+            }
+        } else {
+            Button {
+                setPower(true)
+            } label: {
+                Image(systemName: "power")
+                    .font(.system(size: 40, weight: .medium))
+                    .foregroundStyle(Theme.ink)
+                    .frame(width: 94, height: 94)
+                    .glassEffect(.regular, in: .circle)
+                    .padding(6)
+                    .background(Theme.ink.opacity(0.05), in: Circle())
+                    .overlay(Circle().strokeBorder(Theme.line))
+                    .contentShape(.circle)
+            }
+            .buttonStyle(KeyPressStyle())
+            .accessibilityLabel("Turn the bed on")
+        }
+    }
+
+    @ViewBuilder
     private var status: some View {
         if store.isOffline {
             Text("Hub offline")
@@ -121,17 +141,15 @@ struct TemperatureSection: View {
             Text("Paused")
         } else if profile.isAway {
             Text("Away")
-        } else if !state.isOn {
-            Text("Tap to turn on")
-        } else if let until = state.coolFastUntil {
+        } else if state.isOn, let until = state.coolFastUntil {
             Text("Cool fast · until \(until, format: .dateTime.hour().minute())")
-        } else if state.currentLevel != shown {
+        } else if state.isOn, state.currentLevel != shown {
             let isCooling = state.currentLevel > shown
             Text("\(Text(isCooling ? "Cooling" : "Warming")) · bed at \(unit.formatted(level: state.currentLevel))")
                 .contentTransition(.numericText(value: Double(state.currentLevel)))
                 .animation(.snappy(duration: 0.25), value: state.currentLevel)
         } else {
-            // Reserve the status line when the bed reaches its target.
+            // Keep Tonight in place as power and temperature change.
             Text(verbatim: " ").hidden()
         }
     }
@@ -169,11 +187,6 @@ struct TemperatureSection: View {
     }
 
     private func step(_ direction: Int) {
-        // The first tap from off only turns the side on, at the night's level.
-        guard state.isOn else {
-            setPower(true)
-            return
-        }
         let next = unit.stepped(level: shown, by: direction, limits: limits)
         if next == shown {
             limitHits += 1
