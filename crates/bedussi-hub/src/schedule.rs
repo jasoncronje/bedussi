@@ -462,6 +462,10 @@ pub const BUZZ_SECONDS: u32 = 180;
 /// An alarm rings (vibrates and sounds) until stopped, snoozed or this
 /// long after it started, so a bed nobody stops does not vibrate all day.
 const RING_MS: i64 = 30 * MINUTE_MS;
+
+/// How long a manual power-off keeps alarms on that side quiet: long
+/// enough to cover a night, short enough that the next night's alarm rings.
+const OFF_SKIPS_ALARMS_MS: i64 = 12 * 60 * MINUTE_MS;
 /// A buzz frank missed is retried for this long after the alarm rang.
 const BUZZ_RETRY_MS: i64 = 2 * MINUTE_MS;
 
@@ -677,6 +681,10 @@ pub struct Scheduler {
     /// Per side: the last time the bed was turned on by hand (Unix ms),
     /// for night start (`night_start`).
     manual_on: [Option<i64>; 2],
+    /// Per side: when the bed was turned off by hand and not turned on by
+    /// hand since. Alarms due within [`OFF_SKIPS_ALARMS_MS`] of it skip
+    /// that side.
+    manual_off: [Option<i64>; 2],
     /// The night's progress across a restart (`runtime`).
     book: runtime::Book,
     /// Sleep verdicts and presence, for `follow_sleep`.
@@ -733,6 +741,7 @@ impl Scheduler {
             last_ms: now_ms,
             clock: None,
             manual_on: [None; 2],
+            manual_off: [None; 2],
             book: runtime::Book::default(),
             follow: follow_sleep::Inputs::default(),
             sounds: bedtime_sound::Book::default(),
@@ -955,7 +964,23 @@ impl Scheduler {
     pub fn turned_on(&mut self, zone: Zone, now: i64) {
         for &side in zone.sides() {
             self.manual_on[side_index(side)] = Some(now);
+            self.manual_off[side_index(side)] = None;
         }
+    }
+
+    /// The bed was turned off by hand on `zone`: its alarms in the next
+    /// [`OFF_SKIPS_ALARMS_MS`] neither ring nor warm the bed there, until
+    /// it is turned on by hand again.
+    pub fn turned_off(&mut self, zone: Zone, now: i64) {
+        for &side in zone.sides() {
+            self.manual_off[side_index(side)] = Some(now);
+        }
+    }
+
+    /// Whether an alarm due at `fire` skips `side`: the bed there was turned
+    /// off by hand within [`OFF_SKIPS_ALARMS_MS`] before it.
+    fn off_for_alarm(&self, side: Side, fire: i64) -> bool {
+        self.manual_off[side_index(side)].is_some_and(|off| off <= fire && fire - off <= OFF_SKIPS_ALARMS_MS)
     }
 
     /// Per side, left then right: the last manual turn-on.
@@ -1557,7 +1582,17 @@ impl Scheduler {
                 let Some(fire) = alarm.next_fire(last, tz) else { continue };
                 if fire <= now {
                     eprintln!("bedussi-hub: alarm {} of {:?} is due", alarm.id, self.stored.profiles[pi].name);
-                    if alarm.vibrates || alarm.sound_id.is_some() {
+                    let sides: Vec<Side> = self.stored.profiles[pi]
+                        .zone
+                        .sides()
+                        .iter()
+                        .copied()
+                        .filter(|&side| !self.off_for_alarm(side, fire))
+                        .collect();
+                    if sides.is_empty() {
+                        eprintln!("bedussi-hub: alarm {} skipped: the bed was turned off", alarm.id);
+                    }
+                    if !sides.is_empty() && (alarm.vibrates || alarm.sound_id.is_some()) {
                         let ring = Ring {
                             alarm: alarm.id.clone(),
                             vibrates: alarm.vibrates,
@@ -1569,7 +1604,7 @@ impl Scheduler {
                         // rings as long as it would have.
                         let at_ms = if now - fire > MINUTE_MS { now } else { fire };
                         let seconds = Self::buzz_seconds(at_ms, fire + RING_MS);
-                        for &side in self.stored.profiles[pi].zone.sides() {
+                        for &side in &sides {
                             let buzz = Buzz { side, intensity, pattern: pattern.clone(), seconds, at_ms };
                             self.ring_until(ring.clone(), buzz, fire + RING_MS);
                         }
@@ -1588,6 +1623,9 @@ impl Scheduler {
                     self.warmups.insert(alarm.id.clone(), fire);
                     let p = &self.stored.profiles[pi];
                     for &side in p.zone.sides() {
+                        if self.off_for_alarm(side, fire) {
+                            continue;
+                        }
                         self.cool_fast_until[side_index(side)] = None;
                         let seconds = self.on_seconds(Some(p), side, now);
                         out[side_index(side)] = Some(Effect { side, level: Some(level), seconds });
@@ -1988,6 +2026,52 @@ pub(crate) mod tests {
         assert_eq!(s.take_buzzes().len(), 2);
         s.buzz_failed(buzzes, at(8, 7, 2));
         assert!(s.take_buzzes().is_empty());
+    }
+
+    #[test]
+    fn turning_the_bed_off_skips_that_mornings_alarm_on_that_side() {
+        let mut s = scheduler(at(8, 6, 0));
+        s.save_profile(alex("both"), LIMITS).unwrap();
+        s.turned_off(Zone::Left, at(8, 6, 30));
+        s.tick(at(8, 7, 0), LIMITS);
+        let buzzes = s.take_buzzes();
+        assert_eq!(buzzes.len(), 1);
+        assert_eq!(buzzes[0].side, Side::Right);
+    }
+
+    #[test]
+    fn an_alarm_with_every_side_off_is_skipped_and_the_next_one_rings() {
+        let mut s = scheduler(at(8, 6, 0));
+        s.save_profile(alex("left"), LIMITS).unwrap();
+        s.turned_off(Zone::Left, at(8, 6, 30));
+        s.tick(at(8, 7, 0), LIMITS);
+        assert!(s.take_buzzes().is_empty());
+        assert!(s.stored.profiles[0].alarms[0].is_enabled);
+        s.tick(at(9, 7, 0), LIMITS);
+        assert_eq!(s.take_buzzes().len(), 1, "a day later the alarm rings again");
+    }
+
+    #[test]
+    fn turning_the_bed_back_on_brings_the_alarm_back() {
+        let mut s = scheduler(at(8, 6, 0));
+        s.save_profile(alex("left"), LIMITS).unwrap();
+        s.turned_off(Zone::Left, at(8, 6, 30));
+        s.turned_on(Zone::Left, at(8, 6, 40));
+        s.tick(at(8, 7, 0), LIMITS);
+        assert_eq!(s.take_buzzes().len(), 1);
+    }
+
+    #[test]
+    fn a_bed_turned_off_does_not_warm_up_for_the_alarm() {
+        let mut s = scheduler(at(8, 6, 0));
+        let mut p = alex("left");
+        p.alarms[0].thermal_wake_minutes = 20;
+        p.alarms[0].thermal_wake_level = 30;
+        s.save_profile(p, LIMITS).unwrap();
+        s.tick(at(8, 6, 1), LIMITS);
+        s.turned_off(Zone::Left, at(8, 6, 30));
+        let (effects, _) = s.tick(at(8, 6, 45), LIMITS);
+        assert!(effects.is_empty(), "{effects:?}");
     }
 
     #[test]

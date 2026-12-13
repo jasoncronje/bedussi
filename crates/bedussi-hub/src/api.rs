@@ -1137,6 +1137,9 @@ pub fn command(app: &App, body: &[u8]) -> Reply {
         if let Some(zone) = turned_on {
             schedule.turned_on(zone, now);
         }
+        if let Cmd::SetPower { zone, is_on: false } = &cmd {
+            schedule.turned_off(*zone, now);
+        }
         let effects: Result<Vec<Effect>, String> = match &cmd {
             Cmd::CoolFast { zone, minutes } => Ok(schedule.cool_fast(*zone, *minutes, now, limits)),
             Cmd::StartNap { profile_id, minutes } => schedule.start_nap(profile_id, *minutes, now),
