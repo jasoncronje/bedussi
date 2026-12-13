@@ -16,7 +16,7 @@ import { useBed } from '../useBed';
 
 export function AlarmSection({ state, profile, now }: { state: HubState; profile: Profile; now: Date }) {
   const { colors } = useTheme();
-  const { send, save } = useBed();
+  const { send, save, error } = useBed();
   const snoozed = state.alarms.find((a) => a.snoozedUntilMs !== null && alarmBelongsTo(a, profile));
   const next = nextAlarm(profile, now);
   const shown = next?.alarm ?? profile.alarms[0] ?? null;
@@ -27,6 +27,7 @@ export function AlarmSection({ state, profile, now }: { state: HubState; profile
     <Panel>
       <SectionHeader title="Alarm" href="/alarms" />
       <Hairline style={{ marginBottom: 16 }} />
+      {error ? <T variant="subheadline" tone="warm">{error}</T> : null}
       {snoozed?.snoozedUntilMs ? (
         <View style={styles.row}>
           <View style={styles.text}>

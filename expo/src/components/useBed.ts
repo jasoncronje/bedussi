@@ -10,6 +10,11 @@ import { useHub } from '@/hub/context';
 
 import { useSettings } from './settings';
 
+function commandError(error: unknown): string {
+  if (error instanceof HubHttpError && error.detail) return error.detail;
+  return error instanceof Error ? error.message : String(error);
+}
+
 export function useBed() {
   const hub = useHub();
   const settings = useSettings();
@@ -24,7 +29,8 @@ export function useBed() {
 
   const send = useCallback(
     (cmd: HubCommand) => {
-      hub.send(cmd).catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
+      setError(null);
+      hub.send(cmd).catch((e: unknown) => setError(commandError(e)));
     },
     [hub],
   );
@@ -39,8 +45,7 @@ export function useBed() {
         await hub.send(profileSaveCommand(p, others));
         return null;
       } catch (e) {
-        if (e instanceof HubHttpError && e.detail) return e.detail;
-        return e instanceof Error ? e.message : String(e);
+        return commandError(e);
       }
     },
     [hub],

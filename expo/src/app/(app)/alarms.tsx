@@ -14,7 +14,7 @@ import { moods, numeral, useTheme } from '@/design';
 import { daysText, timeText } from '@/design/format';
 
 export default function AlarmsScreen() {
-  const { profile, save } = useBed();
+  const { profile, save, error } = useBed();
   const { colors } = useTheme();
   if (!profile) return null;
 
@@ -29,6 +29,7 @@ export default function AlarmsScreen() {
       trailing={<BarKey symbol="add" label="Add alarm" onPress={() => router.push({ pathname: '/alarm/[id]', params: { id: 'new' } })} />}
     >
       <RingOnTime hasAlarms={profile.alarms.some((a) => a.isEnabled)} />
+      {error ? <T variant="subheadline" tone="warm">{error}</T> : null}
       {profile.alarms.length === 0 ? (
         <T tone="dim" style={{ textAlign: 'center', paddingTop: 120 }}>
           No alarms
