@@ -1703,6 +1703,9 @@ impl Scheduler {
             }
             self.cool_fast_until[i] = None;
             let previous = self.before_cooling[i].take();
+            // Cooling replaced any alarm heat on this side. Let run_alarms
+            // reapply a warm-up that still has time left, with its original end.
+            self.wakes.sides[i].warmed.clear();
             changed = true;
             // Restore only this side. Invalidating the whole profile would
             // undo a manual adjustment on the other side of a shared bed.
@@ -1710,11 +1713,9 @@ impl Scheduler {
             let level = owner.and_then(|p| {
                 if let Some(tz) = &self.tz
                     && let Some((_, level)) = p.target(now, tz, &self.stored)
+                    && !self.wakes.side(side).holds_night(p, now, tz, &self.stored)
                 {
-                    let progress = self.wakes.side(side);
-                    if !progress.holds_night(p, now, tz, &self.stored) && !progress.warming(p, now, tz) {
-                        return Some(level);
-                    }
+                    return Some(level);
                 }
                 p.nap_end_on(side).filter(|&end| end > now)?;
                 Some(previous.unwrap_or_else(|| self.start_level(side, Some(&p.id), now, limits)))
@@ -2004,14 +2005,22 @@ pub(crate) mod tests {
 
     #[test]
     fn away_switches_the_side_off() {
-        let mut s = scheduler(at(8, 1, 0));
-        s.save_profile(alex("left"), LIMITS).unwrap();
-        assert_eq!(s.tick(at(8, 1, 0), LIMITS).0.len(), 1);
-        let mut away = alex("left");
-        away.is_away = true;
-        s.save_profile(away, LIMITS).unwrap();
-        assert_eq!(s.tick(at(8, 1, 1), LIMITS).0, [off(Side::Left)]);
-        assert!(s.tick(at(8, 6, 50), LIMITS).0.is_empty(), "no warm-up while away");
+        let start = at(8, 1, 0);
+        for cooling in [false, true] {
+            let mut s = scheduler(start);
+            let mut profile = alex("left");
+            s.save_profile(profile.clone(), LIMITS).unwrap();
+            assert_eq!(s.tick(start, LIMITS).0.len(), 1);
+            if cooling {
+                s.cool_fast(Zone::Left, 10, start, LIMITS);
+            }
+            profile.is_away = true;
+            s.save_profile(profile, LIMITS).unwrap();
+            assert_eq!(s.tick(start + 1000, LIMITS).0, [off(Side::Left)]);
+            assert_eq!(s.view().cool_fast_until_ms, [None; 2]);
+            assert!(s.tick(at(8, 1, 10), LIMITS).0.is_empty());
+            assert!(s.tick(at(8, 6, 50), LIMITS).0.is_empty(), "no warm-up while away");
+        }
     }
 
     fn sam(zone: &str) -> Profile {
@@ -2183,6 +2192,24 @@ pub(crate) mod tests {
         let mut s = scheduler(at(8, 12, 0));
         s.cool_fast(Zone::Right, 5, at(8, 12, 0), LIMITS);
         assert_eq!(run(&mut s, at(8, 12, 1), at(8, 12, 6)), [(at(8, 12, 5), off(Side::Right))]);
+    }
+
+    #[test]
+    fn cooling_ends_during_alarm_heat_without_losing_the_shutoff() {
+        for standalone in [true, false] {
+            let mut s = scheduler(at(8, 6, 39));
+            let mut p = alex("both");
+            if standalone {
+                p.routines = Some(vec![]);
+            }
+            s.save_profile(p, LIMITS).unwrap();
+            assert_eq!(s.tick(at(8, 6, 40), LIMITS).0.len(), 2);
+            s.cool_fast(Zone::Left, 5, at(8, 6, 42), LIMITS);
+            assert!(s.tick(at(8, 6, 46), LIMITS).0.is_empty());
+            assert_eq!(s.tick(at(8, 6, 47), LIMITS).0, [on(Side::Left, 30, 43 * 60)]);
+            assert!(s.tick(at(8, 7, 0), LIMITS).0.is_empty());
+            assert_eq!(s.take_buzzes().len(), 2);
+        }
     }
 
     #[test]

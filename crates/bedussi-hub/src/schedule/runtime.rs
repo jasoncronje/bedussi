@@ -825,6 +825,30 @@ mod tests {
     }
 
     #[test]
+    fn cooling_across_equal_phases_restores_only_the_cooled_side() {
+        let start = at(7, 22, 55);
+        let (mut s, dir) = hub("cool-equal", "both", start);
+        let mut p = alex("both");
+        p.night.night_level = p.night.bedtime_level;
+        s.save_profile(p, LIMITS).unwrap();
+        assert_eq!(step(&mut s, start).len(), 2);
+        s.manual(Zone::Right);
+        s.cool_fast(Zone::Left, 10, start, LIMITS);
+        s.save_runtime(start);
+
+        let mut s = restart(&dir, BOOT, at(7, 22, 59));
+        assert!(step(&mut s, at(7, 22, 59)).is_empty());
+        // The new phase resets the manual change, but cooling still owns the left.
+        let night = step(&mut s, at(7, 23, 0));
+        assert_eq!(night.len(), 1);
+        assert_eq!((night[0].side, night[0].level), (Side::Right, Some(0)));
+        s.manual(Zone::Right);
+        let resumed = step(&mut s, at(7, 23, 5));
+        assert_eq!(resumed.len(), 1);
+        assert_eq!((resumed[0].side, resumed[0].level), (Side::Left, Some(0)));
+    }
+
+    #[test]
     fn cool_fast_carries_on_or_hands_back() {
         let (mut s, dir) = hub("rt-cool", "left", at(8, 0, 59));
         step(&mut s, at(8, 1, 0));

@@ -1807,6 +1807,54 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn cool_fast_command_restores_a_nap_after_an_immediate_restart_without_a_time_zone() {
+        use frank_proto::status::{DeviceStatus, SideStatus};
+        use frank_proto::{Command, Side};
+
+        let (tx, rx) = mpsc::channel::<control::Request>();
+        let a = app(Some(tx));
+        let token = paired(&a);
+        let limits = a.shared.limits();
+        let start = crate::now_ms_i64();
+        {
+            let mut s = lock(&a.schedule);
+            s.save_profile(crate::schedule::tests::alex("left"), limits).unwrap();
+            s.start_nap("A1", 60, start).unwrap();
+        }
+        let status = DeviceStatus {
+            left: SideStatus { target_level: Some(-30), current_level: None, seconds_remaining: Some(3600) },
+            ..DeviceStatus::default()
+        };
+        a.shared.update(|state| state.apply_status(&status, 1));
+        let worker = thread::spawn(move || {
+            let request = rx.recv().unwrap();
+            request.reply.send(Ok(())).unwrap();
+            request.cmds
+        });
+        let body = r#"{"type":"coolFast","zone":"left","minutes":5}"#;
+        assert_eq!(call(&a, "POST", "/v1/commands", Some(&token), body).0, 200);
+        let side = Side::Left;
+        assert_eq!(worker.join().unwrap(), [
+            Command::TempLevel { side, level: frank_proto::Level::clamped(limits.0) },
+            Command::TempDuration { side, seconds: 300 },
+        ]);
+
+        // The command succeeded, but the scheduler has not ticked since.
+        let now = crate::now_ms_i64();
+        let mut restarted = Scheduler::load(&a.dir, now).unwrap();
+        restarted.restore_runtime(&a.dir, None, now);
+        assert!(restarted.tz().is_none());
+        let end = lock(&a.schedule).view().cool_fast_until_ms[0].unwrap();
+        assert_eq!(restarted.view().cool_fast_until_ms[0], Some(end));
+        assert!(restarted.tick(end - 1, limits).0.is_empty());
+        let resumed = restarted.tick(start + 6 * 60_000, limits).0;
+        assert_eq!(resumed, [Effect { side, level: Some(-30), seconds: 54 * 60 }]);
+        assert!(restarted.view().alarms.is_empty());
+        restarted.tick(start + 60 * 60_000, limits);
+        assert!(restarted.view().alarms[0].is_nap);
+    }
+
+    #[test]
     fn only_a_successful_off_cancels_that_sides_wake_across_restart() {
         use frank_proto::{Command, Side};
         let (tx, rx) = mpsc::channel::<control::Request>();
