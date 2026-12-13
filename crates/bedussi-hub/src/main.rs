@@ -183,7 +183,7 @@ fn spawn_scheduler(
                     .filter_map(|t| s.tap(t, shared.target_level(t.side), now, limits))
                     .collect();
                 // No prime on a clock that is not trusted.
-                let prime = check.trusted && s.prime_due(now, &shared.prime_conditions());
+                let prime = check.trusted && s.prime_due(now, &shared.prime_conditions(now), &effects);
                 if tapped.contains(&schedule::TapEffect::StopAlarm) {
                     s.save_before_dispatch(now, &effects);
                 } else if retry_clear {
@@ -411,7 +411,7 @@ fn play_bedtime_sound(
     effects: &[schedule::Effect],
 ) {
     let mode = shared.state().hub.mode;
-    if let Some(why) = bedtime_sound_held(mode, b.zone, shared.prime_conditions().is_on, effects) {
+    if let Some(why) = bedtime_sound_held(mode, b.zone, shared.prime_conditions(now_ms_i64()).is_on, effects) {
         eprintln!("bedussi-hub: bedtime of {:?}: {why}, so {} does not play", b.profile, b.sound);
         return;
     }

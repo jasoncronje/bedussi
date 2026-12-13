@@ -106,16 +106,32 @@ impl Shared {
         }
     }
 
-    /// frank's live state, for the daily prime. Presence stays `Unknown`
-    /// until the hub calibrates in-bed detection.
-    pub fn prime_conditions(&self) -> crate::schedule::Conditions {
+    /// Read both physical sides, even when only one has a sleep tracker.
+    pub fn prime_conditions(&self, now: i64) -> crate::schedule::Conditions {
+        use crate::schedule::Presence;
+        use presence::detect::State;
+
         let g = lock(&self.inner);
         let live = &g.0.live;
+        let view = &g.0.presence;
+        let presence = [&view.left, &view.right].map(|side| {
+            // Occupancy retains the last sample across gaps. Use the same
+            // gap limit as the session tracker and reject future samples.
+            let Some(at) = side.at_ms else { return Presence::Unknown };
+            if !(0..=crate::sessions::DEBOUNCE_MS).contains(&now.saturating_sub(at)) {
+                return Presence::Unknown;
+            }
+            match side.state {
+                State::In => Presence::Occupied,
+                State::Out => Presence::Empty,
+                State::Unknown => Presence::Unknown,
+            }
+        });
         crate::schedule::Conditions {
             is_on: [live.left.is_on, live.right.is_on],
             is_priming: live.water.is_priming,
             has_water: live.water.has_water,
-            presence: [crate::schedule::Presence::Unknown; 2],
+            presence,
         }
     }
 
@@ -1464,6 +1480,26 @@ pub(crate) mod tests {
 
     fn req(raw: &str) -> Request {
         read_request(&mut Cursor::new(raw.as_bytes())).unwrap()
+    }
+
+    #[test]
+    fn prime_uses_fresh_readings_on_both_sides() {
+        use crate::schedule::Presence::{Empty, Occupied, Unknown};
+        use presence::detect::State;
+
+        let shared = app(None).shared;
+        let now = 100_000;
+        assert_eq!(shared.prime_conditions(now).presence, [Unknown; 2]);
+        shared.update(|s| {
+            s.presence.left.state = State::Out;
+            s.presence.right.state = State::In;
+            s.presence.left.at_ms = Some(now - 10_000);
+            s.presence.right.at_ms = Some(now - 10_000);
+            true
+        });
+        assert_eq!(shared.prime_conditions(now).presence, [Empty, Occupied]);
+        assert_eq!(shared.prime_conditions(now - 20_000).presence, [Unknown; 2]);
+        assert_eq!(shared.prime_conditions(now + crate::sessions::DEBOUNCE_MS).presence, [Unknown; 2]);
     }
 
     #[test]

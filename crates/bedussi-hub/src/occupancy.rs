@@ -13,8 +13,7 @@
 //! automatic try and rejection, and the trackers. Closed sessions go back to
 //! the caller, which stores them (`history.rs`).
 //!
-//! Presence is metrics only: nothing here heats, cools, primes or moves
-//! anything.
+//! The daily prime reads the latest side states from the published view.
 
 use std::collections::VecDeque;
 use std::fs;
