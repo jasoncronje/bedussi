@@ -155,6 +155,10 @@ fn default_pattern() -> String {
 }
 
 impl Alarm {
+    fn warmup_started(&self, now: i64, fire: i64) -> bool {
+        self.thermal_wake_minutes > 0 && now >= fire - i64::from(self.thermal_wake_minutes) * MINUTE_MS
+    }
+
     /// The first time this alarm rings strictly after `after`.
     fn next_fire(&self, after: i64, tz: &TimeZone) -> Option<i64> {
         if !self.is_enabled {
@@ -1614,8 +1618,13 @@ impl Scheduler {
                 if self.cool_fast_until[side_index(side)].is_some() {
                     continue;
                 }
-                if wanted.is_some() && self.wakes.side(side).holds_night(p, now, tz, early) {
-                    continue;
+                if wanted.is_some() {
+                    // Advance the phase above, but leave this side's alarm heat in
+                    // place through the fire tick. Night-end Off still goes through.
+                    let progress = self.wakes.side(side);
+                    if progress.holds_night(p, now, tz, early) || progress.warming(p, now, tz) {
+                        continue;
+                    }
                 }
                 let effect = match wanted {
                     Some(l) => Effect {
@@ -1687,9 +1696,7 @@ impl Scheduler {
                         self.stored.profiles[pi].alarms[ai].is_enabled = false;
                         changed = true;
                     }
-                } else if alarm.thermal_wake_minutes > 0
-                    && now >= fire - i64::from(alarm.thermal_wake_minutes) * MINUTE_MS
-                {
+                } else if alarm.warmup_started(now, fire) {
                     let level = alarm.thermal_wake_level.clamp(limits.0, limits.1);
                     let p = &self.stored.profiles[pi];
                     for &side in p.zone.sides() {
@@ -2179,6 +2186,43 @@ pub(crate) mod tests {
         s.failed(&retry);
         assert!(s.tick(fire, LIMITS).0.is_empty());
         assert_eq!(s.take_buzzes().len(), 1);
+    }
+
+    #[test]
+    fn dawn_respects_alarm_heat_only_on_the_warming_side() {
+        for (dawn, transition, seconds) in [(470, at(8, 6, 50), 2400), (480, at(8, 7, 0), 1800)] {
+            let mut s = scheduler(at(8, 6, 38));
+            let mut left = alex("left");
+            left.night.dawn_after_minutes = dawn; // From 23:00 to 06:50 or 07:00.
+            let mut right = sam("right");
+            right.night.dawn_after_minutes = dawn;
+            right.alarms[0].id = "W2".into();
+            right.alarms[0].thermal_wake_minutes = 0;
+            s.save_profile(left, LIMITS).unwrap();
+            s.save_profile(right, LIMITS).unwrap();
+            s.tick(at(8, 6, 39), LIMITS);
+            let changes = run(&mut s, at(8, 6, 40), at(8, 7, 30));
+            let end = at(8, 7, 30);
+            assert_eq!(changes, [
+                (at(8, 6, 40), on(Side::Left, 30, 3000)),
+                (transition, on(Side::Right, 0, seconds)),
+                (end, off(Side::Left)),
+                (end, off(Side::Right)),
+            ]);
+        }
+    }
+
+    #[test]
+    fn dawn_follows_a_cancelled_warmup_but_respects_off() {
+        let mut s = scheduler(at(8, 6, 39));
+        let mut p = alex("both");
+        p.night.dawn_after_minutes = 470;
+        s.save_profile(p.clone(), LIMITS).unwrap();
+        assert_eq!(s.tick(at(8, 6, 40), LIMITS).0.len(), 2);
+        s.turned_off(Zone::Left, at(8, 6, 41));
+        p.alarms[0].thermal_wake_minutes = 0;
+        s.save_profile(p, LIMITS).unwrap();
+        assert_eq!(s.tick(at(8, 6, 50), LIMITS).0, [on(Side::Right, 0, 2400)]);
     }
 
     #[test]
