@@ -1654,8 +1654,9 @@ impl Scheduler {
             self.tick_owners[i] = owner.map(|p| p.id.clone());
             if !nap && self.cool_fast_until[i].is_none() {
                 let watched = self.watcher.sides[i].take().is_some_and(|w| w.until > now);
-                self.pending[i] = (watched && self.tick_owners[i].is_none())
-                    .then_some(Effect { side, level: None, seconds: 0 });
+                // A new owner's active schedule replaces Off later in this tick.
+                // An idle owner must not inherit the previous sleeper's heat.
+                self.pending[i] = watched.then_some(Effect { side, level: None, seconds: 0 });
             }
             true
         })
@@ -2178,6 +2179,19 @@ pub(crate) mod tests {
         assert_eq!(s.tick(now + 3 * MINUTE_MS, LIMITS).0, [on(Side::Right, -20, 507 * 60)]);
         s.save_profile(alex("right"), LIMITS).unwrap();
         assert_eq!(s.tick(now + 4 * MINUTE_MS, LIMITS).0, [off(Side::Left)]);
+    }
+
+    #[test]
+    fn an_idle_owner_does_not_inherit_the_previous_sleepers_temperature() {
+        let now = at(7, 23, 0);
+        let mut s = scheduler(now);
+        s.save_profile(alex("left"), LIMITS).unwrap();
+        s.tick(now, LIMITS);
+        s.save_profile(alex("right"), LIMITS).unwrap();
+        let mut partner = sam("left");
+        partner.routines = Some(vec![]);
+        s.save_profile(partner, LIMITS).unwrap();
+        assert_eq!(s.tick(now + MINUTE_MS, LIMITS).0, [off(Side::Left), on(Side::Right, -20, 509 * 60)]);
     }
 
     #[test]
