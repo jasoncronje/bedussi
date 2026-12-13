@@ -27,7 +27,7 @@ Things we decided to leave out of v1. Each entry says what it is, why it waits, 
 - **What:** acting on in-bed / out-of-bed: start cooling when someone gets in, turn a side off when they leave, stop or skip an alarm once they're up, pause a schedule on an empty bed.
 - **Why deferred:** presence is uncalibrated in v1, and a wrong reading could wake or chill someone. See [PRESENCE.md](PRESENCE.md).
 - **Unblocked by:** presence passing its validation (bed in/out within 5 minutes, no false nights).
-- **v1 instead:** presence feeds metrics and sessions only; schedules and alarms run on the clock.
+- Presence feeds metrics and sessions. The hub also uses it for [optional early starts](API.md#night-start) and to skip the [daily prime](API.md#daily-prime) when someone occupies the bed.
 
 ## Support for other Pod models and other people's setups
 

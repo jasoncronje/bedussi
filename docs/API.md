@@ -241,7 +241,7 @@ Control mode only; 409 in shadow mode, except the commands marked **Either mode*
 | `{"type":"stopSound"}` | — | **Either mode.** Stops playback, an alarm's sound included. A profile's bedtime sound stopped this way stays off for that night ([Schedules](#schedules), Sound at bedtime). |
 | `{"type":"setEndel","enabled":true}` | — | **Either mode. Experimental.** Lists Endel's Sleep (`endel-sleep`) and Rainy Outside (`endel-rain`) soundscapes in `speaker.soundscapes` and lets `playSound` play it, streamed from Endel's web player ([ENDEL.md](ENDEL.md)). Saved; off by default. Off stops it if it plays. `speaker.endel` shows the setting. A `playSound` of it returns 502 when Endel can't be reached. Never an alarm's sound (it rings `chimes`). |
 | `{"type":"setLedBrightness","level":30}` | `8` settings | Hub light, 0–100. Resends frank's last reported settings map with `lb` changed; 502 until frank has reported one. `frank.ledBrightness` in the state shows the value. The hub saves the level (`led-brightness`) and sets it again when frank reports a different one after it connects, since frank comes back at 100 after a reboot. |
-| `{"type":"coolFast","zone":"left","minutes":10}` | level, duration | Coldest allowed level for 1–240 minutes, then the night's level, or off outside a night. |
+| `{"type":"coolFast","zone":"left","minutes":10}` | level, duration | Sets the coldest allowed level for 1–240 minutes. The controller countdown covers only that interval. See [Schedules](#schedules) for the temperature after cooling. |
 | `{"type":"startNap","profileId":"<id>","minutes":20}` | level, duration | Starts a nap for 1 to 240 minutes. A side that was off starts at the bedtime level. A new nap replaces the previous timer or alarm for that profile. The hub returns 404 for an unknown profile and 400 for a paused or Away profile. |
 
 ### Schedule
@@ -294,10 +294,13 @@ No two profiles share a name, compared trimmed and in any case (`Alex`, ` alex `
 
 In control mode the hub runs each unpaused profile's night once a second, the way BedussiKit's `SimulatedHub` does (`crates/bedussi-hub/src/schedule.rs`):
 
-- **Nights.** A night runs from `leadMinutes` before bedtime until `offAfterAlarmMinutes` after the next alarm, if one rings within 16 hours of bedtime, else for `fallbackMinutes`. Bedtime, Night (`nightAfterMinutes` after bedtime) and Dawn (`dawnAfterMinutes` after Night) each set their level when they start. A manual change holds until the next phase.
+- A night starts `leadMinutes` before bedtime. If an alarm rings within 16 hours of bedtime, the night ends `offAfterAlarmMinutes` after that alarm. Otherwise, the hub uses `fallbackMinutes`.
+- Night starts `nightAfterMinutes` after bedtime. Dawn starts `dawnAfterMinutes` after Night. Each new phase restores its scheduled temperature even when two phases use the same level. A manual temperature change holds within the current phase across a hub process restart.
 - Manual Off takes effect on each side that frank accepts. It stops active alarms, cancels snoozes and blocks later phases and the bedtime Base move for that night. The other side keeps its alarm.
 - Off skips existing alarms and their warm-ups for 12 hours or until the current night ends, whichever comes later. The next scheduled night ends this protection at its start. The hub remembers skips across restarts. New alarms can ring. Manual On restores upcoming alarms and resumes any remaining warm-up.
-- **Durations.** Each scheduled "on" tells frank to run until the night (or nap, or Cool fast) ends, so the bed still switches off on time if the hub stops.
+- Cool fast and naps use separate timers, even without a time zone. If the hub stops, the controller ends cooling at its deadline.
+- When Cool fast ends, the hub resumes any active alarm warm-up or scheduled night on that side. Otherwise, it restores the previous temperature for the rest of an active nap. If the previous temperature is unknown, it uses the bedtime level. With no active timer, it switches the side off.
+- Away stops cooling on the next tick. A manual temperature change ends cooling and restores the remaining nap or night countdown.
 - An alarm with `thermalWakeMinutes` sets `thermalWakeLevel` that long before it rings. Dawn leaves the temperature on that side alone through the tick that starts the alarm. Without an active night or nap, the controller timer ends at the alarm time plus `offAfterAlarmMinutes`. A late start or retry uses the time left. See [the Saturday alarm example](EDGE-CASES.md#saturday-alarm).
 - When a one-time alarm fires, the hub disables it. The hub keeps the original shutoff time for that night across restarts. The next night uses its own schedule.
 - A nap timer works without a time zone. Manual Off cancels the nap on that side. When the nap ends, the hub turns off each remaining side unless another schedule or command controls it.
@@ -369,7 +372,9 @@ In control mode, with `dailyPrime.enabled` and a time zone set, the hub sends fr
 - **Window.** It may start from the set time until 30 minutes after, once per local date. A hub that restarts inside the window primes then; one that restarts later waits for tomorrow. A window that starts before midnight counts for the day it started.
 - **Setting it.** A time already more than a minute past today waits for tomorrow; the current minute primes now. Changing the time re-arms a day that has not primed yet; a day that primed does not prime again.
 - **DST.** A time inside the spring-forward gap primes just after it (02:30 → 03:30); a time that happens twice primes at the first.
-- **Skips** (recorded with the reason, and the day counts as done): frank already priming, the tank empty, a side on, Cool fast on a side, a nap running, a night running or starting within the hour, or someone in bed. Presence is not calibrated yet, so the last never fires; the schedule and frank's on/off decide.
+- The hub skips the day if priming is in progress, the tank is empty or a side is on. A command that turns on a side in the same tick also blocks priming.
+- Cool fast, naps, scheduled nights, alarm warm-ups and ringing or snoozed alarms block priming. The hub also skips priming within an hour of a scheduled night, warm-up or alarm with sound or vibration. It ignores alarms that manual Off skips on every affected side.
+- An occupied side blocks the daily prime. The hub uses readings from both sides up to 60 seconds old. With missing, stale or future readings, it uses the other rules. The hub records the reason for each skip.
 - **Failures.** If frank does not take the command, it is tried again every 5 minutes while the window is open.
 - **Clock.** Nothing primes while the [clock](#clock) is not trusted; a window that passes meanwhile is not made up.
 - **Differences from free-sleep.** The hub does not reboot before priming. Recalibrating presence after a prime (free-sleep does it per side) is not built yet.

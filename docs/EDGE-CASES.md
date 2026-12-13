@@ -69,19 +69,25 @@ If Dawn and a one-time alarm start together, the alarm keeps its heat even when 
 
 Older hubs saved standalone timers without a profile ID. After an upgrade, Away cannot identify those timers. Manual Off still works.
 
+### Cooling, phase changes and daily prime
+
+| Scenario | Expected result | Regression test |
+|---|---|---|
+| [Cool fast ends during a nap](https://app.todoist.com/app/task/6j99p9jv5wr8xVhF) | The hub restores the previous target for the remaining nap time, even after a restart. | `cool_fast_restores_the_nap_after_a_restart_during_or_after_cooling` |
+| [Away during Cool fast](https://app.todoist.com/app/task/6j99p9QqH829RpMm) | On its next tick, the hub stops cooling on that side. The other side keeps its timer. | `away_cancels_cool_fast_on_the_next_tick_only_on_its_side` |
+| [The hub lacks a time zone](https://app.todoist.com/app/task/6j99p9vhWhm2X7hF) | During a one-hour nap, five minutes of cooling gives the controller a 300-second countdown. The nap alarm keeps its original time. | `cool_fast_command_restores_a_nap_after_an_immediate_restart_without_a_time_zone` |
+| [Two phases use the same temperature](https://app.todoist.com/app/task/6j99p9FC5C98VQRF) | The next phase restores its scheduled temperature once. A side that the sleeper turned off stays off. | `equal_levels_reset_manual_temperature_once_per_phase_and_respect_off` |
+| [Daily prime coincides with a warm-up](https://app.todoist.com/app/task/6j99m7J6225wVwWF) | The hub skips priming for the day even if the controller still reports both sides off. | `protects_standalone_warmup_and_its_timer_with_stale_power` |
+
+If Cool fast interrupts a warm-up at 6:42 AM and ends at 6:47 AM, the hub resumes heat until the original shutoff. See `cooling_ends_during_alarm_heat_without_losing_the_shutoff`.
+
+If cooling spans a phase change, only the cooled side resumes its schedule when cooling ends. See `cooling_across_equal_phases_restores_only_the_cooled_side`.
+
+The hub also skips priming if either side reports [bed occupancy](https://app.todoist.com/app/task/6j8FqM5jXRHP5qFm) within the last minute. See `prime_uses_fresh_readings_on_both_sides` and the [daily prime rules](API.md#daily-prime).
+
 ## Open cases
 
 The last column describes the proposed behavior. Each task records the current failure or the risk found during code review.
-
-### Heating, cooling and naps
-
-| Scenario | Current behavior | Expected result |
-|---|---|---|
-| [Cool fast ends during a nap](https://app.todoist.com/app/task/6j99p9jv5wr8xVhF) | Cooling can turn the bed off early. | The nap resumes for the time left. |
-| [Away during Cool fast](https://app.todoist.com/app/task/6j99p9QqH829RpMm) | Cooling continues until its timer expires. | Away stops cooling immediately. |
-| [The hub lacks a time zone](https://app.todoist.com/app/task/6j99p9vhWhm2X7hF) | Five minutes of cooling can last the full hour of a nap. | Each timer ends after its own duration. |
-| [Two phases use the same temperature](https://app.todoist.com/app/task/6j99p9FC5C98VQRF) | A manual adjustment carries into the next phase. | The new phase restores its scheduled temperature. |
-| [Daily prime coincides with a warm-up](https://app.todoist.com/app/task/6j99m7J6225wVwWF) | The hub can start both at once. | The hub defers prime while a side starts heating and considers [bed occupancy](https://app.todoist.com/app/task/6j8FqM5jXRHP5qFm). |
 
 ### Profiles, routines and sleep history
 
@@ -113,6 +119,10 @@ The last column describes the proposed behavior. Each task records the current f
 The [alarm test](https://app.todoist.com/app/task/6j8HfrJv2m9vP3Cm), [Android notification test](https://app.todoist.com/app/task/6j8qc6vXJmh9cjJm) and [overnight restart test](https://app.todoist.com/app/task/6j8mjpj75rmqMpVm) await device results. For the [Saturday alarm test](https://app.todoist.com/app/task/6j9CRMf9X2xP4fHm), record the controller countdown at warm-up, after Stop and at shutoff.
 
 For the [nap test](https://app.todoist.com/app/task/6j9CXrpmRQ3WcgRm), start a nap on both sides. Turn one side off and back on. At the end, make sure that only the other side vibrates. Try Snooze and Stop from each app.
+
+During a longer nap, run Cool fast for five minutes. Make sure that the controller shows five minutes. After cooling, make sure that the nap resumes at its previous target and ends on time.
+
+For the [prime test](https://app.todoist.com/app/task/6j8FqMXqRJvR7JwF), record the skip reason during a warm-up and again with an occupied side.
 
 ## Updating this guide
 

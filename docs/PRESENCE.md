@@ -20,7 +20,7 @@ Only about 3 minutes of real sensor data exist so far (2026-12-08; the recording
 
 ## Scope
 
-- **Metrics only in v1.** Presence feeds time in bed, bed in/out times and sessions ([PRD](PRD.md) 5.7). It never heats, cools, stops an alarm, skips a schedule or moves the Base. Schedules and alarms run on the clock. Tap gestures come from frank's counters, not presence. Control driven by presence is in [DEFERRED.md](DEFERRED.md).
+- Presence feeds time in bed, bed entry and exit times, and sessions ([PRD](PRD.md) 5.7). A fresh occupied reading on either side blocks the [daily prime](API.md#daily-prime). See [Night start](API.md#night-start) for optional early starts and [Deferred](DEFERRED.md) for other uses.
 - **One detector, two uses.**
   - **Live:** per side `in`, `out` or `unknown`, for HA ([PRD](PRD.md) 5.15) and the app. It may lag up to 2 minutes.
   - **Nightly:** after a session closes, the hub runs the same detector again over the kept raw data, with hindsight. This result is the source of truth for the session's times.
@@ -85,7 +85,7 @@ Both sides empty. Five 25-minute steps, the sides in opposite directions (left â
 
 ## Overrides and labels
 
-- **No "I'm in bed" override in v1.** Nothing acts on presence, so wrong sessions are fixed with session edits.
+- Use session edits to correct a recorded session. The edits leave live presence readings alone.
 - **Labels:** "In bed" and "Out of bed" taps in the app record ground truth for tuning and change nothing. They live in a debug menu once Validation is done. The hub stores them ([API](API.md#presence-labels)).
 
 ### How to label
