@@ -4,10 +4,10 @@
  * The hub state is plain data; these read it the way the iOS app does.
  */
 
-import type { Alarm, BasePreset, HubState, NightPlan, Profile, Side, SideState, Zone } from '@bedussi/hub-client';
+import type { Alarm, BasePreset, BedtimeRoutine, HubCommand, HubState, NightPlan, Profile, Side, SideState, Zone } from '@bedussi/hub-client';
 import { Temporal } from '@js-temporal/polyfill';
 
-import { dateAt } from '@/design/format';
+import { clockText, dateAt } from '@/design/format';
 
 export type NightPhase = 'bedtime' | 'night' | 'dawn';
 export const nightPhases: NightPhase[] = ['bedtime', 'night', 'dawn'];
@@ -80,28 +80,87 @@ export function nextAlarm(profile: Profile, after: Date, timeZone?: string | nul
   return best;
 }
 
-/** The bedtime of the night running at `now`, or null when no night is running. */
-export function nightStart(profile: Profile, now: Date): Date | null {
+interface ScheduledNight {
+  bedtime: Date;
+  routine: BedtimeRoutine;
+}
+
+export function nightOnEvening(profile: Profile, evening: Date): ScheduledNight | null {
+  const weekday = evening.getDay() + 1;
+  const routine = profile.routines?.find((r) => r.isEnabled !== false && r.weekdays.includes(weekday));
+  if (!routine) return null;
+  const { minutes } = routine.bedtime;
+  return { routine, bedtime: dateAt(minutes, minutes < 720 ? addDays(evening, 1) : evening) };
+}
+
+export function bedtimeText(profile: Profile, now: Date): string {
+  const tonight = nightOnEvening(profile, now);
+  return tonight ? clockText(tonight.bedtime) : 'Off';
+}
+
+export function nextNight(profile: Profile, now: Date): ScheduledNight | null {
+  // Last evening can still be ahead of us just after midnight.
+  for (let offset = -1; offset <= 7; offset++) {
+    const scheduled = nightOnEvening(profile, addDays(now, offset));
+    if (scheduled && scheduled.bedtime > now) return scheduled;
+  }
+  return null;
+}
+
+function runningNight(profile: Profile, now: Date): ScheduledNight | null {
   const night = profile.night;
-  for (const offset of [0, 1, -1]) {
-    const bedtime = dateAt(night.bedtime.minutes, addDays(now, offset));
+  // Latest first in case two nights overlap.
+  for (const offset of [1, 0, -1, -2]) {
+    const scheduled = nightOnEvening(profile, addDays(now, offset));
+    if (!scheduled) continue;
+    const { bedtime } = scheduled;
     const start = bedtime.getTime() - night.leadMinutes * 60000;
     let end = bedtime.getTime() + night.fallbackMinutes * 60000;
     const alarm = nextAlarm(profile, bedtime)?.date;
     if (alarm && alarm.getTime() < bedtime.getTime() + 16 * 3600000) {
       end = alarm.getTime() + night.offAfterAlarmMinutes * 60000;
     }
-    if (now.getTime() >= start && now.getTime() < end) return bedtime;
+    if (now.getTime() >= start && now.getTime() < end) return scheduled;
   }
   return null;
 }
 
+export function nightStart(profile: Profile, now: Date): Date | null {
+  return runningNight(profile, now)?.bedtime ?? null;
+}
+
+export function startLevel(profile: Profile, now: Date): number {
+  const scheduled = runningNight(profile, now) ?? nextNight(profile, now);
+  return scheduled?.routine.bedtimeLevel ?? profile.night.bedtimeLevel;
+}
+
 /** The phase and level the night asks for at `now`, or null when no night is running. */
 export function target(profile: Profile, now: Date): { phase: NightPhase; level: number } | null {
-  const bedtime = nightStart(profile, now);
-  if (!bedtime) return null;
+  const running = runningNight(profile, now);
+  if (!running) return null;
+  const { bedtime, routine } = running;
   const phase = phaseAt(profile.night, Math.floor((now.getTime() - bedtime.getTime()) / 60000));
-  return { phase, level: phaseLevel(profile.night, phase) };
+  const override = phase === 'bedtime' ? routine.bedtimeLevel : undefined;
+  return { phase, level: override ?? phaseLevel(profile.night, phase) };
+}
+
+/** The hub sees early starts and sleep transitions that the clock cannot see. */
+export function activeNightPhase(profile: Profile, now: Date, stages?: HubState['profileStages']): NightPhase | null {
+  if (stages?.length === 2) {
+    const running = stages[profile.zone === 'right' ? 1 : 0];
+    if (!running || running.profileId.toLowerCase() !== profile.id.toLowerCase() || running.stage === 'nap') return null;
+    if (running.stage !== 'alarm') return running.stage;
+  }
+  return target(profile, now)?.phase ?? null;
+}
+
+export function powerCommands(profile: Profile, phase: NightPhase | null, isOn: boolean): HubCommand[] {
+  const commands: HubCommand[] = [{ type: 'setPower', zone: profile.zone, isOn }];
+  // The hub already applies the scheduled bedtime level on power-on.
+  if (isOn && phase && phase !== 'bedtime') {
+    commands.push({ type: 'setLevel', zone: profile.zone, level: phaseLevel(profile.night, phase) });
+  }
+  return commands;
 }
 
 /** The bed acts for this profile only while it has its side and is not away. */

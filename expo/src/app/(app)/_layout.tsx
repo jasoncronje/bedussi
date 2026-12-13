@@ -18,6 +18,7 @@ export default function AppLayout() {
         <Stack.Screen name="profile/[id]" options={{ presentation: 'modal', animation: 'slide_from_bottom' }} />
         <Stack.Screen name="pairing" options={{ presentation: 'modal', animation: 'slide_from_bottom' }} />
         <Stack.Screen name="alarm/[id]" options={{ presentation: 'modal', animation: 'slide_from_bottom' }} />
+        <Stack.Screen name="routine/[id]" options={{ presentation: 'modal', animation: 'slide_from_bottom' }} />
         <Stack.Screen name="eight-sleep" options={{ presentation: 'modal', animation: 'slide_from_bottom' }} />
       </Stack>
     </>

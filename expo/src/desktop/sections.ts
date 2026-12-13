@@ -21,6 +21,8 @@ export const sections: Section[] = [
 
 /** Pages that live under a section without sharing its path: an alarm under Alarms, a profile under Profiles. */
 const homes: [prefix: string, href: Section['href']][] = [
+  ['/bedtime', '/temperature'],
+  ['/routine/', '/temperature'],
   ['/alarm/', '/alarms'],
   ['/profile/', '/profiles'],
   ['/metric/', '/nights'],

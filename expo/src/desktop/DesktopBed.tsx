@@ -18,11 +18,10 @@ import { GlassKey, Toggle } from '@/components/Controls';
 import { Dialog } from '@/components/Dialog';
 import * as Haptics from '@/components/haptics';
 import { AlarmWarning } from '@/components/alarms/AlarmWarning';
-import { currentPreset, isRunning, nextAlarm, nightPhases, phaseLevel, phaseNames, profileSide, soundName, target } from '@/components/model';
+import { bedtimeText, currentPreset, isRunning, nextAlarm, nightPhases, phaseLevel, phaseNames, profileSide, soundName, startLevel, target } from '@/components/model';
 import { metricText } from '@/components/sleep/metrics';
 import { useNights } from '@/components/sleep/useNights';
 import { T } from '@/components/Text';
-import { TimeSheet } from '@/components/TimeSheet';
 import { useSettings } from '@/components/settings';
 import { useBed } from '@/components/useBed';
 import { useNow } from '@/components/useNow';
@@ -162,18 +161,20 @@ function Tonight({
 }) {
   const { colors } = useTheme();
   const desk = useDesk();
-  const { send, save, canControl, state } = useBed();
+  const { send, canControl, state } = useBed();
   const { unit } = useSettings();
-  const [pickingBedtime, setPickingBedtime] = useState(false);
   const running = isRunning(profile) && canControl;
-  const next = nextAlarm(profile, now);
+  const next = nextAlarm(profile, now, state?.timeZone);
+  const bedtime = bedtimeText(profile, now);
+  const bedtimeLevel = startLevel(profile, now);
 
   return (
     <DPanel title="Tonight" href="/temperature" style={{ marginTop: 28 }}>
       <Pressable onPress={() => router.push('/temperature')} style={styles.phases} accessibilityHint="Opens temperature settings">
         {nightPhases.map((phase) => {
           const on = phase === activePhase;
-          const level = on && shownLevel !== null ? shownLevel : phaseLevel(profile.night, phase);
+          const scheduled = phase === 'bedtime' ? bedtimeLevel : phaseLevel(profile.night, phase);
+          const level = on && shownLevel !== null ? shownLevel : scheduled;
           return (
             <View key={phase} style={styles.phase}>
               <T style={[dtext(24, 'medium', 28), tabular]} color={on ? colors.ink : desk.off}>
@@ -188,11 +189,11 @@ function Tonight({
         })}
       </Pressable>
       <View style={[styles.foot, { borderTopColor: colors.line }]}>
-        <Pressable onPress={() => setPickingBedtime(true)} accessibilityRole="button" accessibilityLabel={`Bedtime ${timeText(profile.night.bedtime.minutes)}`}>
+        <Pressable onPress={() => router.push('/bedtime')} accessibilityRole="button" accessibilityLabel={`Bedtime ${bedtime}`}>
           <T style={dtext(14)} tone="dim">
             Bedtime{' '}
             <T style={[dtext(14, 'semibold'), tabular]} tone="ink">
-              {timeText(profile.night.bedtime.minutes)}
+              {bedtime}
             </T>
           </T>
         </Pressable>
@@ -200,7 +201,7 @@ function Tonight({
           <T style={dtext(14)} tone="dim">
             Alarm{' '}
             <T style={[dtext(14, 'semibold'), tabular]} tone={next ? 'ink' : 'dim'}>
-              {next ? clockText(next.date) : 'off'}
+              {next ? timeText(next.alarm.time.minutes) : 'off'}
             </T>
           </T>
         </Pressable>
@@ -237,16 +238,6 @@ function Tonight({
         )}
       </View>
       {next && state ? <AlarmWarning alarm={next.alarm} state={state} profile={profile} /> : null}
-      <TimeSheet
-        visible={pickingBedtime}
-        title="Bedtime"
-        minutes={profile.night.bedtime.minutes}
-        onCancel={() => setPickingBedtime(false)}
-        onDone={(minutes) => {
-          setPickingBedtime(false);
-          save(profile, (p) => ({ ...p, night: { ...p.night, bedtime: { minutes } } }));
-        }}
-      />
     </DPanel>
   );
 }

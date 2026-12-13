@@ -4,7 +4,7 @@ import type { BasePreset, BaseState } from '@bedussi/hub-client';
 import { useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 
-import { Dropdown, ToggleRow } from '@/components/Controls';
+import { ToggleRow } from '@/components/Controls';
 import { AngleRow } from '@/components/elevation/AngleRow';
 import { Panel } from '@/components/Glass';
 import * as Haptics from '@/components/haptics';
@@ -96,31 +96,8 @@ export default function ElevationScreen() {
           <SectionLabel>Automatic</SectionLabel>
           <Panel>
             <ToggleRow
-              title="Move at bedtime"
-              showsLine={false}
-              value={!!automation.movesAtBedtime}
-              onChange={(isOn) =>
-                save(profile, (p) => ({
-                  ...p,
-                  base: {
-                    ...p.base,
-                    movesAtBedtime: isOn,
-                    bedtimePresetID: p.base?.bedtimePresetID ?? state.presets.find((x) => x.name === 'Sleep')?.id ?? state.presets[0]?.id,
-                  },
-                }))
-              }
-            />
-            {automation.movesAtBedtime ? (
-              <Dropdown
-                title="Moves to"
-                selection={automation.bedtimePresetID ?? ''}
-                valueText={state.presets.find((x) => x.id === automation.bedtimePresetID)?.name ?? 'Choose'}
-                options={state.presets.map((x) => ({ value: x.id, name: x.name }))}
-                onSelect={(id) => save(profile, (p) => ({ ...p, base: { ...p.base, bedtimePresetID: id } }))}
-              />
-            ) : null}
-            <ToggleRow
               title="Flat after the alarm"
+              showsLine={false}
               value={!!automation.flatAfterAlarm}
               onChange={(isOn) => save(profile, (p) => ({ ...p, base: { ...p.base, flatAfterAlarm: isOn } }))}
             />

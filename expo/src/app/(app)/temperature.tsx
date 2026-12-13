@@ -1,7 +1,7 @@
 /** The three phases and when they start (TemperatureView.swift). */
 
 import type { NightPlan } from '@bedussi/hub-client';
-import { useState } from 'react';
+import { router } from 'expo-router';
 import { View } from 'react-native';
 
 import { Dropdown, GlassKey } from '@/components/Controls';
@@ -10,13 +10,12 @@ import * as Haptics from '@/components/haptics';
 import { LinkRow, Row, SectionLabel } from '@/components/Row';
 import { Screen } from '@/components/Screen';
 import { T } from '@/components/Text';
-import { TimeSheet } from '@/components/TimeSheet';
-import { nightPhases, phaseLevel, phaseNames, target, withPhaseLevel, type NightPhase } from '@/components/model';
+import { bedtimeText, nextNight, nightPhases, phaseLevel, phaseNames, target, withPhaseLevel, type NightPhase } from '@/components/model';
 import { useBed } from '@/components/useBed';
 import { useNow } from '@/components/useNow';
 import { useSettings } from '@/components/settings';
 import { moodForTemperature, numeral, useTheme } from '@/design';
-import { formatLevel, minutesText, stepped, timeText } from '@/design/format';
+import { clockText, formatLevel, minutesText, stepped } from '@/design/format';
 
 type MinutesKey = 'leadMinutes' | 'nightAfterMinutes' | 'dawnAfterMinutes' | 'offAfterAlarmMinutes';
 
@@ -25,7 +24,6 @@ export default function TemperatureScreen() {
   const { unit } = useSettings();
   const { colors } = useTheme();
   const now = useNow();
-  const [isPickingBedtime, setPickingBedtime] = useState(false);
   if (!state || !profile) return null;
 
   const night = profile.night;
@@ -34,8 +32,10 @@ export default function TemperatureScreen() {
 
   const starts = (phase: NightPhase) => {
     switch (phase) {
-      case 'bedtime':
-        return `From ${timeText(night.bedtime.minutes)}`;
+      case 'bedtime': {
+        const next = nextNight(profile, now);
+        return next ? `${next.bedtime.toLocaleDateString(undefined, { weekday: 'short' })} ${clockText(next.bedtime)}` : 'Off';
+      }
       case 'night':
         return 'When asleep';
       case 'dawn':
@@ -92,23 +92,12 @@ export default function TemperatureScreen() {
 
       <SectionLabel>Timing</SectionLabel>
       <Panel>
-        <LinkRow title="Bedtime" showsLine={false} value={timeText(night.bedtime.minutes)} onPress={() => setPickingBedtime(true)} />
+        <LinkRow title="Bedtime" showsLine={false} value={bedtimeText(profile, now)} onPress={() => router.push('/bedtime')} />
         {minutesRow('Start early', 'before bedtime', [0, 15, 30, 45, 60], 'leadMinutes')}
         {minutesRow('Night fallback', 'after bedtime', [30, 60, 90, 120], 'nightAfterMinutes')}
         {minutesRow('Dawn starts', 'after sleep', [120, 180, 240, 300, 360], 'dawnAfterMinutes')}
         {minutesRow('Turn off', 'after the alarm', [0, 15, 30, 60], 'offAfterAlarmMinutes')}
       </Panel>
-
-      <TimeSheet
-        visible={isPickingBedtime}
-        title="Bedtime"
-        minutes={night.bedtime.minutes}
-        onCancel={() => setPickingBedtime(false)}
-        onDone={(minutes) => {
-          setPickingBedtime(false);
-          editNight((n) => ({ ...n, bedtime: { minutes } }));
-        }}
-      />
     </Screen>
   );
 }

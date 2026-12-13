@@ -16,7 +16,7 @@ import { GlassKey } from '../Controls';
 import { Dialog } from '../Dialog';
 import { Panel } from '../Glass';
 import * as Haptics from '../haptics';
-import { isRunning, nightPhases, phaseLevel, phaseNames, target, withPhaseLevel } from '../model';
+import { activeNightPhase, isRunning, nightPhases, phaseLevel, phaseNames, powerCommands, startLevel, withPhaseLevel } from '../model';
 import { Hairline, SectionHeader } from '../Row';
 import { useSettings } from '../settings';
 import { T } from '../Text';
@@ -39,12 +39,12 @@ export interface LevelControlProps {
  */
 export function useLevelControl({ profile, side, coolFastUntil, limits, now, pending, setPending }: LevelControlProps) {
   const { unit } = useSettings();
-  const { send, save, canControl: hubCanControl, isOffline, isReadOnly } = useBed();
+  const { state, send, save, canControl: hubCanControl, isOffline, isReadOnly } = useBed();
   const isOn = side.isOn ?? false;
   const targetLevel = side.targetLevel ?? 0;
   const currentLevel = side.currentLevel ?? targetLevel;
   const shown = pending ?? targetLevel;
-  const activePhase = target(profile, now)?.phase ?? null;
+  const activePhase = activeNightPhase(profile, now, state?.profileStages);
   const canControl = isRunning(profile) && hubCanControl;
 
   // The level tapped to but not yet sent, so fast taps are not lost; sent
@@ -76,9 +76,7 @@ export function useLevelControl({ profile, side, coolFastUntil, limits, now, pen
 
   const setPower = (on: boolean) => {
     Haptics.mediumImpact();
-    send({ type: 'setPower', zone: profile.zone, isOn: on });
-    const level = target(profile, now)?.level;
-    if (on && level !== undefined) send({ type: 'setLevel', zone: profile.zone, level });
+    for (const command of powerCommands(profile, activePhase, on)) send(command);
   };
 
   const step = (direction: number) => {
@@ -108,6 +106,7 @@ export function useLevelControl({ profile, side, coolFastUntil, limits, now, pen
 
 export function TemperatureSection(props: LevelControlProps) {
   const { profile } = props;
+  const bedtimeLevel = startLevel(profile, props.now);
   const { colors } = useTheme();
   const [confirmingOff, setConfirmingOff] = useState(false);
   const { unit, isOn, shown, activePhase, canControl, step, setPower, status } = useLevelControl(props);
@@ -151,7 +150,8 @@ export function TemperatureSection(props: LevelControlProps) {
         <Pressable onPress={() => router.push('/temperature')} style={styles.phases} accessibilityHint="Opens temperature settings">
           {nightPhases.map((phase) => {
             const on = phase === activePhase;
-            const level = on && isOn ? shown : phaseLevel(profile.night, phase);
+            const scheduled = phase === 'bedtime' ? bedtimeLevel : phaseLevel(profile.night, phase);
+            const level = on && isOn ? shown : scheduled;
             return (
               <View key={phase} style={styles.phase}>
                 <T style={[numeral(26), { color: on ? colors.ink : colors.dim }]}>{formatLevel(unit, level)}</T>
