@@ -62,6 +62,15 @@ export function plan(state: HubState, profile: Profile | null, now: Date): Map<s
     });
   };
 
+  // Put imminent snoozes ahead of the rolling queue on a cold launch.
+  for (const active of state.alarms) {
+    const until = active.snoozedUntilMs;
+    if (until === null || until <= now.getTime() || !alarmBelongsTo(active, profile)) continue;
+    const alarm = active.isNap ? active : profile.alarms.find((a) => a.id.toLowerCase() === active.id.toLowerCase());
+    if (!alarm) continue;
+    add(`${alarm.id}.snooze`, alarm, { type: Notifications.SchedulableTriggerInputTypes.DATE, date: until, channelId: channel, delivery: 'alarmClock' }, String(until));
+  }
+
   if (isRunning(profile)) {
     const today = bedDay(now, state.timeZone);
     const repeats: Alarm[] = [];
@@ -100,6 +109,7 @@ export function plan(state: HubState, profile: Profile | null, now: Date): Map<s
       }
     }
     if (today && state.timeZone && repeats.length) {
+      repeats.sort((a, b) => a.time.minutes - b.time.minutes);
       let count = 0;
       for (let offset = 0; offset < daysAhead && count < maxRepeats; offset++) {
         const day = today.add({ days: offset });
@@ -115,13 +125,6 @@ export function plan(state: HubState, profile: Profile | null, now: Date): Map<s
         }
       }
     }
-  }
-  for (const active of state.alarms) {
-    const until = active.snoozedUntilMs;
-    if (until === null || until <= now.getTime() || !alarmBelongsTo(active, profile)) continue;
-    const alarm = active.isNap ? active : profile.alarms.find((a) => a.id.toLowerCase() === active.id.toLowerCase());
-    if (!alarm) continue;
-    add(`${alarm.id}.snooze`, alarm, { type: Notifications.SchedulableTriggerInputTypes.DATE, date: until, channelId: channel, delivery: 'alarmClock' }, String(until));
   }
   return out;
 }

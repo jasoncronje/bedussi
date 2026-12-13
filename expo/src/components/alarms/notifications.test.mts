@@ -85,6 +85,24 @@ test('bed time determines both one-time and repeating alerts across DST and trav
   }
 });
 
+test('the rolling queue covers all sixteen daily alarms and retains a snooze', () => {
+  const date = new Date('2026-12-13T06:00Z');
+  const alarms = Array.from({ length: 16 }, (_, i) => ({
+    ...alarm, id: String(i), weekdays: [1, 2, 3, 4, 5, 6, 7], time: { minutes: 450 - i },
+  }));
+  const state = { ...control, timeZone: 'UTC', alarms: [{ id: '0', snoozedUntilMs: date.getTime() + 60000 }] };
+  const selected = { ...profile, alarms };
+  const wanted = plan(state, selected, date);
+  assert.equal(wanted.size, 337);
+  assert.equal(wanted.keys().next().value, 'bedussi.alarm.0.snooze');
+  const tomorrow = plan(state, selected, new Date('2026-12-14T06:00Z'));
+  assert.equal(tomorrow.size, 336);
+  assert.equal([...tomorrow.keys()].filter((id) => wanted.has(id)).length, 320);
+  for (const { id } of alarms) {
+    assert.equal([...tomorrow.keys()].filter((key) => key.startsWith('bedussi.alarm.' + id + '.')).length, 21);
+  }
+});
+
 test('a new hub zone replaces old dates and preserves absolute snoozes', async () => {
   const date = new Date('2026-12-13T06:00Z');
   const state = { ...control, timeZone: 'America/New_York', alarms: [{ id: 'a', snoozedUntilMs: date.getTime() + 60000 }] };
