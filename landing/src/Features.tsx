@@ -20,8 +20,6 @@ import './features.css'
 
 const STEP = 110
 
-const REPO = 'https://github.com/jasoncronje/bedussi'
-
 export function useSeen<T extends Element>() {
   const ref = useRef<T>(null)
   const reduced = useReducedMotion()
@@ -222,8 +220,8 @@ export default function Features() {
           title="Before you start."
           body="Bedussi needs root on the hub: opening it and using its serial console, which likely voids your warranty. It is built for one bed (a Pod 4 hub with a Pod 5 Base) and comes with no support. To undo it, reset the firmware and set the Pod up again in the Eight Sleep app."
         >
-          <a href={REPO} className="ft-link">
-            Read the code on GitHub →
+          <a href="/docs/install/" className="ft-link">
+            Installation guide →
           </a>
         </Tile>
       </div>
