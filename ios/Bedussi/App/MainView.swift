@@ -23,7 +23,13 @@ struct MainView: View {
     }
 
     private var ringing: RingingAlarm? {
-        snapshot.ringingAlarm(for: ringProfile?.id)
+        // A deleted selection can fall back to a partner for browsing.
+        // Keep the original ring's Stop ahead of that partner's controls.
+        if let selected = UUID(uuidString: ringProfileID), snapshot.profile(selected) == nil,
+           let unmatched = snapshot.unmatchedRing {
+            return unmatched
+        }
+        return snapshot.ringingAlarm(for: ringProfile?.id)
     }
 
     @ViewBuilder

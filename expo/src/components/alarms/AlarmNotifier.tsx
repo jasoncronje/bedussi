@@ -38,6 +38,7 @@ function Notifier() {
     const tapped = actionOf(response);
     if (!tapped || !state) return;
     void Notifications.clearLastNotificationResponseAsync();
+    if (state.hub.mode !== 'control' || (__DEV__ && isMockHub)) return;
     if (tapped.action === 'stop') send({ type: 'stopAlarm', alarmId: tapped.alarmID });
     else send({ type: 'snoozeAlarm', alarmId: tapped.alarmID, minutes: snoozeMinutes });
     // Once per response, as soon as the hub is connected.

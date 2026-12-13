@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { alarmBelongsTo, type ActiveAlarm } from "../src/index.js";
+import { alarmBelongsTo, ringingAlarm, type ActiveAlarm } from "../src/index.js";
 import { state } from "./fixtures/state.js";
 
 it("matches nap wakes and snoozes by profile even without saved alarms", () => {
@@ -24,4 +24,17 @@ it("matches nap wakes and snoozes by profile even without saved alarms", () => {
 it("matches alarms from older hubs by saved alarm ID", () => {
   expect(alarmBelongsTo(state.alarms[0]!, state.profiles[0]!)).toBe(true);
   expect(alarmBelongsTo(state.alarms[0]!, { ...state.profiles[0]!, alarms: [] })).toBe(false);
+});
+
+it("keeps Stop for an orphan without selecting a partner, preview or snooze", () => {
+  const own = state.alarms[0]!;
+  const orphan = { ...own, id: "removed" };
+  const both = { ...state, alarms: [orphan, own] };
+  expect(ringingAlarm(both, state.profiles[0]!)).toBe(own);
+  expect(ringingAlarm(both, null)).toBe(orphan);
+  expect(ringingAlarm(state, null)).toBeNull();
+  expect(ringingAlarm({ ...state, profiles: [] }, null)).toBe(own);
+  expect(ringingAlarm({ ...both, hub: { ...state.hub, mode: "shadow" } }, null)).toBeNull();
+  const hidden = [{ ...orphan, snoozedUntilMs: 123 }, { ...orphan, id: " " }, { ...orphan, id: "preview" }];
+  expect(ringingAlarm({ ...state, alarms: hidden }, null)).toBeNull();
 });

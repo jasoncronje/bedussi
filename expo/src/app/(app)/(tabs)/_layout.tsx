@@ -1,7 +1,6 @@
 import { TabList, TabSlot, TabTrigger, Tabs } from 'expo-router/ui';
 import { View } from 'react-native';
 
-import { AlarmNotifier } from '@/components/alarms/AlarmNotifier';
 import { AlarmOverlay } from '@/components/alarms/AlarmRinging';
 import { NoProfile } from '@/components/NoProfile';
 import { TabBarFrame, TabButton } from '@/components/TabBar';
@@ -14,7 +13,14 @@ export default function TabsLayout() {
   // The web's desktop layout has its sidebar instead of the tab bar, and
   // shows the alarm over every page (desktop/Shell.tsx). Always false on native.
   const desktop = useDesktop();
-  if (!profile) return <NoProfile />;
+  if (!profile) {
+    return (
+      <>
+        <NoProfile />
+        {desktop ? null : <AlarmOverlay />}
+      </>
+    );
+  }
   const triggers = (
     <>
       <TabTrigger name="index" href="/" asChild>
@@ -34,7 +40,6 @@ export default function TabsLayout() {
         {desktop ? <View style={{ display: 'none' }}>{triggers}</View> : <TabBarFrame>{triggers}</TabBarFrame>}
       </TabList>
       {desktop ? null : <AlarmOverlay />}
-      <AlarmNotifier />
     </Tabs>
   );
 }

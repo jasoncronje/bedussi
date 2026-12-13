@@ -1,6 +1,6 @@
 /** Takes over the phone while this profile's alarm rings on the bed (AlarmRingingView.swift). */
 
-import { alarmBelongsTo, type ActiveAlarm, type HubState } from '@bedussi/hub-client';
+import { alarmBelongsTo, ringingAlarm, type ActiveAlarm, type HubState } from '@bedussi/hub-client';
 import { useEffect, useState } from 'react';
 import { Animated, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -80,21 +80,23 @@ function Ringing({ state, active }: { state: HubState; active: ActiveAlarm }) {
           </View>
         ) : null}
         <View style={{ gap: 12, opacity: isSending ? 0.5 : 1 }}>
-          <Pressable
-            disabled={isSending}
-            onPress={() => {
-              setSending(true);
-              send({ type: 'snoozeAlarm', alarmId: active.id, minutes: snoozeMinutes });
-            }}
-            accessibilityRole="button"
-          >
-            <Glass style={styles.snooze}>
-              <T variant="headline">Snooze</T>
-              <T variant="footnote" tone="dim">
-                Rings again in {snoozeMinutes} min
-              </T>
-            </Glass>
-          </Pressable>
+          {profile ? (
+            <Pressable
+              disabled={isSending}
+              onPress={() => {
+                setSending(true);
+                send({ type: 'snoozeAlarm', alarmId: active.id, minutes: snoozeMinutes });
+              }}
+              accessibilityRole="button"
+            >
+              <Glass style={styles.snooze}>
+                <T variant="headline">Snooze</T>
+                <T variant="footnote" tone="dim">
+                  Rings again in {snoozeMinutes} min
+                </T>
+              </Glass>
+            </Pressable>
+          ) : null}
           <Pressable
             disabled={isSending}
             onPress={() => {
@@ -118,8 +120,10 @@ function Ringing({ state, active }: { state: HubState; active: ActiveAlarm }) {
 export function AlarmOverlay() {
   const { state, profile } = useBed();
   const { ringProfileID } = useSettings();
-  const ringProfile = state?.profiles.find((p) => p.id === ringProfileID) ?? profile;
-  const ringing = state?.alarms.find((a) => a.snoozedUntilMs === null && ringProfile && alarmBelongsTo(a, ringProfile)) ?? null;
+  const selected = state?.profiles.find((p) => p.id.toLowerCase() === ringProfileID.toLowerCase());
+  // A deleted selection can fall back to the partner for browsing. Keep Stop on the original ring.
+  const unmatched = state && ringProfileID && !selected ? ringingAlarm(state, null) : null;
+  const ringing = unmatched ?? (state ? ringingAlarm(state, selected ?? profile) : null);
   const fade = useState(() => new Animated.Value(0))[0];
   const [shown, setShown] = useState<ActiveAlarm | null>(ringing);
   if (ringing && (shown?.id !== ringing.id || shown.startedAtMs !== ringing.startedAtMs)) setShown(ringing);
@@ -129,10 +133,10 @@ export function AlarmOverlay() {
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ringing?.id, ringing?.startedAtMs]);
-  if (!state || !shown) return null;
+  if (!state || state.hub.mode !== 'control' || !shown) return null;
   return (
-    <Animated.View style={[StyleSheet.absoluteFill, { opacity: fade }]}>
-      <Ringing state={state} active={ringing ?? shown} />
+    <Animated.View pointerEvents={ringing ? 'auto' : 'none'} style={[StyleSheet.absoluteFill, { opacity: fade }]}>
+      <Ringing key={(ringing ?? shown).id} state={state} active={ringing ?? shown} />
     </Animated.View>
   );
 }
