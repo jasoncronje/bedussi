@@ -110,6 +110,8 @@ struct SavedWatch {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SavedRing {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    nap_owner: Option<String>,
     alarm: String,
     vibrates: bool,
     #[serde(default)]
@@ -142,6 +144,7 @@ fn side(right: bool) -> Side {
 impl SavedRing {
     fn of(ring: &Ring, buzz: &Buzz, until: Option<i64>) -> SavedRing {
         SavedRing {
+            nap_owner: ring.nap_owner.clone(),
             alarm: ring.alarm.clone(),
             vibrates: ring.vibrates,
             sound: ring.sound.clone(),
@@ -156,7 +159,13 @@ impl SavedRing {
     }
 
     fn parts(&self) -> (Ring, Buzz) {
-        let ring = Ring { alarm: self.alarm.clone(), vibrates: self.vibrates, sound: self.sound.clone(), volume: self.volume };
+        let ring = Ring {
+            alarm: self.alarm.clone(),
+            nap_owner: self.nap_owner.clone(),
+            vibrates: self.vibrates,
+            sound: self.sound.clone(),
+            volume: self.volume,
+        };
         let buzz = Buzz {
             side: side(self.right),
             intensity: self.intensity,
@@ -193,7 +202,6 @@ impl Scheduler {
         let ringing = self
             .ringing
             .iter()
-            .flatten()
             .filter(|r| r.ring.alarm != PREVIEW)
             .map(|r| SavedRing::of(&r.ring, &r.buzz, Some(r.until)))
             .collect();
@@ -294,17 +302,37 @@ impl Scheduler {
         for r in &st.ringing {
             let (ring, buzz) = r.parts();
             let Some(until) = r.until_ms.filter(|&u| u > now) else { continue };
+            if let Some(id) = &ring.nap_owner {
+                let Some(i) = self.index(id) else { continue };
+                let p = &mut self.stored.profiles[i];
+                if !p.is_running() || !p.zone.sides().contains(&buzz.side) {
+                    continue;
+                }
+                // A crash can leave the original timer in schedule.json after
+                // the runtime checkpoint already recorded the ringing wake.
+                if let Some(end) = p.nap_end() {
+                    if end != until - RING_MS {
+                        continue;
+                    }
+                    p.clear_nap();
+                    if let Err(e) = self.save() {
+                        eprintln!("bedussi-hub: {e}");
+                    }
+                }
+            }
             log.push(format!("alarm {} rings on until {until}", ring.alarm));
             // `next_ms` now: the next tick vibrates again at once.
-            let i = side_index(buzz.side);
-            self.ringing[i] = Some(Ringing { ring, buzz, until, next_ms: now });
+            self.ringing.push(Ringing { ring, buzz, until, next_ms: now });
         }
         for r in &st.snoozes {
             let (ring, buzz) = r.parts();
             // A profile edit may have reached schedule.json just before
             // the restart. A consumed one-time alarm can still snooze.
             if !self.owner(buzz.side).is_some_and(|p| {
-                p.is_running() && p.alarms.iter().any(|a| a.id == ring.alarm && (a.is_enabled || a.weekdays.is_empty()))
+                p.is_running() && match &ring.nap_owner {
+                    Some(id) => id == &p.id && p.nap_end().is_none(),
+                    None => p.alarms.iter().any(|a| a.id == ring.alarm && (a.is_enabled || a.weekdays.is_empty())),
+                }
             }) {
                 continue;
             }
@@ -392,6 +420,72 @@ mod tests {
         let (effects, _) = s.tick(now, LIMITS);
         s.save_runtime(now);
         effects
+    }
+
+    #[test]
+    fn nap_wake_keeps_its_id_and_remaining_side_across_reboots() {
+        let start = at(8, 14, 0);
+        let (mut s, dir) = hub("nap-reboot", "both", start);
+        s.start_nap("a1", 20, start).unwrap();
+        s.turned_off(Zone::Left, at(8, 14, 10));
+        s.save_runtime(at(8, 14, 10));
+        let now = at(8, 14, 22);
+        let mut s = restart(&dir, "boot-2", now);
+        let effects = step(&mut s, now);
+        assert_eq!(effects, [Effect { side: Side::Right, level: None, seconds: 0 }]);
+        let alarms = s.view().alarms;
+        assert_eq!(alarms.len(), 1);
+        let id = &alarms[0].id;
+        assert_eq!(id.len(), 36);
+        assert_eq!(&id[14..15], "4");
+        let wire = serde_json::to_value(&alarms[0]).unwrap();
+        assert_eq!(wire["profileId"], "A1");
+        assert_eq!(wire["isNap"], true);
+        assert_eq!(alarms[0].sides, ["right"]);
+        assert_eq!(alarms[0].ringing_until_ms, Some(at(8, 14, 50)));
+        assert_eq!(s.alarm_sound(now).unwrap().sound, crate::speaker::CHIMES);
+        assert_eq!(s.take_buzzes()[0].side, Side::Right);
+
+        let mut s = restart(&dir, "boot-3", now);
+        step(&mut s, now);
+        assert_eq!(s.view().alarms, alarms);
+        assert_eq!(s.take_buzzes().len(), 1);
+        s.snooze_alarm(&id.to_lowercase(), 9, now).unwrap();
+        s.save_runtime(now);
+        let mut s = restart(&dir, "boot-4", at(8, 14, 25));
+        let snoozed = &s.view().alarms[0];
+        assert_eq!(&snoozed.id, id);
+        assert!(snoozed.is_nap);
+        assert_eq!(snoozed.profile_id.as_deref(), Some("A1"));
+        assert_eq!(snoozed.snoozed_until_ms, Some(at(8, 14, 31)));
+        assert!(s.alarm_sound(now).is_none());
+        step(&mut s, at(8, 14, 31));
+        assert_eq!(&s.view().alarms[0].id, id);
+        assert_eq!(s.take_buzzes()[0].side, Side::Right);
+        s.stop_alarm(id, at(8, 14, 32)).unwrap();
+        s.save_runtime(at(8, 14, 32));
+        let mut s = restart(&dir, "boot-5", at(8, 14, 33));
+        step(&mut s, at(8, 14, 33));
+        assert!(s.view().alarms.is_empty());
+        assert!(s.take_buzzes().is_empty());
+    }
+
+    #[test]
+    fn nap_checkpoint_prevents_replay_after_an_interrupted_schedule_write() {
+        let start = at(8, 14, 0);
+        let (mut s, dir) = hub("nap-checkpoint", "both", start);
+        s.start_nap("A1", 20, start).unwrap();
+        let old = s.stored.clone();
+        step(&mut s, at(8, 14, 20));
+        let alarms = s.view().alarms;
+        assert_eq!(alarms[0].sides, ["left", "right"]);
+        s.stored = old;
+        s.save().unwrap();
+        let mut s = restart(&dir, "boot-2", at(8, 14, 21));
+        step(&mut s, at(8, 14, 21));
+        assert_eq!(s.view().alarms, alarms);
+        assert_eq!(s.take_buzzes().len(), 2);
+        assert!(s.view().profiles[0].nap_ends_at.is_none());
     }
 
     #[test]

@@ -1112,8 +1112,11 @@ pub fn command(app: &App, body: &[u8]) -> Reply {
     let limits = app.shared.limits();
     // Profile edits can cancel snoozes. Serialize them with the tick that
     // writes runtime state, just like a manual alarm command.
-    let edit = matches!(cmd, Cmd::SaveProfile { .. } | Cmd::DeleteProfile { .. } | Cmd::SetTimeZone { .. })
-        .then(|| app.shared.dispatch());
+    let edit = matches!(
+        cmd,
+        Cmd::SaveProfile { .. } | Cmd::DeleteProfile { .. } | Cmd::SetTimeZone { .. } | Cmd::CancelNap { .. }
+    )
+    .then(|| app.shared.dispatch());
     let now = crate::now_ms_i64();
 
     // Schedule changes are stored in either mode; the hub runs them once it
@@ -1239,7 +1242,7 @@ pub fn command(app: &App, body: &[u8]) -> Reply {
             Cmd::PreviewAlarm { zone, preview } => Some(schedule.preview(*zone, preview, now)),
             _ => None,
         };
-        if matches!(cmd, Cmd::StopAlarm { .. } | Cmd::SnoozeAlarm { .. }) {
+        if matches!(cmd, Cmd::StopAlarm { .. } | Cmd::SnoozeAlarm { .. } | Cmd::StartNap { .. }) {
             schedule.save_runtime(now);
         }
         publish(&app.shared, &schedule);
@@ -1279,7 +1282,8 @@ pub fn command(app: &App, body: &[u8]) -> Reply {
                 Ok(c) => c,
                 Err(e) => return err(400, &e),
             },
-            (None, Err(e)) => return err(404, &e),
+            (None, Err(e)) if e == "no such profile" => return err(404, &e),
+            (None, Err(e)) => return err(400, &e),
         };
         start_levels.into_iter().chain(cmds).collect()
     };

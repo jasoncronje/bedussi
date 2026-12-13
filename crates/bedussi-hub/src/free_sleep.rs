@@ -26,6 +26,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::control::Zone;
+use crate::files::uuid;
 use crate::schedule::{DailyPrime, Profile, Scheduler, TimeOfDay};
 use crate::taps::{Gesture, Tap, TapAction, TapSettings};
 use frank_proto::Side;
@@ -642,16 +643,6 @@ pub fn apply(p: &Plan, sched: &mut Scheduler, now_ms: i64) -> Result<(), String>
         }
     }
     Ok(())
-}
-
-/// A random version 4 UUID in upper case, as Swift's `UUID` writes it.
-fn uuid() -> String {
-    let mut b = [0u8; 16];
-    ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut b).expect("random bytes");
-    b[6] = (b[6] & 0x0f) | 0x40;
-    b[8] = (b[8] & 0x3f) | 0x80;
-    let h: String = b.iter().map(|x| format!("{x:02X}")).collect();
-    format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32])
 }
 
 const USAGE: &str = "usage: bedussi-hub import-free-sleep [--dir DIR] [--write] SETTINGS SCHEDULES

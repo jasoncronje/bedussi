@@ -525,6 +525,8 @@ mod tests {
         let mut s = snapshot();
         assert_eq!(command(&Action::SnoozeAlarm, "PRESS", &s, 1_000).unwrap_err(), "no alarm is ringing");
         let alarm = |id: &str, ringing: Option<i64>, snoozed: Option<i64>| crate::schedule::ActiveAlarm {
+            profile_id: None,
+            is_nap: false,
             id: id.into(),
             sides: vec!["left"],
             started_at_ms: ringing.map(|_| 0),
