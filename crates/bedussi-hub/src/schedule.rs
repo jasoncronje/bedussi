@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::clock::ClockView;
-use crate::control::{MANUAL_ON_SECONDS, Zone};
+use crate::control::{MANUAL_ON_SECONDS, ProfileConflict, Zone};
 use crate::files;
 use crate::speaker::AlarmSound;
 use crate::taps::{Gesture, SideTaps, Tap, TapAction, TapSettings};
@@ -338,6 +338,7 @@ fn weekday(ms: i64, tz: &TimeZone) -> Option<i8> {
 }
 
 /// Marks a refusal because of another profile; the API answers 409.
+pub const OWNERS_CHANGED: &str = "Profile owners changed. Review the current profiles and try again.";
 pub const CONFLICT: &str = "is already on";
 
 /// Where two profiles would both run: at most one active (not paused)
@@ -852,8 +853,12 @@ impl Scheduler {
     }
 
     fn save(&self) -> Result<(), String> {
+        self.write_schedule(&self.stored)
+    }
+
+    fn write_schedule(&self, stored: &Stored) -> Result<(), String> {
         let Some(path) = &self.path else { return Ok(()) };
-        let bytes = serde_json::to_vec_pretty(&self.stored).map_err(|e| e.to_string())?;
+        let bytes = serde_json::to_vec_pretty(stored).map_err(|e| e.to_string())?;
         files::write_atomic(path, &bytes).map_err(|e| format!("saving the schedule: {e}"))
     }
 
@@ -945,6 +950,25 @@ impl Scheduler {
     /// a rename onto another profile's name (trimmed, any case); a name
     /// already shared by stored profiles can be saved unchanged.
     pub fn save_profile(&mut self, profile: Profile, limits: (i32, i32)) -> Result<(), String> {
+        self.edit_profile(profile, None, limits)
+    }
+
+    pub fn claim_profile(
+        &mut self,
+        mut profile: Profile,
+        conflicts: &[ProfileConflict],
+        limits: (i32, i32),
+    ) -> Result<(), String> {
+        profile.is_paused = false;
+        self.edit_profile(profile, Some(conflicts), limits)
+    }
+
+    fn edit_profile(
+        &mut self,
+        profile: Profile,
+        confirmed: Option<&[ProfileConflict]>,
+        limits: (i32, i32),
+    ) -> Result<(), String> {
         let mut profile = profile.checked(limits.0, limits.1)?;
         let index = self.index(&profile.id);
         profile.taps = Some(match (profile.taps, index) {
@@ -952,15 +976,34 @@ impl Scheduler {
             (None, Some(i)) => self.stored.profiles[i].taps.unwrap_or_default(),
             (None, None) => SideTaps::default(),
         });
-        // Same side and same paused state: whatever conflict it has, it had.
-        let unchanged = index
-            .map(|i| &self.stored.profiles[i])
-            .is_some_and(|old| old.zone == profile.zone && old.is_paused == profile.is_paused);
-        if !unchanged && let Some(other) = self.others_in_conflict(&profile).next() {
-            return Err(conflict_message(&profile, other));
+        let mut next = self.stored.clone();
+        let mut changed = Vec::new();
+        if let Some(owners) = confirmed {
+            // Consume each owner once. A repeated ID cannot substitute for another owner.
+            for owner in owners {
+                let i = self.index(&owner.id).ok_or(OWNERS_CHANGED)?;
+                let other = &mut next.profiles[i];
+                if Some(i) == index || shared_zone(&profile, other).is_none() {
+                    return Err(OWNERS_CHANGED.into());
+                }
+                other.is_paused = true;
+                other.clear_nap();
+                changed.push(i);
+            }
+            if next.profiles.iter().enumerate().any(|(i, p)| Some(i) != index && shared_zone(&profile, p).is_some()) {
+                return Err(OWNERS_CHANGED.into());
+            }
+        } else {
+            // Ordinary edits can preserve a pre-existing side conflict.
+            let unchanged = index
+                .map(|i| &self.stored.profiles[i])
+                .is_some_and(|old| old.zone == profile.zone && old.is_paused == profile.is_paused);
+            if !unchanged && let Some(other) = self.others_in_conflict(&profile).next() {
+                return Err(conflict_message(&profile, other));
+            }
         }
         let same_name = index.is_some_and(|i| name_key(&self.stored.profiles[i].name) == name_key(&profile.name));
-        if !same_name
+        if (confirmed.is_some() || !same_name)
             && let Some(other) = self.stored.profiles.iter().find(|o| {
                 !o.id.eq_ignore_ascii_case(&profile.id) && name_key(&o.name) == name_key(&profile.name)
             })
@@ -974,48 +1017,56 @@ impl Scheduler {
             if profile.is_running() && old.is_running() && profile.zone == old.zone {
                 profile.nap_ends_at = old.nap_ends_at;
                 profile.nap_zone = old.nap_zone;
-            } else {
-                self.cancel_nap_wake(i, self.last_ms);
             }
-            let old = &self.stored.profiles[i];
             if profile.routines.is_none() {
                 profile.routines.clone_from(&old.routines);
             }
-            self.wakes.profile_changed(old, Some(&profile), &mut self.snoozes);
-            if profile.is_paused {
-                self.applied.remove(&profile.id);
-            }
-            // Paused or moved to another side: frank is no longer checked
-            // against what this profile applied (`watch`).
-            if profile.is_paused || profile.zone != old.zone {
-                for &side in old.zone.sides() {
-                    self.watcher.sides[side_index(side)] = None;
-                }
-            }
-            self.stored.profiles[i] = profile;
+            next.profiles[i] = profile;
+            changed.push(i);
         } else {
-            if self.stored.profiles.len() >= MAX_PROFILES {
+            if next.profiles.len() >= MAX_PROFILES {
                 return Err(format!("the bed can have at most {MAX_PROFILES} profiles"));
             }
             profile.routines.get_or_insert_default();
-            self.stored.profiles.push(profile);
+            next.profiles.push(profile);
         }
+        self.write_schedule(&next)?;
+        // Old indices stay valid until all runtime changes are complete.
+        for i in changed {
+            self.profile_changed(i, Some(&next.profiles[i]));
+        }
+        self.stored = next;
         self.book.invalidate();
-        self.save()
+        Ok(())
     }
 
     pub fn delete_profile(&mut self, id: &str) -> Result<(), String> {
         let i = self.index(id).ok_or("no such profile")?;
-        self.cancel_nap_wake(i, self.last_ms);
-        let p = self.stored.profiles.remove(i);
-        self.applied.remove(&p.id);
-        self.stored.night_ends.retain(|e| e.profile_id != p.id);
-        self.wakes.profile_changed(&p, None, &mut self.snoozes);
+        let mut next = self.stored.clone();
+        let p = next.profiles.remove(i);
+        next.night_ends.retain(|e| e.profile_id != p.id);
+        self.write_schedule(&next)?;
+        self.profile_changed(i, None);
+        self.stored = next;
         self.book.invalidate();
-        for &side in p.zone.sides() {
-            self.unwatch(side);
+        Ok(())
+    }
+
+    fn profile_changed(&mut self, i: usize, new: Option<&Profile>) {
+        let old = &self.stored.profiles[i];
+        if !new.is_some_and(|p| p.is_running() && old.is_running() && p.zone == old.zone) {
+            self.cancel_nap_wake(i, self.last_ms);
         }
-        self.save()
+        let old = &self.stored.profiles[i];
+        self.wakes.profile_changed(old, new, &mut self.snoozes);
+        if new.is_none_or(|p| p.is_paused) {
+            self.applied.remove(&old.id);
+        }
+        if new.is_none_or(|p| p.is_paused || p.zone != old.zone) {
+            for &side in old.zone.sides() {
+                self.unwatch(side);
+            }
+        }
     }
 
     /// The other stored profiles that `profile` conflicts with.
@@ -2039,6 +2090,53 @@ pub(crate) mod tests {
     fn paused(mut p: Profile) -> Profile {
         p.is_paused = true;
         p
+    }
+
+    #[test]
+    fn claim_requires_exact_owners_and_commits_both_sides_together() {
+        let dir = files::test_dir("claim-both");
+        let mut s = Scheduler::load(&dir, 0).unwrap();
+        s.save_profile(alex("left"), LIMITS).unwrap();
+        let mut away = sam("right");
+        away.is_away = true;
+        s.save_profile(away, LIMITS).unwrap();
+        let mut target = paused(alex("both"));
+        target.id = "C3".into();
+        target.name = "Lee".into();
+        s.save_profile(target.clone(), LIMITS).unwrap();
+        target.id = "c3".into();
+        let before = s.stored.clone();
+        let path = dir.join("schedule.json");
+        let disk = std::fs::read(&path).unwrap();
+        let owner = |id: &str| ProfileConflict { id: id.into(), revision: "rev".into() };
+        for ids in [
+            vec![],
+            vec!["A1"],
+            vec!["A1", "a1"],
+            vec!["A1", "unknown"],
+            vec!["A1", "B2", "C3"],
+            vec!["A1", "B2", "A1"],
+        ] {
+            let owners: Vec<_> = ids.into_iter().map(owner).collect();
+            assert_eq!(s.claim_profile(target.clone(), &owners, LIMITS).unwrap_err(), OWNERS_CHANGED);
+            assert_eq!(s.stored, before);
+            assert_eq!(std::fs::read(&path).unwrap(), disk);
+        }
+        let owners = [owner("b2"), owner("a1")];
+        // Both pauses were staged when the incoming name failed validation.
+        let mut duplicate = target.clone();
+        duplicate.name = "  aLeX ".into();
+        assert!(s.claim_profile(duplicate, &owners, LIMITS).unwrap_err().starts_with(NAME_TAKEN));
+        assert_eq!(s.stored, before);
+        assert_eq!(std::fs::read(&path).unwrap(), disk);
+
+        s.claim_profile(target, &owners, LIMITS).unwrap();
+        assert_eq!(s.owner(Side::Left).unwrap().id, "C3");
+        assert_eq!(s.owner(Side::Right).unwrap().id, "C3");
+        assert!(s.stored.profiles[..2].iter().all(|p| p.is_paused));
+        assert!(s.stored.profiles[1].is_away);
+        assert_eq!(Scheduler::load(&dir, 0).unwrap().stored, s.stored);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

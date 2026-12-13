@@ -1133,11 +1133,9 @@ pub fn command(app: &App, body: &[u8]) -> Reply {
     let limits = app.shared.limits();
     // Profile edits can cancel snoozes. Serialize them with the tick that
     // writes runtime state, just like a manual alarm command.
-    let edit = matches!(
-        cmd,
-        Cmd::SaveProfile { .. } | Cmd::DeleteProfile { .. } | Cmd::SetTimeZone { .. } | Cmd::CancelNap { .. }
-    )
-    .then(|| app.shared.dispatch());
+    let profile_edit = matches!(cmd, Cmd::SaveProfile { .. } | Cmd::ClaimProfile { .. } | Cmd::DeleteProfile { .. });
+    let edit = (profile_edit || matches!(cmd, Cmd::SetTimeZone { .. } | Cmd::CancelNap { .. }))
+        .then(|| app.shared.dispatch());
     let now = crate::now_ms_i64();
 
     // Schedule changes are stored in either mode; the hub runs them once it
@@ -1146,6 +1144,9 @@ pub fn command(app: &App, body: &[u8]) -> Reply {
         let mut schedule = lock(&app.schedule);
         let result = match &cmd {
             Cmd::SaveProfile { profile } => Some(schedule.save_profile((**profile).clone(), limits)),
+            Cmd::ClaimProfile { profile, conflicts } => {
+                Some(schedule.claim_profile((**profile).clone(), conflicts, limits))
+            }
             Cmd::DeleteProfile { id } => Some(schedule.delete_profile(id)),
             Cmd::SavePreset { preset } => Some(schedule.save_preset((**preset).clone())),
             Cmd::DeletePreset { id } => Some(schedule.delete_preset(id)),
@@ -1159,7 +1160,7 @@ pub fn command(app: &App, body: &[u8]) -> Reply {
         if edit.is_some() && app.control.is_some() && matches!(result, Some(Ok(()))) {
             schedule.save_runtime(now);
         }
-        if result.is_some() {
+        if result.as_ref().is_some_and(|outcome| outcome.is_ok() || !profile_edit) {
             publish(&app.shared, &schedule);
         }
         if let (Cmd::SetTimeZone { time_zone }, Some(Ok(()))) = (&cmd, &result) {
@@ -1174,7 +1175,9 @@ pub fn command(app: &App, body: &[u8]) -> Reply {
                 ok(&json!({"ok": true}))
             }
             Err(e) if e == "no such profile" || e == "no such preset" => err(404, &e),
-            Err(e) if e.contains(crate::schedule::CONFLICT) || e.starts_with(crate::schedule::NAME_TAKEN) => err(409, &e),
+            Err(e) if e.contains(crate::schedule::CONFLICT)
+                || e == crate::schedule::OWNERS_CHANGED
+                || e.starts_with(crate::schedule::NAME_TAKEN) => err(409, &e),
             Err(e) => err(400, &e),
         };
     }
@@ -1330,6 +1333,7 @@ pub fn command(app: &App, body: &[u8]) -> Reply {
 fn describe(cmd: &Cmd) -> String {
     match cmd {
         Cmd::SaveProfile { profile } => format!("saved profile {:?}", profile.name),
+        Cmd::ClaimProfile { profile, .. } => format!("activated profile {:?}", profile.name),
         Cmd::DeleteProfile { id } => format!("deleted profile {id}"),
         Cmd::SavePreset { preset } => format!("saved Base preset {:?}", preset.name),
         Cmd::DeletePreset { id } => format!("deleted Base preset {id}"),
@@ -1961,6 +1965,28 @@ pub(crate) mod tests {
         assert_eq!((r.sides[1].is_on, r.sides[1].target_level), (Some(false), Some(27)));
         shared.update(|s| s.set_frank_connected(false));
         assert_eq!(shared.frank_report(), None);
+    }
+
+    #[test]
+    fn claim_profile_publishes_only_the_confirmed_switch() {
+        let a = app(None);
+        let t = paired(&a);
+        let post = |body: serde_json::Value| call(&a, "POST", "/v1/commands", Some(&t), &body.to_string()).0;
+        let state = || call(&a, "GET", "/v1/state", Some(&t), "").1;
+        let mut profile = crate::schedule::tests::alex("left");
+        assert_eq!(post(json!({"type":"saveProfile","profile":profile})), 200);
+        let original = state()["profiles"].clone();
+        profile.id = "B2".into();
+        profile.name = "Sam".into();
+        let mut claim = json!({"type":"claimProfile","profile":profile,"conflicts":[]});
+        assert_eq!(post(claim.clone()), 409);
+        assert_eq!(state()["profiles"], original);
+        claim["conflicts"] = json!([{"id":"A1","revision":original[0]["revision"].as_str().unwrap_or("rev")}]);
+        assert_eq!(post(claim), 200);
+        let profiles = state()["profiles"].clone();
+        assert_eq!(profiles[0]["isPaused"], true);
+        assert_eq!(profiles[1]["isPaused"], false);
+        assert_eq!(profiles[1]["id"], "B2");
     }
 
     #[test]

@@ -50,6 +50,12 @@ impl Zone {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ProfileConflict {
+    pub id: String,
+    pub revision: String,
+}
+
 /// A command the API accepts, as JSON `{"type": ..., ...}`.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
@@ -99,6 +105,8 @@ pub enum Cmd {
     CoolFast { zone: Zone, minutes: i32 },
     /// Adds a profile, or replaces the one with the same id.
     SaveProfile { profile: Box<Profile> },
+    /// Pause the confirmed owners and activate this profile in one write.
+    ClaimProfile { profile: Box<Profile>, conflicts: Vec<ProfileConflict> },
     DeleteProfile { id: String },
     /// Adds a Base preset, or replaces the one with the same id.
     SavePreset { preset: Box<BasePreset> },
