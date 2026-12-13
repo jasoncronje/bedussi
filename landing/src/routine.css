@@ -4,7 +4,7 @@
   --rule: rgba(244, 246, 250, 0.1);
   --ink-2: rgba(244, 246, 250, 0.62);
   container-type: inline-size;
-  padding: 72px 0;
+  padding: var(--section-gap) 0;
   border-top: 1px solid var(--faint);
 }
 

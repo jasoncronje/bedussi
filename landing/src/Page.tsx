@@ -2,7 +2,7 @@ import Features from './Features'
 import Hero from './Hero'
 import Platforms from './Platforms'
 import Routine from './Routine'
-import { CloudOff, CodeXml, CreditCard, UserRoundMinus } from 'lucide-react'
+import { ArrowRight, CloudOff, CodeXml, CreditCard, UserRoundMinus } from 'lucide-react'
 import wordmark from './assets/wordmark.svg'
 
 const REPO = 'https://github.com/jasoncronje/bedussi'
@@ -32,6 +32,8 @@ export default function Page() {
           <img src={wordmark} alt="bedussi" height={22} />
         </a>
         <nav>
+          <a href="#features">Features</a>
+          <a href="#faq">FAQ</a>
           <a href={DOCS}>Docs</a>
           <a href={REPO} className="pg-gh">
             <GitHubMark /> GitHub
@@ -41,23 +43,27 @@ export default function Page() {
 
       <main>
         <section className="pg-hero">
-          <h1>
-            Your bed.
-            <br />
-            <span className="pg-h1-dim">Your rules.</span>
-          </h1>
-          <p className="pg-lede">
-            Run your Eight Sleep Pod on your own network. Set each side’s temperature, nightly routine and alarms with
-            Bedussi, from iPhone, Android or the web.
-          </p>
-          <div className="pg-ctas">
-            <a className="pg-btn pg-btn--primary" href={INSTALL}>
-              Get started
-            </a>
-            <a className="pg-btn" href={DOCS}>
-              Read the docs
-            </a>
+          <div className="pg-intro">
+            <h1>
+              Your bed. <span>Your rules.</span>
+            </h1>
+            <p className="pg-lede">
+              Run your Eight Sleep Pod on your own network. Set each side’s temperature, nightly routine and alarms with
+              Bedussi, from iPhone, Android or the web.
+            </p>
+            <div className="pg-ctas">
+              <a className="pg-btn pg-btn--primary" href={INSTALL}>
+                Get started <ArrowRight size={17} aria-hidden />
+              </a>
+              <a className="pg-btn" href={DOCS}>
+                Read the docs
+              </a>
+            </div>
           </div>
+          <figure className="pg-demo">
+            <Hero />
+            <figcaption>Try − or + to see the command in the hub log.</figcaption>
+          </figure>
           <ul className="pg-badges">
             <li>
               <CloudOff size={16} /> No cloud
@@ -73,11 +79,6 @@ export default function Page() {
             </li>
           </ul>
         </section>
-
-        <div className="pg-demo">
-          <Hero />
-          <p className="pg-try">Press − or + on the phone to send a command and watch the hub log it.</p>
-        </div>
 
         <Routine />
 
