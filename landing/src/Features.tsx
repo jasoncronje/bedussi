@@ -1,24 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { BedDouble, Check, CloudOff, Cpu, Lock, Smartphone } from 'lucide-react'
+import {
+  AlarmClock, BatteryLow, BedDouble, Check, CircleX, Moon, RotateCcw,
+  ShieldCheck, Smartphone, TriangleAlert,
+} from 'lucide-react'
 import { Count, useReducedMotion } from './kit'
+import mark from './assets/mark.svg'
 import './features.css'
-
-// The features section as a ruled bento: one rounded container, 1px rules,
-// mixed spans.
-//
-//   Tile      Span   Kind        The one thing                          Moves
-//   Local     2 × 1  Diagram     phone, hub and Pod inside your network  a packet runs phone → hub → Pod
-//   Paired    1 × 1  Object      the pairing QR code and its pin         the pin badge settles on
-//   Small     1 × 1  Stat        the hub program's size                  the number counts up
-//   Works     2 × 1  Component   what works today, and what's next      the ticks land in order
-//   Flash     3 × 1  Gauge       an example from the demo hub
-//   Updates   1 × 1  Link        signed updates and automatic rollback
-//   Before    2 × 1  Statement   the warning, in the warm color          holds still
-//
-// Each tile plays its one beat once, as the grid scrolls in, 110ms after
-// the one before it in reading order.
-
-const STEP = 110
 
 export function useSeen<T extends Element>() {
   const ref = useRef<T>(null)
@@ -40,142 +27,6 @@ export function useSeen<T extends Element>() {
     return () => io.disconnect()
   }, [reduced])
   return [ref, seen] as const
-}
-
-function Tile({ area, i, title, body, children, tone }: { area: string; i: number; title: ReactNode; body?: ReactNode; children?: ReactNode; tone?: 'warm' }) {
-  return (
-    <section className={`ft-cell ft-cell--${area}`} data-tone={tone} style={{ ['--d' as string]: `${i * STEP}ms` }}>
-      <p className="ft-copy">
-        <b>{title}</b> {body}
-      </p>
-      {children}
-    </section>
-  )
-}
-
-/* ---------- Local: the diagram ---------- */
-
-function Node({ icon, label }: { icon: ReactNode; label: string }) {
-  return (
-    <div className="ft-node">
-      <span className="ft-node__icon">{icon}</span>
-      <span className="ft-node__label">{label}</span>
-    </div>
-  )
-}
-
-function Local() {
-  return (
-    <div className="ft-pic ft-local" aria-hidden>
-      <div className="ft-lan">
-        <span className="ft-lan__label">Your network</span>
-        <Node icon={<Smartphone size={22} />} label="iPhone" />
-        <span className="ft-wire">
-          <i />
-        </span>
-        <Node icon={<Cpu size={22} />} label="Pod hub" />
-        <span className="ft-wire ft-wire--late">
-          <i />
-        </span>
-        <Node icon={<BedDouble size={22} />} label="Bed" />
-      </div>
-      <span className="ft-cut">
-        <span className="ft-cut__x">×</span>
-      </span>
-      <div className="ft-cloud">
-        <Node icon={<CloudOff size={22} />} label="Cloud" />
-      </div>
-    </div>
-  )
-}
-
-/* ---------- Paired: the QR code ---------- */
-
-// A QR-shaped pattern: three finder squares and timing rows, the rest from a
-// fixed seed so it never changes between renders. Illustrative, not scannable.
-const QR = (() => {
-  const n = 25
-  let seed = 7
-  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647)
-  const cells: [number, number][] = []
-  const finder = (x: number, y: number) => x < 7 && y < 7
-  const inFinder = (x: number, y: number) => finder(x, y) || finder(n - 1 - x, y) || finder(x, n - 1 - y)
-  const nearFinder = (x: number, y: number) => (x < 8 && y < 8) || (x > n - 9 && y < 8) || (x < 8 && y > n - 9)
-  for (let y = 0; y < n; y++)
-    for (let x = 0; x < n; x++) {
-      if (nearFinder(x, y) && !inFinder(x, y)) continue
-      if (inFinder(x, y)) continue
-      if (y === 6 || x === 6) {
-        if ((x + y) % 2 === 0) cells.push([x, y])
-        continue
-      }
-      if (rnd() < 0.48) cells.push([x, y])
-    }
-  return { n, cells }
-})()
-
-function Finder({ x, y }: { x: number; y: number }) {
-  return (
-    <>
-      <rect x={x + 0.5} y={y + 0.5} width={6} height={6} rx={1.4} fill="none" stroke="currentColor" strokeWidth={1} />
-      <rect x={x + 2} y={y + 2} width={3} height={3} rx={0.8} />
-    </>
-  )
-}
-
-function Paired() {
-  const { n, cells } = QR
-  return (
-    <div className="ft-pic ft-paired" aria-hidden>
-      <div className="ft-qr">
-        <svg viewBox={`0 0 ${n} ${n}`} fill="currentColor">
-          <Finder x={0} y={0} />
-          <Finder x={n - 7} y={0} />
-          <Finder x={0} y={n - 7} />
-          {cells.map(([x, y]) => (
-            <rect key={`${x}-${y}`} x={x + 0.08} y={y + 0.08} width={0.84} height={0.84} rx={0.22} />
-          ))}
-        </svg>
-      </div>
-      <span className="ft-pin">
-        <Lock size={13} strokeWidth={2.4} /> Pinned
-      </span>
-    </div>
-  )
-}
-
-/* ---------- Small: the stat ---------- */
-
-function Small({ seen }: { seen: boolean }) {
-  return (
-    <div className="ft-pic ft-small">
-      <span className="ft-stat">
-        <Count value={seen ? 4.6 : 0} format={(v) => `${v.toFixed(1)} MB`} duration={900} />
-      </span>
-      <span className="ft-stat__label">bedussi-hub, the whole program</span>
-    </div>
-  )
-}
-
-/* ---------- Works: the list ---------- */
-
-const DONE = ['Temperature per side', 'On, off and priming', 'Profiles on the hub', 'Vibration alarms', 'Base and presets', 'Speaker and soundscapes', 'Nightly metrics', 'Signed updates', 'Home Assistant', 'Shadow mode']
-
-function Works() {
-  return (
-    <div className="ft-pic ft-works">
-      <ul className="ft-chips" aria-label="Works today">
-        {DONE.map((d, i) => (
-          <li key={d} className="ft-chip" style={{ ['--k' as string]: i }}>
-            <span className="ft-chip__tick">
-              <Check size={12} strokeWidth={3} />
-            </span>
-            {d}
-          </li>
-        ))}
-      </ul>
-    </div>
-  )
 }
 
 function Recovery() {
@@ -213,59 +64,170 @@ function Recovery() {
   )
 }
 
-function Hub() {
+function Tile({ area, title, body, children }: {
+  area: string
+  title: string
+  body: string
+  children: ReactNode
+}) {
   const [ref, seen] = useSeen<HTMLElement>()
   return (
-    <section className="ft" id="hub" ref={ref} data-seen={seen || undefined}>
+    <article className={`ft-tile ft-${area}`} id={area === 'wear' ? 'emmc' : undefined} ref={ref} data-seen={seen || undefined}>
+      <div className="ft-copy">
+        <h3>{title}</h3>
+        <p>{body}</p>
+      </div>
+      {children}
+    </article>
+  )
+}
+
+function Overnight() {
+  return (
+    <ol className="ft-timeline" aria-label="Example night">
+      <li><BatteryLow /><time dateTime="01:12">1:12 AM</time>Phone dies</li>
+      <li><Moon /><time dateTime="03:00">3:00 AM</time>Bed cools</li>
+      <li><AlarmClock /><time dateTime="06:30">6:30 AM</time>Bed vibrates</li>
+    </ol>
+  )
+}
+
+function Controller() {
+  const [ref, seen] = useSeen<HTMLDivElement>()
+  return (
+    <div className="ft-circuit" ref={ref}>
+      <div className="ft-chip">
+        <div className="ft-chip-face">
+          <Count value={seen ? 4.6 : 0} format={(n) => `${n.toFixed(1)} MB`} duration={900} aria-label="4.6 MB" />
+          <span>bedussi-hub</span>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function Pairing() {
+  const [paired, setPaired] = useState(true)
+  return (
+    <div className="ft-phones" role="group" aria-label="Pairing demo">
+      <div>
+        <Smartphone aria-hidden />
+        <span>My iPhone</span>
+        <span className="ft-verified"><Check size={15} /> Paired</span>
+      </div>
+      <div data-revoked={!paired}>
+        <Smartphone aria-hidden />
+        <span aria-live="polite">Guest phone{!paired && <small>Access revoked</small>}</span>
+        <button type="button" onClick={() => setPaired(!paired)} aria-label={paired ? 'Revoke guest phone access in demo' : 'Pair guest phone again in demo'}>
+          {paired ? 'Revoke' : 'Pair again'}
+        </button>
+      </div>
+    </div>
+  )
+}
+
+function Network() {
+  return (
+    <div className="ft-network" aria-hidden>
+      <span><Smartphone /></span>
+      <i />
+      <img src={mark} width={78} height={78} alt="" />
+      <i />
+      <span><BedDouble /></span>
+    </div>
+  )
+}
+
+const readings = [
+  { state: 'Good', wear: '20–30%', detail: 'Spare blocks normal', writes: '354 MB' },
+  { state: 'Aging', wear: '80–90%', detail: 'Spare blocks running low', writes: '412 MB' },
+  { state: 'Worn', wear: '100%+', detail: 'Spare blocks nearly gone', writes: '268 MB' },
+]
+
+function Storage() {
+  const [reading, setReading] = useState(readings[0])
+  return (
+    <figure className="ft-meter" data-health={reading.state}>
+      <div className="ft-gauge">
+        <div className="ft-needle" />
+        <strong aria-live="polite">{reading.wear}</strong>
+        <span>rated life used</span>
+      </div>
+      <figcaption>
+        <div className="ft-samples" role="group" aria-label="Example eMMC readings">
+          {readings.map(sample => (
+            <button key={sample.state} type="button" aria-pressed={reading === sample} onClick={() => setReading(sample)}>
+              {sample.state}
+            </button>
+          ))}
+        </div>
+        <div aria-live="polite">
+          <b>{reading.detail}</b>
+          <span>Example · {reading.writes} written per day</span>
+        </div>
+      </figcaption>
+    </figure>
+  )
+}
+
+function Rollback() {
+  return (
+    <>
+      <div className="ft-rollback" aria-hidden>
+        <div><CircleX /> Update failed</div>
+        <RotateCcw />
+        <div><ShieldCheck /> Restored</div>
+      </div>
+      <a href="/docs/releases/#on-the-hub-switch-confirm-roll-back">How rollback works →</a>
+    </>
+  )
+}
+
+function Hub() {
+  return (
+    <section className="ft" id="hub">
       <h2>Inside the hub.</h2>
       <p className="ft-intro">
         Bedussi limits the temperature settings it sends to the Pod. Eight Sleep’s own controller still runs the
         pumps, heaters and sensors.
       </p>
       <div className="ft-grid">
-        <Tile area="local" i={0} title="Your nights stay local." body="The hub runs your routines offline and stores your data at home. Bedussi sends no telemetry.">
-          <Local />
+        <Tile area="night" title="Dead phone? Your alarm still works."
+          body="Your Pod runs the night on its own, from the first cooldown to your morning vibration alarm.">
+          <Overnight />
         </Tile>
-        <Tile area="paired" i={1} title="One code per phone." body="Pair with a single-use QR code. You can revoke each phone’s access separately.">
-          <Paired />
+        <Tile area="small" title="No extra server."
+          body="Bedussi runs on the Pod itself. Once you’re set up, you can shut your computer down.">
+          <Controller />
         </Tile>
-        <Tile area="small" i={2} title="One Rust program." body="It runs right on the Pod.">
-          <Small seen={seen} />
+        <Tile area="paired" title="You decide who has access."
+          body="Pair each phone with a one-time QR code. Remove one without reconnecting the others.">
+          <Pairing />
         </Tile>
-        <Tile area="works" i={3} title="What runs on the hub.">
-          <Works />
+        <Tile area="local" title="Internet down? Sleep as usual."
+          body="Your routines keep running offline. Your data stays at home. Bedussi sends no telemetry.">
+          <Network />
         </Tile>
-        <Tile
-          area="flash"
-          i={4}
-          title="eMMC health."
-          body="On supported hubs, see storage chip wear, estimated daily writes and warnings when spare blocks run low."
-        >
-          <figure className="ft-flash" id="emmc">
-            <figcaption>Hub → Flash · Example</figcaption>
-            <strong>20–30% of rated life used</strong>
-            <span>Spare blocks normal · 354 MB a day</span>
-          </figure>
+        <Tile area="wear" title="Is your hub wearing out?"
+          body="Check how much life your Pod’s storage chip (eMMC) has used. Supported hubs also show daily writes and warn you when spare blocks run low.">
+          <Storage />
         </Tile>
-        <Tile
-          area="updates"
-          i={5}
-          title="Signed updates."
-          body="The hub checks each release signature. If an update fails to start within 90 seconds, the hub restores the previous version."
-        >
-          <a href="/docs/releases/#on-the-hub-switch-confirm-roll-back" className="ft-link">How rollback works →</a>
+        <Tile area="updates" title="Bad update? It rolls back."
+          body="The hub checks each release signature. If an update fails to start within 90 seconds, the hub restores the previous version.">
+          <Rollback />
         </Tile>
-        <Tile
-          area="warn"
-          i={6}
-          tone="warm"
-          title="Before you start."
-          body="Bedussi is built for a Pod 4 hub with a Pod 5 Base. Root access requires opening the hub and using its serial console, which likely voids your warranty. Incorrect wiring can permanently damage the hub. Bedussi comes without support."
-        >
-          <a href="/docs/install/" className="ft-link">
-            Installation guide →
-          </a>
-        </Tile>
+      </div>
+    </section>
+  )
+}
+
+function Setup() {
+  return (
+    <section className="ft-setup">
+      <h2><TriangleAlert aria-hidden /> Before you start</h2>
+      <div>
+        <p>Bedussi is built for a Pod 4 hub with a Pod 5 Base. Root access requires opening the hub and using its serial console, which likely voids your warranty. Incorrect wiring can permanently damage the hub. Bedussi comes without support.</p>
+        <a href="/docs/install/">Installation guide →</a>
       </div>
     </section>
   )
@@ -275,6 +237,7 @@ export default function Features() {
   return (
     <>
       <Hub />
+      <Setup />
       <Recovery />
     </>
   )
