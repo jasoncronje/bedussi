@@ -704,7 +704,7 @@ null where nothing was computed (no pulse); `bedTemp` is the bucket's mean bed
 temperature in °C (the mean of the side's `out`, `cen` and `in` sensors, as
 `/v1/state` `bedC`), null without readings.
 
-**A session** ([SESSIONS.md](SESSIONS.md)):
+**A session** ([SESSIONS.md](SESSIONS.md)). The newest one may still be open: a night is stored once the sleeper is up (SESSIONS.md rule 10), and if they go back to bed it keeps its `id` and gets a later `outMs` and new figures when it closes:
 
 ```json
 {"id":12,"who":"left","kind":"night","date":"2026-12-09",

@@ -502,7 +502,7 @@ mod tests {
         let (_, buzzes) = hub.run(at(8, 6, 58), at(8, 7, 1));
         assert_eq!(buzzes, 1);
         // It is stopped; it would otherwise ring on until stopped.
-        hub.s.alarm_stopped();
+        hub.s.alarm_stopped(0);
         // NTP steps it back an hour; the real 07:00 rings again, once.
         hub.step(at(8, 6, 1) + 1000, 1000);
         let (_, buzzes) = hub.run(at(8, 6, 1) + 2000, at(8, 7, 2));

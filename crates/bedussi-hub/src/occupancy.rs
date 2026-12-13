@@ -302,11 +302,13 @@ impl View {
     }
 }
 
-/// A session that closed.
+/// A session that closed, or was stored early while still open.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Closed {
     pub who: Who,
     pub session: Session,
+    /// Stored early ([`Tracker::take_early`]): still open, so it may grow.
+    pub early: bool,
 }
 
 pub struct Occupancy {
@@ -525,14 +527,42 @@ impl Occupancy {
         let s = self.stored.settings;
         let t = &mut self.stored.trackers;
         let mut closed: Vec<(Who, Session)> = Vec::new();
+        let mut early: Vec<(Who, Session)> = Vec::new();
         for &who in t.mode.whos() {
             closed.extend(t.of(who).tick(&s, now).into_iter().map(|s| (who, s)));
+            early.extend(t.of(who).take_early().into_iter().map(|s| (who, s)));
         }
-        self.log_closed(closed)
+        let mut out = self.log_closed(closed);
+        for (who, session) in early {
+            self.dirty = true;
+            eprintln!(
+                "bedussi-hub: presence: {} {:?} stored early, {} min in bed, {} exits",
+                who.name(),
+                session.kind,
+                session.in_bed_ms / 60_000,
+                session.exits
+            );
+            out.push(Closed { who, session, early: true });
+        }
+        out
+    }
+
+    /// A wake signal on `side` at `at` (the alarm was stopped, or the bed
+    /// turned off by hand): the trackers that side feeds store their open
+    /// session as soon as the sleeper is out of bed (docs/SESSIONS.md rule 9).
+    /// The next [`Occupancy::tick`] acts on it.
+    pub fn wake(&mut self, side: Side, at: i64) {
+        let t = &mut self.stored.trackers;
+        for &who in t.mode.whos() {
+            if who.side().is_none_or(|w| w == side) {
+                t.of(who).wake(at);
+                self.dirty = true;
+            }
+        }
     }
 
     fn log_closed(&mut self, closed: Vec<(Who, Session)>) -> Vec<Closed> {
-        let closed: Vec<Closed> = closed.into_iter().map(|(who, session)| Closed { who, session }).collect();
+        let closed: Vec<Closed> = closed.into_iter().map(|(who, session)| Closed { who, session, early: false }).collect();
         for c in &closed {
             self.dirty = true;
             self.want_hindsight(c.session.in_at);

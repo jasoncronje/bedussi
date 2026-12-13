@@ -1148,7 +1148,7 @@ pub fn command(app: &App, body: &[u8]) -> Reply {
                 Ok(Vec::new())
             }
             Cmd::StopAlarm { alarm_id: None } => {
-                schedule.alarm_stopped();
+                schedule.alarm_stopped(now);
                 Ok(Vec::new())
             }
             _ => Ok(Vec::new()),

@@ -272,18 +272,24 @@ fn spawn_presence(
         thread::sleep(Duration::from_secs(10));
         let now = now_ms_i64();
         let buckets = recorder.drain(now);
-        let (view, tz, manual_on) = {
-            let s = schedule.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            (s.view(), s.tz(), s.manual_on())
+        let (view, tz, manual_on, wakes) = {
+            let mut s = schedule.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            (s.view(), s.tz(), s.manual_on(), s.take_wakes())
         };
         let mut o = presence.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         // The bed-mode setting, or on `auto` what the profiles imply.
         let mode = o.mode_for(occupancy::BedMode::from_profiles(&view.profiles));
         let mut closed = o.on_buckets(buckets, mode);
+        for (side, at) in ::presence::Side::BOTH.into_iter().zip(wakes) {
+            if let Some(at) = at {
+                o.wake(side, at);
+            }
+        }
         closed.extend(o.tick(now));
         if !closed.is_empty() {
             // The vitals of a closing session are long in the database: a
-            // session closes 15 min or more after its last stretch.
+            // session closes, or is stored early, a minute or more after its
+            // last stretch. One stored early is updated when it closes.
             let tz = bed_tz(view.time_zone.as_deref());
             for c in &closed {
                 if let Err(e) = store.add_session(c.who, &c.session, &tz) {

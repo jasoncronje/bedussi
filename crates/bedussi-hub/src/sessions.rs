@@ -25,6 +25,9 @@ const MINUTE_MS: i64 = 60_000;
 pub const DEBOUNCE_MS: i64 = MINUTE_MS;
 /// Exits up to this long always join a session (fixed).
 pub const SHORT_EXIT_MS: i64 = 15 * MINUTE_MS;
+/// A wake signal (alarm stopped, bed turned off by hand) ends the session
+/// at once if the sleeper is out of bed by this long after it (fixed).
+pub const WAKE_WINDOW_MS: i64 = 60 * MINUTE_MS;
 
 /// What happens to past sessions when a setting changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -209,6 +212,10 @@ struct Open {
     /// Finished stretches. Older tracker state has none.
     #[serde(default)]
     stretches: Vec<[i64; 2]>,
+    /// Stored early as it stands now (see [`Builder::take_early`]); cleared
+    /// when the sleeper gets back in bed and the session goes on.
+    #[serde(default)]
+    stored: bool,
 }
 
 /// The time since the last stretch ended.
@@ -237,6 +244,12 @@ pub struct Builder {
     current: Option<(Presence, i64)>,
     open: Option<Open>,
     away: Option<Away>,
+    /// The last wake signal (alarm stopped, bed turned off by hand).
+    #[serde(default)]
+    wake: Option<i64>,
+    /// Sessions stored early, still open here; taken by the hub.
+    #[serde(skip)]
+    early: Vec<Session>,
 }
 
 impl Builder {
@@ -288,6 +301,8 @@ impl Builder {
                 o.unknown_ms += len;
             }
             o.data_gap |= a.saw_unknown;
+            // Back in bed: what was stored early goes on.
+            o.stored = false;
             return;
         }
         self.close(s, done);
@@ -306,7 +321,39 @@ impl Builder {
         if now - a.since > max_away(s, o, a) {
             self.close(s, done);
             self.away = None;
+            return;
         }
+        self.store_early(s, now, a);
+    }
+
+    /// Stores the open session early, while the sleeper is out of bed, so
+    /// the app shows it without waiting for it to close: at once after a
+    /// wake signal, or once a night has been left for the short-exit limit.
+    /// If the sleeper gets back in bed in time, the session goes on and the
+    /// hub updates what it stored when it closes (docs/SESSIONS.md rule 9).
+    fn store_early(&mut self, s: &Settings, now: i64, a: Away) {
+        let Some(o) = self.open.as_mut() else { return };
+        if o.stored || o.in_bed_ms < s.shortest_ms() || !matches!(self.current, Some((Presence::Out, _))) {
+            return;
+        }
+        let woke = self.wake.is_some_and(|w| w >= o.in_at && a.since <= w + WAKE_WINDOW_MS);
+        let night_left = o.in_bed_ms >= s.night_ms() && now - a.since >= SHORT_EXIT_MS;
+        if woke || night_left {
+            o.stored = true;
+            self.early.push(o.session(s));
+        }
+    }
+
+    /// A wake signal at `at`: the alarm was stopped or the bed turned off
+    /// by hand.
+    pub fn wake(&mut self, at: i64) {
+        self.wake = Some(self.wake.map_or(at, |w| w.max(at)));
+    }
+
+    /// Sessions stored early since the last call. They are still open here
+    /// and close as usual later, unchanged or longer.
+    pub fn take_early(&mut self) -> Vec<Session> {
+        std::mem::take(&mut self.early)
     }
 
     pub fn live(&self, now: i64) -> Option<Live> {
@@ -323,23 +370,38 @@ impl Builder {
         if o.in_bed_ms < s.shortest_ms() {
             return;
         }
-        done.push(Session {
-            kind: if o.in_bed_ms >= s.night_ms() { Kind::Night } else { Kind::Nap },
-            in_at: o.in_at,
-            out_at: o.last_out,
-            in_bed_ms: o.in_bed_ms,
-            exits: o.exits,
-            exit_ms: o.exit_ms,
-            unknown_ms: o.unknown_ms,
-            data_gap: o.data_gap,
-            stretches: o.stretches,
-        });
+        done.push(o.session(s));
     }
 }
 
 impl Open {
     fn new(at: i64) -> Self {
-        Self { in_at: at, last_out: at, in_bed_ms: 0, exits: 0, exit_ms: 0, unknown_ms: 0, data_gap: false, stretches: Vec::new() }
+        Self {
+            in_at: at,
+            last_out: at,
+            in_bed_ms: 0,
+            exits: 0,
+            exit_ms: 0,
+            unknown_ms: 0,
+            data_gap: false,
+            stretches: Vec::new(),
+            stored: false,
+        }
+    }
+
+    /// The session as it stands, ended at the last stretch.
+    fn session(&self, s: &Settings) -> Session {
+        Session {
+            kind: if self.in_bed_ms >= s.night_ms() { Kind::Night } else { Kind::Nap },
+            in_at: self.in_at,
+            out_at: self.last_out,
+            in_bed_ms: self.in_bed_ms,
+            exits: self.exits,
+            exit_ms: self.exit_ms,
+            unknown_ms: self.unknown_ms,
+            data_gap: self.data_gap,
+            stretches: self.stretches.clone(),
+        }
     }
 }
 
@@ -388,6 +450,16 @@ impl Tracker {
 
     pub fn live(&self, now: i64) -> Option<Live> {
         self.builder.live(now)
+    }
+
+    /// A wake signal at `at` (see [`Builder::wake`]). The next tick acts on it.
+    pub fn wake(&mut self, at: i64) {
+        self.builder.wake(at);
+    }
+
+    /// Sessions stored early since the last call (see [`Builder::take_early`]).
+    pub fn take_early(&mut self) -> Vec<Session> {
+        self.builder.take_early()
     }
 }
 
@@ -599,6 +671,93 @@ mod tests {
         let got = t.tick(&s, 136 * M);
         assert_eq!(got.len(), 1);
         assert!(t.live(200 * M).is_none());
+    }
+
+    /// Feeds readings one by one with a tick after each, like the hub,
+    /// sending wake signals at the given minutes. Returns (early, closed),
+    /// each as (minute it came out, session).
+    type Out = Vec<(i64, Session)>;
+
+    fn live_run(spans: &[(i64, i64, Option<bool>)], wakes: &[i64]) -> (Out, Out) {
+        let s = Settings::default();
+        let mut t = Tracker::default();
+        let (mut early, mut closed) = (Vec::new(), Vec::new());
+        let mut wakes = wakes.to_vec();
+        for (at, v) in readings(spans) {
+            wakes.retain(|&w| {
+                if w * M <= at {
+                    t.wake(w * M);
+                }
+                w * M > at
+            });
+            closed.extend(t.push(&s, at, v).into_iter().map(|x| (at / M, x)));
+            closed.extend(t.tick(&s, at).into_iter().map(|x| (at / M, x)));
+            early.extend(t.take_early().into_iter().map(|x| (at / M, x)));
+        }
+        (early, closed)
+    }
+
+    #[test]
+    fn a_night_left_for_the_short_exit_limit_is_stored_early() {
+        let (early, closed) = live_run(&[(0, 60, Some(true)), (60, 300, Some(true)), (300, 600, Some(false))], &[]);
+        assert_eq!(early.len(), 1, "{early:?}");
+        assert_eq!(early[0].0, 315);
+        assert_eq!(early[0].1.out_at, 300 * M);
+        assert_eq!(early[0].1.kind, Kind::Night);
+        // It still closes as usual, the same.
+        assert_eq!(closed.len(), 1);
+        assert_eq!(closed[0].0, 420);
+        assert_eq!(closed[0].1, early[0].1);
+    }
+
+    #[test]
+    fn a_bathroom_trip_is_not_stored_early() {
+        let (early, _) =
+            live_run(&[(0, 240, Some(true)), (240, 250, Some(false)), (250, 480, Some(true)), (480, 600, Some(false))], &[]);
+        assert_eq!(early.len(), 1, "{early:?}");
+        assert_eq!(early[0].1.out_at, 480 * M);
+    }
+
+    #[test]
+    fn a_wake_signal_stores_it_once_out_of_bed() {
+        // Alarm stopped in bed at 6:00, up at 6:05.
+        let (early, closed) = live_run(&[(0, 365, Some(true)), (365, 600, Some(false))], &[360]);
+        assert_eq!(early.len(), 1);
+        assert_eq!(early[0].0, 366, "stored once the exit is confirmed");
+        assert_eq!(early[0].1.out_at, 365 * M);
+        assert_eq!(closed[0].1, early[0].1);
+    }
+
+    #[test]
+    fn a_wake_signal_when_already_up_stores_it_at_once() {
+        // Up at 5:30, bed turned off by hand at 5:40.
+        let (early, _) = live_run(&[(0, 330, Some(true)), (330, 600, Some(false))], &[340]);
+        assert_eq!(early[0].0, 340);
+    }
+
+    #[test]
+    fn back_in_bed_after_storing_early_the_night_goes_on() {
+        // Alarm stopped at 6:00, up 6:02, back in bed 6:20 to 7:00.
+        let (early, closed) = live_run(
+            &[(0, 362, Some(true)), (362, 380, Some(false)), (380, 420, Some(true)), (420, 600, Some(false))],
+            &[360],
+        );
+        assert_eq!(early.len(), 2, "{early:?}");
+        assert_eq!(early[0].1.out_at, 362 * M);
+        // Out again within the hour after the alarm: stored again, longer.
+        assert_eq!(early[1].0, 421);
+        assert_eq!(early[1].1.out_at, 420 * M);
+        assert_eq!(early[1].1.exits, 1);
+        assert_eq!(closed.len(), 1);
+        assert_eq!(closed[0].1, early[1].1);
+    }
+
+    #[test]
+    fn an_old_wake_signal_does_not_end_a_nap() {
+        // Bed turned off at 1:00; a nap 3:00 to 3:40.
+        let (early, closed) = live_run(&[(0, 10, Some(false)), (180, 220, Some(true)), (220, 300, Some(false))], &[60]);
+        assert!(early.is_empty(), "{early:?}");
+        assert_eq!(closed.len(), 1);
     }
 
     #[test]

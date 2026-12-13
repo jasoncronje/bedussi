@@ -373,13 +373,41 @@ impl Store {
         Ok(out)
     }
 
-    /// Stores a closed session with its summary. A session with the same
-    /// tracker and in time is kept as it was. Returns the row id, or None
-    /// when it was already there.
+    /// Stores a closed session (or one stored early) with its summary. A
+    /// session with the same tracker and in time is kept as it was, unless
+    /// it is the hub's own, nobody edited or deleted it, and `s` ends later:
+    /// one stored early that went on (docs/SESSIONS.md rule 9). Returns the
+    /// row id, or None when nothing changed.
     pub fn add_session(&self, who: Who, s: &Session, tz: &TimeZone) -> rusqlite::Result<Option<i64>> {
         let summary = summarize(&self.session_points(who, s.in_at, s.out_at, &s.stretches)?);
         let date = s.date(tz).map(|d| d.to_string()).unwrap_or_default();
-        insert_session(&self.conn(), OWN, who, s, &date, &summary)
+        let conn = self.conn();
+        if let Some(id) = insert_session(&conn, OWN, who, s, &date, &summary)? {
+            return Ok(Some(id));
+        }
+        conn.query_row(
+            "UPDATE sessions SET kind = ?3, date = ?4, out_ms = ?5, in_bed_ms = ?6, exits = ?7, exit_ms = ?8,
+               unknown_ms = ?9, data_gap = ?10, stretches = ?11, summary = ?12
+             WHERE who = ?1 AND in_ms = ?2 AND source = ?13 AND NOT edited AND NOT deleted AND out_ms < ?5
+             RETURNING id",
+            params![
+                who.name(),
+                s.in_at,
+                kind_name(s.kind),
+                date,
+                s.out_at,
+                s.in_bed_ms,
+                s.exits,
+                s.exit_ms,
+                s.unknown_ms,
+                s.data_gap,
+                serde_json::to_string(&s.stretches).unwrap_or_else(|_| "[]".into()),
+                serde_json::to_string(&summary).unwrap_or_else(|_| "{}".into()),
+                OWN,
+            ],
+            |r| r.get(0),
+        )
+        .optional()
     }
 
     /// Sessions matching `f`, newest first.
@@ -661,6 +689,32 @@ mod tests {
         }
         store.insert(&buckets).unwrap();
         store.insert_vitals(&rows).unwrap();
+    }
+
+    #[test]
+    fn a_session_stored_early_grows_in_place() {
+        let dir = files::test_dir("history-early");
+        let store = Store::open(&dir).unwrap();
+        let tz = jiff::tz::db().get("Europe/London").unwrap();
+        let t0: i64 = "2026-12-08T23:00:00Z".parse::<jiff::Timestamp>().unwrap().as_millisecond();
+        let h = 3_600_000;
+        fill(&store, t0, t0 + 9 * h);
+        let early = night(t0, vec![[t0, t0 + 7 * h]]);
+        let id = store.add_session(Who::Left, &early, &tz).unwrap().unwrap();
+        // Back in bed: the night went on to 08:00.
+        let full = night(t0, vec![[t0, t0 + 7 * h], [t0 + 7 * h + h / 4, t0 + 8 * h]]);
+        assert_eq!(store.add_session(Who::Left, &full, &tz).unwrap(), Some(id));
+        let got = store.session(id).unwrap().unwrap();
+        assert_eq!((got.out_ms, got.in_bed_ms), (full.out_at, full.in_bed_ms));
+        assert!(got.summary.windows > 0);
+        // Never shrinks.
+        assert_eq!(store.add_session(Who::Left, &early, &tz).unwrap(), None);
+        assert_eq!(store.session(id).unwrap().unwrap().out_ms, full.out_at);
+        // A hand edit wins over a later close.
+        store.edit_session(id, &Edit { kind: Some(Kind::Nap), ..Edit::default() }, &tz).unwrap();
+        let longer = night(t0, vec![[t0, t0 + 9 * h]]);
+        assert_eq!(store.add_session(Who::Left, &longer, &tz).unwrap(), None);
+        assert_eq!(store.session(id).unwrap().unwrap().out_ms, full.out_at);
     }
 
     #[test]

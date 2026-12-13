@@ -44,7 +44,7 @@ The short-exit limit (15 min) and the debounce (1 min) are fixed, not settings.
 
    There is no clock window and no "sleep hours". Whether a long exit joins depends only on how much sleep came before it, so the rules work the same for night shifts and day sleepers.
 
-4. **A session closes** once the current out-of-bed period is longer than any exit that could still join it: 15 minutes if it has under 3 h in bed, the long-exit limit if it has 3 h or more. Until then the app shows it as open ("in bed since 23:05").
+4. **A session closes** once the current out-of-bed period is longer than any exit that could still join it: 15 minutes if it has under 3 h in bed, the long-exit limit if it has 3 h or more. Until then the app shows it as open ("in bed since 23:05"), but a night is stored before it closes (rule 10).
 
 5. **Data gaps are unknown, not out.** When the hub restarts or the sensor sends nothing, that time is neither in bed nor out. If the side is in bed on both sides of the gap, the session simply continues; the gap does not count toward time in bed or as an exit, and the session is marked "data gap". A gap longer than the long-exit limit (2 h) ends the session anyway, so a hub that was off all day doesn't glue two sessions together. A pause in readings counts as a gap once it lasts over 1 minute (the debounce). If presence is out on either side of the gap, the gap is treated like an exit of the same length for rule 3.
 
@@ -54,7 +54,13 @@ The short-exit limit (15 min) and the debounce (1 min) are fixed, not settings.
 
 8. **Date.** A session belongs to the local date of its last out-of-bed time (the wake date), like Apple Health. 23:00 Monday to 07:00 Tuesday is Tuesday's night.
 
-9. **Schedules don't touch sessions.** Sessions come from presence only. A scheduled night, a nap started in the app, Away or Pause never creates, splits, joins or labels a session. The app only shows the scheduled bedtime next to the real in-bed time.
+9. **Schedules don't touch sessions.** Sessions come from presence only. A scheduled night, a nap started in the app, Away or Pause never creates, splits, joins or labels a session. The app only shows the scheduled bedtime next to the real in-bed time. The one exception is the wake signal in rule 10, and that only decides *when* a session is stored, never its times.
+
+10. **Stored early, finished later.** Waiting out the long-exit limit means last night would only show up 2 hours after getting up. So, while the sleeper is out of bed, the open session is stored as it stands (in time, out time = the end of the last stretch):
+    - **At once after a wake signal:** the alarm was stopped (not snoozed: by tap or in the app) or the bed was turned off by hand on that side, and the sleeper is out of bed (after the 1-minute debounce) no later than 1 hour after it. Already out when the signal comes counts too. This applies to naps as well.
+    - **Otherwise, a night after 15 minutes out:** once a session that is already a night has been left for the short-exit limit.
+
+    Nothing else changes: the session stays open until rule 4 closes it. If the sleeper gets back in bed in time, it goes on as usual, and the stored session is updated (same id, later out time) when it is stored again or closes. A stored session that was edited or deleted by hand is never updated.
 
 ## What each session shows
 
@@ -120,3 +126,4 @@ free-sleep's `sleep_detector.py` ignores in-bed stretches under 1 minute, joins 
 - Known limits: a rebuild uses today's baseline for every past day (no baseline history is kept), and the bed mode in use now for the whole rebuilt time.
 - Done (2026-12-11), `hub-client` and the Expo app (Android and web): the types and calls for all of the above, and the screens. Settings has "Sleep sessions" (the rules, who sleeps here, the rebuild and how the last one went) with "Nights and naps" under it (every session, deleted ones in place with "Bring back"); a session opens to flip night and nap, move its times, put back what the bed recorded, or delete it. The Sleep tab marks an edited night and links to it. All hidden on a hub without `bedModeSetting` in its state.
 - Left: the same screens on iOS.
+- Done (2026-12-13): rule 10, stored early (`sessions.rs` `store_early`, `history.rs` `add_session`). Wake signals come from the schedule (`Scheduler::take_wakes`). A rebuild leaves a session stored early alone, since it is still open.

@@ -685,6 +685,9 @@ pub struct Scheduler {
     /// hand since. Alarms due within [`OFF_SKIPS_ALARMS_MS`] of it skip
     /// that side.
     manual_off: [Option<i64>; 2],
+    /// Per side: the last wake signal not yet taken by presence (an alarm
+    /// stopped there, or the bed turned off by hand), for sleep sessions.
+    woke: [Option<i64>; 2],
     /// The night's progress across a restart (`runtime`).
     book: runtime::Book,
     /// Sleep verdicts and presence, for `follow_sleep`.
@@ -742,6 +745,7 @@ impl Scheduler {
             clock: None,
             manual_on: [None; 2],
             manual_off: [None; 2],
+            woke: [None; 2],
             book: runtime::Book::default(),
             follow: follow_sleep::Inputs::default(),
             sounds: bedtime_sound::Book::default(),
@@ -974,7 +978,19 @@ impl Scheduler {
     pub fn turned_off(&mut self, zone: Zone, now: i64) {
         for &side in zone.sides() {
             self.manual_off[side_index(side)] = Some(now);
+            self.woke_on(side, now);
         }
+    }
+
+    fn woke_on(&mut self, side: Side, now: i64) {
+        self.woke[side_index(side)] = Some(now);
+    }
+
+    /// Per side, left then right: wake signals since the last call (an
+    /// alarm stopped, not snoozed, or the bed turned off by hand). Presence
+    /// ends the sleep session there once the sleeper is out of bed.
+    pub fn take_wakes(&mut self) -> [Option<i64>; 2] {
+        std::mem::take(&mut self.woke)
     }
 
     /// Whether an alarm due at `fire` skips `side`: the bed there was turned
@@ -1202,7 +1218,12 @@ impl Scheduler {
 
     /// frank was told to stop all vibration (the app's `stopAlarm`). Pending
     /// snoozes are cancelled too.
-    pub fn alarm_stopped(&mut self) {
+    pub fn alarm_stopped(&mut self, now: i64) {
+        let mut sides: Vec<Side> = self.ringing.iter().flatten().map(|r| r.buzz.side).collect();
+        sides.extend(self.snoozes.iter().map(|(_, b)| b.side));
+        for side in sides {
+            self.woke_on(side, now);
+        }
         let mut over: Vec<String> = self.ringing.iter_mut().filter_map(|r| r.take().map(|r| r.ring.alarm)).collect();
         over.extend(self.snoozes.drain(..).map(|(r, _)| r.alarm));
         over.sort();
@@ -1229,6 +1250,9 @@ impl Scheduler {
             }
             if r.ring.alarm.eq_ignore_ascii_case(alarm) {
                 found = true;
+                if snooze.is_none() {
+                    self.woke_on(side, now);
+                }
                 if let Some(minutes) = snooze {
                     let at_ms = now + i64::from(minutes.clamp(1, 30)) * MINUTE_MS;
                     let buzz = Buzz { seconds: BUZZ_SECONDS, at_ms, ..r.buzz };
@@ -1256,6 +1280,11 @@ impl Scheduler {
     pub fn stop_alarm(&mut self, alarm: &str, now: i64) -> Option<TapEffect> {
         let ringing = self.end_ringing(alarm, None, now);
         let before = self.snoozes.len();
+        let sides: Vec<Side> =
+            self.snoozes.iter().filter(|(r, _)| r.alarm.eq_ignore_ascii_case(alarm)).map(|(_, b)| b.side).collect();
+        for side in sides {
+            self.woke_on(side, now);
+        }
         self.snoozes.retain(|(r, _)| !r.alarm.eq_ignore_ascii_case(alarm));
         if !ringing && self.snoozes.len() < before {
             self.alarm_over(alarm);
@@ -2266,7 +2295,7 @@ pub(crate) mod tests {
         assert_eq!(stage(&s, at(8, 7, 1)), Some(Stage::Alarm), "ringing");
         s.snooze_alarm("W1", 9, at(8, 7, 1));
         assert_eq!(stage(&s, at(8, 7, 2)), Some(Stage::Alarm), "snoozed");
-        s.alarm_stopped();
+        s.alarm_stopped(0);
         assert_eq!(stage(&s, at(8, 7, 3)), Some(Stage::Dawn), "over: the night until it ends");
         assert_eq!(stage(&s, at(8, 7, 30)), None, "the night ended");
     }
@@ -2285,9 +2314,27 @@ pub(crate) mod tests {
         assert_eq!((again.len(), again[0].at_ms, again[0].seconds), (1, at(8, 7, 10), BUZZ_SECONDS));
         // The app's stop cancels a pending snooze.
         assert_eq!(s.tap(tap(Side::Left, Gesture::Triple), Some(0), at(8, 7, 11), LIMITS), Some(TapEffect::StopAlarm));
-        s.alarm_stopped();
+        s.alarm_stopped(0);
         run(&mut s, at(8, 7, 12), at(8, 7, 30));
         assert!(s.take_buzzes().is_empty());
+    }
+
+    /// Stopping an alarm or turning the bed off by hand is a wake signal for
+    /// sleep sessions; a snooze is not.
+    #[test]
+    fn stops_and_power_off_are_wake_signals() {
+        let mut s = scheduler(at(8, 6, 58));
+        s.save_profile(snoozing(alex("left")), LIMITS).unwrap();
+        s.tick(at(8, 7, 0), LIMITS);
+        s.take_buzzes();
+        s.tap(tap(Side::Left, Gesture::Triple), Some(0), at(8, 7, 1), LIMITS);
+        assert_eq!(s.take_wakes(), [None, None], "a snooze");
+        run(&mut s, at(8, 7, 2), at(8, 7, 10));
+        assert_eq!(s.tap(tap(Side::Left, Gesture::Double), Some(0), at(8, 7, 11), LIMITS), Some(TapEffect::StopAlarm));
+        assert_eq!(s.take_wakes(), [Some(at(8, 7, 11)), None]);
+        assert_eq!(s.take_wakes(), [None, None], "taken once");
+        s.turned_off(Zone::Right, at(8, 7, 20));
+        assert_eq!(s.take_wakes(), [None, Some(at(8, 7, 20))]);
     }
 
     /// The next alarm per side, for Home Assistant: a snooze shows as the
@@ -2310,7 +2357,7 @@ pub(crate) mod tests {
         let mut paused = alex("left");
         paused.is_paused = true;
         s.save_profile(paused, LIMITS).unwrap();
-        s.alarm_stopped();
+        s.alarm_stopped(0);
         assert_eq!(s.next_alarms(at(8, 7, 20)), [None, None]);
     }
 
@@ -2336,7 +2383,7 @@ pub(crate) mod tests {
         let sound = Some(("W1".to_owned(), "chimes".to_owned(), at(8, 7, 30)));
         assert_eq!(sound_of(&s, at(8, 7, 1)), sound);
         // The app's stop ends it.
-        s.alarm_stopped();
+        s.alarm_stopped(0);
         assert_eq!(s.alarm_sound(at(8, 7, 1)), None);
         // A tap does too.
         let mut s = scheduler(at(8, 6, 58));
@@ -2785,7 +2832,7 @@ pub(crate) mod tests {
         let mut s = scheduler(at(8, 6, 58));
         s.save_profile(with_base("both", "A1", 1320, None, true), LIMITS).unwrap();
         s.tick(at(8, 7, 0), LIMITS);
-        s.alarm_stopped();
+        s.alarm_stopped(0);
         assert_eq!(moved(&mut s), Some((0.0, 0.0)));
         // A tap stop ends it too; a snooze does not, until the app stops it.
         let mut s = scheduler(at(8, 6, 58));
@@ -2803,7 +2850,7 @@ pub(crate) mod tests {
         s.tick(at(8, 7, 0), LIMITS);
         s.tap(tap(Side::Left, Gesture::Triple), Some(0), at(8, 7, 1), LIMITS);
         assert_eq!(moved(&mut s), None);
-        s.alarm_stopped();
+        s.alarm_stopped(0);
         assert_eq!(moved(&mut s), Some((0.0, 0.0)));
     }
 
