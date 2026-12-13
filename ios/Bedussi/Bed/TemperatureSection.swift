@@ -17,6 +17,8 @@ struct TemperatureSection: View {
     @Binding var pending: Int?
     @State private var limitHits = 0
     @State private var isConfirmingOff = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.layoutDirection) private var layoutDirection
     @Environment(BedStore.self) private var store
 
     private var shown: Int { pending ?? state.targetLevel }
@@ -41,6 +43,7 @@ struct TemperatureSection: View {
             status
                 .font(.callout.weight(.medium))
                 .foregroundStyle(Theme.dim)
+                .animation(.smooth(duration: 0.2), value: state.isOn)
 
             Panel {
                 SectionHeader(title: "Tonight", route: .temperature)
@@ -69,6 +72,11 @@ struct TemperatureSection: View {
             guard !Task.isCancelled else { return }
             pending = nil
         }
+        .onChange(of: state.isOn) {
+            if !state.isOn {
+                isConfirmingOff = false
+            }
+        }
         .onChange(of: state.targetLevel) {
             // Only the hub confirming the latest tap ends the wait. An older
             // confirmation must not throw away taps made since.
@@ -78,13 +86,17 @@ struct TemperatureSection: View {
         }
     }
 
-    @ViewBuilder
     private var controls: some View {
-        if state.isOn {
+        let inset: CGFloat = state.isOn || reduceMotion ? 0 : 32
+        let leadingOffset = layoutDirection == .leftToRight ? inset : -inset
+
+        // Keep both layers centered so a quick reversal continues from the current position.
+        return ZStack {
             HStack {
                 GlassKey(symbol: "minus", label: "Cooler", size: 68) {
                     step(-1)
                 }
+                .offset(x: leadingOffset)
                 Button {
                     isConfirmingOff = true
                 } label: {
@@ -111,8 +123,13 @@ struct TemperatureSection: View {
                 GlassKey(symbol: "plus", label: "Warmer", size: 68) {
                     step(1)
                 }
+                .offset(x: -leadingOffset)
             }
-        } else {
+            .scaleEffect(state.isOn || reduceMotion ? 1 : 0.92)
+            .opacity(state.isOn ? 1 : 0)
+            .allowsHitTesting(state.isOn)
+            .accessibilityHidden(!state.isOn)
+
             Button {
                 setPower(true)
             } label: {
@@ -128,7 +145,12 @@ struct TemperatureSection: View {
             }
             .buttonStyle(KeyPressStyle())
             .accessibilityLabel("Turn the bed on")
+            .scaleEffect(state.isOn && !reduceMotion ? 1.1 : 1)
+            .opacity(state.isOn ? 0 : 1)
+            .allowsHitTesting(!state.isOn)
+            .accessibilityHidden(state.isOn)
         }
+        .animation(reduceMotion ? .smooth(duration: 0.2) : .snappy(duration: 0.25), value: state.isOn)
     }
 
     @ViewBuilder
