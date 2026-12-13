@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import Features from './Features'
 import Hero from './Hero'
 import Platforms from './Platforms'
@@ -25,6 +26,12 @@ function GitHubMark() {
 }
 
 export default function Page() {
+  // The browser can look for a fragment before React mounts the sections.
+  useEffect(() => {
+    const id = window.location.hash.slice(1)
+    if (id) document.getElementById(id)?.scrollIntoView()
+  }, [])
+
   return (
     <div className="pg">
       <header className="pg-nav">
