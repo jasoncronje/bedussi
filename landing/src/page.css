@@ -105,3 +105,57 @@ a { color: inherit; }
 
 .pg-try { margin: 16px 24px 56px; text-align: center; color: rgba(244, 246, 250, 0.5); font-size: 14px; }
 }
+
+.pg-h1-dim { color: var(--dim); }
+
+.pg-badges {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  margin: 28px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--dim);
+  font-size: 14px;
+}
+
+.pg-badges li { display: inline-flex; align-items: center; gap: 8px; }
+
+.pg-faq {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px;
+  padding: 72px 0 80px;
+  border-top: 1px solid var(--faint);
+}
+
+.pg-faq h2 {
+  margin: 0;
+  font-size: clamp(30px, 5vw, 44px);
+  line-height: 1.1;
+  letter-spacing: -0.025em;
+}
+
+.pg-faq details { border-bottom: 1px solid var(--faint); }
+.pg-faq details:first-child { border-top: 1px solid var(--faint); }
+
+.pg-faq summary {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px 0;
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 17px;
+  list-style: none;
+}
+
+.pg-faq summary::-webkit-details-marker { display: none; }
+.pg-faq summary::after { content: '+'; color: var(--dim); font-weight: 400; transition: transform 150ms ease; }
+.pg-faq details[open] summary::after { transform: rotate(45deg); }
+.pg-faq details p { margin: 0 0 20px; max-width: 640px; color: var(--dim); }
+
+@media (min-width: 820px) {
+  .pg-faq { grid-template-columns: 1fr 2fr; gap: 48px; }
+}

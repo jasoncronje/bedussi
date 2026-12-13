@@ -1,10 +1,20 @@
 import Features from './Features'
 import Hero from './Hero'
 import Platforms from './Platforms'
+import Routine from './Routine'
+import { CloudOff, CodeXml, CreditCard, UserRoundMinus } from 'lucide-react'
 import wordmark from './assets/wordmark.svg'
 
 const REPO = 'https://github.com/jasoncronje/bedussi'
 const DOCS = '/docs/'
+const INSTALL = '/docs/install/'
+
+const FAQ = [
+  ['How does my phone connect?', 'Scan a QR code to pair your phone. The app pins the hub’s certificate and encrypts every request on your home network.'],
+  ['Where does my data go?', 'One small Rust program runs the bed and stores data on the hub. Bedussi sends no telemetry. An optional Docker logger saves sensor data beyond the hub’s 30-day window.'],
+  ['What else can the hub do?', 'Turn each side on or off, prime the Pod and install signed updates. Shadow mode lets you observe the bed before Bedussi takes control.'],
+  ['Can I switch back to Eight Sleep?', 'If Bedussi stops, the bed keeps its last state. To return to Eight Sleep, run the restore script, reset the firmware and set up the Pod again in the Eight Sleep app.'],
+]
 
 function GitHubMark() {
   return (
@@ -31,19 +41,37 @@ export default function Page() {
 
       <main>
         <section className="pg-hero">
-          <h1>Sleep on your own network.</h1>
+          <h1>
+            Your bed.
+            <br />
+            <span className="pg-h1-dim">Your rules.</span>
+          </h1>
           <p className="pg-lede">
-            Local control for the Eight Sleep Pod. Bedussi puts one small program on the Pod’s own hub and pairs it with apps
-            for iPhone, Android and the web. No cloud, no account, no subscription.
+            Run your Eight Sleep Pod on your own network. Set each side’s temperature, nightly routine and alarms with
+            Bedussi, from iPhone, Android or the web.
           </p>
           <div className="pg-ctas">
-            <a className="pg-btn pg-btn--primary" href={REPO}>
-              <GitHubMark /> View on GitHub
+            <a className="pg-btn pg-btn--primary" href={INSTALL}>
+              Get started
             </a>
             <a className="pg-btn" href={DOCS}>
               Read the docs
             </a>
           </div>
+          <ul className="pg-badges">
+            <li>
+              <CloudOff size={16} /> No cloud
+            </li>
+            <li>
+              <UserRoundMinus size={16} /> No account
+            </li>
+            <li>
+              <CreditCard size={16} /> No subscription
+            </li>
+            <li>
+              <CodeXml size={16} /> Open source
+            </li>
+          </ul>
         </section>
 
         <div className="pg-demo">
@@ -51,9 +79,23 @@ export default function Page() {
           <p className="pg-try">Press − or + on the phone to send a command and watch the hub log it.</p>
         </div>
 
+        <Routine />
+
         <Platforms />
 
         <Features />
+
+        <section className="pg-faq" id="faq">
+          <h2>Questions</h2>
+          <div>
+            {FAQ.map(([q, a]) => (
+              <details key={q}>
+                <summary>{q}</summary>
+                <p>{a}</p>
+              </details>
+            ))}
+          </div>
+        </section>
       </main>
 
       <footer className="pg-foot">
