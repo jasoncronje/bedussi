@@ -400,6 +400,16 @@ export interface HubState {
   nextAlarmsMs: PerSide<UnixMs | null>;
   /** Ringing or snoozed alarms; previews are left out. */
   alarms: ActiveAlarm[];
+  /** Occurrences skipped on every side of the profile. Older hubs omit this field. */
+  skippedAlarms?: Array<{
+    profileId: string;
+    alarmId: string;
+    fireMs: UnixMs;
+    /** Bed time zone, 1 is Sunday. */
+    weekday: number;
+    /** Same weekday next week, or null for a one-time alarm. */
+    nextWeekMs: UnixMs | null;
+  }>;
   /** Tap actions for sides no unpaused profile has. */
   taps: TapSettings;
   dailyPrime: DailyPrime;

@@ -17,7 +17,7 @@ export function AlarmNotifier() {
 function Notifier() {
   const { state, profile, send } = useBed();
   const { ringProfileID } = useSettings();
-  const ringProfile = state?.profiles.find((p) => p.id === ringProfileID) ?? profile;
+  const ringProfile = state?.profiles.find((p) => p.id.toLowerCase() === ringProfileID?.toLowerCase()) ?? profile;
   // The demo bed rings nothing on the phone.
   const ringsHere = __DEV__ && isMockHub ? null : ringProfile;
 
