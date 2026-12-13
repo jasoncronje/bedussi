@@ -1539,7 +1539,8 @@ impl Scheduler {
         for p in self.stored.profiles.iter().filter(|p| !p.is_paused) {
             let early = night_start::early_for(&self.stored.night_start, p);
             let wanted = if p.is_away { None } else { p.target(now, tz, early, &self.stored.follow_sleep).map(|t| t.1) };
-            if wanted == self.applied.get(&p.id).copied() {
+            let before = self.applied.get(&p.id).copied();
+            if wanted == before {
                 continue;
             }
             match wanted {
@@ -1549,6 +1550,19 @@ impl Scheduler {
             for &side in p.zone.sides() {
                 if self.cool_fast_until[side_index(side)].is_some() {
                     continue;
+                }
+                // Turned off by hand during a night: the rest of that night
+                // (its later phases, or a restart) keeps it off; the next
+                // night turns it on again.
+                if wanted.is_some()
+                    && let Some(off) = self.manual_off[side_index(side)]
+                {
+                    let same_night = now - off <= OFF_SKIPS_ALARMS_MS
+                        && (before.is_some() || p.target(off, tz, early, &self.stored.follow_sleep).is_some());
+                    if same_night {
+                        continue;
+                    }
+                    self.manual_off[side_index(side)] = None;
                 }
                 let effect = match wanted {
                     Some(l) => Effect {
@@ -2072,6 +2086,35 @@ pub(crate) mod tests {
         s.turned_off(Zone::Left, at(8, 6, 30));
         let (effects, _) = s.tick(at(8, 6, 45), LIMITS);
         assert!(effects.is_empty(), "{effects:?}");
+    }
+
+    #[test]
+    fn a_bed_turned_off_stays_off_through_the_nights_next_phase() {
+        // Bedtime 22:00 at 0, Night at 23:00 at -20, Dawn at 02:00 at 0.
+        let mut s = scheduler(at(7, 21, 0));
+        s.save_profile(alex("left"), LIMITS).unwrap();
+        s.tick(at(7, 22, 30), LIMITS);
+        s.turned_off(Zone::Left, at(7, 22, 40));
+        let (effects, _) = s.tick(at(7, 23, 5), LIMITS);
+        assert!(effects.is_empty(), "Night does not turn it back on: {effects:?}");
+        let (effects, _) = s.tick(at(8, 2, 5), LIMITS);
+        assert!(effects.is_empty(), "nor does Dawn: {effects:?}");
+        // The next night starts as usual.
+        s.tick(at(8, 12, 0), LIMITS);
+        let (effects, _) = s.tick(at(8, 21, 45), LIMITS);
+        assert!(effects.iter().any(|e| e.level.is_some()), "{effects:?}");
+    }
+
+    #[test]
+    fn a_bed_turned_off_before_the_night_starts_with_it() {
+        let mut s = scheduler(at(7, 20, 0));
+        s.save_profile(alex("left"), LIMITS).unwrap();
+        s.tick(at(7, 20, 1), LIMITS);
+        s.turned_off(Zone::Left, at(7, 20, 30));
+        let (effects, _) = s.tick(at(7, 21, 45), LIMITS);
+        assert!(effects.iter().any(|e| e.level.is_some()), "{effects:?}");
+        s.tick(at(8, 7, 0), LIMITS);
+        assert_eq!(s.take_buzzes().len(), 1, "and its alarm rings");
     }
 
     #[test]
