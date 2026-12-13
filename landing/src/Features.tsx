@@ -4,8 +4,7 @@ import { Count, useReducedMotion } from './kit'
 import './features.css'
 
 // The features section as a ruled bento: one rounded container, 1px rules,
-// mixed spans. Nothing here is a window: the page's hero already carries the
-// one terminal and the one phone.
+// mixed spans.
 //
 //   Tile      Span   Kind        The one thing                          Moves
 //   Local     2 × 1  Diagram     phone, hub and Pod inside your network  a packet runs phone → hub → Pod
@@ -34,7 +33,7 @@ export function useSeen<T extends Element>() {
         io.disconnect()
         setSeen(true)
       },
-      { threshold: 0.25 },
+      { threshold: 0.1 },
     )
     io.observe(el)
     return () => io.disconnect()
@@ -194,9 +193,10 @@ function Stop() {
 }
 
 export default function Features() {
-  const [ref, seen] = useSeen<HTMLDivElement>()
+  const [ref, seen] = useSeen<HTMLElement>()
   return (
-    <div className="ft" ref={ref} data-seen={seen || undefined}>
+    <section className="ft" ref={ref} data-seen={seen || undefined}>
+      <h2>Inside the hub.</h2>
       <div className="ft-grid">
         <Tile area="local" i={0} title="Stays on your network." body="The hub runs the bed and keeps its data. Nothing goes to a cloud.">
           <Local />
@@ -225,6 +225,6 @@ export default function Features() {
           </a>
         </Tile>
       </div>
-    </div>
+    </section>
   )
 }

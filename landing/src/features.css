@@ -10,10 +10,12 @@
   --ok: #5fd39a;
   --mono: ui-monospace, 'SF Mono', Menlo, monospace;
   container-type: inline-size;
-  padding: 24px 0 var(--section-gap);
+  padding: var(--section-gap) 0;
+  border-top: 1px solid var(--faint);
 }
 
 .ft-grid {
+  margin-top: clamp(24px, 4vw, 40px);
   display: grid;
   gap: 1px;
   overflow: hidden;

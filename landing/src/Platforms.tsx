@@ -1,41 +1,37 @@
-import type { ReactNode } from 'react'
+import { useState, type KeyboardEvent } from 'react'
+import { AlarmClock, Moon, Sunrise, Sunset } from 'lucide-react'
+import { Phone, Stage } from './kit'
 import { useSeen } from './Features'
 import './platforms.css'
 
-// Where Bedussi runs: five ways into the same hub, in the features bento's
-// ruled style. Two phones and a browser on top, the two for tinkerers below.
-//
-//   Tile      Span (of 6)  The one thing                               Moves
-//   iPhone    2            a native screen: sky, level, glass keys     the level settles on
-//   Android   2            the same bed on Android                      the level settles on
-//   Web       2            a browser with the sidebar and a night       the night's bars grow
-//   Docker    3            compose up, then the logger's /health        the output prints
-//   API/MCP   3            an assistant asks, the MCP tool acts         the tool line prints
-
-const STEP = 110
-
-function Tile({ area, i, kicker, title, body, children }: { area: string; i: number; kicker: string; title: ReactNode; body: ReactNode; children: ReactNode }) {
+function Apps() {
   return (
-    <section className={`pf-cell pf-cell--${area}`} style={{ ['--d' as string]: `${i * STEP}ms` }}>
-      <span className="pf-kicker">{kicker}</span>
-      <p className="pf-copy">
-        <b>{title}</b> {body}
-      </p>
-      <div className="pf-pic">{children}</div>
-    </section>
+    <Stage width={480} height={500} theme="dark" unframed>
+      {() => (
+        <>
+          <Phone width={202} dark frame="pro" time="10:41" className="pf-ios" aria-hidden>
+            <Side name="Left" level="−3" alarm="6:30 AM" />
+          </Phone>
+          <Phone width={198} dark frame="android" time="10:41" className="pf-android" aria-hidden>
+            <Side name="Right" level="+2" alarm="7:15 AM" />
+          </Phone>
+        </>
+      )}
+    </Stage>
   )
 }
 
-function Phone({ os, level, side }: { os: 'ios' | 'android'; level: string; side: string }) {
+function Side({ name, level, alarm }: { name: string; level: string; alarm: string }) {
   return (
-    <div className={`pf-phone pf-phone--${os}`} aria-hidden>
-      <span className="pf-phone__cam" />
-      <span className="pf-phone__side">{side}</span>
-      <span className="pf-phone__level">{level}</span>
-      <span className="pf-phone__keys">
-        <i>−</i>
-        <i>+</i>
-      </span>
+    <div className="pf-side">
+      <b>{name} side</b>
+      <div className="pf-level"><span>−</span>{level}<span>+</span></div>
+      <div className="pf-night">
+        <span><Sunset />Bedtime<b>0</b></span>
+        <span><Moon />Night<b>{level}</b></span>
+        <span><Sunrise />Dawn<b>+2</b></span>
+      </div>
+      <div className="pf-alarm"><AlarmClock />{alarm}</div>
     </div>
   )
 }
@@ -73,7 +69,7 @@ function Browser() {
 
 function Shell({ lines }: { lines: { cmd?: string; out?: string; ask?: string }[] }) {
   return (
-    <div className="pf-sh" aria-hidden>
+    <div className="pf-sh">
       {lines.map((l, k) => (
         <div key={k} className={l.out ? 'pf-sh__out' : l.ask ? 'pf-sh__ask' : undefined} style={{ ['--k' as string]: k }}>
           {l.cmd && (
@@ -93,55 +89,102 @@ function Shell({ lines }: { lines: { cmd?: string; out?: string; ask?: string }[
   )
 }
 
+const platforms = [
+  {
+    name: 'Apps',
+    copy: (
+      <>
+        <p><b>iPhone.</b> The native SwiftUI app follows the bed live, in light and dark modes and on the unfolded Duo display.</p>
+        <p><b>Android.</b> Set profiles and alarms, adjust the Base and review your nights.</p>
+      </>
+    ),
+    preview: <Apps />,
+  },
+  {
+    name: 'Web',
+    copy: <p><b>From any browser.</b> See charts for every night and control the bed behind one password. The hub’s token never reaches the browser.</p>,
+    preview: <Browser />,
+  },
+  {
+    name: 'Docker',
+    copy: <p><b>Record every night.</b> A small container on an always-on machine keeps every sensor message, archives what the hub prunes after 30 days, and serves the web app.</p>,
+    preview: (
+      <Shell lines={[
+        { cmd: 'docker compose up -d' },
+        { cmd: 'curl -s :8080/health' },
+        { out: '200 · lastRecordAgeSeconds 1 · problems []' },
+      ]} />
+    ),
+  },
+  {
+    name: 'API · MCP',
+    copy: <p><b>Build on it.</b> Use the HTTPS API, MQTT or Home Assistant. The MCP server lets an assistant like Claude run the bed when you ask.</p>,
+    preview: (
+      <Shell lines={[
+        { cmd: 'claude mcp add bedussi -- bedussi-mcp' },
+        { ask: 'Make my side a little cooler tonight.' },
+        { out: 'set_side_temperature · left · −20 · done' },
+      ]} />
+    ),
+  },
+]
+
 export default function Platforms() {
-  const [ref, seen] = useSeen<HTMLDivElement>()
+  const [ref, seen] = useSeen<HTMLElement>()
+  const [active, setActive] = useState(0)
+
+  function moveTab(event: KeyboardEvent<HTMLButtonElement>) {
+    const count = platforms.length
+    const destinations: Record<string, number> = {
+      ArrowRight: (active + 1) % count,
+      ArrowLeft: (active + count - 1) % count,
+      Home: 0,
+      End: count - 1,
+    }
+    const next = destinations[event.key]
+    if (next === undefined) return
+    event.preventDefault()
+    setActive(next)
+    document.getElementById(`pf-tab-${next}`)?.focus()
+  }
+
   return (
-    <div className="pf" ref={ref} data-seen={seen || undefined}>
-      <header className="pf-head">
-        <h2>One hub. Every way in.</h2>
-        <p>Every app pairs with the hub and talks to it over your own network. Pick the one in your hand.</p>
-      </header>
-      <div className="pf-grid">
-        <Tile area="ios" i={0} kicker="iPhone" title="Native, not wrapped." body="A SwiftUI app that follows the bed live, in light and dark, and on the unfolded Duo display.">
-          <Phone os="ios" level="−3" side="Left · Night" />
-        </Tile>
-        <Tile area="android" i={1} kicker="Android" title="The same bed on Android." body="Profiles, alarms, the Base and your nights, pinned to the hub like the iPhone app.">
-          <Phone os="android" level="+2" side="Right · Bedtime" />
-        </Tile>
-        <Tile area="web" i={2} kicker="Web" title="From any browser." body="Charts for every night and control behind one password. The hub’s token never reaches the browser.">
-          <Browser />
-        </Tile>
-        <Tile
-          area="docker"
-          i={3}
-          kicker="Docker"
-          title="Record every night."
-          body="A small container on an always-on machine keeps every sensor message, archives what the hub prunes after 30 days, and serves the web app."
-        >
-          <Shell
-            lines={[
-              { cmd: 'docker compose up -d' },
-              { cmd: 'curl -s :8080/health' },
-              { out: '200 · lastRecordAgeSeconds 1 · problems []' },
-            ]}
-          />
-        </Tile>
-        <Tile
-          area="api"
-          i={4}
-          kicker="API · MCP"
-          title="Build on it."
-          body="A documented HTTPS API, MQTT, a Home Assistant integration, and an MCP server so an assistant like Claude can run the bed when you ask."
-        >
-          <Shell
-            lines={[
-              { cmd: 'claude mcp add bedussi -- bedussi-mcp' },
-              { ask: 'Make my side a little cooler tonight.' },
-              { out: 'set_side_temperature · left · −20 · done' },
-            ]}
-          />
-        </Tile>
+    <section className="pf" ref={ref} data-seen={seen || undefined} aria-labelledby="pf-title">
+      <div className="pf-intro">
+        <h2 id="pf-title">One hub. Every way in.</h2>
+        <p>Every app connects to the hub over your home network.</p>
+        <div className="pf-tabs" role="tablist" aria-label="Platforms">
+          {platforms.map(({ name }, i) => (
+            <button
+              type="button"
+              role="tab"
+              key={name}
+              id={`pf-tab-${i}`}
+              aria-selected={active === i}
+              aria-controls={`pf-panel-${i}`}
+              tabIndex={active === i ? 0 : -1}
+              onClick={() => setActive(i)}
+              onKeyDown={moveTab}
+            >
+              {name}
+            </button>
+          ))}
+        </div>
       </div>
-    </div>
+      {platforms.map(({ name, copy, preview }, i) => (
+        <div
+          key={name}
+          className="pf-panel"
+          id={`pf-panel-${i}`}
+          role="tabpanel"
+          aria-labelledby={`pf-tab-${i}`}
+          tabIndex={active === i ? 0 : -1}
+          aria-hidden={active !== i}
+        >
+          <div className="pf-copy">{copy}</div>
+          {active === i && <div className="pf-pic">{preview}</div>}
+        </div>
+      ))}
+    </section>
   )
 }
