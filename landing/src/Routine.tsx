@@ -1,50 +1,59 @@
 import { AlarmClock, AudioLines, BedDouble, Moon, Sunrise, Sunset } from 'lucide-react'
+import { useSeen } from './Features'
 import './routine.css'
 
-// What Bedussi does through the night, in the same ruled bento as the
-// platforms and features sections: the routine across the top, three
-// smaller features below.
+// The three points sit at the centers of the label columns. Keep the text
+// outside the chart so it stays readable as the curve changes aspect ratio.
+const curve = 'M0 50 H150 C260 50 340 75 450 75 S630 25 750 25 H900'
+
+function NightProfile() {
+  const [ref, seen] = useSeen<HTMLDivElement>()
+  return (
+    <div className="rt-profile" ref={ref} data-seen={seen || undefined}>
+      <svg viewBox="0 0 900 100" preserveAspectRatio="none" aria-hidden>
+        <defs>
+          <linearGradient id="night-levels">
+            <stop stopColor="#99c9ff" />
+            <stop offset="50%" stopColor="#618aff" />
+            <stop offset="70%" stopColor="#bcadff" />
+            <stop offset="86%" stopColor="#ffae75" />
+          </linearGradient>
+        </defs>
+        <path className="rt-area" d={curve + ' V100 H0 Z'} fill="url(#night-levels)" />
+        <path d={curve} fill="none" stroke="url(#night-levels)" strokeWidth="3" vectorEffect="non-scaling-stroke" />
+      </svg>
+      <ol aria-label="Example night profile">
+        <li><Sunset aria-hidden /> Bedtime <strong>−1</strong></li>
+        <li><Moon aria-hidden /> Night <strong>−4</strong></li>
+        <li><Sunrise aria-hidden /> Dawn <strong>+2</strong></li>
+      </ol>
+    </div>
+  )
+}
+
 export default function Routine() {
   return (
     <section className="rt" id="features">
-      <header className="pf-head">
+      <header>
         <h2>From bedtime to wake‑up.</h2>
+        <p>Pick a level for bedtime, night and dawn on each side. The hub runs both profiles, even when your phone is off.</p>
       </header>
-      <div className="rt-grid">
-        <div className="rt-cell rt-cell--night">
-          <p className="rt-copy">
-            <b>A routine for each side.</b> Pick a level for bedtime, night and dawn. The hub runs both profiles, even
-            when your phone is off.
-          </p>
-          <div className="rt-schedule" aria-label="Example night profile">
-            <div>
-              <Sunset size={20} /> Bedtime <b data-tone="cool">−1</b>
-            </div>
-            <div>
-              <Moon size={20} /> Night <b data-tone="cool">−4</b>
-            </div>
-            <div>
-              <Sunrise size={20} /> Dawn <b data-tone="warm">+2</b>
-            </div>
-          </div>
-        </div>
-        <article className="rt-cell">
-          <AlarmClock size={22} className="rt-icon" />
-          <p className="rt-copy">
-            <b>Quiet alarms.</b> Set a vibration alarm on your side and let the other side sleep in.
-          </p>
+      <NightProfile />
+      <div className="rt-details">
+        <article>
+          <AlarmClock aria-hidden />
+          <h3>Quiet alarms</h3>
+          <p>Set a vibration alarm on your side and let the other side sleep in.</p>
         </article>
-        <article className="rt-cell">
-          <BedDouble size={22} className="rt-icon" />
-          <p className="rt-copy">
-            <b>Base controls.</b> Adjust the Base or switch to a saved position for reading or sleep.
-          </p>
+        <article>
+          <BedDouble aria-hidden />
+          <h3>Base controls</h3>
+          <p>Adjust the Base or switch to a saved position for reading or sleep.</p>
         </article>
-        <article className="rt-cell">
-          <AudioLines size={22} className="rt-icon" />
-          <p className="rt-copy">
-            <b>Sleep sounds.</b> Choose a soundscape and set the speaker volume from bed.
-          </p>
+        <article>
+          <AudioLines aria-hidden />
+          <h3>Sleep sounds</h3>
+          <p>Choose a soundscape and set the speaker volume from bed.</p>
         </article>
       </div>
     </section>

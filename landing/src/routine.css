@@ -1,64 +1,111 @@
-/* The night routine and three smaller features: the same ruled bento as .pf and .ft. */
 .rt {
-  --cell: #0e131d;
-  --rule: rgba(244, 246, 250, 0.1);
-  --ink-2: rgba(244, 246, 250, 0.62);
-  container-type: inline-size;
   padding: var(--section-gap) 0;
   border-top: 1px solid var(--faint);
 }
 
-.rt-grid {
+.rt header {
+  max-width: 620px;
+  margin: auto;
+  text-align: center;
+  text-wrap: balance;
+}
+
+.rt p { margin: 12px 0 0; color: var(--dim); }
+.rt header p { font-size: clamp(16px, 2vw, 18px); }
+
+.rt-profile {
+  position: relative;
+  height: clamp(144px, 20vw, 240px);
+  margin: 94px 0 36px;
+}
+
+.rt-profile > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  mask-image: linear-gradient(to right, transparent, black 13%, black 87%, transparent);
+}
+
+.rt-area {
+  opacity: 0.3;
+  mask-image: linear-gradient(black, transparent);
+}
+
+.rt-profile ol {
+  position: absolute;
+  inset: 0;
   display: grid;
-  gap: 1px;
-  overflow: hidden;
-  border: 1px solid var(--rule);
-  border-radius: 20px;
-  background: var(--rule);
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: repeat(3, 1fr);
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
-@container (min-width: 620px) {
-  .rt-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .rt-cell--night { grid-column: 1 / -1; }
-}
-
-.rt-cell {
+.rt-profile li {
+  --tone: #99c9ff;
+  position: relative;
+  bottom: 50%;
+  align-self: end;
   display: flex;
-  flex-direction: column;
-  gap: 16px;
-  min-width: 0;
-  padding: 28px;
-  background: var(--cell);
-}
-
-.rt-copy { margin: 0; color: var(--ink-2); font-size: 16px; }
-.rt-copy b { color: var(--ink); font-weight: 600; }
-
-.rt-icon { color: var(--ink); opacity: 0.85; }
-
-.rt-cell--night { gap: 24px; }
-
-@container (min-width: 620px) {
-  .rt-cell--night { flex-direction: row; align-items: center; justify-content: space-between; gap: 40px; }
-  .rt-cell--night .rt-copy { max-width: 380px; }
-}
-
-.rt-schedule { display: flex; flex-wrap: wrap; gap: 10px; }
-
-.rt-schedule > div {
-  display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  height: 48px;
-  padding: 0 16px;
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.05);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
-  color: var(--ink-2);
-  font-size: 15px;
+  justify-content: center;
+  gap: 6px;
+  padding-bottom: 20px;
+  color: #ced9eb;
+  font-size: clamp(14px, 1.6vw, 16px);
+  font-weight: 500;
 }
 
-.rt-schedule b { color: var(--ink); font-variant-numeric: tabular-nums; font-size: 17px; }
-.rt-schedule b[data-tone='cool'] { color: var(--cool); }
-.rt-schedule b[data-tone='warm'] { color: var(--warm); }
+.rt-profile li:nth-child(2) { --tone: #809fff; bottom: 25%; }
+.rt-profile li:last-child { --tone: #ffae75; bottom: 75%; }
+.rt-profile li svg { width: 1.2em; height: 1.2em; color: var(--tone); }
+
+.rt-profile strong {
+  width: 100%;
+  text-align: center;
+  color: var(--tone);
+  font-size: clamp(32px, 5vw, 52px);
+  letter-spacing: -0.04em;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.rt-profile li::after {
+  content: '';
+  position: absolute;
+  bottom: -7px;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--tone);
+  border-radius: 50%;
+  background: var(--night);
+  box-shadow: 0 0 18px var(--tone);
+}
+
+.rt-details {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: clamp(24px, 5vw, 72px);
+}
+
+.rt-details svg { color: #93baff; }
+.rt-details h3 { margin: 10px 0 0; font-size: 19px; font-weight: 600; }
+.rt-details p { margin-top: 4px; }
+
+@media (max-width: 680px) {
+  .rt-profile { margin: 74px 0 28px; }
+  .rt-details { grid-template-columns: 1fr; }
+  .rt-details article { display: grid; grid-template-columns: auto 1fr; column-gap: 16px; }
+  .rt-details svg { grid-row: span 2; margin-top: 2px; }
+  .rt-details h3 { margin: 0; font-size: 17px; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .rt-profile > svg {
+    clip-path: inset(0 100% 0 0);
+    transition: clip-path 1.1s cubic-bezier(0.4, 0, 0.25, 1);
+  }
+
+  .rt-profile[data-seen] > svg { clip-path: inset(0); }
+}
