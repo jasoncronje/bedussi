@@ -5,5 +5,5 @@ export default defineConfig({
   plugins: [react()],
   base: '/',
   build: { target: 'es2022' },
-  server: { host: '127.0.0.1', fs: { allow: ['..'] } },
+  server: { host: '127.0.0.1', allowedHosts: ['.ts.net', '.local', '.localhost'], fs: { allow: ['..'] } },
 })
