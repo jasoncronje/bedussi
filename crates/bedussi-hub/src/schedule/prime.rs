@@ -9,27 +9,22 @@
 //!   a time that happens twice primes at the first.
 //! - It skips, and says why in `lastPrime`, when frank is already priming,
 //!   the tank is empty, a side is on, Cool fast or a nap runs, a night runs
-//!   or starts within the hour, or presence says someone is in bed.
+//!   or starts within the hour, an alarm or its warm-up is active or due
+//!   within the hour, or presence says someone is in bed.
 //! - frank not taking the command is retried every 5 minutes in the window.
 //!
 //! Not copied from free-sleep: its reboot an hour before priming.
-//!
-//! **Presence hooks.** `Conditions::presence` is `Unknown` until the hub has
-//! calibrated in-bed detection; then it skips priming on an occupied side.
-//! free-sleep also recalibrates presence per side right after priming (left
-//! at :00, right at :30 of the prime hour, from the last 6 hours of data);
-//! that goes where `bedussi-hub`'s scheduler loop calls `prime_sent`.
 
 use frank_proto::Side;
 use jiff::ToSpan;
 use serde::{Deserialize, Serialize};
 
-use super::{MINUTE_MS, Scheduler, TimeOfDay, local_date, side_index};
+use super::{Effect, MINUTE_MS, Scheduler, TimeOfDay, local_date, side_index};
 
 /// After the set time, the prime may still start for this long.
 pub const PRIME_WINDOW_MS: i64 = 30 * MINUTE_MS;
-/// A night that starts this soon blocks the prime.
-const NIGHT_CLEARANCE_MS: i64 = 60 * MINUTE_MS;
+/// A scheduled start this soon blocks the prime.
+const CLEARANCE_MS: i64 = 60 * MINUTE_MS;
 /// frank not taking the prime command: try again after this long.
 const RETRY_MS: i64 = 5 * MINUTE_MS;
 
@@ -95,11 +90,9 @@ pub struct View {
 /// Whether someone is on a side, from calibrated presence.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Presence {
-    /// Not calibrated yet: the schedule alone decides.
+    /// No current reading: the other guards decide.
     #[default]
     Unknown,
-    /// Set once presence is calibrated.
-    #[allow(dead_code)]
     Empty,
     Occupied,
 }
@@ -168,7 +161,7 @@ impl Scheduler {
     }
 
     /// Why the bed should not prime at `now`, if it should not.
-    fn prime_blocker(&self, now: i64, c: &Conditions) -> Option<String> {
+    fn prime_blocker(&self, now: i64, c: &Conditions, effects: &[Effect]) -> Option<String> {
         if c.is_priming == Some(true) {
             return Some("already priming".into());
         }
@@ -187,7 +180,11 @@ impl Scheduler {
                 return Some(format!("the {} side is on", side_name(side)));
             }
         }
+        if !self.ringing.is_empty() || !self.snoozes.is_empty() {
+            return Some("an alarm is ringing or snoozed".into());
+        }
         let tz = self.tz.as_ref()?;
+        let through = now + CLEARANCE_MS;
         for p in self.stored.profiles.iter().filter(|p| p.is_running()) {
             if p.nap_end().is_some_and(|e| now < e) {
                 return Some(format!("{}'s nap is running", p.name));
@@ -195,8 +192,36 @@ impl Scheduler {
             if p.night_at(now, tz, &self.stored).is_some() {
                 return Some(format!("{}'s night is running", p.name));
             }
-            if p.night_at(now + NIGHT_CLEARANCE_MS, tz, &self.stored).is_some() {
+            // A short night can start and finish inside the clearance interval.
+            if p.nights_near(now, tz).iter().any(|night| {
+                let start = night.bedtime - i64::from(p.night.lead_minutes) * MINUTE_MS;
+                now < start && start <= through
+            }) {
                 return Some(format!("{}'s night starts within an hour", p.name));
+            }
+            for alarm in &p.alarms {
+                let Some(fire) = alarm.next_fire(now, tz) else { continue };
+                if p.zone.sides().iter().all(|&side| self.wakes.side(side).skips(alarm, fire)) {
+                    continue;
+                }
+                if alarm.warmup_started(now, fire) {
+                    return Some(format!("{}'s alarm is warming the bed", p.name));
+                }
+                if alarm.warmup_started(through, fire) {
+                    return Some(format!("{}'s alarm warm-up starts within an hour", p.name));
+                }
+                if fire <= through && (alarm.vibrates || alarm.sound_id.is_some()) {
+                    return Some(format!("{}'s alarm rings within an hour", p.name));
+                }
+            }
+        }
+        // frank still reports the previous power state before dispatch.
+        // A standalone timer can also outlast the alarm that started it.
+        for side in Side::BOTH {
+            if effects.iter().any(|e| e.side == side && e.seconds > 0)
+                || self.watcher.sides[side_index(side)].as_ref().is_some_and(|w| w.until > now)
+            {
+                return Some(format!("the schedule is running the {} side", side_name(side)));
             }
         }
         None
@@ -210,7 +235,7 @@ impl Scheduler {
     /// Whether to send frank the prime command now. Call once a tick, after
     /// `tick`. A skip is recorded here; a `true` must be answered with
     /// `prime_sent`.
-    pub fn prime_due(&mut self, now: i64, c: &Conditions) -> bool {
+    pub fn prime_due(&mut self, now: i64, c: &Conditions, effects: &[Effect]) -> bool {
         if !self.stored.prime.setting.enabled || self.prime_rt.in_flight.is_some() {
             return false;
         }
@@ -220,7 +245,7 @@ impl Scheduler {
         {
             return false;
         }
-        if let Some(reason) = self.prime_blocker(now, c) {
+        if let Some(reason) = self.prime_blocker(now, c, effects) {
             self.record_prime(now, date.clone(), Outcome::Skipped, Some(reason));
             self.stored.prime.done_date = Some(date);
             if let Err(e) = self.save() {
@@ -285,8 +310,8 @@ mod tests {
         let mut sent = Vec::new();
         let mut t = from;
         while t <= to {
-            s.tick(t, LIMITS);
-            if s.prime_due(t, c) {
+            let (effects, _) = s.tick(t, LIMITS);
+            if s.prime_due(t, c, &effects) {
                 sent.push(t);
                 s.prime_sent(t, answer.clone());
             }
@@ -374,6 +399,72 @@ mod tests {
         s.start_nap("A1", 30, at(10, 13, 45)).unwrap();
         assert!(run(&mut s, at(10, 13, 45), at(10, 14, 40), &idle(), &Ok(())).is_empty());
         assert_eq!(last(&s).reason.as_deref(), Some("Alex's nap is running"));
+    }
+
+    fn standalone() -> Scheduler {
+        let mut s = scheduler(at(DAY, 5, 0));
+        let mut profile = alex("right");
+        profile.routines = Some(Vec::new());
+        profile.alarms[0].weekdays.clear();
+        s.save_profile(profile, LIMITS).unwrap();
+        s
+    }
+
+    #[test]
+    fn protects_standalone_warmup_and_its_timer_with_stale_power() {
+        let mut s = standalone();
+        let start = at(DAY, 6, 40);
+        daily(&mut s, 6, 40, start);
+        let (effects, _) = s.tick(start, LIMITS);
+        assert_eq!(effects.len(), 1);
+        assert!(effects[0].seconds > 0);
+        assert!(!s.prime_due(start, &idle(), &effects));
+        assert_eq!(last(&s).reason.as_deref(), Some("Alex's alarm is warming the bed"));
+
+        let fire = at(DAY, 7, 0);
+        s.tick(fire, LIMITS);
+        assert!(s.prime_blocker(fire, &idle(), &[]).is_some());
+        s.snooze_alarm("W1", 9, fire).unwrap();
+        assert_eq!(s.prime_blocker(fire, &idle(), &[]).as_deref(), Some("an alarm is ringing or snoozed"));
+        assert_eq!(s.stop_alarm("W1", fire), None);
+        daily(&mut s, 7, 15, fire);
+        assert!(run(&mut s, at(DAY, 7, 15), at(DAY, 7, 31), &idle(), &Ok(())).is_empty());
+        assert_eq!(last(&s).reason.as_deref(), Some("the schedule is running the right side"));
+        assert_eq!(s.prime_blocker(at(DAY, 7, 31), &idle(), &[]), None);
+    }
+
+    #[test]
+    fn clearance_starts_an_hour_before_heat_and_respects_manual_off() {
+        let mut s = standalone();
+        let boundary = at(DAY, 5, 40);
+        assert_eq!(s.prime_blocker(boundary - 1, &idle(), &[]), None);
+        assert!(s.prime_blocker(boundary, &idle(), &[]).is_some());
+        s.turned_off(crate::control::Zone::Right, boundary);
+        assert_eq!(s.prime_blocker(boundary, &idle(), &[]), None);
+    }
+
+    #[test]
+    fn same_tick_power_on_blocks_prime_even_without_a_watch() {
+        let now = at(DAY, 14, 0);
+        let mut s = scheduler(now);
+        daily(&mut s, 14, 0, now);
+        let mut effect = Effect { side: Side::Left, level: None, seconds: 0 };
+        assert_eq!(s.prime_blocker(now, &idle(), &[effect]), None);
+        effect.seconds = 60;
+        assert!(!s.prime_due(now, &idle(), &[effect]));
+        assert_eq!(last(&s).outcome, Outcome::Skipped);
+    }
+
+    #[test]
+    fn a_short_night_entirely_inside_the_hour_blocks_prime() {
+        let now = at(DAY, 21, 45);
+        let mut s = scheduler(now);
+        let mut p = alex("left");
+        p.night.lead_minutes = 0;
+        p.night.fallback_minutes = 30;
+        p.alarms.clear();
+        s.save_profile(p, LIMITS).unwrap();
+        assert_eq!(s.prime_blocker(now, &idle(), &[]).as_deref(), Some("Alex's night starts within an hour"));
     }
 
     #[test]
