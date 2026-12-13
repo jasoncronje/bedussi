@@ -3,6 +3,7 @@
 import { alarmBelongsTo, type HubState, type Profile } from '@bedussi/hub-client';
 import { StyleSheet, View } from 'react-native';
 
+import { AlarmWarning } from '@/components/alarms/AlarmWarning';
 import { numeral, useTheme } from '@/design';
 import { clockText, countdown, daysText, timeText } from '@/design/format';
 
@@ -53,6 +54,7 @@ export function AlarmSection({ state, profile, now }: { state: HubState; profile
             <T variant="subheadline" tone="dim">
               {subtitle}
             </T>
+            {shown ? <AlarmWarning alarm={shown} state={state} profile={profile} /> : null}
           </View>
           {shown ? (
             <Toggle

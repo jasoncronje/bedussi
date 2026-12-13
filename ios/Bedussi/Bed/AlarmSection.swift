@@ -56,6 +56,12 @@ struct AlarmSection: View {
                     }
                 }
                 .padding(.bottom, 12)
+                if let warning = shown?.bedOutputWarning(in: snapshot, for: profile, isDemo: store.isDemo) {
+                    Text(warning)
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.warm)
+                        .padding(.bottom, 12)
+                }
             }
         }
     }

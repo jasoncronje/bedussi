@@ -17,6 +17,7 @@ import { useLevelControl } from '@/components/bed/TemperatureSection';
 import { GlassKey, Toggle } from '@/components/Controls';
 import { Dialog } from '@/components/Dialog';
 import * as Haptics from '@/components/haptics';
+import { AlarmWarning } from '@/components/alarms/AlarmWarning';
 import { currentPreset, isRunning, nextAlarm, nightPhases, phaseLevel, phaseNames, profileSide, soundName, target } from '@/components/model';
 import { metricText } from '@/components/sleep/metrics';
 import { useNights } from '@/components/sleep/useNights';
@@ -161,7 +162,7 @@ function Tonight({
 }) {
   const { colors } = useTheme();
   const desk = useDesk();
-  const { send, save, canControl } = useBed();
+  const { send, save, canControl, state } = useBed();
   const { unit } = useSettings();
   const [pickingBedtime, setPickingBedtime] = useState(false);
   const running = isRunning(profile) && canControl;
@@ -235,6 +236,7 @@ function Tonight({
           />
         )}
       </View>
+      {next && state ? <AlarmWarning alarm={next.alarm} state={state} profile={profile} /> : null}
       <TimeSheet
         visible={pickingBedtime}
         title="Bedtime"
