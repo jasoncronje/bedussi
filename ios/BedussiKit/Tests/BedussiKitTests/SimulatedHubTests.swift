@@ -66,6 +66,24 @@ import Testing
         #expect(await hub.snapshot.left.targetLevel == 100)
     }
 
+    @Test func manualRestartDuringLeadInUsesTheScheduleOverride() async throws {
+        let (hub, profile) = try await makeHub { profile in
+            profile.night.bedtimeLevel = -20
+            profile.bedtimeRoutines[0].bedtimeLevel = 10
+        }
+        await hub.tick(at: date(7, 21, 30))
+        try await hub.apply(.setPower(.left, isOn: false), now: date(7, 21, 38))
+        let restart = date(7, 21, 41)
+        let commands = HubCommand.powerOn(profile, phase: profile.target(at: restart, calendar: utc)?.phase)
+        #expect(commands == [.setPower(.left, isOn: true)])
+        for command in commands {
+            try await hub.apply(command, now: restart)
+        }
+        #expect(await hub.snapshot.left.targetLevel == 10)
+        #expect(profile.startLevel(at: date(7, 22, 10), calendar: utc) == 10)
+        #expect(profile.night.bedtimeLevel == -20)
+    }
+
     @Test func nightTurnsTheSideOnAndOff() async throws {
         let (hub, _) = try await makeHub()
         await hub.tick(at: date(7, 21, 45))

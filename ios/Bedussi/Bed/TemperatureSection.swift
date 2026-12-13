@@ -137,11 +137,13 @@ struct TemperatureSection: View {
     }
 
     private var phases: some View {
-        NavigationLink(value: Route.temperature) {
+        let bedtimeLevel = profile.startLevel(at: now)
+        return NavigationLink(value: Route.temperature) {
             HStack(spacing: 12) {
                 ForEach(NightPhase.allCases) { phase in
                     let isOn = phase == activePhase
-                    let level = isOn && state.isOn ? shown : profile.night[phase]
+                    let scheduled = phase == .bedtime ? bedtimeLevel : profile.night[phase]
+                    let level = isOn && state.isOn ? shown : scheduled
                     TonightColumn(title: phase.name, isActive: isOn) {
                         Text(unit.formatted(level: level))
                             .contentTransition(.numericText(value: Double(level)))
@@ -157,9 +159,12 @@ struct TemperatureSection: View {
     }
 
     private func setPower(_ isOn: Bool) {
-        store.send(.setPower(profile.zone, isOn: isOn))
-        if isOn, let phase = activePhase {
-            store.send(.setLevel(profile.zone, level: profile.night[phase]))
+        if isOn {
+            for command in HubCommand.powerOn(profile, phase: activePhase) {
+                store.send(command)
+            }
+        } else {
+            store.send(.setPower(profile.zone, isOn: false))
         }
     }
 

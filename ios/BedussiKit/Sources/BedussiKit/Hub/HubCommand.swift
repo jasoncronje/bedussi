@@ -9,6 +9,14 @@ public enum HubCommand: Equatable, Sendable {
     public static let previewSeconds = 180
 
     case setPower(Zone, isOn: Bool)
+
+    /// The hub applies the scheduled bedtime level on power-on. Only later phases need a second command.
+    public static func powerOn(_ profile: Profile, phase: NightPhase?) -> [HubCommand] {
+        let power = HubCommand.setPower(profile.zone, isOn: true)
+        guard let phase, phase != .bedtime else { return [power] }
+        return [power, .setLevel(profile.zone, level: profile.night[phase])]
+    }
+
     case setLevel(Zone, level: Int)
     /// Runs the zone at its coldest for a while, then hands back to the night.
     case coolFast(Zone, minutes: Int)

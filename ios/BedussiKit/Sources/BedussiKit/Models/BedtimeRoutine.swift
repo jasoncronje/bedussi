@@ -117,6 +117,12 @@ extension Profile {
         return nil
     }
 
+    /// Match the hub's manual power-on level, including the lead-in before bedtime.
+    public func startLevel(at now: Date, calendar: Calendar = .current) -> Int {
+        let scheduled = runningNight(at: now, calendar: calendar) ?? nextNight(after: now, calendar: calendar)
+        return bedtimeLevel(for: scheduled?.routine)
+    }
+
     /// Bedtime's level on a night `routine` sets, or the profile's.
     public func bedtimeLevel(for routine: BedtimeRoutine?) -> Int {
         routine?.bedtimeLevel ?? night.bedtimeLevel

@@ -189,6 +189,11 @@ public actor SimulatedHub: HubClient {
         switch command {
         case .setPower(let zone, let isOn):
             for side in zone.sides {
+                if isOn && !stored.snapshot[side].isOn {
+                    let owner = stored.snapshot.profiles.first { !$0.isPaused && $0.zone.sides.contains(side) }
+                    let level = owner?.startLevel(at: now, calendar: calendar) ?? 0
+                    stored.snapshot[side].targetLevel = stored.snapshot.limits.clamped(level)
+                }
                 stored.snapshot[side].isOn = isOn
                 stored.snapshot[side].coolFastUntil = nil
             }
