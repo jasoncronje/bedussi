@@ -67,12 +67,14 @@ You see the result before anything is saved.
 | free-sleep | Bedussi |
 |---|---|
 | Each side's schedule | One profile per side (paused if that side never ran) |
-| Power on / off | Bedtime / end of the night |
+| Power on | Each enabled day keeps its start time and temperature. Disabled days stay off. |
 | Temperature set points | Night (first point) and dawn (last point) |
-| Different days | The most-used schedule; the rest are listed |
+| Different days | The most common schedule sets the phase delays, later temperatures and shutoff delays for all nights. The preview lists differences. |
 | Alarms | Same times and days, warming to the alarm temperature over 20 min |
 | Time zone, daily prime | The same |
 | Tap gestures | The same gestures per side, on that side's profile. A temperature tap moves in Bedussi's steps (2.75 °F each), so 1 °F becomes one step. Alarm taps stop or snooze the alarm, which free-sleep never did |
+
+Bedussi groups bedtimes by evening. For example, a Sunday start at 12:30 AM belongs to Saturday evening. If two starts map to one evening, the preview lists the start that Bedussi skips.
 
 Temperatures convert exactly. A hub that already has Bedussi profiles keeps them.
 

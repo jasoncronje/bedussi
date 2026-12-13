@@ -85,6 +85,22 @@ If cooling spans a phase change, only the cooled side resumes its schedule when 
 
 The hub also skips priming if either side reports [bed occupancy](https://app.todoist.com/app/task/6j8FqM5jXRHP5qFm) within the last minute. See `prime_uses_fresh_readings_on_both_sides` and the [daily prime rules](API.md#daily-prime).
 
+### Profile edits and imported bedtimes
+
+| Scenario | Expected result | Regression test |
+|---|---|---|
+| [Two phones save the same profile](https://app.todoist.com/app/task/6j99m735fxJxhCfm) | The first save wins. The second phone must reopen the profile. A stale edit cannot restore a disabled alarm. | `stale_saves_cannot_restore_disabled_alarms_or_undo_a_rename` |
+| [A profile write fails](https://app.todoist.com/app/task/6j99pC5pGJjFMG7F) | If the hub cannot save an alarm removal, the alarm stays active through a restart. The same edit can succeed on retry. | `failed_alarm_removal_keeps_the_same_revision_live_and_on_disk` |
+| [A profile switch fails](https://app.todoist.com/app/task/6j99pC4fcQFjPMgm) | The previous sleeper keeps the side and alarms if either profile changes or the hub rejects the new name. | `a_switch_requires_current_revisions_for_both_sleepers`, `claim_requires_exact_owners_and_commits_both_sides_together` |
+| [Upgrade an older profile](https://app.todoist.com/app/task/6j99p968Hh8hjGFm) | A missing list becomes a daily routine with the original time, temperature, Base preset and sound. An empty list stays empty. | `load_upgrades_only_missing_routines_and_keeps_the_night_across_restarts` |
+| [Import an enabled free-sleep bedtime](https://app.todoist.com/app/task/6j99m6ppF28jpRhm) | The first night starts at 10 PM. The temperature changes at 11 PM and 5 AM. Disabled nights stay off. | `the_first_imported_night_runs_its_phases_and_skips_disabled_nights` |
+
+When a one-time alarm fires, the hub rejects an older draft that still shows the alarm as enabled. See `a_consumed_alarm_invalidates_an_open_profile_editor`.
+
+A failed save, switch or deletion also keeps the current nap and snooze. See `failed_profile_writes_preserve_the_live_night_and_disk`.
+
+The [import preview](migrating-from-free-sleep.md#what-carries-over) lists differences between nights. A Sunday start at 12:30 AM belongs to Saturday evening. See `after_midnight_power_on_uses_the_previous_evening`.
+
 ## Open cases
 
 The last column describes the proposed behavior. Each task records the current failure or the risk found during code review.
@@ -93,12 +109,7 @@ The last column describes the proposed behavior. Each task records the current f
 
 | Scenario | Current behavior | Expected result |
 |---|---|---|
-| [Import an enabled free-sleep bedtime](https://app.todoist.com/app/task/6j99m6ppF28jpRhm) | The preview shows a bedtime but the hub skips the night. | The imported routine starts at the original time. |
-| [Upgrade an older profile](https://app.todoist.com/app/task/6j99p968Hh8hjGFm) | Older profiles can lose their scheduled nights. | The upgrade preserves existing schedules and respects an explicitly empty list. |
 | [Edit bedtime on Android or the web](https://app.todoist.com/app/task/6j94HmMM5695vCPF) | The editor and MCP can use an older bedtime field. | Each client uses the same enabled routines as the hub. |
-| [Two phones save the same profile](https://app.todoist.com/app/task/6j99m735fxJxhCfm) | An older copy can restore an alarm that another phone disabled. | The hub rejects the stale edit. |
-| [A profile switch fails](https://app.todoist.com/app/task/6j99pC4fcQFjPMgm) | The previous sleeper can stay paused. | The previous sleeper keeps the side and its alarms. |
-| [A profile write fails](https://app.todoist.com/app/task/6j99pC5pGJjFMG7F) | The hub can run an edit that it failed to save. | The last saved schedule stays active. |
 | [A running profile changes sides](https://app.todoist.com/app/task/6j99m6rqHf95wwRm) | The previous side stays on until a later change. | The old side stops and the new side takes over immediately. |
 | [One sleeper enables Away](https://app.todoist.com/app/task/6j99m77wq52P82Qm) | The partner can lose an open sleep session. | The partner keeps one continuous session. |
 
@@ -131,4 +142,4 @@ For the [prime test](https://app.todoist.com/app/task/6j8FqMXqRJvR7JwF), record 
 3. For a device test, record the build, date and observed result.
 4. For public docs, use the confirmed examples and omit internal links and test names.
 
-Run `cargo test --locked -p bedussi-hub` from the repository root. The tests live in the [scheduler](../crates/bedussi-hub/src/schedule.rs), [recovery code](../crates/bedussi-hub/src/schedule/runtime.rs) and [API](../crates/bedussi-hub/src/api.rs).
+Run `cargo test --locked -p bedussi-hub` from the repository root. The tests live in the [scheduler](../crates/bedussi-hub/src/schedule.rs), [recovery code](../crates/bedussi-hub/src/schedule/runtime.rs), [API](../crates/bedussi-hub/src/api.rs), [routines](../crates/bedussi-hub/src/schedule/routines.rs) and [importer](../crates/bedussi-hub/src/free_sleep.rs).
