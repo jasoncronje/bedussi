@@ -3,10 +3,11 @@
 //!
 //! `schedule.json` holds the plan; this file holds the night's progress:
 //! the level each profile last applied (so a manual change holds), Cool
-//! fast, warm-ups, alarms ringing or snoozed, effects frank has not taken
-//! yet, and the last tick on a trusted clock. It is written by the
-//! scheduler thread whenever any of that changes, after the commands of the
-//! same tick were sent, so it never says frank has a level it was not sent.
+//! fast, warm-ups, alarms ringing or snoozed, skipped and handled wakes,
+//! pending commands and the last tick on a trusted clock. The scheduler
+//! saves changed state after dispatch. One-time alarms and tap cancellations
+//! also save before dispatch, with unsent effects marked pending. The API
+//! saves manual alarm and power changes before it replies.
 //!
 //! On start:
 //!
@@ -73,9 +74,11 @@ struct State {
     /// Profile id → the level its night last applied.
     #[serde(default)]
     applied: BTreeMap<String, i32>,
-    /// Alarm id → the ring time whose warm-up started.
-    #[serde(default)]
+    /// Older hubs shared warm-ups across the profile's sides.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     warmups: BTreeMap<String, i64>,
+    #[serde(default)]
+    wakes: super::wakes::Progress,
     /// Left, right.
     #[serde(default)]
     cool_fast_until_ms: [Option<i64>; 2],
@@ -175,6 +178,14 @@ pub struct Book {
     written: Option<State>,
 }
 
+impl Book {
+    /// Persist a fresh lower bound after a clock hold or a schedule edit.
+    /// Otherwise a restart can replay an alarm from before it was enabled.
+    pub(super) fn invalidate(&mut self) {
+        self.written = None;
+    }
+}
+
 impl Scheduler {
     fn runtime_state(&self) -> State {
         let ringing = self
@@ -186,7 +197,8 @@ impl Scheduler {
             .collect();
         State {
             applied: self.applied.iter().map(|(k, v)| (k.clone(), *v)).collect(),
-            warmups: self.warmups.iter().map(|(k, v)| (k.clone(), *v)).collect(),
+            warmups: BTreeMap::new(),
+            wakes: self.wakes.clone(),
             cool_fast_until_ms: self.cool_fast_until,
             ringing,
             snoozes: self.snoozes.iter().map(|(r, b)| SavedRing::of(r, b, None)).collect(),
@@ -203,6 +215,14 @@ impl Scheduler {
         }
     }
 
+    /// A one-time alarm or a tap must survive a crash before the sends.
+    /// Mark any unsent temperatures as pending until the normal post-send save.
+    pub fn save_before_dispatch(&mut self, now: i64, effects: &[Effect]) {
+        self.failed(effects);
+        self.save_runtime(now);
+        self.pending = [None; 2];
+    }
+
     /// Writes the night's progress if it changed since the last write. Call
     /// after the tick's commands went to frank (or failed and were kept).
     pub fn save_runtime(&mut self, now: i64) {
@@ -214,7 +234,7 @@ impl Scheduler {
         let saved = Saved {
             boot_id: self.book.boot_id.clone(),
             saved_at_ms: now,
-            last_tick_ms: self.book.last_trusted_ms,
+            last_tick_ms: self.book.last_trusted_ms.or(self.book.catch_up_from),
             state: state.clone(),
         };
         match serde_json::to_vec_pretty(&saved).map_err(std::io::Error::other).and_then(|b| files::write_atomic(&path, &b)) {
@@ -245,8 +265,20 @@ impl Scheduler {
         let same_boot = saved.boot_id.is_some() && saved.boot_id == self.book.boot_id;
         let st = saved.state;
 
-        if let Some(last) = saved.last_tick_ms.filter(|&t| t < now && t > now - RING_MS) {
-            self.book.catch_up_from = Some(last);
+        // A quiet night can leave a checkpoint hours old. Clamp the search
+        // at the first trusted tick, independently of checkpoint age.
+        self.book.catch_up_from = saved.last_tick_ms;
+        self.wakes = st.wakes;
+        if let Some(tz) = &self.tz
+            && self.wakes.finish_consumed(&mut self.stored.profiles, tz)
+            && let Err(e) = self.save()
+        {
+            eprintln!("bedussi-hub: {e}");
+        }
+        for (id, fire) in st.warmups {
+            for side in &mut self.wakes.sides {
+                side.warmed.insert(id.clone(), fire);
+            }
         }
 
         for r in &st.ringing {
@@ -259,13 +291,19 @@ impl Scheduler {
         }
         for r in &st.snoozes {
             let (ring, buzz) = r.parts();
+            // A profile edit may have reached schedule.json just before
+            // the restart. A consumed one-time alarm can still snooze.
+            if !self.owner(buzz.side).is_some_and(|p| {
+                p.is_running() && p.alarms.iter().any(|a| a.id == ring.alarm && (a.is_enabled || a.weekdays.is_empty()))
+            }) {
+                continue;
+            }
             if buzz.at_ms + RING_MS <= now {
                 continue;
             }
             log.push(format!("alarm {} snoozed until {}", ring.alarm, buzz.at_ms));
             self.snoozes.push((ring, buzz));
         }
-        self.warmups = st.warmups.into_iter().collect();
         // Asked for before the restart: not again that night.
         self.sounds.nights = st.bedtime_sounds.into_iter().collect();
 
@@ -343,6 +381,112 @@ mod tests {
         let (effects, _) = s.tick(now, LIMITS);
         s.save_runtime(now);
         effects
+    }
+
+    #[test]
+    fn a_quiet_night_recovers_once_even_if_the_first_boot_waits_for_time() {
+        let (mut s, dir) = hub("rt-quiet", "left", at(8, 5, 59));
+        let mut p = alex("left");
+        p.alarms[0].thermal_wake_minutes = 0;
+        s.save_profile(p, LIMITS).unwrap();
+        step(&mut s, at(8, 6, 0));
+        step(&mut s, at(8, 7, 0) - 1000);
+        let mut s = restart(&dir, "boot-2", at(8, 7, 0) + 1000);
+        s.hold(at(8, 7, 1));
+        s.save_runtime(at(8, 7, 1));
+        let mut s = restart(&dir, "boot-3", at(8, 7, 2));
+        step(&mut s, at(8, 7, 2));
+        assert_eq!(s.take_buzzes().len(), 1);
+        assert_eq!(s.view().alarm_ringing_until_ms[0], Some(at(8, 7, 30)));
+        s.stop_alarm("W1", at(8, 7, 3));
+        s.save_runtime(at(8, 7, 3));
+        let mut s = restart(&dir, BOOT, at(8, 7, 4));
+        step(&mut s, at(8, 7, 4));
+        assert!(s.take_buzzes().is_empty());
+        assert!(s.view().alarms.is_empty());
+    }
+
+    #[test]
+    fn off_survives_a_restart_and_reboot_without_muting_the_partner() {
+        for boot in [BOOT, "boot-2"] {
+            let (mut s, dir) = hub("rt-off", "both", at(8, 1, 0));
+            step(&mut s, at(8, 1, 1));
+            s.turned_off(Zone::Left, at(8, 1, 2));
+            s.save_runtime(at(8, 1, 2));
+            let mut s = restart(&dir, boot, at(8, 1, 3));
+            for time in [at(8, 1, 3), at(8, 3, 0), at(8, 6, 40)] {
+                let effects = step(&mut s, time);
+                assert!(effects.iter().all(|e| e.side == Side::Right));
+            }
+            assert_eq!(s.next_alarms(at(8, 6, 41)), [Some(at(9, 7, 0)), Some(at(8, 7, 0))]);
+            step(&mut s, at(8, 7, 0));
+            assert_eq!(s.take_buzzes().iter().map(|b| b.side).collect::<Vec<_>>(), [Side::Right]);
+        }
+    }
+
+    #[test]
+    fn a_failed_clear_retries_only_while_the_cancelled_side_can_still_vibrate() {
+        let (mut s, dir) = hub("rt-clear", "both", at(8, 6, 59));
+        step(&mut s, at(8, 7, 0));
+        assert_eq!(s.take_buzzes().len(), 2);
+        let off = at(8, 7, 1);
+        assert!(s.turned_off(Zone::Left, off));
+        s.save_runtime(off);
+        let mut s = restart(&dir, BOOT, off + 1000);
+        for now in [off + 1000, off + 2000] {
+            assert!(s.retry_alarm_clear(now));
+            step(&mut s, now);
+            let buzzes = s.take_buzzes();
+            assert_eq!(buzzes.len(), 1);
+            assert_eq!(buzzes[0].side, Side::Right);
+        }
+        assert!(!s.retry_alarm_clear(off + 180_000));
+        s.alarm_cleared();
+        s.save_runtime(off + 2000);
+        let mut s = restart(&dir, BOOT, off + 3000);
+        assert!(!s.retry_alarm_clear(off + 3000));
+    }
+
+    #[test]
+    fn a_crash_between_one_time_writes_resumes_only_the_original_wake() {
+        let (mut s, dir) = hub("rt-once-crash", "left", at(8, 6, 59));
+        let mut p = alex("left");
+        p.alarms[0].weekdays.clear();
+        s.save_profile(p, LIMITS).unwrap();
+        let path = dir.join("schedule.json");
+        let before = std::fs::read(&path).unwrap();
+        s.tick(at(8, 7, 0), LIMITS);
+        // Only the first file reached disk.
+        std::fs::write(&path, before).unwrap();
+        let mut s = restart(&dir, BOOT, at(8, 7, 1));
+        step(&mut s, at(8, 7, 1));
+        assert_eq!(s.take_buzzes().len(), 1);
+        assert_eq!(s.next_alarms(at(8, 7, 1)), [None, None]);
+        assert!(!Scheduler::load(&dir, at(8, 7, 1)).unwrap().view().profiles[0].alarms[0].is_enabled);
+        let mut p = s.view().profiles.remove(0);
+        p.alarms[0].is_enabled = true;
+        s.save_profile(p, LIMITS).unwrap();
+        s.save_runtime(at(8, 7, 2));
+        let s = restart(&dir, BOOT, at(8, 7, 3));
+        assert_eq!(s.next_alarms(at(8, 7, 3))[0], Some(at(9, 7, 0)));
+    }
+
+    #[test]
+    fn a_one_time_snooze_keeps_only_the_side_that_is_still_on() {
+        let (mut s, dir) = hub("rt-once", "both", at(8, 6, 59));
+        let mut p = alex("both");
+        p.alarms[0].weekdays.clear();
+        s.save_profile(p, LIMITS).unwrap();
+        step(&mut s, at(8, 7, 0));
+        s.snooze_alarm("W1", 9, at(8, 7, 1));
+        s.turned_off(Zone::Left, at(8, 7, 2));
+        s.save_runtime(at(8, 7, 2));
+        let mut s = restart(&dir, "boot-2", at(8, 7, 5));
+        assert_eq!(s.next_alarms(at(8, 7, 5)), [None, Some(at(8, 7, 10))]);
+        step(&mut s, at(8, 7, 39));
+        let buzzes = s.take_buzzes();
+        assert_eq!(buzzes.len(), 1);
+        assert_eq!((buzzes[0].side, buzzes[0].seconds), (Side::Right, 60));
     }
 
     #[test]
@@ -590,11 +734,39 @@ mod tests {
     }
 
     #[test]
+    fn a_legacy_checkpoint_preserves_a_shared_warmup_on_both_sides() {
+        let (mut s, dir) = hub("rt-legacy-warmup", "both", at(8, 6, 39));
+        step(&mut s, at(8, 6, 40));
+        let file = dir.join(FILE);
+        let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        v.as_object_mut().unwrap().remove("wakes");
+        v["warmups"] = serde_json::json!({"W1": at(8, 7, 0)});
+        std::fs::write(&file, serde_json::to_vec(&v).unwrap()).unwrap();
+        let mut s = restart(&dir, BOOT, at(8, 6, 45));
+        assert!(step(&mut s, at(8, 6, 45)).is_empty());
+        step(&mut s, at(8, 7, 0));
+        assert_eq!(s.take_buzzes().len(), 2);
+    }
+
+    #[test]
     fn a_warm_up_is_not_sent_twice() {
         let (mut s, dir) = hub("rt-warmup", "left", at(8, 6, 39));
         assert_eq!(step(&mut s, at(8, 6, 40))[0].level, Some(30));
         let mut s = restart(&dir, BOOT, at(8, 6, 45));
         assert!(step(&mut s, at(8, 6, 45)).is_empty());
+    }
+
+    #[test]
+    fn off_discards_a_queued_temperature_retry_even_after_a_restart() {
+        let now = at(7, 23, 0);
+        let (mut s, dir) = hub("rt-off-retry", "both", now - 1000);
+        let effects = s.tick(now, LIMITS).0;
+        s.failed(&effects);
+        s.save_runtime(now);
+        s.turned_off(Zone::Left, now + 2000);
+        s.save_runtime(now + 2000);
+        let mut s = restart(&dir, BOOT, now + 5000);
+        assert_eq!(step(&mut s, now + 10000), [effects[1]]);
     }
 
     #[test]

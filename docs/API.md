@@ -229,7 +229,7 @@ Control mode only; 409 in shadow mode, except the commands marked **Either mode*
 | Command | frank | Notes |
 |---|---|---|
 | `{"type":"setLevel","zone":"left","level":-20}` | `11` / `12` level | Clamped to the hub's `limits`. Does not switch the side on. Ends Cool fast there. |
-| `{"type":"setPower","zone":"both","isOn":true}` | `11` / `12` level, `9` / `10` seconds | On = 12 hours (frank needs a duration). A side that was off starts at its profile's bedtime level (0 with no profile), not frank's +10. Off = 0. Ends Cool fast there. |
+| `{"type":"setPower","zone":"both","isOn":true}` | `11` / `12` level, `9` / `10` seconds, `16 empty` during vibration | On sets 12 hours. A side that was off starts at the bedtime level of its profile (0 without a profile). Off sets 0 seconds. Both commands end Cool fast. See [Schedules](#schedules) for alarm behavior. |
 | `{"type":"prime"}` | `13` | Starts priming. Not yet tried on hardware. |
 | `{"type":"stopAlarm"}` | `16 empty` | Stops a ringing alarm on both sides (vibration and sound), and cancels snoozes. |
 | `{"type":"stopAlarm","alarmId":"<id>"}` | `16 empty` | Stops one alarm wherever it rings (vibration and sound) and cancels its snooze. frank's stop has no side, so another alarm vibrating meanwhile rings again at once for the rest of its time. Sends frank nothing when that alarm is not ringing; 200 either way. Ids match in any case. |
@@ -295,6 +295,8 @@ No two profiles share a name, compared trimmed and in any case (`Alex`, ` alex `
 In control mode the hub runs each unpaused profile's night once a second, the way BedussiKit's `SimulatedHub` does (`crates/bedussi-hub/src/schedule.rs`):
 
 - **Nights.** A night runs from `leadMinutes` before bedtime until `offAfterAlarmMinutes` after the next alarm, if one rings within 16 hours of bedtime, else for `fallbackMinutes`. Bedtime, Night (`nightAfterMinutes` after bedtime) and Dawn (`dawnAfterMinutes` after Night) each set their level when they start. A manual change holds until the next phase.
+- Manual Off takes effect on each side that frank accepts. It stops active alarms, cancels snoozes and blocks later phases and the bedtime Base move for that night. The other side keeps its alarm.
+- Off skips existing alarms and their warm-ups for 12 hours or until the current night ends, whichever comes later. The next scheduled night ends this protection at its start. The hub remembers skips across restarts. New alarms can ring. Manual On restores upcoming alarms and resumes any remaining warm-up.
 - **Durations.** Each scheduled "on" tells frank to run until the night (or nap, or Cool fast) ends, so the bed still switches off on time if the hub stops.
 - **Thermal wake.** An alarm with `thermalWakeMinutes` sets `thermalWakeLevel` that long before it rings. A one-time alarm switches itself off once due.
 - **Vibration.** An alarm with `vibrates` sends frank `5` / `6` (left / right) when it rings: hex CBOR `{"pl": vibrationIntensity, "du": 180, "pi": vibrationPattern, "tt": ring time in Unix seconds}`. Each command vibrates for 3 minutes; while the alarm rings the hub sends another as each runs out (a `rise` pattern carries on as `double`), until `stopAlarm`, a stop or snooze tap, or 30 minutes after it started. A vibration frank misses is retried for 2 minutes. Proven on the Pod on 2026-12-09 (left side, `pl` 50, `du` 10, `double`). Whether a tap on the bed stops it is not checked yet.
@@ -502,7 +504,7 @@ Every value can be `null` until the hub has seen its source (within ~10 s).
 | `coolFastUntilMs` | Left, right: Cool fast ends (Unix ms) | `[null, null]` |
 | `dailyPrime` | The setting, and `last`: `null` or the last day's result, `outcome` `ran`, `skipped` or `failed`, with `reason` unless it ran | Same, never runs |
 | `alarmRingingUntilMs` | Left, right: an alarm rings (vibrates, sounds, or both) until (Unix ms) | `[null, null]` |
-| `nextAlarmsMs` | Left, right: when the next alarm of the profile running there rings (Unix ms); a pending snooze counts. `null` without a time zone, a running profile or an alarm. Worked out when the schedule is published (each second in control mode) | Same, worked out only when the schedule changes |
+| `nextAlarmsMs` | The next alarm on each side in Unix ms, left first. The hub includes snoozes and excludes skipped alarms. It reports `null` without a time zone, a running profile or an eligible alarm. The hub updates this value each second in control mode. | Same, worked out only when the schedule changes |
 | `profileStages` | Left, right: what the side's running profile (not paused, not Away) runs now, `null` when nothing does. `stage` is `bedtime`, `night` or `dawn` (the night's phase), `alarm` from an alarm's warm-up start until it stops ringing (a pending snooze counts), or `nap`; `profileId` and `profileName` name the profile. `null` while the clock is not trusted. Worked out when the schedule is published (each second in control mode) | `[null, null]` |
 | `followSleep` | Tonight for each running profile ([Follow sleep](#follow-sleep)); each stays 24 h | `[]` |
 | `sleepVerdicts` | Left, right: the sleep detector's last verdict (`state`, `sinceMs`, `atMs`), `null` when none arrived in the last 5 minutes. Refreshed when the schedule is published, so check `atMs` | `[null, null]` |

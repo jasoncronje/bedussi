@@ -33,6 +33,7 @@ pub mod prime;
 pub mod routines;
 pub mod runtime;
 pub mod watch;
+mod wakes;
 pub use presets::{BaseAutomation, BaseMove, BasePreset};
 pub use prime::{Conditions, DailyPrime, Presence};
 pub use routines::Routine;
@@ -463,9 +464,6 @@ pub const BUZZ_SECONDS: u32 = 180;
 /// long after it started, so a bed nobody stops does not vibrate all day.
 const RING_MS: i64 = 30 * MINUTE_MS;
 
-/// How long a manual power-off keeps alarms on that side quiet: long
-/// enough to cover a night, short enough that the next night's alarm rings.
-const OFF_SKIPS_ALARMS_MS: i64 = 12 * 60 * MINUTE_MS;
 /// A buzz frank missed is retried for this long after the alarm rang.
 const BUZZ_RETRY_MS: i64 = 2 * MINUTE_MS;
 
@@ -662,8 +660,7 @@ pub struct Scheduler {
     /// The level each profile's night last applied. Absent: none. A manual
     /// change holds until the night moves to another level.
     applied: HashMap<String, i32>,
-    /// Alarm id → the ring time whose warm-up has started.
-    warmups: HashMap<String, i64>,
+    wakes: wakes::Progress,
     cool_fast_until: [Option<i64>; 2],
     /// Effects frank did not take, sent again at the next tick.
     pending: [Option<Effect>; 2],
@@ -681,10 +678,6 @@ pub struct Scheduler {
     /// Per side: the last time the bed was turned on by hand (Unix ms),
     /// for night start (`night_start`).
     manual_on: [Option<i64>; 2],
-    /// Per side: when the bed was turned off by hand and not turned on by
-    /// hand since. Alarms due within [`OFF_SKIPS_ALARMS_MS`] of it skip
-    /// that side.
-    manual_off: [Option<i64>; 2],
     /// Per side: the last wake signal not yet taken by presence (an alarm
     /// stopped there, or the bed turned off by hand), for sleep sessions.
     woke: [Option<i64>; 2],
@@ -733,7 +726,7 @@ impl Scheduler {
             tz,
             path: None,
             applied: HashMap::new(),
-            warmups: HashMap::new(),
+            wakes: wakes::Progress::default(),
             cool_fast_until: [None; 2],
             pending: [None; 2],
             buzzes: Vec::new(),
@@ -744,7 +737,6 @@ impl Scheduler {
             last_ms: now_ms,
             clock: None,
             manual_on: [None; 2],
-            manual_off: [None; 2],
             woke: [None; 2],
             book: runtime::Book::default(),
             follow: follow_sleep::Inputs::default(),
@@ -872,6 +864,7 @@ impl Scheduler {
         self.stored.time_zone = Some(name.to_owned());
         self.tz = Some(tz);
         self.applied.clear();
+        self.book.invalidate();
         self.save()
     }
 
@@ -911,11 +904,7 @@ impl Scheduler {
             if profile.routines.is_none() {
                 profile.routines.clone_from(&old.routines);
             }
-            for a in &old.alarms {
-                if !profile.alarms.contains(a) {
-                    self.warmups.remove(&a.id);
-                }
-            }
+            self.wakes.profile_changed(old, Some(&profile), &mut self.snoozes);
             if profile.is_paused {
                 self.applied.remove(&profile.id);
             }
@@ -934,6 +923,7 @@ impl Scheduler {
             profile.routines.get_or_insert_default();
             self.stored.profiles.push(profile);
         }
+        self.book.invalidate();
         self.save()
     }
 
@@ -941,6 +931,8 @@ impl Scheduler {
         let i = self.index(id).ok_or("no such profile")?;
         let p = self.stored.profiles.remove(i);
         self.applied.remove(&p.id);
+        self.wakes.profile_changed(&p, None, &mut self.snoozes);
+        self.book.invalidate();
         for &side in p.zone.sides() {
             self.unwatch(side);
         }
@@ -960,25 +952,8 @@ impl Scheduler {
     pub fn manual(&mut self, zone: Zone) {
         for &side in zone.sides() {
             self.cool_fast_until[side_index(side)] = None;
+            self.pending[side_index(side)] = None;
             self.unwatch(side);
-        }
-    }
-
-    /// The bed was turned on by hand on `zone`.
-    pub fn turned_on(&mut self, zone: Zone, now: i64) {
-        for &side in zone.sides() {
-            self.manual_on[side_index(side)] = Some(now);
-            self.manual_off[side_index(side)] = None;
-        }
-    }
-
-    /// The bed was turned off by hand on `zone`: its alarms in the next
-    /// [`OFF_SKIPS_ALARMS_MS`] neither ring nor warm the bed there, until
-    /// it is turned on by hand again.
-    pub fn turned_off(&mut self, zone: Zone, now: i64) {
-        for &side in zone.sides() {
-            self.manual_off[side_index(side)] = Some(now);
-            self.woke_on(side, now);
         }
     }
 
@@ -991,12 +966,6 @@ impl Scheduler {
     /// ends the sleep session there once the sleeper is out of bed.
     pub fn take_wakes(&mut self) -> [Option<i64>; 2] {
         std::mem::take(&mut self.woke)
-    }
-
-    /// Whether an alarm due at `fire` skips `side`: the bed there was turned
-    /// off by hand within [`OFF_SKIPS_ALARMS_MS`] before it.
-    fn off_for_alarm(&self, side: Side, fire: i64) -> bool {
-        self.manual_off[side_index(side)].is_some_and(|off| off <= fire && fire - off <= OFF_SKIPS_ALARMS_MS)
     }
 
     /// Per side, left then right: the last manual turn-on.
@@ -1115,6 +1084,9 @@ impl Scheduler {
                 continue;
             };
             let bedtime = night.bedtime;
+            if self.wakes.bedtime_cancelled(p, bedtime) {
+                continue;
+            }
             let Some(preset_id) = night.routine.base_preset_id.as_deref() else { continue };
             // Started early: the Base moved then.
             if night_start::early_for(&self.stored.night_start, p).is_some_and(|e| e.bedtime_ms == bedtime) {
@@ -1127,7 +1099,7 @@ impl Scheduler {
             };
             if due.as_ref().is_none_or(|(b, _)| bedtime >= *b) {
                 let reason = presets::Reason::Bedtime { profile: p.name.clone(), preset: preset.name.clone() };
-                due = Some((bedtime, BaseMove { head: preset.head, feet: preset.feet, reason }));
+                due = Some((bedtime, BaseMove { profile_id: p.id.clone(), head: preset.head, feet: preset.feet, reason }));
             }
         }
         if let Some((_, m)) = due {
@@ -1143,7 +1115,7 @@ impl Scheduler {
         };
         if p.base.as_ref().is_some_and(|b| b.flat_after_alarm) {
             let reason = presets::Reason::AfterAlarm { profile: p.name.clone() };
-            self.base_move = Some(BaseMove { head: 0.0, feet: 0.0, reason });
+            self.base_move = Some(BaseMove { profile_id: p.id.clone(), head: 0.0, feet: 0.0, reason });
         }
     }
 
@@ -1219,6 +1191,8 @@ impl Scheduler {
     /// frank was told to stop all vibration (the app's `stopAlarm`). Pending
     /// snoozes are cancelled too.
     pub fn alarm_stopped(&mut self, now: i64) {
+        self.request_alarm_clear(now);
+        self.buzzes.clear();
         let mut sides: Vec<Side> = self.ringing.iter().flatten().map(|r| r.buzz.side).collect();
         sides.extend(self.snoozes.iter().map(|(_, b)| b.side));
         for side in sides {
@@ -1242,6 +1216,9 @@ impl Scheduler {
         if !self.ringing.iter().flatten().any(rings) {
             return false;
         }
+        self.request_alarm_clear(now);
+        // AlarmClear affects both sides. Rebuild only the surviving vibrations.
+        self.buzzes.clear();
         let mut found = false;
         for side in Side::BOTH {
             let Some(r) = self.ringing[side_index(side)].take() else { continue };
@@ -1350,7 +1327,7 @@ impl Scheduler {
             let next = self
                 .owner(side)
                 .filter(|p| p.is_running())
-                .and_then(|p| p.next_alarm(now, tz));
+                .and_then(|p| self.wakes.side(side).next_alarm(p, now, tz));
             let snoozed = self.snoozes.iter().filter(|(_, b)| b.side == side).map(|(_, b)| b.at_ms).min();
             match (next, snoozed) {
                 (Some(a), Some(b)) => Some(a.min(b)),
@@ -1373,7 +1350,8 @@ impl Scheduler {
         Side::BOTH.map(|side| {
             let p = self.owner(side).filter(|p| p.is_running())?;
             let mine = |id: &str| p.alarms.iter().any(|a| a.id == id);
-            let warming = p.alarms.iter().any(|a| self.warmups.get(&a.id).is_some_and(|&fire| fire > now));
+            let progress = self.wakes.side(side);
+            let warming = p.alarms.iter().any(|a| progress.warmed.get(&a.id).is_some_and(|&fire| fire > now));
             let ringing = self.ringing_on(side, now).is_some_and(|r| mine(&r.ring.alarm));
             let snoozed = self.snoozes.iter().any(|(r, b)| b.side == side && mine(&r.alarm));
             let stage = if warming || ringing || snoozed {
@@ -1381,7 +1359,11 @@ impl Scheduler {
             } else if p.nap_end().is_some_and(|e| now < e) {
                 Stage::Nap
             } else {
-                match p.target(now, tz, night_start::early_for(&self.stored.night_start, p), &self.stored.follow_sleep)?.0 {
+                let early = self.early(p);
+                if progress.holds_night(p, now, tz, early) {
+                    return None;
+                }
+                match p.target(now, tz, early, &self.stored.follow_sleep)?.0 {
                     Phase::Bedtime => Stage::Bedtime,
                     Phase::Night => Stage::Night,
                     Phase::Dawn => Stage::Dawn,
@@ -1437,9 +1419,14 @@ impl Scheduler {
             .into_iter()
             .partition(|(_, b)| b.at_ms <= now);
         self.snoozes = later;
-        for (ring, buzz) in due {
-            eprintln!("bedussi-hub: snoozed alarm {} rings again", ring.alarm);
+        for (ring, mut buzz) in due {
             let until = buzz.at_ms + RING_MS;
+            if now >= until {
+                continue;
+            }
+            eprintln!("bedussi-hub: snoozed alarm {} rings again", ring.alarm);
+            buzz.at_ms = now;
+            buzz.seconds = Self::buzz_seconds(now, until);
             self.ring_until(ring, buzz, until);
         }
     }
@@ -1450,28 +1437,41 @@ impl Scheduler {
     /// one effect per side (the last one wins). Call about once a second.
     pub fn tick(&mut self, now: i64, limits: (i32, i32)) -> (Vec<Effect>, bool) {
         let last = std::mem::replace(&mut self.last_ms, now);
+        if self.book.last_trusted_ms.is_none() {
+            self.book.invalidate();
+        }
         self.book.last_trusted_ms = Some(now);
         // After a restart, alarms due while the hub was down ring late.
-        let alarms_from = self.book.catch_up_from.take().map_or(last, |c| c.max(now - RING_MS).min(last));
+        let recovery = self.book.catch_up_from.take();
+        let alarms_from = recovery.map_or(last, |c| c.min(last).max(now - RING_MS));
+        self.wakes.prune(now);
         let mut out = std::mem::take(&mut self.pending);
-        let mut changed = false;
-        changed |= self.prune_early_starts(now);
+        let mut consumed_alarm = false;
+        let mut changed = self.prune_early_starts(now);
         if let Some(tz) = self.tz.clone() {
             self.run_cool_fast(now, &tz, &mut out, &mut changed);
             changed |= self.run_follow_sleep(now, &tz);
             self.run_nights(now, &tz, limits, &mut out);
-            changed |= self.run_alarms(alarms_from, now, &tz, limits, &mut out);
+            consumed_alarm = self.run_alarms(alarms_from, now, &tz, limits, &mut out);
+            changed |= consumed_alarm;
             changed |= self.run_naps(now, &tz, &mut out);
             self.run_bedtimes(last, now, &tz);
-            self.run_bedtime_sounds(alarms_from, now, &tz);
+            // A stale alarm checkpoint does not authorize a late bedtime sound.
+            let sounds_from = recovery.filter(|&t| t > now - RING_MS).map_or(last, |t| t.min(last));
+            self.run_bedtime_sounds(sounds_from, now, &tz);
         }
         self.run_watch(now, limits, &mut out);
         self.run_ringing(now);
         self.run_snoozes(now);
+        let effects: Vec<_> = out.into_iter().flatten().collect();
+        if consumed_alarm {
+            // Persist the active wake before schedule.json disables a one-time alarm.
+            self.save_before_dispatch(now, &effects);
+        }
         if changed && let Err(e) = self.save() {
             eprintln!("bedussi-hub: {e}");
         }
-        (out.into_iter().flatten().collect(), changed)
+        (effects, changed)
     }
 
     /// frank did not take `effects`; the next tick sends them again unless
@@ -1510,6 +1510,13 @@ impl Scheduler {
     /// the new time.
     pub fn clock_jumped(&mut self, by_ms: i64) {
         self.last_ms += by_ms;
+        self.book.invalidate();
+        if self.book.catch_up_from.is_some() && self.book.last_trusted_ms.is_none() {
+            // Restored deadlines are already wall times from the trusted clock.
+            return;
+        }
+        // A fast clock can have rung early. Let the corrected time ring again.
+        self.wakes.clock_corrected(self.last_ms, by_ms);
         for until in self.cool_fast_until.iter_mut().flatten() {
             *until += by_ms;
         }
@@ -1539,8 +1546,14 @@ impl Scheduler {
 
     /// frank did not take `buzzes`; they are sent again while the alarm is recent.
     pub fn buzz_failed(&mut self, buzzes: Vec<Buzz>, now: i64) {
-        self.buzzes
-            .extend(buzzes.into_iter().filter(|b| now - b.at_ms < BUZZ_RETRY_MS));
+        for buzz in buzzes {
+            if now - buzz.at_ms < BUZZ_RETRY_MS
+                && !self.buzzes.iter().any(|queued| queued.side == buzz.side)
+                && self.ringing_on(buzz.side, now).is_some_and(|r| r.ring.vibrates && r.buzz.at_ms <= buzz.at_ms)
+            {
+                self.buzzes.push(buzz);
+            }
+        }
     }
 
     fn run_cool_fast(&mut self, now: i64, tz: &TimeZone, out: &mut [Option<Effect>; 2], changed: &mut bool) {
@@ -1580,18 +1593,8 @@ impl Scheduler {
                 if self.cool_fast_until[side_index(side)].is_some() {
                     continue;
                 }
-                // Turned off by hand during a night: the rest of that night
-                // (its later phases, or a restart) keeps it off; the next
-                // night turns it on again.
-                if wanted.is_some()
-                    && let Some(off) = self.manual_off[side_index(side)]
-                {
-                    let same_night = now - off <= OFF_SKIPS_ALARMS_MS
-                        && (before.is_some() || p.target(off, tz, early, &self.stored.follow_sleep).is_some());
-                    if same_night {
-                        continue;
-                    }
-                    self.manual_off[side_index(side)] = None;
+                if wanted.is_some() && self.wakes.side(side).holds_night(p, now, tz, early) {
+                    continue;
                 }
                 let effect = match wanted {
                     Some(l) => Effect {
@@ -1624,13 +1627,16 @@ impl Scheduler {
                 let alarm = &self.stored.profiles[pi].alarms[ai];
                 let Some(fire) = alarm.next_fire(last, tz) else { continue };
                 if fire <= now {
+                    if !self.wakes.begin(&self.stored.profiles[pi], alarm, fire) {
+                        continue;
+                    }
                     eprintln!("bedussi-hub: alarm {} of {:?} is due", alarm.id, self.stored.profiles[pi].name);
                     let sides: Vec<Side> = self.stored.profiles[pi]
                         .zone
                         .sides()
                         .iter()
                         .copied()
-                        .filter(|&side| !self.off_for_alarm(side, fire))
+                        .filter(|&side| !self.wakes.side(side).skips(alarm, fire))
                         .collect();
                     if sides.is_empty() {
                         eprintln!("bedussi-hub: alarm {} skipped: the bed was turned off", alarm.id);
@@ -1653,22 +1659,24 @@ impl Scheduler {
                         }
                     }
                     let alarm = &self.stored.profiles[pi].alarms[ai];
-                    self.warmups.remove(&alarm.id);
+                    for progress in &mut self.wakes.sides {
+                        progress.warmed.remove(&alarm.id);
+                    }
                     if alarm.weekdays.is_empty() {
                         self.stored.profiles[pi].alarms[ai].is_enabled = false;
                         changed = true;
                     }
                 } else if alarm.thermal_wake_minutes > 0
                     && now >= fire - i64::from(alarm.thermal_wake_minutes) * MINUTE_MS
-                    && self.warmups.get(&alarm.id) != Some(&fire)
                 {
                     let level = alarm.thermal_wake_level.clamp(limits.0, limits.1);
-                    self.warmups.insert(alarm.id.clone(), fire);
                     let p = &self.stored.profiles[pi];
                     for &side in p.zone.sides() {
-                        if self.off_for_alarm(side, fire) {
+                        let progress = &mut self.wakes.sides[side_index(side)];
+                        if progress.skips(alarm, fire) || progress.warmed.get(&alarm.id) == Some(&fire) {
                             continue;
                         }
+                        progress.warmed.insert(alarm.id.clone(), fire);
                         self.cool_fast_until[side_index(side)] = None;
                         let seconds = self.on_seconds(Some(p), side, now);
                         out[side_index(side)] = Some(Effect { side, level: Some(level), seconds });
@@ -2144,6 +2152,142 @@ pub(crate) mod tests {
         assert!(effects.iter().any(|e| e.level.is_some()), "{effects:?}");
         s.tick(at(8, 7, 0), LIMITS);
         assert_eq!(s.take_buzzes().len(), 1, "and its alarm rings");
+    }
+
+    #[test]
+    fn off_cancels_only_the_selected_side_of_an_active_wake() {
+        let mut s = scheduler(at(8, 6, 59));
+        s.save_profile(sounding("both", "chimes"), LIMITS).unwrap();
+        s.tick(at(8, 7, 0), LIMITS);
+        assert!(s.turned_off(Zone::Left, at(8, 7, 1)));
+        s.tick(at(8, 7, 1), LIMITS);
+        let buzzes = s.take_buzzes();
+        assert_eq!(buzzes.len(), 1);
+        assert_eq!(buzzes[0].side, Side::Right);
+        assert_eq!(s.view().alarms[0].sides, ["right"]);
+        assert!(s.alarm_sound(at(8, 7, 1)).is_some());
+        assert!(s.turned_off(Zone::Right, at(8, 7, 2)));
+        s.tick(at(8, 7, 4), LIMITS);
+        assert!(s.alarm_sound(at(8, 7, 4)).is_none());
+        assert!(s.take_buzzes().is_empty());
+        assert!(s.view().alarms.is_empty());
+    }
+
+    #[test]
+    fn off_skips_an_existing_wake_but_not_a_new_one() {
+        let mut s = scheduler(at(7, 19, 59));
+        let mut p = alex("left");
+        p.routines = Some(vec![]);
+        s.save_profile(p.clone(), LIMITS).unwrap();
+        s.turned_off(Zone::Left, at(7, 20, 0));
+        let mut new = p.alarms[0].clone();
+        new.id = "new".into();
+        new.weekdays.clear();
+        p.alarms.push(new);
+        s.save_profile(p, LIMITS).unwrap();
+        assert_eq!(s.next_alarms(at(7, 20, 1))[0], Some(at(8, 7, 0)));
+        s.tick(at(8, 7, 0), LIMITS);
+        assert_eq!(s.view().alarms[0].id, "new");
+        assert_eq!(s.take_buzzes().len(), 1);
+    }
+
+    #[test]
+    fn off_lasts_until_the_end_of_a_long_night() {
+        let mut s = scheduler(at(7, 21, 59));
+        let mut p = alex("left");
+        p.alarms[0].time.minutes = 11 * 60;
+        s.save_profile(p, LIMITS).unwrap();
+        s.tick(at(7, 22, 0), LIMITS);
+        s.turned_off(Zone::Left, at(7, 22, 1));
+        assert!(s.tick(at(8, 10, 40), LIMITS).0.is_empty());
+        s.tick(at(8, 11, 0), LIMITS);
+        assert!(s.take_buzzes().is_empty());
+        assert_eq!(s.next_alarms(at(8, 11, 1))[0], Some(at(9, 11, 0)));
+    }
+
+    #[test]
+    fn manual_on_resumes_only_that_sides_remaining_warmup() {
+        let mut s = scheduler(at(8, 6, 0));
+        s.save_profile(alex("both"), LIMITS).unwrap();
+        s.tick(at(8, 6, 1), LIMITS);
+        s.turned_off(Zone::Left, at(8, 6, 20));
+        assert_eq!(s.tick(at(8, 6, 40), LIMITS).0, [on(Side::Right, 30, 3000)]);
+        s.turned_on(Zone::Left, at(8, 6, 42));
+        assert_eq!(s.tick(at(8, 6, 42), LIMITS).0, [on(Side::Left, 30, 2880)]);
+        assert!(s.tick(at(8, 6, 43), LIMITS).0.is_empty());
+    }
+
+    #[test]
+    fn a_snooze_does_not_follow_a_removed_or_inactive_owner() {
+        for edit in ["away", "pause", "delete", "move", "disable", "remove"] {
+            let mut s = scheduler(at(8, 6, 59));
+            let mut p = alex("left");
+            s.save_profile(p.clone(), LIMITS).unwrap();
+            s.tick(at(8, 7, 0), LIMITS);
+            s.snooze_alarm("W1", 9, at(8, 7, 1)).unwrap();
+            match edit {
+                "away" => p.is_away = true,
+                "pause" => p.is_paused = true,
+                "move" => p.zone = Zone::Right,
+                "disable" => p.alarms[0].is_enabled = false,
+                "remove" => p.alarms.clear(),
+                _ => s.delete_profile(&p.id).unwrap(),
+            }
+            if edit != "delete" {
+                s.save_profile(p, LIMITS).unwrap();
+            }
+            s.tick(at(8, 7, 10), LIMITS);
+            assert!(s.take_buzzes().is_empty(), "{edit}");
+            assert!(s.view().alarms.is_empty(), "{edit}");
+        }
+    }
+
+    #[test]
+    fn a_stop_tap_at_renewal_drops_retries_and_the_new_buzz() {
+        let mut s = scheduler(at(8, 6, 59));
+        with_partner(&mut s);
+        s.tick(at(8, 7, 0), LIMITS);
+        s.take_buzzes();
+        let now = at(8, 7, 3);
+        s.tick(now, LIMITS);
+        let failed = s.take_buzzes();
+        assert_eq!(failed.len(), 2);
+        s.buzz_failed(failed.clone(), now);
+        assert_eq!(s.tap(tap(Side::Left, Gesture::Double), None, now, LIMITS), Some(TapEffect::StopAlarm));
+        s.buzz_failed(failed, now + 1000);
+        let renewed = s.take_buzzes();
+        assert_eq!(renewed.len(), 1);
+        assert_eq!(renewed[0].side, Side::Right);
+    }
+
+    #[test]
+    fn snooze_drops_a_failed_buzz_until_the_new_wake() {
+        let mut s = scheduler(at(8, 6, 59));
+        s.save_profile(alex("left"), LIMITS).unwrap();
+        let now = at(8, 7, 0);
+        s.tick(now, LIMITS);
+        let failed = s.take_buzzes();
+        assert_eq!(failed.len(), 1);
+        s.buzz_failed(failed.clone(), now);
+        s.snooze_alarm("W1", 9, now + 1000).unwrap();
+        s.buzz_failed(failed, now + 2000);
+        assert!(s.take_buzzes().is_empty());
+        s.tick(at(8, 7, 9) + 1000, LIMITS);
+        assert_eq!(s.take_buzzes().len(), 1);
+    }
+
+    #[test]
+    fn an_off_reply_across_the_alarm_time_cancels_only_the_acknowledged_side() {
+        let mut s = scheduler(at(8, 6, 59));
+        s.save_profile(alex("both"), LIMITS).unwrap();
+        let fire = at(8, 7, 0);
+        s.tick(fire - 1000, LIMITS);
+        // The scheduler waits for the reply before handling the alarm.
+        s.turned_off(Zone::Left, fire + 1000);
+        s.tick(fire + 1001, LIMITS);
+        let buzzes = s.take_buzzes();
+        assert_eq!(buzzes.len(), 1);
+        assert_eq!(buzzes[0].side, Side::Right);
     }
 
     #[test]
@@ -2737,6 +2881,19 @@ pub(crate) mod tests {
             s.save_preset(preset(&format!("X{i}"), 1.0)).unwrap();
         }
         assert!(s.save_preset(preset("X99", 1.0)).is_err());
+    }
+
+    #[test]
+    fn off_during_lead_in_cancels_only_that_profiles_base_move() {
+        let mut s = scheduler(at(7, 21, 29));
+        s.save_profile(with_base("left", "A1", 1320, Some(SLEEP), false), LIMITS).unwrap();
+        s.save_profile(with_base("right", "B2", 1330, Some(RELAX), false), LIMITS).unwrap();
+        s.tick(at(7, 21, 40), LIMITS);
+        s.turned_off(Zone::Left, at(7, 21, 45));
+        s.tick(at(7, 22, 0), LIMITS);
+        assert!(s.take_base_move().is_none());
+        s.tick(at(7, 22, 10), LIMITS);
+        assert_eq!(s.take_base_move().unwrap().profile_id, "B2");
     }
 
     #[test]

@@ -26,6 +26,7 @@ use crate::state::HubState;
 pub struct Shared {
     inner: Mutex<(HubState, u64)>,
     changed: Condvar,
+    dispatch: Mutex<()>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -38,10 +39,16 @@ impl Shared {
         Arc::new(Shared {
             inner: Mutex::new((state, 0)),
             changed: Condvar::new(),
+            dispatch: Mutex::new(()),
         })
     }
 
-    /// Runs `f` on the state; if it returns true, wakes the SSE clients.
+    /// Order a scheduler tick and manual commands through the controller
+    /// reply. The status reader and SSE clients never need this lock.
+    pub fn dispatch(&self) -> MutexGuard<'_, ()> {
+        lock(&self.dispatch)
+    }
+
     /// Wakes every SSE client, e.g. so a revoked device's stream ends now.
     fn wake(&self) {
         self.update(|_| true);
@@ -1022,6 +1029,79 @@ pub fn run_frank(control: &Mutex<Sender<control::Request>>, cmds: Vec<frank_prot
 
 const SHADOW: &str = "shadow mode: Eight Sleep's software is running the bed, so this hub only reads";
 
+/// The scheduler retries a global stop until frank acknowledges it.
+fn send_control(
+    app: &App,
+    control: &Mutex<Sender<control::Request>>,
+    cmds: Vec<frank_proto::Command>,
+) -> Result<(), (u16, String)> {
+    let clear = matches!(cmds.as_slice(), [frank_proto::Command::AlarmClear]);
+    run_frank(control, cmds)?;
+    if clear {
+        let mut schedule = lock(&app.schedule);
+        schedule.alarm_cleared();
+        schedule.save_runtime(crate::now_ms_i64());
+    }
+    Ok(())
+}
+
+/// Send each side independently: frank can accept one and reject the other.
+/// A failed Off must leave that side's alarm armed.
+fn manual_control(
+    app: &App,
+    control: &Mutex<Sender<control::Request>>,
+    zone: control::Zone,
+    cmd: &Cmd,
+    limits: (i32, i32),
+) -> Result<(), (u16, String)> {
+    use control::Zone;
+    use frank_proto::{Command, Side};
+
+    let live = app.shared.state().live;
+    let mut clear = false;
+    let mut result = Ok(());
+    for &side in zone.sides() {
+        let (single, was_on) = match side {
+            Side::Left => (Zone::Left, live.left.is_on == Some(true)),
+            Side::Right => (Zone::Right, live.right.is_on == Some(true)),
+        };
+        let was_on = was_on && !lock(&app.schedule).has_cancelled_wake(side);
+        let mut cmds = Vec::new();
+        let command = match *cmd {
+            Cmd::SetPower { is_on, .. } => {
+                if is_on && !was_on {
+                    let level = lock(&app.schedule).start_level(side, None, crate::now_ms_i64(), limits);
+                    cmds.push(Command::TempLevel { side, level: frank_proto::Level::clamped(level) });
+                }
+                Cmd::SetPower { zone: single, is_on }
+            }
+            Cmd::SetLevel { level, .. } => Cmd::SetLevel { zone: single, level },
+            _ => unreachable!("manual power or temperature command"),
+        };
+        cmds.extend(control::frank_commands(&command, limits.0, limits.1).map_err(|e| (400, e))?);
+        if let Err(error) = run_frank(control, cmds) {
+            result = Err(error);
+            break;
+        }
+        let now = crate::now_ms_i64();
+        let mut schedule = lock(&app.schedule);
+        if matches!(command, Cmd::SetPower { is_on: false, .. }) {
+            clear |= schedule.turned_off(single, now);
+        } else {
+            schedule.manual(single);
+            if !was_on || matches!(command, Cmd::SetPower { .. }) {
+                schedule.turned_on(single, now);
+            }
+        }
+        schedule.save_runtime(now);
+        publish(&app.shared, &schedule);
+    }
+    if clear {
+        send_control(app, control, vec![Command::AlarmClear])?;
+    }
+    result
+}
+
 /// `POST /v1/commands`. The MQTT bridge sends Home Assistant's commands
 /// here too, so they get the same checks.
 pub fn command(app: &App, body: &[u8]) -> Reply {
@@ -1030,7 +1110,11 @@ pub fn command(app: &App, body: &[u8]) -> Reply {
         Err(e) => return err(400, &format!("bad command: {e}")),
     };
     let limits = app.shared.limits();
-    let now = i64::try_from(crate::now_ms()).unwrap_or(i64::MAX);
+    // Profile edits can cancel snoozes. Serialize them with the tick that
+    // writes runtime state, just like a manual alarm command.
+    let edit = matches!(cmd, Cmd::SaveProfile { .. } | Cmd::DeleteProfile { .. } | Cmd::SetTimeZone { .. })
+        .then(|| app.shared.dispatch());
+    let now = crate::now_ms_i64();
 
     // Schedule changes are stored in either mode; the hub runs them once it
     // controls the bed.
@@ -1048,6 +1132,9 @@ pub fn command(app: &App, body: &[u8]) -> Reply {
             Cmd::SetTapAction { zone, gesture, action } => Some(schedule.set_tap_action(*zone, *gesture, *action)),
             _ => None,
         };
+        if edit.is_some() && app.control.is_some() && matches!(result, Some(Ok(()))) {
+            schedule.save_runtime(now);
+        }
         if result.is_some() {
             publish(&app.shared, &schedule);
         }
@@ -1114,39 +1201,27 @@ pub fn command(app: &App, body: &[u8]) -> Reply {
     let Some(control) = &app.control else {
         return err(409, SHADOW);
     };
+    let _dispatch = app.shared.dispatch();
+    let now = crate::now_ms_i64();
+    if let Cmd::SetPower { zone, .. } | Cmd::SetLevel { zone, .. } = cmd {
+        return match manual_control(app, control, zone, &cmd, limits) {
+            Ok(()) => {
+                eprintln!("bedussi-hub: {} done", describe(&cmd));
+                ok(&json!({"ok": true}))
+            }
+            Err((code, e)) => err(code, &e),
+        };
+    }
     let cmds = if let Cmd::SetLedBrightness { level } = cmd {
         match app.shared.frank_settings() {
             Some(current) => vec![control::led_command(&current, level)],
             None => return err(502, "frank has not reported its settings yet"),
         }
     } else {
-        // A level change on a side that is off turns it on.
-        let was_off = |zone: &crate::control::Zone| {
-            let live = app.shared.state().live;
-            zone.sides().iter().any(|s| match s {
-                frank_proto::Side::Left => live.left.is_on != Some(true),
-                frank_proto::Side::Right => live.right.is_on != Some(true),
-            })
-        };
-        let turned_on = match &cmd {
-            Cmd::SetPower { zone, is_on: true } => Some(*zone),
-            Cmd::SetLevel { zone, .. } if was_off(zone) => Some(*zone),
-            _ => None,
-        };
         let mut schedule = lock(&app.schedule);
-        if let Some(zone) = turned_on {
-            schedule.turned_on(zone, now);
-        }
-        if let Cmd::SetPower { zone, is_on: false } = &cmd {
-            schedule.turned_off(*zone, now);
-        }
         let effects: Result<Vec<Effect>, String> = match &cmd {
             Cmd::CoolFast { zone, minutes } => Ok(schedule.cool_fast(*zone, *minutes, now, limits)),
             Cmd::StartNap { profile_id, minutes } => schedule.start_nap(profile_id, *minutes, now),
-            Cmd::SetLevel { zone, .. } | Cmd::SetPower { zone, .. } => {
-                schedule.manual(*zone);
-                Ok(Vec::new())
-            }
             Cmd::StopAlarm { alarm_id: None } => {
                 schedule.alarm_stopped(now);
                 Ok(Vec::new())
@@ -1164,6 +1239,9 @@ pub fn command(app: &App, body: &[u8]) -> Reply {
             Cmd::PreviewAlarm { zone, preview } => Some(schedule.preview(*zone, preview, now)),
             _ => None,
         };
+        if matches!(cmd, Cmd::StopAlarm { .. } | Cmd::SnoozeAlarm { .. }) {
+            schedule.save_runtime(now);
+        }
         publish(&app.shared, &schedule);
         if let Some(result) = preview {
             // The scheduler sends the vibration and sound within a second.
@@ -1176,10 +1254,9 @@ pub fn command(app: &App, body: &[u8]) -> Reply {
                 Err(e) => err(400, &e),
             };
         }
-        // Sides that power-on or a nap switch on start at the bedtime level;
+        // Sides that a nap switches on start at the bedtime level;
         // frank would otherwise pick +10. Sides already on keep theirs.
         let starting: Vec<(frank_proto::Side, Option<&str>)> = match (&cmd, &effects) {
-            (Cmd::SetPower { zone, is_on: true }, _) => zone.sides().iter().map(|&s| (s, None)).collect(),
             (Cmd::StartNap { profile_id, .. }, Ok(e)) => e.iter().map(|e| (e.side, Some(profile_id.as_str()))).collect(),
             _ => Vec::new(),
         };
@@ -1206,7 +1283,7 @@ pub fn command(app: &App, body: &[u8]) -> Reply {
         };
         start_levels.into_iter().chain(cmds).collect()
     };
-    match run_frank(control, cmds) {
+    match send_control(app, control, cmds) {
         Ok(()) => {
             if let Cmd::SetLedBrightness { level } = cmd {
                 if let Err(e) = control::save_led(&app.dir, level) {
@@ -1678,6 +1755,90 @@ pub(crate) mod tests {
         worker.join().unwrap();
         assert_eq!(call(&a, "POST", "/v1/commands", Some(&t), r#"{"type":"dance"}"#).0, 501);
         assert_eq!(call(&a, "POST", "/v1/commands", Some(&t), r#"{"type":"setLevel"}"#).0, 400);
+    }
+
+    #[test]
+    fn only_a_successful_off_cancels_that_sides_wake_across_restart() {
+        use frank_proto::{Command, Side};
+        let (tx, rx) = mpsc::channel::<control::Request>();
+        let a = app(Some(tx));
+        let token = paired(&a);
+        let now = crate::now_ms_i64();
+        let fire = (now / 60_000 + 3) * 60_000;
+        let mut profile = crate::schedule::tests::alex("both");
+        profile.routines = Some(vec![]);
+        profile.alarms[0].weekdays.clear();
+        profile.alarms[0].time.minutes = i32::try_from(fire / 60_000 % 1440).unwrap();
+        let limits = a.shared.limits();
+        {
+            let mut s = lock(&a.schedule);
+            s.set_time_zone("UTC").unwrap();
+            s.save_profile(profile, limits).unwrap();
+            s.hold(now - 1000);
+            s.tick(now, limits);
+        }
+        let worker = thread::spawn(move || {
+            for side in Side::BOTH {
+                let request = rx.recv().unwrap();
+                assert_eq!(request.cmds, [Command::TempDuration { side, seconds: 0 }]);
+                let reply = if side == Side::Left { Ok(()) } else { Err("disconnected".into()) };
+                request.reply.send(reply).unwrap();
+            }
+        });
+        let body = r#"{"type":"setPower","zone":"both","isOn":false}"#;
+        assert_eq!(call(&a, "POST", "/v1/commands", Some(&token), body).0, 502);
+        worker.join().unwrap();
+        assert_eq!(lock(&a.schedule).next_alarms(now), [None, Some(fire)]);
+        let mut restarted = Scheduler::load(&a.dir, now).unwrap();
+        restarted.restore_runtime(&a.dir, None, now);
+        restarted.tick(fire, limits);
+        let buzzes = restarted.take_buzzes();
+        assert_eq!(buzzes.len(), 1);
+        assert_eq!(buzzes[0].side, Side::Right);
+    }
+
+    #[test]
+    fn power_off_clears_vibration_and_persists_the_stop_before_reply() {
+        for accepted in [false, true] {
+            power_off_during_vibration(accepted);
+        }
+    }
+
+    fn power_off_during_vibration(accepted: bool) {
+        use frank_proto::{Command, Side};
+        let (tx, rx) = mpsc::channel::<control::Request>();
+        let a = app(Some(tx));
+        let token = paired(&a);
+        let now = crate::now_ms_i64();
+        let mut p = crate::schedule::tests::alex("left");
+        p.alarms[0].time.minutes = i32::try_from(now / 60_000 % 1440).unwrap();
+        p.alarms[0].weekdays.clear();
+        {
+            let mut s = lock(&a.schedule);
+            s.set_time_zone("UTC").unwrap();
+            s.save_profile(p, a.shared.limits()).unwrap();
+            s.hold(now - 60_000);
+            s.tick(now, a.shared.limits());
+            assert_eq!(s.take_buzzes().len(), 1);
+        }
+        let worker = thread::spawn(move || {
+            for command in [Command::TempDuration { side: Side::Left, seconds: 0 }, Command::AlarmClear] {
+                let request = rx.recv().unwrap();
+                let failed = command == Command::AlarmClear && !accepted;
+                assert_eq!(request.cmds, [command]);
+                request.reply.send(if failed { Err("disconnected".into()) } else { Ok(()) }).unwrap();
+            }
+        });
+        let body = r#"{"type":"setPower","zone":"left","isOn":false}"#;
+        let status = call(&a, "POST", "/v1/commands", Some(&token), body).0;
+        assert_eq!(status, if accepted { 200 } else { 502 });
+        worker.join().unwrap();
+        let mut restarted = Scheduler::load(&a.dir, now).unwrap();
+        restarted.restore_runtime(&a.dir, None, now);
+        assert_eq!(restarted.retry_alarm_clear(now + 1000), !accepted);
+        restarted.tick(now + 1000, a.shared.limits());
+        assert!(restarted.view().alarms.is_empty());
+        assert!(restarted.take_buzzes().is_empty());
     }
 
     #[test]

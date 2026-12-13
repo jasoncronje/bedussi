@@ -156,6 +156,7 @@ fn spawn_scheduler(
         let mut sounding: Option<speaker::AlarmSound> = None;
         loop {
             thread::sleep(Duration::from_secs(1));
+            let dispatch = shared.dispatch();
             let limits = shared.limits();
             let (effects, tapped, buzzes, prime, base_move, wanted, bedtime_sound) = {
                 let mut s = schedule.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -169,19 +170,25 @@ fn spawn_scheduler(
                 // What frank reports, to check it still has what the
                 // schedule applied (`schedule::watch`).
                 s.frank_reported(shared.frank_report());
+                let retry_clear = check.trusted && s.retry_alarm_clear(now);
                 let effects = if check.trusted {
                     s.tick(now, limits).0
                 } else {
                     s.hold(now);
                     Vec::new()
                 };
-                let tapped: Vec<_> = shared
+                let mut tapped: Vec<_> = shared
                     .take_taps()
                     .into_iter()
                     .filter_map(|t| s.tap(t, shared.target_level(t.side), now, limits))
                     .collect();
                 // No prime on a clock that is not trusted.
                 let prime = check.trusted && s.prime_due(now, &shared.prime_conditions());
+                if tapped.contains(&schedule::TapEffect::StopAlarm) {
+                    s.save_before_dispatch(now, &effects);
+                } else if retry_clear {
+                    tapped.push(schedule::TapEffect::StopAlarm);
+                }
                 api::publish(&shared, &s);
                 (effects, tapped, s.take_buzzes(), prime, s.take_base_move(), s.alarm_sound(now), s.take_bedtime_sound(now))
             };
@@ -209,8 +216,12 @@ fn spawn_scheduler(
             }
             for effect in tapped {
                 eprintln!("bedussi-hub: tap: {effect:?}");
-                if let Err((_, e)) = api::run_frank(&control, control::tap_commands(effect)) {
-                    eprintln!("bedussi-hub: tap could not reach frank: {e}");
+                match api::run_frank(&control, control::tap_commands(effect)) {
+                    Ok(()) if effect == schedule::TapEffect::StopAlarm => {
+                        schedule.lock().unwrap_or_else(std::sync::PoisonError::into_inner).alarm_cleared();
+                    }
+                    Ok(()) => {}
+                    Err((_, e)) => eprintln!("bedussi-hub: tap could not reach frank: {e}"),
                 }
             }
             if !buzzes.is_empty() {
@@ -242,6 +253,7 @@ fn spawn_scheduler(
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .save_runtime(now_ms_i64());
+            drop(dispatch);
             if retry {
                 thread::sleep(Duration::from_secs(9));
             }

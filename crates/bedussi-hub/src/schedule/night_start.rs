@@ -144,6 +144,9 @@ impl Scheduler {
     /// bedtime.
     fn base_at_early_start(&mut self, profile_id: &str, bedtime: i64) {
         let Some(p) = self.stored.profiles.iter().find(|p| p.id == profile_id) else { return };
+        if self.wakes.bedtime_cancelled(p, bedtime) {
+            return;
+        }
         let Some(tz) = &self.tz else { return };
         let Some(preset_id) = p.routine_for(bedtime, tz).and_then(|r| r.base_preset_id.as_deref()) else { return };
         let Some(preset) = self.preset(preset_id) else {
@@ -151,7 +154,7 @@ impl Scheduler {
             return;
         };
         let reason = presets::Reason::Bedtime { profile: p.name.clone(), preset: preset.name.clone() };
-        self.base_move = Some(BaseMove { head: preset.head, feet: preset.feet, reason });
+        self.base_move = Some(BaseMove { profile_id: p.id.clone(), head: preset.head, feet: preset.feet, reason });
     }
 
     /// Drops early starts of nights long over. Returns whether any went.
@@ -533,6 +536,20 @@ mod tests {
         s.save_profile(p.clone(), LIMITS).unwrap();
         s.set_night_start(Mode::On).unwrap();
         (s, p)
+    }
+
+    #[test]
+    fn manual_off_cancels_a_queued_early_move_and_the_clock_bedtime() {
+        let (mut s, mut p) = on_scheduler(at(7, 20, 0));
+        p.routines.as_mut().unwrap()[0].base_preset_id = Some(s.view().presets[1].id.clone());
+        s.save_profile(p.clone(), LIMITS).unwrap();
+        s.night_start_events(&[start(&p, at(7, 21, 0))]);
+        assert!(s.base_move.is_some());
+        s.turned_off(Zone::Left, at(7, 21, 0) + 100);
+        assert!(s.take_base_move().is_none());
+        assert!(s.tick(at(7, 21, 1), LIMITS).0.is_empty());
+        assert!(s.tick(at(7, 22, 0), LIMITS).0.is_empty());
+        assert!(s.take_base_move().is_none());
     }
 
     #[test]

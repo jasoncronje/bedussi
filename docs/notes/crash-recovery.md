@@ -22,7 +22,7 @@ The hub tells the two apart by the Linux boot id
 | What | File in `/persistent/bedussi` | Written |
 |---|---|---|
 | Profiles, alarms, time zone, taps, presets, daily prime, night start, a nap's end | `schedule.json` | on every change |
-| **New:** levels applied tonight, Cool fast, warm-ups, alarms ringing or snoozed, effects frank missed, what frank is checked against per side (`watch`), the bedtimes whose sound was asked for (`bedtime_sound`), last trusted tick, boot id | `schedule-runtime.json` (`crates/bedussi-hub/src/schedule/runtime.rs`) | by the scheduler thread when any of it changes, after that tick's commands were sent (`main.rs:224-229`) |
+| Levels, Cool fast, manual Off, warm-ups, handled and skipped alarms, active alarms, snoozes, pending commands, `watch`, `bedtime_sound`, last trusted tick, boot ID | `schedule-runtime.json` (`crates/bedussi-hub/src/schedule/runtime.rs`) | The scheduler saves changes after each tick. It also saves one-time alarms and tap cancellations before it sends commands. The API saves manual power and alarm changes before it replies. |
 | Soundscape playing and its timer, whether the hub started it for a bedtime, volume | `speaker.json` | on change |
 | Hub light level | `led-brightness` | on change |
 | Clock floor | `clock` | hourly |
@@ -35,13 +35,13 @@ manual turn-on times for night start (`schedule.rs` `manual_on`), a preview.
 | Item | Before this change | Now |
 |---|---|---|
 | Side on/off and level, kill | **Partial.** frank kept them, but the first tick re-applied the night's phase (`applied` was memory only, `schedule.rs:1417`), so a manual change made tonight was overwritten and a side switched off by hand mid-night was switched back on. Cool fast in progress ended at once. | **Restored.** Same boot and same night: the applied level comes back and the restart sends frank nothing (`runtime.rs` `restore`). A manual change holds; a side switched off by hand stays off. Test: `a_restart_mid_night_sends_nothing_and_keeps_a_manual_change`. |
-| Side on/off and level, reboot | Phase re-applied. | Same: phase re-applied, since frank comes back with both sides off. Test: `after_a_reboot_the_phase_is_applied_again`. A nap or Cool fast (no phase applies those again) is sent again by the check below. Test: `cool_fast_and_a_nap_come_back_after_a_reboot`. |
+| Side on/off and level, reboot | Phase re-applied. | The hub applies the current phase again except on a side that the user switched off for the night. It also restores naps and Cool fast. See `off_survives_a_restart_and_reboot_without_muting_the_partner` and `cool_fast_and_a_nap_come_back_after_a_reboot`. |
 | frank loses a side on its own (its service restarts, or anything else) | **Not noticed** until the next phase. | **Sent again** within about 35 s, see "Checking frank" below. |
 | Schedule position (phase mid-night) | **Restored.** The phase is computed from the clock and the profile (`schedule.rs` `Profile::target`), so it is right after any restart. | Same, and a phase that changed while the hub was down is applied at the first tick. |
 | Cool fast | **Not restored**: ended at restart. | **Restored** until its end; one that ended while the hub was down hands back to the night at once. Test: `cool_fast_carries_on_or_hands_back`. |
 | Alarm warm-up | Re-sent (harmless). | Not sent twice. Test: `a_warm_up_is_not_sent_twice`. |
 | Alarms pending (not yet due) | **Restored** (from `schedule.json`). | Same. |
-| Alarm due while the hub was down | **Lost**: the scheduler started from the restart time, so an alarm in the gap never rang. A reboot is a 1-2 minute gap. | **Rings late**, for what is left of its 30 minutes, if the hub is back within those 30 minutes (`schedule.rs:1305`, `1470`). Test: `an_alarm_due_while_the_hub_was_down_rings_late`. |
+| Alarm due while the hub was down | The scheduler missed alarms during a restart. | At the first trusted tick, the hub looks back up to 30 minutes, even after a quiet night. Each missed alarm rings once for the rest of its original 30 minutes. See `a_quiet_night_recovers_once_even_if_the_first_boot_waits_for_time`. |
 | Alarm ringing | **Lost**: frank finished its current 3-minute vibration and stopped; the sound stopped with the hub (systemd kills the unit's processes). | **Restored**: vibrates again at the first tick and the sound plays again (from the start, rising). Test: `a_ringing_alarm_rings_on_after_a_restart`, `a_ringing_alarms_sound_plays_again`. |
 | Alarm snoozed | **Lost: never rang again.** A missed wake-up. | **Restored**. Test: `a_snoozed_alarm_rings_again_after_a_restart`. |
 | Alarm stopped just before | n/a | Stays stopped. Test: `a_stopped_alarm_stays_stopped_after_a_restart`. |
@@ -169,8 +169,9 @@ What it does not do:
    boot trusts the RTC at once. Tests:
    `a_restart_long_after_the_boot_does_not_wait_again`,
    `a_restart_soon_after_the_boot_waits_out_the_rest`.
-5. A stop or snooze from the app is saved at the next tick (up to 1 s). A
-   crash inside that second rings the alarm again after the restart.
+5. The hub saves Stop and Snooze before it replies to the app.
+   If frank misses the vibration stop, the hub retries for up to three minutes.
+   Each retry restores any vibration for the other sleeper.
 6. After a failed send the scheduler sleeps 9 s (`main.rs:230-232`), so at start,
    before frank reconnects, alarm sound and taps can lag by up to 9 s.
 7. Night start's record of manual turn-ons is not saved (shadow-mode logging

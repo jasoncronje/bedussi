@@ -98,6 +98,7 @@ pub enum Reason {
 /// A move the schedule wants, taken by `Scheduler::take_base_move`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BaseMove {
+    pub(super) profile_id: String,
     pub head: f64,
     pub feet: f64,
     pub reason: Reason,
