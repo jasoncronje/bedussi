@@ -11,6 +11,7 @@ import './features.css'
 //   Paired    1 × 1  Object      the pairing QR code and its pin         the pin badge settles on
 //   Small     1 × 1  Stat        the hub program's size                  the number counts up
 //   Works     2 × 1  Component   what works today, and what's next      the ticks land in order
+//   Flash     3 × 1  Gauge       an example from the demo hub
 //   Updates   1 × 1  Link        signed updates and automatic rollback
 //   Before    2 × 1  Statement   the warning, in the warm color          holds still
 //
@@ -215,7 +216,7 @@ function Recovery() {
 function Hub() {
   const [ref, seen] = useSeen<HTMLElement>()
   return (
-    <section className="ft" ref={ref} data-seen={seen || undefined}>
+    <section className="ft" id="hub" ref={ref} data-seen={seen || undefined}>
       <h2>Inside the hub.</h2>
       <p className="ft-intro">
         Bedussi limits the temperature settings it sends to the Pod. Eight Sleep’s own controller still runs the
@@ -235,8 +236,20 @@ function Hub() {
           <Works />
         </Tile>
         <Tile
-          area="updates"
+          area="flash"
           i={4}
+          title="eMMC health."
+          body="On supported hubs, see storage chip wear, estimated daily writes and warnings when spare blocks run low."
+        >
+          <figure className="ft-flash" id="emmc">
+            <figcaption>Hub → Flash · Example</figcaption>
+            <strong>20–30% of rated life used</strong>
+            <span>Spare blocks normal · 354 MB a day</span>
+          </figure>
+        </Tile>
+        <Tile
+          area="updates"
+          i={5}
           title="Signed updates."
           body="The hub checks each release signature. If an update fails to start within 90 seconds, the hub restores the previous version."
         >
@@ -244,7 +257,7 @@ function Hub() {
         </Tile>
         <Tile
           area="warn"
-          i={5}
+          i={6}
           tone="warm"
           title="Before you start."
           body="Bedussi is built for a Pod 4 hub with a Pod 5 Base. Root access requires opening the hub and using its serial console, which likely voids your warranty. Incorrect wiring can permanently damage the hub. Bedussi comes without support."

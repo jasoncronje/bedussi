@@ -31,21 +31,21 @@
   border-radius: 20px;
   background: var(--rule);
   grid-template-columns: minmax(0, 1fr);
-  grid-template-areas: 'local' 'paired' 'small' 'works' 'updates' 'warn';
+  grid-template-areas: 'local' 'paired' 'small' 'works' 'flash' 'updates' 'warn';
 }
 
 @container (min-width: 620px) {
   .ft-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-template-areas: 'local local' 'paired small' 'works works' 'updates updates' 'warn warn';
+    grid-template-areas: 'local local' 'paired small' 'works works' 'flash flash' 'updates updates' 'warn warn';
   }
 }
 
 @container (min-width: 900px) {
   .ft-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    grid-template-rows: minmax(310px, auto) minmax(270px, auto) auto;
-    grid-template-areas: 'local local paired' 'small works works' 'updates warn warn';
+    grid-template-rows: minmax(310px, auto) minmax(270px, auto) auto auto;
+    grid-template-areas: 'local local paired' 'small works works' 'flash flash flash' 'updates warn warn';
   }
 }
 
@@ -63,6 +63,7 @@
 .ft-cell--paired { grid-area: paired; }
 .ft-cell--small { grid-area: small; }
 .ft-cell--works { grid-area: works; }
+.ft-cell--flash { grid-area: flash; }
 .ft-cell--updates { grid-area: updates; justify-content: space-between; }
 .ft-cell--warn { grid-area: warn; justify-content: space-between; }
 
@@ -316,6 +317,32 @@
   font: 600 12px/1 var(--mono);
   letter-spacing: 0.06em;
   text-transform: uppercase;
+}
+
+/* The app fills the wear bar to the upper end of the chip's reported range. */
+.ft-flash {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  scroll-margin-top: 12rem;
+  text-wrap: balance;
+  color: var(--ink-2);
+  font-size: 14px;
+}
+
+.ft-flash figcaption { color: #99c9ff; font: 12px/1.5 var(--mono); }
+.ft-flash strong { color: var(--ink); font-size: 18px; font-weight: 600; }
+.ft-flash::after {
+  content: '';
+  margin-top: 6px;
+  height: 5px;
+  border-radius: 4px;
+  background: linear-gradient(to right, var(--ok) 30%, var(--panel-edge) 30%);
+}
+
+@container (min-width: 620px) {
+  .ft-cell--flash { flex-direction: row; align-items: center; justify-content: space-between; }
+  .ft-flash { flex: 0 0 42%; }
 }
 
 /* ---------- Recovery ---------- */
