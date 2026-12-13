@@ -40,8 +40,10 @@ interface Planned {
 }
 
 /** The notifications `profile` needs now, by identifier. Pure. */
-export function plan(state: HubState, profile: Profile, now: Date): Map<string, Planned> {
+export function plan(state: HubState, profile: Profile | null, now: Date): Map<string, Planned> {
   const out = new Map<string, Planned>();
+  if (!profile || state.hub.mode !== 'control') return out;
+  const skips = state.skippedAlarms?.filter((row) => row.profileId.toLowerCase() === profile.id.toLowerCase());
   const add = (key: string, alarm: Alarm | ActiveAlarm, trigger: Notifications.NotificationTriggerInput, signature: string) => {
     const body = `${profile.name}'s alarm is ringing on the bed.`;
     out.set(prefix + key, {
@@ -61,14 +63,27 @@ export function plan(state: HubState, profile: Profile, now: Date): Map<string, 
   if (isRunning(profile)) {
     for (const alarm of profile.alarms) {
       if (!alarm.isEnabled) continue;
+      const skipped = skips?.filter((row) => row.alarmId.toLowerCase() === alarm.id.toLowerCase());
       const hour = Math.floor(alarm.time.minutes / 60);
       const minute = alarm.time.minutes % 60;
       if (alarm.weekdays.length === 0) {
+        if (skipped?.some((row) => row.nextWeekMs === null)) continue;
         const date = nextFireDate(alarm, now);
         if (!date) continue;
         add(`${alarm.id}.once`, alarm, { type: Notifications.SchedulableTriggerInputTypes.DATE, date, channelId: channel, delivery: 'alarmClock' }, String(date.getTime()));
       } else {
         for (const weekday of alarm.weekdays) {
+          const nextWeek = skipped?.find((row) => row.weekday === weekday)?.nextWeekMs;
+          if (nextWeek != null && nextWeek > now.getTime()) {
+            // A weekly trigger cannot skip one occurrence. Restore it when the hub drops this row.
+            add(
+              `${alarm.id}.${weekday}`,
+              alarm,
+              { type: Notifications.SchedulableTriggerInputTypes.DATE, date: nextWeek, channelId: channel, delivery: 'alarmClock' },
+              String(nextWeek),
+            );
+            continue;
+          }
           add(
             `${alarm.id}.${weekday}`,
             alarm,
@@ -89,19 +104,29 @@ export function plan(state: HubState, profile: Profile, now: Date): Map<string, 
   return out;
 }
 
-let installed = false;
+let installation: Promise<void> | undefined;
 let askedPermission = false;
-/** Identifier to signature of what is scheduled now. */
-let scheduled = '';
+/** The latest request can supersede a native call in flight. Only reuse confirmed writes. */
+let requested: Map<string, Planned> | null = null;
+const applied = new Map<string, string>();
+let pendingWrites = Promise.resolve();
+let deliveredWrites = Promise.resolve();
 /** What update() last saw, for reschedule(). */
 let last: { state: HubState; profile: Profile | null } | null = null;
-/** Null until the first state, so the first one always clears what rang while the app was not looking. */
-let ringing: string | null = null;
+/** Undefined before sync, null when this phone must stay silent. */
+let ringing: string | null | undefined;
 
 /** Once at launch: the channel, the Stop and Snooze buttons, and no banner while the app is open (the ringing screen shows instead). */
 export async function install(): Promise<void> {
-  if (!isSupported || installed) return;
-  installed = true;
+  if (!isSupported) return;
+  installation ??= installChannel().catch((error) => {
+    installation = undefined;
+    throw error;
+  });
+  return installation;
+}
+
+async function installChannel() {
   Notifications.setNotificationHandler({
     handleNotification: async () => ({ shouldShowBanner: false, shouldShowList: false, shouldPlaySound: false, shouldSetBadge: false }),
   });
@@ -131,47 +156,77 @@ export async function install(): Promise<void> {
 export function update(state: HubState, profile: Profile | null, now: Date = new Date()): void {
   if (!isSupported) return;
   last = { state, profile };
-  const wanted = profile ? plan(state, profile, now) : new Map<string, Planned>();
-  const signature = JSON.stringify([...wanted].map(([id, p]) => [id, p.signature]).sort());
-  if (signature !== scheduled) {
-    scheduled = signature;
-    void (async () => {
-      await install();
-      const old = await Notifications.getAllScheduledNotificationsAsync();
-      await Promise.all(old.filter((n) => n.identifier.startsWith(prefix)).map((n) => Notifications.cancelScheduledNotificationAsync(n.identifier)));
-      for (const [identifier, p] of wanted) {
-        await Notifications.scheduleNotificationAsync({ identifier, content: p.content, trigger: p.trigger }).catch(() => {});
-      }
-    })();
-    if (wanted.size > 0) askPermission();
+  const wanted = plan(state, profile, now);
+  const changed = wanted.size !== requested?.size || [...wanted].some(([id, p]) => requested?.get(id)?.signature !== p.signature);
+  if (changed) {
+    requested = wanted;
+    pendingWrites = pendingWrites.then(() => reconcile(wanted)).catch(() => {
+      // Retry on the next state, even if its plan is identical.
+      if (requested === wanted) requested = null;
+    });
   }
 
-  const nowRinging = ringingIDs(state.alarms);
-  const key = [...nowRinging].sort().join(',');
-  if (key !== ringing) {
+  const key = profile && state.hub.mode === 'control'
+    ? state.alarms
+        .filter((a) => a.snoozedUntilMs === null && alarmBelongsTo(a, profile))
+        .map((a) => a.id.toLowerCase())
+        .sort()
+        .join(',')
+    : null;
+  if (changed || key !== ringing) {
     ringing = key;
-    clearDelivered(nowRinging);
+    clearDelivered();
   }
 }
 
-const ringingIDs = (alarms: ActiveAlarm[]) => new Set(alarms.filter((a) => a.snoozedUntilMs === null).map((a) => a.id));
+async function reconcile(wanted: Map<string, Planned>) {
+  if (requested !== wanted) return;
+  const old = await Notifications.getAllScheduledNotificationsAsync();
+  const remaining = new Map(wanted);
+  for (const { identifier } of old) {
+    if (requested !== wanted) return;
+    if (!identifier.startsWith(prefix)) continue;
+    const entry = wanted.get(identifier);
+    if (entry && applied.get(identifier) === entry.signature) {
+      remaining.delete(identifier);
+      continue;
+    }
+    applied.delete(identifier);
+    await Notifications.cancelScheduledNotificationAsync(identifier);
+  }
+  if (!remaining.size || requested !== wanted) return;
+  await install();
+  if (requested !== wanted) return;
+  askPermission();
+  let failed = false;
+  for (const [identifier, p] of remaining) {
+    if (requested !== wanted) return;
+    applied.delete(identifier);
+    try {
+      await Notifications.scheduleNotificationAsync({ identifier, content: p.content, trigger: p.trigger });
+      if (requested === wanted) applied.set(identifier, p.signature);
+    } catch {
+      failed = true;
+    }
+  }
+  if (failed && requested === wanted) requested = null;
+}
 
-/**
- * Removes shown notifications, and the badge, for alarms that no longer
- * ring. Also called when the app comes to the front, since an alarm stopped
- * while the app slept may leave the state unchanged.
- */
-export function clearDelivered(nowRinging: Set<string> = new Set(ringing ? ringing.split(',').filter(Boolean) : [])): void {
+/** Also refresh on foreground if the hub state stayed the same while the app slept. */
+export function clearDelivered(): void {
   if (!isSupported) return;
-  void (async () => {
+  deliveredWrites = deliveredWrites.then(async () => {
     const shown = await Notifications.getPresentedNotificationsAsync();
+    const nowRinging = new Set(ringing?.split(',').filter(Boolean));
     const stale = shown.filter((n) => {
       const id = n.request.content.data?.alarmID;
-      return n.request.identifier.startsWith(prefix) && !(typeof id === 'string' && nowRinging.has(id));
+      return n.request.identifier.startsWith(prefix) && !(typeof id === 'string' && nowRinging.has(id.toLowerCase()));
     });
     await Promise.all(stale.map((n) => Notifications.dismissNotificationAsync(n.request.identifier)));
-    if (nowRinging.size === 0) await Notifications.setBadgeCountAsync(0).catch(() => false);
-  })().catch(() => {});
+    if (!nowRinging.size && stale.length === shown.length) await Notifications.setBadgeCountAsync(0);
+  }).catch(() => {
+    ringing = undefined;
+  });
 }
 
 function askPermission() {
@@ -195,7 +250,8 @@ export function actionOf(response: Notifications.NotificationResponse | null | u
  */
 export function reschedule(): void {
   if (!isSupported || !last) return;
-  scheduled = '';
+  requested = null;
+  applied.clear();
   update(last.state, last.profile);
 }
 
