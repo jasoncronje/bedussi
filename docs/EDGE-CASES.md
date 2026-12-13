@@ -1,0 +1,113 @@
+# Bedussi edge cases
+
+This internal guide tracks the [release review](https://app.todoist.com/app/task/6j99jPXPfmfg6jwm) from December 13, 2026. Each scenario links to its task in [Bedussi](https://app.todoist.com/app/project/6j8Fm2gj3QCQH93m).
+
+[Saturday alarm](#saturday-alarm) · [Cases with passing tests](#cases-with-passing-tests) · [Open cases](#open-cases) · [Tests on the bed](#tests-on-the-bed)
+
+## Saturday alarm
+
+Your bedtime routine runs Sunday through Thursday. You add a [one-time Saturday alarm](https://app.todoist.com/app/task/6j99m6QMx24WwF7m) for a flight. The alarm works independently of the routine.
+
+| Local time | What happens with a 20-minute warm-up and a 30-minute shutoff delay |
+|---|---|
+| 6:40 AM | The hub tells the controller to warm your side for 50 minutes. Previously it requested 12 hours. |
+| 7:00 AM | The alarm rings. You tap Stop. The alarm stops and the temperature timer continues. |
+| 7:30 AM | The controller switches your side off even if the hub stopped after it sent the command. |
+
+If the controller first accepts the command at 6:45 AM, it runs for 45 minutes. With a zero-minute delay, heating ends at 7:00 AM. Manual Off ends it early.
+
+This example assumes that the bed has no active night or nap. See [schedule rules](API.md#schedules) for the other timers.
+
+The regression tests use a simulated controller and clock. See `saturday_warmup_stops_after_the_alarm_even_if_the_hub_stops`, `standalone_warmup_uses_only_the_time_left_even_on_retry` and `standalone_warmup_keeps_its_deadline_across_a_restart`.
+
+## Cases with passing tests
+
+These results cover the hub in the repository. The [device tests](#tests-on-the-bed) track physical behavior separately.
+
+### Manual power and wake alarms
+
+Manual Off skips existing alarms on that side for 12 hours or until the current night ends, whichever comes later. The next scheduled night runs as usual. The other sleeper keeps their alarm.
+
+| Scenario | Expected result | Regression test |
+|---|---|---|
+| [Off before the morning alarm](https://app.todoist.com/app/task/6j99WVRhjM2XJ3MF) | The side skips the warm-up and alarm. The next morning can ring. | `turning_the_bed_off_skips_that_mornings_alarm_on_that_side` |
+| [A phase starts after Off](https://app.todoist.com/app/task/6j99WVXRmR4PFq8m) | Night and Dawn leave that side off. | `a_bed_turned_off_stays_off_through_the_nights_next_phase` |
+| [The hub restarts after Off](https://app.todoist.com/app/task/6j99m68QxhXf2gmm) | The cancellation survives a process restart and a Pod reboot. | `off_survives_a_restart_and_reboot_without_muting_the_partner` |
+| [Off at 10:01 PM before an 11 AM alarm](https://app.todoist.com/app/task/6j99p89C3Wr5p4HF) | The scheduled night keeps the alarm quiet past the 12-hour mark. | `off_lasts_until_the_end_of_a_long_night` |
+| [A new alarm after Off](https://app.todoist.com/app/task/6j99m69r6PMRXxrm) | The new alarm can ring even at the same time as a skipped alarm. | `off_skips_an_existing_wake_but_not_a_new_one` |
+| [The app asks for the next alarm](https://app.todoist.com/app/task/6j99p8CCgmfv26xF) | The hub reports the next eligible alarm or snooze for each side. It returns null if none exists. | `api_snooze_and_next_alarm` |
+| [On during a skipped warm-up](https://app.todoist.com/app/task/6j99p8M7mH9QrrXm) | That side resumes the remaining warm-up. The partner keeps the original timer. | `manual_on_resumes_only_that_sides_remaining_warmup` |
+| [Off before a Base move](https://app.todoist.com/app/task/6j99m6gPchjxxqQF) | The hub cancels the bedtime move for that routine. An independent preset for the partner can still run. | `off_during_lead_in_cancels_only_that_profiles_base_move` |
+| [Stop or Off during a sleep session](https://app.todoist.com/app/task/6j99mRR2m7qvppVm) | The hub sends a wake signal for the affected side. Snooze lets sleep continue. | `stops_and_power_off_are_wake_signals` |
+
+### Ringing, snoozing and recovery
+
+| Scenario | Expected result | Regression test |
+|---|---|---|
+| [Off while an alarm rings](https://app.todoist.com/app/task/6j99p7hg9MR3MFqF) | Vibration stops on that side. The speaker continues if the partner still needs it. | `off_cancels_only_the_selected_side_of_an_active_wake` |
+| [Off during a snooze](https://app.todoist.com/app/task/6j99p7qHfQgHxpfm) | The canceled side stays quiet after a restart. The partner keeps the snooze. | `a_one_time_snooze_keeps_only_the_side_that_is_still_on` |
+| [A profile or alarm changes during a snooze](https://app.todoist.com/app/task/6j99p7x8Pcv8cxqm) | Away, pause, deletion, a side change or a disabled alarm cancels the obsolete snooze. | `a_snooze_does_not_follow_a_removed_or_inactive_owner` |
+| [A restart spans 7:00 AM](https://app.todoist.com/app/task/6j99m65XmhRCHghm) | The hub recovers a missed alarm once for the rest of its 30 minutes. A dismissed alarm stays silent. | `a_quiet_night_recovers_once_even_if_the_first_boot_waits_for_time` |
+| [The controller accepts Off on one side](https://app.todoist.com/app/task/6j99m6J6gGHgqpMm) | The side that failed keeps its alarm. | `only_a_successful_off_cancels_that_sides_wake_across_restart` |
+| [Off after a failed temperature command](https://app.todoist.com/app/task/6j99p8Qg9Xvc63Qm) | The old command cannot turn the side back on, even after a restart. | `off_discards_a_queued_temperature_retry_even_after_a_restart` |
+| [Stop or Snooze after a failed vibration](https://app.todoist.com/app/task/6j99p8Xr3HP7j62F) | The hub drops the old vibration. Snooze starts a new one at the requested time. | `snooze_drops_a_failed_buzz_until_the_new_wake` |
+| [A double tap as vibration renews](https://app.todoist.com/app/task/6j99p8hmpGR9X4Qm) | Stop cancels the queued vibration. The other side keeps ringing. | `a_stop_tap_at_renewal_drops_retries_and_the_new_buzz` |
+
+The controller stops vibration on both sides at once. If it rejects the stop, the hub retries for up to three minutes. Each retry restores vibration for the other sleeper. See `a_failed_clear_retries_only_while_the_cancelled_side_can_still_vibrate`.
+
+## Open cases
+
+The last column describes the proposed behavior. Each task records the current failure or the risk found during code review.
+
+### Heating, cooling and naps
+
+| Scenario | Current behavior | Expected result |
+|---|---|---|
+| [Away during a standalone warm-up](https://app.todoist.com/app/task/6j99p8qfXPJF4Rpm) | The timer keeps running after Away cancels the alarm. | Away stops the heat immediately. |
+| [Dawn begins during a warm-up](https://app.todoist.com/app/task/6j99p8rrFw5Xg94F) | Dawn replaces the alarm temperature. | The warm-up keeps its temperature through the alarm. |
+| [A one-time alarm ends a scheduled night](https://app.todoist.com/app/task/6j99p92VM8M2Hp8F) | The hub disables the alarm and recalculates the end. Heat can stop at 8:30 AM. | With a 30-minute delay, the 8:30 AM alarm keeps its 9:00 AM shutoff. |
+| [A nap ends](https://app.todoist.com/app/task/6j99m6V2MwC378wm) | The demo rings. The real hub only ends the timer. | The nap alarm rings and offers Stop and Snooze. |
+| [Off and On during a nap](https://app.todoist.com/app/task/6j99p9h7Fmc76H2m) | The old nap timer turns off the new session. | Manual On keeps its own timer. |
+| [Cool fast ends during a nap](https://app.todoist.com/app/task/6j99p9jv5wr8xVhF) | Cooling can turn the bed off early. | The nap resumes for the time left. |
+| [Away during Cool fast](https://app.todoist.com/app/task/6j99p9QqH829RpMm) | Cooling continues until its timer expires. | Away stops cooling immediately. |
+| [The hub lacks a time zone](https://app.todoist.com/app/task/6j99p9vhWhm2X7hF) | Five minutes of cooling can last the full hour of a nap. | Each timer ends after its own duration. |
+| [Two phases use the same temperature](https://app.todoist.com/app/task/6j99p9FC5C98VQRF) | A manual adjustment carries into the next phase. | The new phase restores its scheduled temperature. |
+| [Daily prime coincides with a warm-up](https://app.todoist.com/app/task/6j99m7J6225wVwWF) | The hub can start both at once. | The hub defers prime while a side starts heating and considers [bed occupancy](https://app.todoist.com/app/task/6j8FqM5jXRHP5qFm). |
+
+### Profiles, routines and sleep history
+
+| Scenario | Current behavior | Expected result |
+|---|---|---|
+| [Import an enabled free-sleep bedtime](https://app.todoist.com/app/task/6j99m6ppF28jpRhm) | The preview shows a bedtime but the hub skips the night. | The imported routine starts at the original time. |
+| [Upgrade an older profile](https://app.todoist.com/app/task/6j99p968Hh8hjGFm) | Older profiles can lose their scheduled nights. | The upgrade preserves existing schedules and respects an explicitly empty list. |
+| [Edit bedtime on Android or the web](https://app.todoist.com/app/task/6j94HmMM5695vCPF) | The editor and MCP can use an older bedtime field. | Each client uses the same enabled routines as the hub. |
+| [Two phones save the same profile](https://app.todoist.com/app/task/6j99m735fxJxhCfm) | An older copy can restore an alarm that another phone disabled. | The hub rejects the stale edit. |
+| [A profile switch fails](https://app.todoist.com/app/task/6j99pC4fcQFjPMgm) | The previous sleeper can stay paused. | The previous sleeper keeps the side and its alarms. |
+| [A profile write fails](https://app.todoist.com/app/task/6j99pC5pGJjFMG7F) | The hub can run an edit that it failed to save. | The last saved schedule stays active. |
+| [A running profile changes sides](https://app.todoist.com/app/task/6j99m6rqHf95wwRm) | The previous side stays on until a later change. | The old side stops and the new side takes over immediately. |
+| [One sleeper enables Away](https://app.todoist.com/app/task/6j99m77wq52P82Qm) | The partner can lose an open sleep session. | The partner keeps one continuous session. |
+
+### Apps and phone alerts
+
+| Scenario | Current behavior | Expected result |
+|---|---|---|
+| [Off on the hub](https://app.todoist.com/app/task/6j99WVVrvCCX2WGm) | A phone can still announce the skipped alarm. | Connected phones use the next eligible wake for that side. |
+| [A ringing alarm loses its profile](https://app.todoist.com/app/task/6j99p82RcrPxvC8m) | iOS can hide the Stop control. | Stop stays available while the hub reports an active alarm. |
+| [All alarm outputs are off](https://app.todoist.com/app/task/6j99m7PM46xhx8cm) | The alarm appears active but the bed stays silent and cold. | The app warns that the bed has no way to wake the sleeper. |
+| [iOS launches with no alarms](https://app.todoist.com/app/task/6j99pC8XC22RMJxm) | Old system alerts can survive a cold launch. | The app removes obsolete alerts at launch. |
+| [The last profile disappears](https://app.todoist.com/app/task/6j99pCPRwH67mPqF) | The phone can keep alerts for the deleted profile. | The phone clears those alerts. |
+| [The phone travels to another time zone](https://app.todoist.com/app/task/6j99pCQ6rXFFXx9F) | The phone and hub can ring at different times. | The phone follows the time zone of the bed. |
+| [The hub runs in shadow mode](https://app.todoist.com/app/task/6j99pCh5hCwRpqqF) | Bedussi can send alerts while another system controls the bed. | The phone suppresses Bedussi alarm alerts in this mode. |
+
+## Tests on the bed
+
+The [alarm test](https://app.todoist.com/app/task/6j8HfrJv2m9vP3Cm), [Android notification test](https://app.todoist.com/app/task/6j8qc6vXJmh9cjJm) and [overnight restart test](https://app.todoist.com/app/task/6j8mjpj75rmqMpVm) await device results. For the [Saturday alarm test](https://app.todoist.com/app/task/6j9CRMf9X2xP4fHm), record the controller countdown at warm-up, after Stop and at shutoff.
+
+## Updating this guide
+
+1. Add a scenario with the starting conditions, visible result and task link.
+2. After a fix, move the case to the tested section and name the passing test.
+3. For a device test, record the build, date and observed result.
+4. For public docs, use the confirmed examples and omit internal links and test names.
+
+Run `cargo test --locked -p bedussi-hub` from the repository root. The tests live in the [scheduler](../crates/bedussi-hub/src/schedule.rs), [recovery code](../crates/bedussi-hub/src/schedule/runtime.rs) and [API](../crates/bedussi-hub/src/api.rs).

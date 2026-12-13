@@ -843,6 +843,10 @@ impl Scheduler {
     /// end of its night, nap or Cool fast, whichever is last. If the hub
     /// stops, the bed still switches off on time.
     fn on_seconds(&self, profile: Option<&Profile>, side: Side, now: i64) -> u32 {
+        self.scheduled_seconds(profile, side, now).unwrap_or(MANUAL_ON_SECONDS)
+    }
+
+    fn scheduled_seconds(&self, profile: Option<&Profile>, side: Side, now: i64) -> Option<u32> {
         let mut end = self.cool_fast_until[side_index(side)];
         if let Some(p) = profile {
             if let Some(tz) = &self.tz
@@ -852,9 +856,14 @@ impl Scheduler {
             }
             end = end.max(p.nap_end());
         }
-        end.filter(|&e| e > now).map_or(MANUAL_ON_SECONDS, |e| {
-            u32::try_from((e - now) / 1000).unwrap_or(MANUAL_ON_SECONDS).clamp(60, 24 * 3600)
-        })
+        let end = end.filter(|&e| e > now)?;
+        Some(u32::try_from((end - now) / 1000).ok()?.clamp(60, 24 * 3600))
+    }
+
+    /// A standalone warm-up can start in the last minute. Round up to
+    /// frank's next whole second, without adding a full minute of heat.
+    fn warmup_seconds(until: i64, now: i64) -> u32 {
+        u32::try_from((until - now + 999) / 1000).unwrap_or(0)
     }
 
     // MARK: Commands
@@ -1433,6 +1442,18 @@ impl Scheduler {
 
     // MARK: Time
 
+    /// A standalone warm-up has no later phase to switch the side off.
+    /// Reuse the deadline that the controller watch saved on the first send.
+    fn retry_effect(&self, mut effect: Effect, now: i64) -> Option<Effect> {
+        let side = effect.side;
+        if effect.seconds == 0 || self.scheduled_seconds(self.owner(side), side, now).is_some() {
+            return Some(effect);
+        }
+        let watch = self.watcher.sides[side_index(side)].as_ref()?;
+        effect.seconds = effect.seconds.min(Self::warmup_seconds(watch.until, now));
+        (effect.seconds > 0).then_some(effect)
+    }
+
     /// Moves the schedule to `now`. Returns what frank should do, at most
     /// one effect per side (the last one wins). Call about once a second.
     pub fn tick(&mut self, now: i64, limits: (i32, i32)) -> (Vec<Effect>, bool) {
@@ -1445,7 +1466,7 @@ impl Scheduler {
         let recovery = self.book.catch_up_from.take();
         let alarms_from = recovery.map_or(last, |c| c.min(last).max(now - RING_MS));
         self.wakes.prune(now);
-        let mut out = std::mem::take(&mut self.pending);
+        let mut out = std::mem::take(&mut self.pending).map(|pending| self.retry_effect(pending?, now));
         let mut consumed_alarm = false;
         let mut changed = self.prune_early_starts(now);
         if let Some(tz) = self.tz.clone() {
@@ -1678,7 +1699,10 @@ impl Scheduler {
                         }
                         progress.warmed.insert(alarm.id.clone(), fire);
                         self.cool_fast_until[side_index(side)] = None;
-                        let seconds = self.on_seconds(Some(p), side, now);
+                        let seconds = self.scheduled_seconds(Some(p), side, now).unwrap_or_else(|| {
+                            let end = fire + i64::from(p.night.off_after_alarm_minutes) * MINUTE_MS;
+                            Self::warmup_seconds(end, now)
+                        });
                         out[side_index(side)] = Some(Effect { side, level: Some(level), seconds });
                     }
                 }
@@ -2109,6 +2133,51 @@ pub(crate) mod tests {
         s.turned_off(Zone::Left, at(8, 6, 30));
         s.turned_on(Zone::Left, at(8, 6, 40));
         s.tick(at(8, 7, 0), LIMITS);
+        assert_eq!(s.take_buzzes().len(), 1);
+    }
+
+    #[test]
+    fn saturday_warmup_stops_after_the_alarm_even_if_the_hub_stops() {
+        // The bedtime routine runs Sunday through Thursday. The sleeper
+        // adds a one-time alarm for a Saturday flight.
+        let mut s = scheduler(at(12, 6, 39));
+        let mut p = alex("left");
+        p.routines.as_mut().unwrap()[0].weekdays = vec![1, 2, 3, 4, 5];
+        p.alarms[0].weekdays.clear();
+        s.save_profile(p, LIMITS).unwrap();
+        let effects = s.tick(at(12, 6, 40), LIMITS).0;
+        assert_eq!(effects, [on(Side::Left, 30, 50 * 60)]);
+
+        let frank = frank_proto::fake::FakeFrank::new();
+        for cmd in crate::control::effect_commands(&effects, LIMITS.0, LIMITS.1) {
+            frank.state().handle(&cmd.to_request().body().unwrap());
+        }
+        frank.advance(20 * 60);
+        assert!(s.tick(at(12, 7, 0), LIMITS).0.is_empty());
+        assert_eq!(s.take_buzzes().len(), 1);
+        assert!(s.stop_alarm("W1", at(12, 7, 0)).is_some());
+        // No further hub commands. The controller itself holds the deadline.
+        frank.advance(30 * 60 - 1);
+        assert_eq!(frank.state().left.seconds_remaining, 1);
+        frank.advance(1);
+        assert_eq!(frank.state().left.seconds_remaining, 0);
+    }
+
+    #[test]
+    fn standalone_warmup_uses_only_the_time_left_even_on_retry() {
+        let fire = at(8, 7, 0);
+        let mut s = scheduler(fire - MINUTE_MS);
+        let mut p = alex("left");
+        p.routines = Some(vec![]);
+        p.night.off_after_alarm_minutes = 0;
+        s.save_profile(p, LIMITS).unwrap();
+        let effects = s.tick(fire - 45_000, LIMITS).0;
+        assert_eq!(effects, [on(Side::Left, 30, 45)]);
+        s.failed(&effects);
+        let retry = s.tick(fire - 15_000, LIMITS).0;
+        assert_eq!(retry, [on(Side::Left, 30, 15)]);
+        s.failed(&retry);
+        assert!(s.tick(fire, LIMITS).0.is_empty());
         assert_eq!(s.take_buzzes().len(), 1);
     }
 

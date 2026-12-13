@@ -749,6 +749,25 @@ mod tests {
     }
 
     #[test]
+    fn standalone_warmup_keeps_its_deadline_across_a_restart() {
+        let (mut s, dir) = hub("rt-standalone", "left", at(8, 6, 39));
+        let mut p = alex("left");
+        p.routines = Some(vec![]);
+        p.night.off_after_alarm_minutes = 10;
+        s.save_profile(p, LIMITS).unwrap();
+        let effects = s.tick(at(8, 6, 40), LIMITS).0;
+        assert_eq!(effects[0].seconds, 30 * 60);
+        s.failed(&effects);
+        s.save_runtime(at(8, 6, 40));
+
+        let mut s = restart(&dir, BOOT, at(8, 6, 45));
+        let retry = step(&mut s, at(8, 6, 45));
+        assert_eq!(retry[0].seconds, 25 * 60);
+        let mut s = restart(&dir, BOOT, at(8, 7, 10));
+        assert!(minute(&mut s, at(8, 7, 10), frank(false, 27)).is_empty());
+    }
+
+    #[test]
     fn a_warm_up_is_not_sent_twice() {
         let (mut s, dir) = hub("rt-warmup", "left", at(8, 6, 39));
         assert_eq!(step(&mut s, at(8, 6, 40))[0].level, Some(30));
