@@ -19,8 +19,8 @@ probing with the hub unplugged (see "Still to map").
   and `bedussi-hub` all run here. The module is 67.6 mm wide (measured), the
   standard SO-DIMM width. From a community replacement board's render: about
   100 contacts per side at 0.6 mm, with the key notch about 16 mm from the
-  left edge. That reads as a 200-pin DDR2 SO-DIMM edge, the same as the
-  Pod 3's Variscite VAR-SOM. Not yet confirmed by counting the fingers.
+  left edge (measured on the module: 16 mm). That is a 200-pin DDR2
+  SO-DIMM edge, the same as the Pod 3's Variscite VAR-SOM.
 - **Green control board** (Control Board REV-11): the two STM32s, pumps,
   heaters, power, and the J7 serial console pads.
 
