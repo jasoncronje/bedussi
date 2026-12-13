@@ -41,7 +41,9 @@ final class BedStore {
 
     var isOffline: Bool {
         switch connection {
-        case nil, .live: false
+        // Connecting is a reconnect after a drop, e.g. on coming back to the
+        // app; the hub shows offline itself if it takes too long.
+        case nil, .live, .connecting: false
         default: true
         }
     }

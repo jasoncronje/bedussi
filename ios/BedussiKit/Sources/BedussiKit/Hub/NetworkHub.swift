@@ -37,6 +37,8 @@ public actor NetworkHub: HubClient {
     private var snapshotSubscribers: [UUID: AsyncStream<HubSnapshot>.Continuation] = [:]
     private var connectionSubscribers: [UUID: AsyncStream<HubConnection>.Continuation] = [:]
     private var reader: Task<Void, Never>?
+    /// Shows a dropped connection as offline once reconnecting takes longer than `reconnectGrace`.
+    private var graceTimer: Task<Void, Never>?
     private var sentTimeZone = false
     /// The Base's presets as this phone keeps them, in `presetsURL` when one
     /// is given, for a hub that does not store them. Once the hub sends its
@@ -54,6 +56,10 @@ public actor NetworkHub: HubClient {
 
     static let eventsIdleTimeout: TimeInterval = 45
     static let maxRetryDelay: Duration = .seconds(15)
+    /// How long a dropped live connection may take to come back before it
+    /// shows as offline. iOS drops the event stream whenever the app goes to
+    /// the background, so coming back always starts with a quick reconnect.
+    static let reconnectGrace: Duration = .seconds(3)
 
     public init(credentials: HubCredentials, base: HubSnapshot, presetsURL: URL? = nil) {
         self.credentials = credentials
@@ -333,6 +339,8 @@ public actor NetworkHub: HubClient {
     public func stop() {
         reader?.cancel()
         reader = nil
+        graceTimer?.cancel()
+        graceTimer = nil
     }
 
     // MARK: Devices
@@ -429,7 +437,11 @@ public actor NetworkHub: HubClient {
                 case .stop:
                     return
                 case .retry(let hadState):
-                    if hadState { delay = .seconds(1) }
+                    // A stream that was delivering state reconnects at once.
+                    if hadState {
+                        delay = .seconds(1)
+                        continue
+                    }
                     try? await Task.sleep(for: delay)
                     delay = min(delay * 2, NetworkHub.maxRetryDelay)
                 }
@@ -462,16 +474,36 @@ public actor NetworkHub: HubClient {
                 receive(state)
                 hadState = true
             }
-            setConnection(.offline("The hub closed the connection."))
+            lost("The hub closed the connection.", hadState: hadState)
         } catch {
             if trust.sawMismatch {
                 setConnection(.untrusted)
                 return .stop
             }
             if Task.isCancelled { return .stop }
-            setConnection(.offline(error.localizedDescription))
+            lost(error.localizedDescription, hadState: hadState)
         }
         return .retry(hadState: hadState)
+    }
+
+    /// A stream that was delivering state shows as reconnecting for
+    /// `reconnectGrace` first; anything else is offline at once.
+    private func lost(_ reason: String, hadState: Bool) {
+        guard hadState else {
+            setConnection(.offline(reason))
+            return
+        }
+        setConnection(.connecting)
+        graceTimer?.cancel()
+        graceTimer = Task { [weak self] in
+            try? await Task.sleep(for: NetworkHub.reconnectGrace)
+            guard !Task.isCancelled else { return }
+            await self?.graceEnded(reason)
+        }
+    }
+
+    private func graceEnded(_ reason: String) {
+        if connection == .connecting { setConnection(.offline(reason)) }
     }
 
     func receive(_ state: WireState) {
