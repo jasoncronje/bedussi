@@ -25,12 +25,27 @@ One 4.6 MB program runs the bed. Once you finish setup, you can shut down your c
 
 ## Why switch from Free Sleep?
 
-Free Sleep already gives you local control through a browser. Bedussi keeps that option and adds dedicated iPhone and Android apps.
+Free Sleep made it possible to run the Pod locally. Bedussi builds on that work with phone apps and routines that control the whole bed.
 
-- **Your alarm goes to your phone.** Choose which sleeper’s alarms you get. Tap Stop or Snooze on the notification when the bed starts vibrating.
-- **One routine can set up the whole bed.** At 10:30 on weeknights, have the Pod cool your side, raise the Base to your reading position and play ocean sounds for 30 minutes. On weekends, start an hour later.
+At 10:30 on weeknights, have the Pod cool your side, raise the Base to your reading position and play ocean sounds for 30 minutes. On weekends, start an hour later.
 
-**Try it without starting over.** On a Pod 4, you can preview how schedules and alarms transfer and choose whether to import sleep history. The migration script keeps your Free Sleep setup intact so you can switch back without reopening the hub.
+Each sleeper can get their own alarm notifications. Tap **Stop** or **Snooze** on your phone when your side starts vibrating.
+
+### What comes with each project
+
+| | [Free Sleep](https://github.com/throwaway31265/free-sleep) | Bedussi |
+| --- | --- | --- |
+| Controls | Mobile and desktop web app | Native iPhone app, Android app and web app |
+| Access | Open the Pod’s local web address | Pair each phone by QR code and revoke access individually |
+| Bedtime | Temperature schedules and vibration alarms | Per-sleeper routines, vibration alarms and custom wake-up sounds |
+| Base and speaker | No built-in controls documented | Save Base positions and put soundscapes on a sleep timer |
+| Quick changes | Adjust the temperature or schedule | Take a 20-minute nap or cool your side for 30 minutes without editing your schedule |
+| Integrations | [REST API](https://github.com/throwaway31265/free-sleep/blob/main/server/API.md) | [HTTPS API with live updates](docs/API.md), [Home Assistant](docs/HOME-ASSISTANT.md) and a [local MCP server](mcp/README.md) |
+| Updates | [Restores a backup if installation fails](https://github.com/throwaway31265/free-sleep/blob/main/scripts/update.sh) | [Verifies signed updates](docs/RELEASES.md) and rolls back if the new version fails to start within 90 seconds |
+
+**Storage health is in development.** Bedussi can show wear on the Pod’s storage chip (eMMC). Supported hubs also report daily writes and warn when spare blocks run low.
+
+**Try it without starting over.** On a Pod 4, preview how your schedules and alarms will transfer and choose whether to import your sleep history. The migration script keeps your Free Sleep setup intact so you can switch back without reopening the hub.
 
 [See what carries over and how to switch back](https://bedussi.app/docs/migrating-from-free-sleep/)
 
