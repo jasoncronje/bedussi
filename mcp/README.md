@@ -63,7 +63,7 @@ Levels are the hub's: -100 (coldest) to 100 (warmest), the iOS app's -10..+10 ti
 |---|---|
 | `get_health` | Hub name, version and mode (control or shadow) |
 | `get_state` | Both sides (power, levels, temperatures, in bed, schedule stage, Cool fast, next alarm), water, room, ringing alarms, elevation, audio |
-| `list_profiles` | Sleep profiles: side, paused/away, bedtime, levels, alarms, Base automation |
+| `list_profiles` | Sleep profiles, enabled bedtime routines by evening, levels, alarms, Base presets and audio timers |
 | `list_alarms` | Every alarm, the next per side, and what rings now |
 | `list_sounds` | Soundscapes and alarm tones |
 | `list_elevation_presets` | The Base's presets |

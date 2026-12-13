@@ -165,7 +165,7 @@ export function createServer(deps: ServerDeps): McpServer {
     {
       title: "Sleep profiles",
       description:
-        "The hub's sleep profiles (schedules): side, paused/away, bedtime, bedtime/night/dawn levels, alarm count, nap and Base automation. Use the id or name with the profile tools.",
+        "Sleep profiles with side, paused/away, default levels, alarms, nap and enabled bedtime routines by evening. Each routine gives its start level, Base preset and audio (0 minutes plays until stopped). nextMorning means the bedtime falls after midnight. An empty list means no scheduled nights. Use the id or name with the profile tools.",
       annotations: READ,
     },
     () => run(async (hub) => summarizeProfiles(await hub.state())),

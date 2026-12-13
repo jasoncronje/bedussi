@@ -1,7 +1,7 @@
 // Compact, readable views of the hub's state for an assistant. The hub's own
 // numbers are kept (levels -100..100, °C) and °F is added next to each °C.
 
-import { alarmBelongsTo, type Alarm, type HubState, type SideState, type SoundInfo, type TimeOfDay, type UnixMs } from "@bedussi/hub-client";
+import { alarmBelongsTo, type Alarm, type HubState, type Profile, type SideState, type SoundInfo, type TimeOfDay, type UnixMs } from "@bedussi/hub-client";
 
 export const LEVEL_SCALE =
   "Levels run from -100 (coldest) to 100 (warmest), 0 neutral; the iOS app shows them divided by 10 (-10..+10). The hub clamps them to `limits`.";
@@ -156,6 +156,44 @@ function alarmView(state: HubState, a: Alarm) {
   };
 }
 
+function bedtimeSchedule(state: HubState, profile: Profile) {
+  const presetName = (id?: string | null) =>
+    id ? (state.presets ?? []).find((preset) => preset.id.toLowerCase() === id.toLowerCase())?.name ?? id : null;
+  if (profile.routines == null) {
+    // Only pre-routine hubs use the profile-wide bedtime and Base settings.
+    return {
+      routines: null,
+      bedtime: clockTime(profile.night?.bedtime),
+      elevationAtBedtime: profile.base?.movesAtBedtime ? presetName(profile.base.bedtimePresetID) : null,
+    };
+  }
+
+  const taken = new Set<number>();
+  const routines = profile.routines.flatMap((routine) => {
+    if (routine.isEnabled === false) return [];
+    const evenings = weekdayNames([...new Set(routine.weekdays)].filter((day) => !taken.has(day)));
+    if (!evenings.length) return [];
+    for (const day of routine.weekdays) taken.add(day);
+    const audio = routine.audio;
+    return [{
+      id: routine.id,
+      name: routine.name || null,
+      evenings,
+      bedtime: clockTime(routine.bedtime),
+      nextMorning: routine.bedtime.minutes < 720,
+      bedtimeLevel: routine.bedtimeLevel ?? profile.night.bedtimeLevel,
+      elevationAtBedtime: presetName(routine.basePresetID),
+      audio: audio ? { sound: soundName(state, audio.soundID), minutes: audio.minutes ?? 30 } : null,
+    }];
+  });
+  const first = routines[0];
+  return {
+    routines,
+    bedtime: first && routines.every((r) => r.bedtime === first.bedtime) ? first.bedtime : null,
+    elevationAtBedtime: first && routines.every((r) => r.elevationAtBedtime === first.elevationAtBedtime) ? first.elevationAtBedtime : null,
+  };
+}
+
 /** `list_profiles`. */
 export function summarizeProfiles(state: HubState) {
   const tz = state.timeZone;
@@ -168,16 +206,12 @@ export function summarizeProfiles(state: HubState) {
       zone: p.zone,
       paused: p.isPaused,
       away: p.isAway,
-      bedtime: clockTime(p.night?.bedtime),
+      ...bedtimeSchedule(state, p),
       levels: p.night
         ? { bedtime: p.night.bedtimeLevel, night: p.night.nightLevel, dawn: p.night.dawnLevel }
         : null,
       alarms: (p.alarms ?? []).length,
       napEndsAt: at(p.napEndsAt, tz),
-      elevationAtBedtime:
-        p.base?.movesAtBedtime && p.base.bedtimePresetID
-          ? (state.presets ?? []).find((x) => x.id.toLowerCase() === p.base!.bedtimePresetID!.toLowerCase())?.name ?? p.base.bedtimePresetID
-          : null,
       flatAfterAlarm: p.base?.flatAfterAlarm ?? false,
     })),
     conflicts: state.profileConflicts ?? [],

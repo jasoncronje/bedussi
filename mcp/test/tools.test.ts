@@ -108,6 +108,34 @@ describe("reads", () => {
     ]);
   });
 
+  it("list_profiles follows the first enabled routine on each evening", async () => {
+    const profile = state.profiles[0]!;
+    const late = { id: "late", weekdays: [6], bedtime: { minutes: 30 } };
+    const disabled = { ...late, id: "disabled", isEnabled: false };
+    const routines = [
+      disabled,
+      { ...late, bedtimeLevel: -20, basePresetID: profile.base!.bedtimePresetID!.toLowerCase(), audio: { soundID: "ocean", minutes: 0 } },
+      { id: "early", weekdays: [6, 7], bedtime: { minutes: 1260 } },
+      { ...late, id: "overlap" },
+    ];
+    const profiles = [routines, [], [disabled], [{ ...late, weekdays: [] }], [late]].map((list) => ({ ...profile, routines: list }));
+    const { hub } = fakeHub(() => Response.json({ ...state, profiles }));
+    const { call } = await connect(() => hub);
+    const result = (await call("list_profiles")).value.profiles;
+    expect(result[0]).toMatchObject({
+      bedtime: null,
+      elevationAtBedtime: null,
+      routines: [
+        { evenings: ["fri"], bedtime: "00:30", nextMorning: true, bedtimeLevel: -20, elevationAtBedtime: "Sleep", audio: { sound: "Ocean", minutes: 0 } },
+        { evenings: ["sat"], bedtime: "21:00", nextMorning: false, bedtimeLevel: 0, elevationAtBedtime: null, audio: null },
+      ],
+    });
+    for (const off of result.slice(1, 4)) {
+      expect(off).toMatchObject({ routines: [], bedtime: null, elevationAtBedtime: null });
+    }
+    expect(result[4]).toMatchObject({ bedtime: "00:30", elevationAtBedtime: null });
+  });
+
   it("list_profiles, list_sounds, list_elevation_presets and get_health", async () => {
     const { hub } = fakeHub();
     const { call } = await connect(() => hub);
