@@ -1504,6 +1504,18 @@ impl Scheduler {
         let alarms_from = recovery.map_or(last, |c| c.min(last).max(now - RING_MS));
         self.wakes.prune(now);
         let mut out = std::mem::take(&mut self.pending).map(|pending| self.retry_effect(pending?, now));
+        // Replace even a failed warm-up with Off. A newer manual command
+        // already removed the watch, and run_watch clears it on Off.
+        for side in Side::BOTH {
+            let i = side_index(side);
+            if let Some(watch) = &self.watcher.sides[i]
+                && watch.until > now
+                && let Some(id) = &watch.standalone_profile
+                && self.owner(side).is_some_and(|p| p.id == *id && p.is_away)
+            {
+                out[i] = Some(Effect { side, level: None, seconds: 0 });
+            }
+        }
         let mut consumed_alarm = false;
         let mut changed = self.prune_early_starts(now);
         // Keep ended nights until even the longest fallback has elapsed.
@@ -1741,6 +1753,9 @@ impl Scheduler {
                         self.cool_fast_until[side_index(side)] = None;
                         let seconds = self.scheduled_seconds(Some(p), side, now).unwrap_or_else(|| {
                             let end = fire + i64::from(p.night.off_after_alarm_minutes) * MINUTE_MS;
+                            let mut watch = watch::Watch::new(Some(level), end, now);
+                            watch.standalone_profile = Some(p.id.clone());
+                            self.watcher.sides[side_index(side)] = Some(watch);
                             Self::warmup_seconds(end, now)
                         });
                         out[side_index(side)] = Some(Effect { side, level: Some(level), seconds });
@@ -2267,6 +2282,28 @@ pub(crate) mod tests {
         assert_eq!(frank.state().left.seconds_remaining, 1);
         frank.advance(1);
         assert_eq!(frank.state().left.seconds_remaining, 0);
+    }
+
+    #[test]
+    fn away_stops_only_active_standalone_heat_on_the_next_tick() {
+        for now in [at(8, 6, 41), at(8, 7, 30)] {
+            let mut s = scheduler(at(8, 6, 39));
+            let mut p = alex("both");
+            p.routines = Some(vec![]);
+            s.save_profile(p.clone(), LIMITS).unwrap();
+            assert_eq!(s.tick(at(8, 6, 40), LIMITS).0.len(), 2);
+            p.is_away = true;
+            s.save_profile(p, LIMITS).unwrap();
+            s.manual(Zone::Right);
+            let effects = s.tick(now, LIMITS).0;
+            if now < at(8, 7, 30) {
+                assert_eq!(effects, [off(Side::Left)]);
+            } else {
+                assert!(effects.is_empty());
+            }
+            assert!(s.watcher.sides.iter().all(Option::is_none));
+            assert!(s.tick(now + 1000, LIMITS).0.is_empty());
+        }
     }
 
     #[test]

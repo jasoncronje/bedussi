@@ -97,9 +97,11 @@ struct State {
     watch: Vec<SavedWatch>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SavedWatch {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    standalone_profile: Option<String>,
     right: bool,
     level: Option<i32>,
     until_ms: i64,
@@ -210,7 +212,15 @@ impl Scheduler {
                 .map(|e| SavedEffect { right: e.side == Side::Right, level: e.level, seconds: e.seconds })
                 .collect(),
             watch: (self.watcher.sides.iter().zip([false, true]))
-                .filter_map(|(w, right)| w.as_ref().map(|w| SavedWatch { right, level: w.level, until_ms: w.until }))
+                .filter_map(|(w, right)| {
+                    let w = w.as_ref()?;
+                    Some(SavedWatch {
+                        standalone_profile: w.standalone_profile.clone(),
+                        right,
+                        level: w.level,
+                        until_ms: w.until,
+                    })
+                })
                 .collect(),
         }
     }
@@ -333,7 +343,9 @@ impl Scheduler {
         for w in st.watch.iter().filter(|w| w.until_ms > now) {
             let s = side(w.right);
             log.push(format!("checks frank keeps {s:?} on{} until {}", w.level.map_or(String::new(), |l| format!(" at level {l}")), w.until_ms));
-            self.watcher.sides[side_index(s)] = Some(watch::Watch::new(w.level, w.until_ms, now));
+            let mut restored = watch::Watch::new(w.level, w.until_ms, now);
+            restored.standalone_profile.clone_from(&w.standalone_profile);
+            self.watcher.sides[side_index(s)] = Some(restored);
         }
 
         for s in Side::BOTH {
@@ -747,6 +759,55 @@ mod tests {
         assert!(step(&mut s, at(8, 6, 45)).is_empty());
         step(&mut s, at(8, 7, 0));
         assert_eq!(s.take_buzzes().len(), 2);
+    }
+
+    #[test]
+    fn away_replaces_only_the_standalone_owners_retry_after_restart() {
+        let (mut s, dir) = hub("rt-away-partner", "left", at(8, 6, 39));
+        let mut p = alex("left");
+        p.routines = Some(vec![]);
+        s.save_profile(p.clone(), LIMITS).unwrap();
+        let mut partner = p.clone();
+        partner.zone = Zone::Right;
+        partner.id = "B2".into();
+        partner.name = "Sam".into();
+        partner.alarms[0].id = "W2".into();
+        s.save_profile(partner, LIMITS).unwrap();
+        let heat = step(&mut s, at(8, 6, 40));
+        assert_eq!(heat.len(), 2);
+        s.failed(&heat);
+        s.save_runtime(at(8, 6, 40));
+        p.is_away = true;
+        s.save_profile(p, LIMITS).unwrap();
+
+        let mut s = restart(&dir, BOOT, at(8, 6, 41));
+        let off = Effect { side: Side::Left, level: None, seconds: 0 };
+        assert_eq!(step(&mut s, at(8, 6, 41)), [off, Effect { seconds: 49 * 60, ..heat[1] }]);
+        assert!(s.watcher.sides[0].is_none());
+        assert!(s.watcher.sides[1].is_some());
+        assert!(s.pending.iter().all(Option::is_none));
+        s.failed(&[off]);
+        assert_eq!(step(&mut s, at(8, 6, 42)), [off]);
+        assert!(step(&mut s, at(8, 7, 0)).is_empty());
+        assert_eq!(s.take_buzzes().iter().map(|b| b.side).collect::<Vec<_>>(), [Side::Right]);
+    }
+
+    #[test]
+    fn away_stops_standalone_heat_after_fire_until_the_timer_expires() {
+        let (mut s, dir) = hub("rt-away-fired", "both", at(8, 6, 39));
+        let mut p = alex("both");
+        p.routines = Some(vec![]);
+        s.save_profile(p.clone(), LIMITS).unwrap();
+        assert_eq!(step(&mut s, at(8, 6, 40)).len(), 2);
+        step(&mut s, at(8, 7, 0));
+        s.manual(Zone::Left);
+        step(&mut s, at(8, 7, 30) - 30_000);
+        let mut s = restart(&dir, BOOT, at(8, 7, 30) - 20_000);
+        p.is_away = true;
+        s.save_profile(p, LIMITS).unwrap();
+        assert_eq!(step(&mut s, at(8, 7, 30) - 10_000), [Effect { side: Side::Right, level: None, seconds: 0 }]);
+        assert!(s.watcher.sides.iter().all(Option::is_none));
+        assert!(step(&mut s, at(8, 7, 30)).is_empty());
     }
 
     #[test]
