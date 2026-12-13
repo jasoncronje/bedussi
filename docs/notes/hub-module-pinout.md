@@ -16,7 +16,11 @@ probing with the hub unplugged (see "Still to map").
   350), RAM, the eMMC (Kingston PJ3032, see [storage](storage.md)) and the
   MT7663BSN Wi-Fi + Bluetooth radio. Plugs into the green board through a
   card-edge connector that looks like a RAM slot. Linux, `frank`, Capybara
-  and `bedussi-hub` all run here.
+  and `bedussi-hub` all run here. The module is 67.6 mm wide (measured), the
+  standard SO-DIMM width. From a community replacement board's render: about
+  100 contacts per side at 0.6 mm, with the key notch about 16 mm from the
+  left edge. That reads as a 200-pin DDR2 SO-DIMM edge, the same as the
+  Pod 3's Variscite VAR-SOM. Not yet confirmed by counting the fingers.
 - **Green control board** (Control Board REV-11): the two STM32s, pumps,
   heaters, power, and the J7 serial console pads.
 
