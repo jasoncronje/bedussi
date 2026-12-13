@@ -52,7 +52,7 @@ Seen on our Pod 4 hub (photos, 2026-12-08). This contradicts the Pod 3 list abov
 
 ![J7 close-up with pins 1, 6 and 8 numbered](media/pod4/annotated/D2-j10-j7-footprints-annotated-crop.jpg)
 
-Verified on this Pod 4 (2026-12-08): there is an A/B root layout (`current_slot=a`, `rootfs_a` is `mmcblk0p5`), and `btmon` and `hcidump` are installed. Still unverified: the exact SoC, which sits under a shield.
+Verified on this Pod 4 (2026-12-08): there is an A/B root layout (`current_slot=a`, `rootfs_a` is `mmcblk0p5`), and `btmon` and `hcidump` are installed. The SoC is a MediaTek MT8365 (i350) on a plug-in compute module (device tree, 2026-12-13); pin map in [notes/hub-module-pinout.md](notes/hub-module-pinout.md).
 
 ## 4. Root method
 

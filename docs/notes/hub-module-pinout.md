@@ -1,0 +1,78 @@
+# Hub compute module: what each SoC pin does
+
+Read from our rooted Pod 4 hub on 2026-12-13, without touching the bed: the
+live device tree (`/sys/firmware/fdt`), the kernel's pin-mux table
+(`/sys/kernel/debug/pinctrl/1000b000.pinctrl`), `/proc/tty/driver/serial`,
+the baud rates each UART is set to, and which device files each process
+holds open. Raw dumps are in `captures/2026-12-13/pinout/` (git-ignored).
+
+This maps **SoC pin → function**. It does not map SoC pin → gold finger on
+the module's card edge; that still needs the module's docs or continuity
+probing with the hub unplugged (see "Still to map").
+
+## The two boards
+
+- **Blue compute module** ("i350 SOM"): MediaTek MT8365 (i350, now Genio
+  350), RAM, the eMMC (Kingston PJ3032, see [storage](storage.md)) and the
+  MT7663BSN Wi-Fi + Bluetooth radio. Plugs into the green board through a
+  card-edge connector that looks like a RAM slot. Linux, `frank`, Capybara
+  and `bedussi-hub` all run here.
+- **Green control board** (Control Board REV-11): the two STM32s, pumps,
+  heaters, power, and the J7 serial console pads.
+
+The device tree says `compatible = "mediatek,mt8365-pumpkin"`, model
+"MT8365 Pumpkin": MediaTek's i350 reference design, so the module is likely
+close to the public i350 / Genio 350 EVK.
+
+## Pins in use
+
+Pin numbers are the MT8365's own GPIO numbers (`pinmux` value `>> 8`).
+
+| Pins | Function | Goes to | Used by |
+|---|---|---|---|
+| 35, 36 | UART0 RX/TX | J7 serial console | kernel console |
+| 37, 38 | UART1 RX/TX (`ttyS1`), **38400 baud** | **Thermal STM32** (pumps, heaters, vibration) | `frank` |
+| 39, 40 | UART2 RX/TX (`ttyS2`), **921600 baud** | **Sensor STM32** (piezo, presence, bed temp) | `frank` |
+| 57, 58 | I2C0 SDA/SCL | unknown | nothing bound |
+| 59, 60 | I2C1 SDA/SCL | unknown device(s) | **Capybara** holds `/dev/i2c-1` open |
+| 61, 62 | I2C2 SDA/SCL | unknown | nothing bound |
+| 63, 64 | I2C3 SDA/SCL | unknown | nothing bound |
+| 88 | GPIO `sens_pwr` | sensor board power | `ctrl-gpio` group, driven from user space when needed |
+| 89, 90, 91 | GPIO `boot0`, `nrst`, `eewp` | STM32 BOOT0, STM32 reset, an EEPROM's write protect | `ctrl-gpio` group; how STM32 firmware gets flashed |
+| 87 | GPIO, active low | Pairing button | `gpio-keys` |
+| 22, 23, 24 | Keypad row 0, row 1, column 0 | two buttons (keymap: volume down, volume up) | `mtk-kpd` |
+| 25 | GPIO (gpio-381) | USB OTG VBUS switch | regulator |
+| 80–86 | MSDC2 (SDIO) | MT7663 Wi-Fi + BT, on the module | `wlan0`, `hci0` |
+| 74, 126 | GPIO | MT7663 reset / enable | mmc2 |
+| 93–104 | MSDC0, 8-bit | eMMC, on the module | `mmcblk0` |
+
+Also enabled: USB (OTG, peripheral by default; `usb0` is a USB gadget network
+interface), the AUXADC at `0x11001000`, two PWM controllers, and the MT6357
+PMIC's power and home keys. There is **no sound card**: the hub plays no
+audio itself.
+
+## What this settles
+
+- **Which STM32 is on which UART:** `ttyS1` at 38400 is the thermal board
+  (the same rate as the Pod 3's thermal board) and `ttyS2` at 921600 is the
+  sensor board. The sensor link has moved about 1.5 GB since boot against
+  about 9 MB on the thermal link.
+- **Replacing `frank` needs more than two UARTs:** a replacement board also
+  has to drive BOOT0, NRST, sensor power and the EEPROM write protect, and
+  probably whatever sits on I2C1.
+- **The SoC** is the MT8365 (device tree, verified), closing the open
+  question in [RESEARCH §3](../RESEARCH.md).
+
+## Still to map
+
+1. **SoC pin → card-edge finger.** Look for the module vendor's pinout
+   (Genio 350 SOM docs). Failing that, use a meter in continuity mode with
+   the hub unplugged, from each finger to test points and parts on the green
+   board.
+2. **What's on I2C1.** Scanning it while Capybara runs could upset it.
+   Instead, read Capybara's traffic or the addresses in its code, or scan with
+   Capybara stopped.
+3. **I2C0, I2C2, I2C3:** enabled but unused by any driver or process seen.
+4. **Power:** which fingers carry the supply rails, and at what voltage.
+5. **J10** on the green board (10 pads, purpose unknown) is likely the STM32
+   SWD header.
