@@ -213,16 +213,19 @@ impl Profile {
         self.nap_ends_at.map(|ms| ms as i64)
     }
 
-    fn next_alarm(&self, after: i64, tz: &TimeZone) -> Option<i64> {
-        self.alarms.iter().filter_map(|a| a.next_fire(after, tz)).min()
+    /// The first alarm that ends this night and the resulting shutoff time.
+    fn night_alarm(&self, bedtime: i64, tz: &TimeZone) -> Option<(i64, i64)> {
+        let fire = self.alarms.iter().filter_map(|a| a.next_fire(bedtime, tz)).min()?;
+        let end = fire + i64::from(self.night.off_after_alarm_minutes) * MINUTE_MS;
+        (fire < bedtime + ALARM_WINDOW_MS).then_some((fire, end))
     }
 
     /// Where the night running at `now` counts its phases from (bedtime, or
     /// an early start, `night_start`), and its end. A night runs from the
     /// lead-in before bedtime (or the early start) until a while after the
     /// morning's alarm, or for `fallback_minutes` when no alarm ends it.
-    fn night_at(&self, now: i64, tz: &TimeZone, early: Option<&night_start::EarlyStart>) -> Option<(i64, i64)> {
-        self.running_night(now, tz, early).map(|(origin, end, _)| (origin, end))
+    fn night_at(&self, now: i64, tz: &TimeZone, stored: &Stored) -> Option<(i64, i64)> {
+        self.running_night(now, tz, stored).map(|(origin, end, _)| (origin, end))
     }
 
     /// `night_at`, with the routine that set the night. When two nights
@@ -231,20 +234,19 @@ impl Profile {
         &self,
         now: i64,
         tz: &TimeZone,
-        early: Option<&night_start::EarlyStart>,
+        stored: &Stored,
     ) -> Option<(i64, i64, &Routine)> {
+        let early = night_start::early_for(&stored.night_start, self);
         let mut running = None;
         for night in self.nights_near(now, tz) {
             let bedtime = night.bedtime;
             let early = early.filter(|e| e.bedtime_ms == bedtime).map(|e| e.start_ms);
             let lead_in = bedtime - i64::from(self.night.lead_minutes) * MINUTE_MS;
             let start = early.map_or(lead_in, |e| e.min(lead_in));
-            let mut end = bedtime + i64::from(self.night.fallback_minutes) * MINUTE_MS;
-            if let Some(alarm) = self.next_alarm(bedtime, tz)
-                && alarm < bedtime + ALARM_WINDOW_MS
-            {
-                end = alarm + i64::from(self.night.off_after_alarm_minutes) * MINUTE_MS;
-            }
+            let end = stored
+                .saved_end(self, bedtime)
+                .or_else(|| self.night_alarm(bedtime, tz).map(|(_, end)| end))
+                .unwrap_or_else(|| bedtime + i64::from(self.night.fallback_minutes) * MINUTE_MS);
             if now >= start && now < end {
                 running = Some((early.unwrap_or(bedtime), end, night.routine));
             }
@@ -258,12 +260,11 @@ impl Profile {
         &self,
         now: i64,
         tz: &TimeZone,
-        early: Option<&night_start::EarlyStart>,
-        follow: &[follow_sleep::SleepNight],
+        stored: &Stored,
     ) -> Option<(Phase, i32)> {
-        let (origin, _, routine) = self.running_night(now, tz, early)?;
+        let (origin, _, routine) = self.running_night(now, tz, stored)?;
         let clock = self.night.phase((now - origin).div_euclid(MINUTE_MS));
-        let phase = follow_sleep::phase(follow, self, origin, clock);
+        let phase = follow_sleep::phase(&stored.follow_sleep, self, origin, clock);
         let level = if phase == Phase::Bedtime { self.bedtime_level(Some(routine)) } else { self.night.level(phase) };
         Some((phase, level))
     }
@@ -553,6 +554,14 @@ struct Ringing {
     next_ms: i64,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NightEnd {
+    profile_id: String,
+    bedtime_ms: i64,
+    end_ms: i64,
+}
+
 /// What survives a restart: the profiles, the time zone, tap actions and
 /// the Base's presets.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -572,9 +581,36 @@ pub struct Stored {
     /// Night start's mode and the early starts it made.
     #[serde(default)]
     pub night_start: night_start::Stored,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    night_ends: Vec<NightEnd>,
     /// The nights of profiles that follow sleep (`follow_sleep`).
     #[serde(default)]
     pub follow_sleep: Vec<follow_sleep::SleepNight>,
+}
+
+impl Stored {
+    fn saved_end(&self, profile: &Profile, bedtime: i64) -> Option<i64> {
+        self.night_ends.iter()
+            .find(|e| e.profile_id == profile.id && e.bedtime_ms == bedtime)
+            .map(|e| e.end_ms)
+    }
+
+    /// Save the end with the disabled alarm, even when the delay is zero.
+    /// A later alarm must not extend a night that the first one already ended.
+    fn consume_once(&mut self, pi: usize, ai: usize, fire: i64, tz: &TimeZone) {
+        let p = &self.profiles[pi];
+        for night in p.nights_near(fire, tz) {
+            let bedtime_ms = night.bedtime;
+            if bedtime_ms < fire
+                && self.saved_end(p, bedtime_ms).is_none()
+                && let Some((first, end_ms)) = p.night_alarm(bedtime_ms, tz)
+                && first == fire
+            {
+                self.night_ends.push(NightEnd { profile_id: p.id.clone(), bedtime_ms, end_ms });
+            }
+        }
+        self.profiles[pi].alarms[ai].is_enabled = false;
+    }
 }
 
 impl Default for Stored {
@@ -586,6 +622,7 @@ impl Default for Stored {
             prime: prime::Stored::default(),
             presets: presets::built_in(),
             night_start: night_start::Stored::default(),
+            night_ends: Vec::new(),
             follow_sleep: Vec::new(),
         }
     }
@@ -830,7 +867,7 @@ impl Scheduler {
             .or_else(|| self.owner(side))
             .map_or(0, |p| {
                 let Some(tz) = &self.tz else { return p.night.bedtime_level };
-                let routine = match p.running_night(now, tz, self.early(p)) {
+                let routine = match p.running_night(now, tz, &self.stored) {
                     Some((_, _, r)) => Some(r),
                     None => p.next_bedtime(now, tz).and_then(|b| p.routine_for(b, tz)),
                 };
@@ -850,7 +887,7 @@ impl Scheduler {
         let mut end = self.cool_fast_until[side_index(side)];
         if let Some(p) = profile {
             if let Some(tz) = &self.tz
-                && let Some((_, night_end)) = p.night_at(now, tz, self.early(p))
+                && let Some((_, night_end)) = p.night_at(now, tz, &self.stored)
             {
                 end = end.max(Some(night_end));
             }
@@ -940,6 +977,7 @@ impl Scheduler {
         let i = self.index(id).ok_or("no such profile")?;
         let p = self.stored.profiles.remove(i);
         self.applied.remove(&p.id);
+        self.stored.night_ends.retain(|e| e.profile_id != p.id);
         self.wakes.profile_changed(&p, None, &mut self.snoozes);
         self.book.invalidate();
         for &side in p.zone.sides() {
@@ -1368,11 +1406,10 @@ impl Scheduler {
             } else if p.nap_end().is_some_and(|e| now < e) {
                 Stage::Nap
             } else {
-                let early = self.early(p);
-                if progress.holds_night(p, now, tz, early) {
+                if progress.holds_night(p, now, tz, &self.stored) {
                     return None;
                 }
-                match p.target(now, tz, early, &self.stored.follow_sleep)?.0 {
+                match p.target(now, tz, &self.stored)?.0 {
                     Phase::Bedtime => Stage::Bedtime,
                     Phase::Night => Stage::Night,
                     Phase::Dawn => Stage::Dawn,
@@ -1469,6 +1506,10 @@ impl Scheduler {
         let mut out = std::mem::take(&mut self.pending).map(|pending| self.retry_effect(pending?, now));
         let mut consumed_alarm = false;
         let mut changed = self.prune_early_starts(now);
+        // Keep ended nights until even the longest fallback has elapsed.
+        let before = self.stored.night_ends.len();
+        self.stored.night_ends.retain(|e| e.bedtime_ms > now - 24 * 60 * MINUTE_MS);
+        changed |= before != self.stored.night_ends.len();
         if let Some(tz) = self.tz.clone() {
             self.run_cool_fast(now, &tz, &mut out, &mut changed);
             changed |= self.run_follow_sleep(now, &tz);
@@ -1588,7 +1629,7 @@ impl Scheduler {
             let owner = self.owner(side);
             if let Some(p) = owner {
                 let id = p.id.clone();
-                let off = p.is_away || p.target(now, tz, night_start::early_for(&self.stored.night_start, p), &self.stored.follow_sleep).is_none();
+                let off = p.is_away || p.target(now, tz, &self.stored).is_none();
                 self.applied.remove(&id);
                 if !off {
                     continue;
@@ -1600,8 +1641,7 @@ impl Scheduler {
 
     fn run_nights(&mut self, now: i64, tz: &TimeZone, limits: (i32, i32), out: &mut [Option<Effect>; 2]) {
         for p in self.stored.profiles.iter().filter(|p| !p.is_paused) {
-            let early = night_start::early_for(&self.stored.night_start, p);
-            let wanted = if p.is_away { None } else { p.target(now, tz, early, &self.stored.follow_sleep).map(|t| t.1) };
+            let wanted = if p.is_away { None } else { p.target(now, tz, &self.stored).map(|t| t.1) };
             let before = self.applied.get(&p.id).copied();
             if wanted == before {
                 continue;
@@ -1614,7 +1654,7 @@ impl Scheduler {
                 if self.cool_fast_until[side_index(side)].is_some() {
                     continue;
                 }
-                if wanted.is_some() && self.wakes.side(side).holds_night(p, now, tz, early) {
+                if wanted.is_some() && self.wakes.side(side).holds_night(p, now, tz, &self.stored) {
                     continue;
                 }
                 let effect = match wanted {
@@ -1684,7 +1724,7 @@ impl Scheduler {
                         progress.warmed.remove(&alarm.id);
                     }
                     if alarm.weekdays.is_empty() {
-                        self.stored.profiles[pi].alarms[ai].is_enabled = false;
+                        self.stored.consume_once(pi, ai, fire, tz);
                         changed = true;
                     }
                 } else if alarm.thermal_wake_minutes > 0
@@ -1713,18 +1753,19 @@ impl Scheduler {
 
     fn run_naps(&mut self, now: i64, tz: &TimeZone, out: &mut [Option<Effect>; 2]) -> bool {
         let mut changed = false;
-        for p in &mut self.stored.profiles {
+        for pi in 0..self.stored.profiles.len() {
+            let p = &self.stored.profiles[pi];
             if p.nap_end().is_none_or(|e| now < e) {
                 continue;
             }
-            p.nap_ends_at = None;
             changed = true;
             eprintln!("bedussi-hub: nap of {:?} ended", p.name);
-            if !p.is_paused && p.target(now, tz, night_start::early_for(&self.stored.night_start, p), &self.stored.follow_sleep).is_none() {
+            if !p.is_paused && p.target(now, tz, &self.stored).is_none() {
                 for &side in p.zone.sides() {
                     out[side_index(side)] = Some(Effect { side, level: None, seconds: 0 });
                 }
             }
+            self.stored.profiles[pi].nap_ends_at = None;
         }
         changed
     }
@@ -2080,6 +2121,71 @@ pub(crate) mod tests {
         let (_, changed) = s.tick(at(8, 7, 0), LIMITS);
         assert!(changed);
         assert!(!s.stored.profiles[0].alarms[0].is_enabled);
+    }
+
+    fn once_at_eight_thirty() -> Profile {
+        let mut p = alex("left");
+        p.alarms[0].weekdays.clear();
+        p.alarms[0].time.minutes = 510;
+        p.alarms[0].thermal_wake_minutes = 0;
+        p
+    }
+
+    #[test]
+    fn a_one_time_alarm_keeps_its_end_across_restarts_and_only_for_that_night() {
+        let dir = files::test_dir("once-end");
+        let mut s = Scheduler::load(&dir, at(8, 8, 28)).unwrap();
+        s.set_time_zone(TZ).unwrap();
+        s.save_profile(once_at_eight_thirty(), LIMITS).unwrap();
+        assert_eq!(s.tick(at(8, 8, 29), LIMITS).0, [on(Side::Left, 0, 31 * 60)]);
+        assert!(run(&mut s, at(8, 8, 30), at(8, 8, 40)).is_empty());
+
+        let mut s = Scheduler::load(&dir, at(8, 8, 45)).unwrap();
+        assert_eq!(s.tick(at(8, 8, 45), LIMITS).0, [on(Side::Left, 0, 15 * 60)]);
+        assert_eq!(run(&mut s, at(8, 8, 46), at(8, 9, 1)), [(at(8, 9, 0), off(Side::Left))]);
+        assert_eq!(s.tick(at(9, 7, 59), LIMITS).0, [on(Side::Left, 0, 60)]);
+        assert_eq!(s.tick(at(9, 8, 0), LIMITS).0, [off(Side::Left)]);
+    }
+
+    #[test]
+    fn a_later_fallback_cannot_restart_or_extend_a_one_time_night() {
+        for delay in [0, 30] {
+            let mut s = scheduler(at(8, 8, 28));
+            let mut p = once_at_eight_thirty();
+            p.night.fallback_minutes = 720;
+            p.night.off_after_alarm_minutes = delay;
+            s.save_profile(p, LIMITS).unwrap();
+            s.tick(at(8, 8, 29), LIMITS);
+            let end = at(8, 8, 30) + i64::from(delay) * MINUTE_MS;
+            assert_eq!(run(&mut s, at(8, 8, 30), at(8, 10, 1)), [(end, off(Side::Left))]);
+        }
+    }
+
+    #[test]
+    fn a_second_one_time_alarm_does_not_move_the_first_shutoff() {
+        let mut s = scheduler(at(8, 8, 29));
+        let mut p = once_at_eight_thirty();
+        let mut second = p.alarms[0].clone();
+        second.id = "W2".into();
+        second.time.minutes = 525;
+        p.alarms.push(second);
+        s.save_profile(p, LIMITS).unwrap();
+        s.tick(at(8, 8, 30), LIMITS);
+        assert_eq!(s.next_alarms(at(8, 8, 31))[0], Some(at(8, 8, 45)));
+        assert_eq!(run(&mut s, at(8, 8, 31), at(8, 9, 15)), [(at(8, 9, 0), off(Side::Left))]);
+    }
+
+    #[test]
+    fn manual_off_during_the_one_time_delay_holds_through_dawn() {
+        let mut s = scheduler(at(8, 8, 29));
+        let mut p = once_at_eight_thirty();
+        p.night.dawn_after_minutes = 645; // 08:45
+        s.save_profile(p, LIMITS).unwrap();
+        s.tick(at(8, 8, 30), LIMITS);
+        s.turned_off(Zone::Left, at(8, 8, 35));
+        assert!(run(&mut s, at(8, 8, 36), at(8, 8, 59)).is_empty());
+        s.tick(at(8, 9, 0), LIMITS);
+        assert_eq!(s.tick(at(8, 22, 0), LIMITS).0, [on(Side::Left, 0, 10 * 3600)]);
     }
 
     #[test]
@@ -2848,7 +2954,7 @@ pub(crate) mod tests {
         let sunday = TimeOfDay { minutes: 1320 }.on(civil::date(2026, 11, 1), &tz).unwrap();
         assert_eq!(sunday - saturday, 25 * 60 * MINUTE_MS);
         // Sunday night ends 30 minutes after Monday's 07:00 alarm, local time.
-        let (bedtime, end) = p.night_at(sunday + MINUTE_MS, &tz, None).unwrap();
+        let (bedtime, end) = p.night_at(sunday + MINUTE_MS, &tz, &Stored::default()).unwrap();
         assert_eq!(bedtime, sunday);
         assert_eq!(end - bedtime, (9 * 60 + 30) * MINUTE_MS);
     }

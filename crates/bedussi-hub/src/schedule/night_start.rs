@@ -75,10 +75,6 @@ pub fn early_for<'a>(stored: &'a Stored, p: &Profile) -> Option<&'a EarlyStart> 
 const KEEP_MS: i64 = 24 * 60 * MINUTE_MS;
 
 impl Scheduler {
-    pub(super) fn early(&self, p: &Profile) -> Option<&EarlyStart> {
-        early_for(&self.stored.night_start, p)
-    }
-
     /// Switches night start between shadow and on. Back to shadow ends any
     /// early start as a cancel does: the side stays as it is until the
     /// clock's night.

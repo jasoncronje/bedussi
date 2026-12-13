@@ -36,7 +36,7 @@ use frank_proto::Side;
 use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 
-use super::night_start::{self, Seen};
+use super::night_start::Seen;
 use super::{MINUTE_MS, Phase, Profile, Scheduler, side_index};
 
 /// A verdict older than this counts as silence.
@@ -252,8 +252,7 @@ impl Scheduler {
         let mut changed = self.stored.follow_sleep.len() != before;
         let verdicts = self.sleep_verdicts(now);
         for p in self.stored.profiles.iter().filter(|p| p.is_running()) {
-            let early = night_start::early_for(&self.stored.night_start, p);
-            let Some((origin, _)) = p.night_at(now, tz, early) else { continue };
+            let Some((origin, _)) = p.night_at(now, tz, &self.stored) else { continue };
             // One sleeper may lie on either of the profile's sides.
             let mine = p.zone.sides().iter().filter_map(|&s| verdicts[side_index(s)]);
             let verdict = mine.clone().find(|v| v.state == SleepState::Asleep).or_else(|| mine.clone().next());

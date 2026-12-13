@@ -33,7 +33,7 @@ use std::path::Path;
 use frank_proto::Side;
 use serde::{Deserialize, Serialize};
 
-use super::{Buzz, Effect, PREVIEW, RING_MS, Ring, Ringing, Scheduler, night_start, side_index, watch};
+use super::{Buzz, Effect, PREVIEW, RING_MS, Ring, Ringing, Scheduler, side_index, watch};
 use crate::files;
 
 pub const FILE: &str = "schedule-runtime.json";
@@ -270,7 +270,7 @@ impl Scheduler {
         self.book.catch_up_from = saved.last_tick_ms;
         self.wakes = st.wakes;
         if let Some(tz) = &self.tz
-            && self.wakes.finish_consumed(&mut self.stored.profiles, tz)
+            && self.wakes.finish_consumed(&mut self.stored, tz)
             && let Err(e) = self.save()
         {
             eprintln!("bedussi-hub: {e}");
@@ -311,8 +311,7 @@ impl Scheduler {
             let tz = self.tz.clone();
             for (id, level) in st.applied {
                 let Some(p) = self.stored.profiles.iter().find(|p| p.id == id) else { continue };
-                let early = night_start::early_for(&self.stored.night_start, p);
-                let night = |t: i64| tz.as_ref().and_then(|tz| p.night_at(t, tz, early));
+                let night = |t: i64| tz.as_ref().and_then(|tz| p.night_at(t, tz, &self.stored));
                 if night(saved.saved_at_ms).is_some() && night(saved.saved_at_ms) == night(now) {
                     log.push(format!("{:?} keeps level {level} (same night)", p.name));
                     self.applied.insert(id, level);
@@ -462,7 +461,9 @@ mod tests {
         step(&mut s, at(8, 7, 1));
         assert_eq!(s.take_buzzes().len(), 1);
         assert_eq!(s.next_alarms(at(8, 7, 1)), [None, None]);
-        assert!(!Scheduler::load(&dir, at(8, 7, 1)).unwrap().view().profiles[0].alarms[0].is_enabled);
+        let recovered = Scheduler::load(&dir, at(8, 7, 1)).unwrap();
+        assert!(!recovered.view().profiles[0].alarms[0].is_enabled);
+        assert_eq!(recovered.scheduled_seconds(recovered.owner(Side::Left), Side::Left, at(8, 7, 1)), Some(29 * 60));
         let mut p = s.view().profiles.remove(0);
         p.alarms[0].is_enabled = true;
         s.save_profile(p, LIMITS).unwrap();

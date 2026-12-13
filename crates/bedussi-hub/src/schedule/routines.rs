@@ -221,10 +221,10 @@ mod tests {
         let p = s.stored.profiles[0].clone();
         let tz = tz();
         // Saturday 00:40: Bedtime at the routine's -40.
-        assert_eq!(p.target(at(12, 0, 40), &tz, None, &[]), Some((Phase::Bedtime, -40)));
+        assert_eq!(p.target(at(12, 0, 40), &tz, &s.stored), Some((Phase::Bedtime, -40)));
         // Night keeps the profile's level.
-        assert_eq!(p.target(at(12, 2, 0), &tz, None, &[]), Some((Phase::Night, -20)));
-        assert_eq!(p.target(at(10, 22, 10), &tz, None, &[]), None);
+        assert_eq!(p.target(at(12, 2, 0), &tz, &s.stored), Some((Phase::Night, -20)));
+        assert_eq!(p.target(at(10, 22, 10), &tz, &s.stored), None);
     }
 
     #[test]

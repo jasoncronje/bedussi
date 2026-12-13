@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use super::{Alarm, BUZZ_SECONDS, Buzz, MINUTE_MS, Profile, RING_MS, Ring, Scheduler, night_start, side_index};
+use super::{Alarm, BUZZ_SECONDS, Buzz, MINUTE_MS, Profile, RING_MS, Ring, Scheduler, Stored, night_start, side_index};
 use crate::control::Zone;
 use frank_proto::Side;
 use jiff::tz::TimeZone;
@@ -38,8 +38,9 @@ pub(super) struct SideProgress {
 }
 
 impl Profile {
-    fn scheduled_night(&self, now: i64, tz: &TimeZone, early: Option<&night_start::EarlyStart>) -> Option<(i64, i64)> {
-        let (origin, end) = self.night_at(now, tz, early)?;
+    fn scheduled_night(&self, now: i64, tz: &TimeZone, stored: &Stored) -> Option<(i64, i64)> {
+        let (origin, end) = self.night_at(now, tz, stored)?;
+        let early = night_start::early_for(&stored.night_start, self);
         let bedtime = early.filter(|e| e.start_ms == origin).map_or(origin, |e| e.bedtime_ms);
         Some((bedtime, end))
     }
@@ -78,10 +79,10 @@ impl SideProgress {
         p: &Profile,
         now: i64,
         tz: &TimeZone,
-        early: Option<&night_start::EarlyStart>,
+        stored: &Stored,
     ) -> bool {
         self.off_night.is_some()
-            && p.scheduled_night(now, tz, early)
+            && p.scheduled_night(now, tz, stored)
                 .is_some_and(|(bedtime, _)| self.holds(p, bedtime))
     }
 }
@@ -111,17 +112,17 @@ impl Progress {
 
     /// A crash can fall between recording a wake and disabling the
     /// one-time alarm in schedule.json. Finish the interrupted write.
-    pub(super) fn finish_consumed(&self, profiles: &mut [Profile], tz: &TimeZone) -> bool {
+    pub(super) fn finish_consumed(&self, stored: &mut Stored, tz: &TimeZone) -> bool {
         let mut changed = false;
         for wake in self.handled.iter().filter(|w| w.once) {
-            let Some(p) = profiles.iter_mut().find(|p| p.id == wake.profile_id) else {
+            let Some(pi) = stored.profiles.iter().position(|p| p.id == wake.profile_id) else {
                 continue;
             };
-            if let Some(a) = p.alarms.iter_mut().find(|a| a.id == wake.alarm_id)
-                && a.weekdays.is_empty()
-                && a.next_fire(wake.fire.saturating_sub(1), tz) == Some(wake.fire)
-            {
-                a.is_enabled = false;
+            let p = &stored.profiles[pi];
+            let Some(ai) = p.alarms.iter().position(|a| a.id == wake.alarm_id) else { continue };
+            let alarm = &p.alarms[ai];
+            if alarm.weekdays.is_empty() && alarm.next_fire(wake.fire.saturating_sub(1), tz) == Some(wake.fire) {
+                stored.consume_once(pi, ai, wake.fire, tz);
                 changed = true;
             }
         }
@@ -211,7 +212,7 @@ impl Scheduler {
         let Some(p) = self.owner(side).filter(|p| p.is_running()) else {
             return progress;
         };
-        let night = p.scheduled_night(now, tz, self.early(p));
+        let night = p.scheduled_night(now, tz, &self.stored);
         progress.off_night = night.map(|(bedtime, _)| (p.id.clone(), bedtime));
 
         // Outside a routine, keep the previous half-day rule for alarms
