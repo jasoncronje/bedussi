@@ -1136,11 +1136,9 @@ pub fn command(app: &App, body: &[u8]) -> Reply {
     let limits = app.shared.limits();
     // Profile edits can cancel snoozes. Serialize them with the tick that
     // writes runtime state, just like a manual alarm command.
-    let edit = matches!(
-        cmd,
-        Cmd::SaveProfile { .. } | Cmd::DeleteProfile { .. } | Cmd::SetTimeZone { .. } | Cmd::CancelNap { .. }
-    )
-    .then(|| app.shared.dispatch());
+    let profile_edit = matches!(cmd, Cmd::SaveProfile { .. } | Cmd::ClaimProfile { .. } | Cmd::DeleteProfile { .. });
+    let edit = (profile_edit || matches!(cmd, Cmd::SetTimeZone { .. } | Cmd::CancelNap { .. }))
+        .then(|| app.shared.dispatch());
     let now = crate::now_ms_i64();
 
     // Schedule changes are stored in either mode; the hub runs them once it
@@ -1148,7 +1146,7 @@ pub fn command(app: &App, body: &[u8]) -> Reply {
     let stored = {
         let mut schedule = lock(&app.schedule);
         // Compare and save under the same lock, even for commands from MQTT.
-        if let Cmd::SaveProfile { profile } = &mut cmd {
+        if let Cmd::SaveProfile { profile } | Cmd::ClaimProfile { profile, .. } = &mut cmd {
             let revision = profile.extra.remove("revision");
             let expected = match &revision {
                 Some(serde_json::Value::String(s)) => Some(s.as_str()),
@@ -1156,11 +1154,22 @@ pub fn command(app: &App, body: &[u8]) -> Reply {
                 _ => return err(400, "The profile revision must be a string."),
             };
             if !schedule.matches_revision(&profile.id, expected) {
+                if expected.is_none() {
+                    return err(409, "Open this profile in an updated app before saving.");
+                }
                 return err(409, "This profile changed. Reopen it and try again.");
             }
         }
+        if let Cmd::ClaimProfile { conflicts, .. } = &cmd
+            && conflicts.iter().any(|owner| !schedule.matches_revision(&owner.id, Some(&owner.revision)))
+        {
+            return err(409, crate::schedule::OWNERS_CHANGED);
+        }
         let result = match &cmd {
             Cmd::SaveProfile { profile } => Some(schedule.save_profile((**profile).clone(), limits)),
+            Cmd::ClaimProfile { profile, conflicts } => {
+                Some(schedule.claim_profile((**profile).clone(), conflicts, limits))
+            }
             Cmd::DeleteProfile { id } => Some(schedule.delete_profile(id)),
             Cmd::SavePreset { preset } => Some(schedule.save_preset((**preset).clone())),
             Cmd::DeletePreset { id } => Some(schedule.delete_preset(id)),
@@ -1174,7 +1183,7 @@ pub fn command(app: &App, body: &[u8]) -> Reply {
         if edit.is_some() && app.control.is_some() && matches!(result, Some(Ok(()))) {
             schedule.save_runtime(now);
         }
-        if result.is_some() {
+        if result.as_ref().is_some_and(|outcome| outcome.is_ok() || !profile_edit) {
             publish(&app.shared, &schedule);
         }
         if let (Cmd::SetTimeZone { time_zone }, Some(Ok(()))) = (&cmd, &result) {
@@ -1189,7 +1198,9 @@ pub fn command(app: &App, body: &[u8]) -> Reply {
                 ok(&json!({"ok": true}))
             }
             Err(e) if e == "no such profile" || e == "no such preset" => err(404, &e),
-            Err(e) if e.contains(crate::schedule::CONFLICT) || e.starts_with(crate::schedule::NAME_TAKEN) => err(409, &e),
+            Err(e) if e.contains(crate::schedule::CONFLICT)
+                || e == crate::schedule::OWNERS_CHANGED
+                || e.starts_with(crate::schedule::NAME_TAKEN) => err(409, &e),
             Err(e) => err(400, &e),
         };
     }
@@ -1345,6 +1356,7 @@ pub fn command(app: &App, body: &[u8]) -> Reply {
 fn describe(cmd: &Cmd) -> String {
     match cmd {
         Cmd::SaveProfile { profile } => format!("saved profile {:?}", profile.name),
+        Cmd::ClaimProfile { profile, .. } => format!("activated profile {:?}", profile.name),
         Cmd::DeleteProfile { id } => format!("deleted profile {id}"),
         Cmd::SavePreset { preset } => format!("saved Base preset {:?}", preset.name),
         Cmd::DeletePreset { id } => format!("deleted Base preset {id}"),
@@ -2018,6 +2030,34 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn failed_alarm_removal_keeps_the_same_revision_live_and_on_disk() {
+        let a = app(None);
+        let token = paired(&a);
+        let state = || call(&a, "GET", "/v1/state", Some(&token), "").1["profiles"][0].clone();
+        let save = |profile: &serde_json::Value| {
+            let body = json!({"type":"saveProfile","profile":profile});
+            call(&a, "POST", "/v1/commands", Some(&token), &body.to_string())
+        };
+        assert_eq!(save(&json!(crate::schedule::tests::alex("left"))).0, 200);
+        let saved = state();
+        let mut draft = saved.clone();
+        draft["alarms"] = json!([]);
+        let tmp = a.dir.join("schedule.tmp");
+        std::fs::create_dir(&tmp).unwrap();
+        let (status, error) = save(&draft);
+        assert_eq!(status, 400);
+        assert!(error["error"].as_str().unwrap().starts_with("saving the schedule:"));
+        assert_eq!(state(), saved);
+        assert_eq!(lock(&a.schedule).view().profiles[0].alarms.len(), 1);
+        *lock(&a.schedule) = Scheduler::load(&a.dir, crate::now_ms_i64()).unwrap();
+        publish(&a.shared, &lock(&a.schedule));
+        assert_eq!(state(), saved);
+        std::fs::remove_dir(tmp).unwrap();
+        assert_eq!(save(&draft).0, 200);
+        assert_eq!(state()["alarms"], json!([]));
+    }
+
+    #[test]
     fn a_consumed_alarm_invalidates_an_open_profile_editor() {
         let a = app(None);
         let mut s = lock(&a.schedule);
@@ -2036,6 +2076,61 @@ pub(crate) mod tests {
         let body = json!({"type":"saveProfile","profile":draft});
         assert_eq!(json_of(command(&a, &serde_json::to_vec(&body).unwrap())).0, 409);
         assert!(!lock(&a.schedule).view().profiles[0].alarms[0].is_enabled);
+    }
+
+    #[test]
+    fn claim_profile_publishes_only_the_confirmed_switch() {
+        let a = app(None);
+        let t = paired(&a);
+        let post = |body: serde_json::Value| call(&a, "POST", "/v1/commands", Some(&t), &body.to_string()).0;
+        let state = || call(&a, "GET", "/v1/state", Some(&t), "").1;
+        let mut profile = crate::schedule::tests::alex("left");
+        assert_eq!(post(json!({"type":"saveProfile","profile":profile})), 200);
+        let original = state()["profiles"].clone();
+        profile.id = "B2".into();
+        profile.name = "Sam".into();
+        let mut claim = json!({"type":"claimProfile","profile":profile,"conflicts":[]});
+        assert_eq!(post(claim.clone()), 409);
+        assert_eq!(state()["profiles"], original);
+        claim["conflicts"] = json!([{"id":"A1","revision":original[0]["revision"]}]);
+        assert_eq!(post(claim), 200);
+        let profiles = state()["profiles"].clone();
+        assert_eq!(profiles[0]["isPaused"], true);
+        assert_eq!(profiles[1]["isPaused"], false);
+        assert_eq!(profiles[1]["id"], "B2");
+    }
+
+    #[test]
+    fn a_switch_requires_current_revisions_for_both_sleepers() {
+        let a = app(None);
+        let token = paired(&a);
+        let post = |body: serde_json::Value| call(&a, "POST", "/v1/commands", Some(&token), &body.to_string()).0;
+        let profiles = || call(&a, "GET", "/v1/state", Some(&token), "").1["profiles"].clone();
+        let mut p = crate::schedule::tests::alex("left");
+        assert_eq!(post(json!({"type":"saveProfile","profile":p})), 200);
+        p.id = "B2".into();
+        p.name = "Sam".into();
+        p.is_paused = true;
+        assert_eq!(post(json!({"type":"saveProfile","profile":p})), 200);
+        let original = profiles();
+        for mut profile in original.as_array().unwrap().clone() {
+            profile["alarms"][0]["isEnabled"] = false.into();
+            assert_eq!(post(json!({"type":"saveProfile","profile":profile})), 200);
+        }
+        let current = profiles();
+        let claim = |owner: &serde_json::Value, target: &serde_json::Value| {
+            post(json!({"type":"claimProfile","profile":target,
+                        "conflicts":[{"id":owner["id"],"revision":owner["revision"]}]}))
+        };
+        assert_eq!(claim(&original[0], &current[1]), 409);
+        assert_eq!(claim(&current[0], &original[1]), 409);
+        assert_eq!(profiles(), current);
+        assert_eq!(claim(&current[0], &current[1]), 200);
+        let switched = profiles();
+        assert_eq!(switched[0]["isPaused"], true);
+        assert_eq!(switched[1]["isPaused"], false);
+        assert_eq!(switched[0]["alarms"][0]["isEnabled"], false);
+        assert_eq!(switched[1]["alarms"][0]["isEnabled"], false);
     }
 
     #[test]

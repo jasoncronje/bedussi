@@ -436,6 +436,56 @@ mod tests {
     }
 
     #[test]
+    fn failed_profile_writes_preserve_the_live_night_and_disk() {
+        let now = at(8, 7, 0);
+        let (mut s, dir) = hub("profile-write-error", "left", at(8, 6, 58));
+        step(&mut s, now);
+        assert!(s.snooze_alarm("W1", 9, now).is_some());
+        let effects = s.start_nap("A1", 20, now).unwrap();
+        s.failed(&effects);
+        s.save_runtime(now);
+        let runtime = s.runtime_state();
+        let stored = s.stored.clone();
+        let schedule = std::fs::read(dir.join("schedule.json")).unwrap();
+        let checkpoint = std::fs::read(dir.join(FILE)).unwrap();
+        let mut paused = alex("left");
+        paused.is_paused = true;
+        let mut incoming = alex("left");
+        incoming.id = "B2".into();
+        incoming.name = "Sam".into();
+        let owners = [crate::control::ProfileConflict { id: "a1".into(), revision: "rev".into() }];
+
+        // Block the atomic writer even when tests run with elevated permissions.
+        std::fs::create_dir(dir.join("schedule.tmp")).unwrap();
+        for operation in ["save", "claim", "delete"] {
+            let result = match operation {
+                "save" => s.save_profile(paused.clone(), LIMITS),
+                "claim" => s.claim_profile(incoming.clone(), &owners, LIMITS),
+                _ => s.delete_profile("a1"),
+            };
+            assert!(result.unwrap_err().starts_with("saving the schedule:"));
+            assert_eq!(s.stored, stored);
+            assert_eq!(s.runtime_state(), runtime);
+            assert_eq!(s.book.written.as_ref(), Some(&runtime));
+            assert_eq!(std::fs::read(dir.join("schedule.json")).unwrap(), schedule);
+            assert_eq!(std::fs::read(dir.join(FILE)).unwrap(), checkpoint);
+        }
+
+        std::fs::remove_dir(dir.join("schedule.tmp")).unwrap();
+        s.claim_profile(incoming, &owners, LIMITS).unwrap();
+        assert!(s.snoozes.is_empty());
+        assert!(s.stored.profiles[0].nap_end().is_none());
+        assert!(s.book.written.is_none());
+        s.save_runtime(now);
+        let mut restored = restart(&dir, BOOT, now);
+        assert!(restored.snoozes.is_empty());
+        assert_eq!(restored.owner(Side::Left).unwrap().id, "B2");
+        restored.delete_profile("b2").unwrap();
+        assert!(Scheduler::load(&dir, now).unwrap().index("B2").is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn off_then_on_during_a_shared_nap_keeps_the_new_session() {
         let start = at(8, 14, 0);
         let (mut s, dir) = hub("nap-off-on", "both", start);
