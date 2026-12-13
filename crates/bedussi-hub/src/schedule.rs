@@ -768,6 +768,7 @@ impl Scheduler {
         let taps = s.stored.taps;
         for p in &mut s.stored.profiles {
             p.taps = Some(p.taps.map_or_else(|| taps.side_taps(p.zone.sides()[0]), SideTaps::upgraded));
+            p.upgrade_legacy_bedtime();
         }
         Ok(s)
     }

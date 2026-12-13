@@ -27,6 +27,7 @@ use serde_json::{Value, json};
 
 use crate::control::Zone;
 use crate::files::uuid;
+use crate::schedule::routines::NOON;
 use crate::schedule::{DailyPrime, Profile, Scheduler, TimeOfDay};
 use crate::taps::{Gesture, Tap, TapAction, TapSettings};
 use frank_proto::Side;
@@ -187,7 +188,7 @@ fn night_key(day: &Day) -> Option<(Power, Vec<(String, i64)>)> {
     Some((power, points))
 }
 
-/// Builds the plan. `new_id` makes each new profile and alarm id.
+/// Builds the plan. `new_id` makes each new profile, routine and alarm id.
 pub fn plan(settings: &Settings, schedules: &Schedules, new_id: &mut dyn FnMut() -> String) -> Plan {
     let mut p = Plan {
         time_zone: settings.time_zone.clone().filter(|z| !z.trim().is_empty()),
@@ -377,25 +378,47 @@ fn side_profile(
             .collect();
         if !other.is_empty() {
             notes.push(format!(
-                "{name}: Bedussi has one night plan for every day. It uses {}'s; {} had a different one.",
+                "{name}: All nights use the phase timing, later temperatures and shutoff delays from {}. \
+                 These days had different schedules: {}.",
                 day_name(i),
                 list(&other)
-            ));
-        }
-        let off: Vec<String> = (0..7).filter(|&j| nights[j].is_none()).map(day_name).collect();
-        if !off.is_empty() {
-            notes.push(format!(
-                "{name}: free-sleep didn't turn the bed on on {}. Bedussi will run the night every day.",
-                list(&off)
             ));
         }
     } else {
         is_paused = true;
         notes.push(format!(
-            "{name}: free-sleep never turned this side on by schedule. The profile is paused; resume it in the app."
+            "{name}: free-sleep never turned this side on by schedule. The profile is paused and has no bedtime routines."
         ));
     }
 
+    // free-sleep names the calendar day of power-on. Bedussi names the evening.
+    let mut groups: BTreeMap<(i32, i32), Vec<usize>> = BTreeMap::new();
+    let mut taken = [false; 7];
+    for (i, night) in nights.iter().enumerate() {
+        let Some((power, _)) = night else { continue };
+        let on = minutes(&power.on).unwrap_or(22 * 60);
+        let evening = if on < NOON { (i + 6) % 7 } else { i };
+        if taken[evening] {
+            notes.push(format!(
+                "{name}: {} evening already has a bedtime. Skipped {} at {}.",
+                day_name(evening), day_name(i), power.on
+            ));
+            continue;
+        }
+        taken[evening] = true;
+        groups.entry((on, level(power.on_temperature))).or_default().push(evening + 1);
+    }
+    let routines: Vec<Value> = groups
+        .into_iter()
+        .map(|((on, start), mut days)| {
+            days.sort_unstable();
+            let mut routine = json!({"id": new_id(), "weekdays": days, "bedtime": {"minutes": on}});
+            if night["bedtimeLevel"] != start {
+                routine["bedtimeLevel"] = json!(start);
+            }
+            routine
+        })
+        .collect();
     let alarms = alarms(&name, &days, new_id, &mut notes);
     let profile = json!({
         "id": new_id(),
@@ -404,6 +427,7 @@ fn side_profile(
         "isPaused": is_paused,
         "isAway": side.is_some_and(|s| s.away_mode),
         "night": night,
+        "routines": routines,
         "alarms": alarms,
         "base": {"movesAtBedtime": false, "flatAfterAlarm": false},
         "audio": {"playsAtBedtime": false, "minutes": 30},
@@ -568,22 +592,26 @@ pub fn describe(p: &Plan) -> String {
             _ => "",
         };
         line(format!("Profile \"{}\", {side} side{state}:", pr.name));
-        line(format!("  {} bedtime at {}", hhmm(n.bedtime.minutes), signed(n.bedtime_level)));
-        line(format!(
-            "  {} night at {}",
-            hhmm(n.bedtime.minutes + n.night_after_minutes),
-            signed(n.night_level)
-        ));
-        line(format!(
-            "  {} dawn at {}",
-            hhmm(n.bedtime.minutes + n.night_after_minutes + n.dawn_after_minutes),
-            signed(n.dawn_level)
-        ));
-        line(format!(
-            "  off at {}, or {} min after an alarm",
-            hhmm(n.bedtime.minutes + n.fallback_minutes),
-            n.off_after_alarm_minutes
-        ));
+        for routine in pr.routines.iter().flatten() {
+            let on = routine.bedtime.minutes;
+            line(format!(
+                "  Evening schedule ({}): {} bedtime at {}",
+                weekdays(&routine.weekdays),
+                hhmm(on),
+                signed(routine.bedtime_level.unwrap_or(n.bedtime_level))
+            ));
+            line(format!("  {} night at {}", hhmm(on + n.night_after_minutes), signed(n.night_level)));
+            line(format!(
+                "  {} dawn at {}",
+                hhmm(on + n.night_after_minutes + n.dawn_after_minutes),
+                signed(n.dawn_level)
+            ));
+            line(format!(
+                "  off at {}, or {} min after an alarm",
+                hhmm(on + n.fallback_minutes),
+                n.off_after_alarm_minutes
+            ));
+        }
         for a in &pr.alarms {
             let wake = if a.thermal_wake_minutes > 0 {
                 format!(", warms to {} over {} min", signed(a.thermal_wake_level), a.thermal_wake_minutes)
@@ -826,6 +854,7 @@ mod tests {
         let p = plan(&s, &w, &mut counter());
         let sam = &p.profiles[1];
         assert!(sam.is_paused && sam.is_away && sam.alarms.is_empty());
+        assert_eq!(sam.routines, Some(vec![]));
         assert_eq!(sam.zone, crate::control::Zone::Right);
     }
 
@@ -834,14 +863,63 @@ mod tests {
         let (s, mut w) = files();
         let mut sat = w.left["saturday"].clone();
         sat.power.as_mut().unwrap().on = "23:30".into();
+        sat.power.as_mut().unwrap().on_temperature = 75.0;
         w.left.insert("saturday".into(), sat);
         let mut sun = w.left["sunday"].clone();
         sun.power.as_mut().unwrap().enabled = false;
         w.left.insert("sunday".into(), sun);
         let p = plan(&s, &w, &mut counter());
         assert_eq!(p.profiles[0].night.bedtime.minutes, 22 * 60);
-        assert!(p.notes.iter().any(|n| n.contains("It uses Monday's; Saturday had a different one")));
-        assert!(p.notes.iter().any(|n| n.contains("didn't turn the bed on on Sunday")));
+        let routines = p.profiles[0].routines.as_ref().unwrap();
+        assert_eq!(routines[0].weekdays, [2, 3, 4, 5, 6]);
+        assert_eq!(routines[1].weekdays, [7]);
+        assert_eq!(routines[1].bedtime.minutes, 23 * 60 + 30);
+        assert_eq!(routines[1].bedtime_level, Some(level(75.0)));
+        assert!(p.notes.iter().any(|n| n.contains("from Monday. These days had different schedules: Saturday")));
+        assert!(describe(&p).contains("Evening schedule (Sat): 23:30"));
+    }
+
+    #[test]
+    fn after_midnight_power_on_uses_the_previous_evening() {
+        let (s, mut w) = files();
+        w.left.retain(|k, _| k == "sunday");
+        w.left.get_mut("sunday").unwrap().power.as_mut().unwrap().on = "00:30".into();
+        let p = plan(&s, &w, &mut counter());
+        let routine = &p.profiles[0].routines.as_ref().unwrap()[0];
+        assert_eq!(routine.weekdays, [7]);
+        assert_eq!(routine.bedtime.minutes, 30);
+    }
+
+    #[test]
+    fn the_first_imported_night_runs_its_phases_and_skips_disabled_nights() {
+        let (s, mut w) = files();
+        for (day, schedule) in &mut w.left {
+            schedule.power.as_mut().unwrap().enabled = day == "monday";
+            schedule.alarm.as_mut().unwrap().enabled = false;
+        }
+        let at = |day, hour, minute| {
+            jiff::civil::date(2026, 12, day)
+                .at(hour, minute, 0, 0)
+                .in_tz("America/New_York")
+                .unwrap()
+                .timestamp()
+                .as_millisecond()
+        };
+        let dir = crate::files::test_dir("imported-first-night");
+        let start = at(7, 21, 59);
+        let mut sched = Scheduler::load(&dir, start).unwrap();
+        apply(&plan(&s, &w, &mut uuid), &mut sched, start).unwrap();
+        let mut sched = Scheduler::load(&dir, start).unwrap();
+        assert!(sched.tick(start, LIMITS).0.is_empty());
+        for (time, temperature) in [(at(7, 22, 0), 82.0), (at(7, 23, 0), 78.0), (at(8, 5, 0), 80.0)] {
+            let effects = sched.tick(time, LIMITS).0;
+            assert_eq!(effects.len(), 1);
+            assert_eq!(effects[0].side, Side::Left);
+            assert_eq!(effects[0].level, Some(level(temperature)));
+            assert_eq!(i64::from(effects[0].seconds) * 1000, at(8, 7, 30) - time);
+        }
+        assert_eq!(sched.tick(at(8, 7, 30), LIMITS).0[0].seconds, 0);
+        assert!(sched.tick(at(8, 22, 0), LIMITS).0.is_empty());
     }
 
     #[test]

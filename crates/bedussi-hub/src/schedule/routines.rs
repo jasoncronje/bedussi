@@ -24,7 +24,7 @@ use crate::speaker::MAX_MINUTES;
 
 pub const MAX_ROUTINES: usize = 16;
 /// A bedtime before this (minutes after midnight) is the next morning's.
-const NOON: i32 = 12 * 60;
+pub(crate) const NOON: i32 = 12 * 60;
 /// What a routine's sound plays for when it does not say.
 const DEFAULT_MINUTES: i32 = 30;
 
@@ -107,6 +107,27 @@ pub(super) struct Night<'a> {
 }
 
 impl Profile {
+    /// Only a missing list on disk predates routines. An empty list means off.
+    pub(super) fn upgrade_legacy_bedtime(&mut self) {
+        if self.routines.is_some() {
+            return;
+        }
+        let base = self.base.as_ref().filter(|b| b.moves_at_bedtime);
+        self.routines = Some(vec![Routine {
+            // Routine IDs are scoped to a profile. Reuse its UUID so a restart
+            // before the next save gives the same routine back to the app.
+            id: self.id.clone(),
+            name: String::new(),
+            weekdays: (1..=7).collect(),
+            is_enabled: true,
+            bedtime: self.night.bedtime,
+            bedtime_level: None,
+            base_preset_id: base.and_then(|b| b.bedtime_preset_id.clone()),
+            audio: self.extra.get("audio").and_then(legacy_audio),
+            extra: Map::new(),
+        }]);
+    }
+
     pub(super) fn routine_list(&self) -> &[Routine] {
         self.routines.as_deref().unwrap_or_default()
     }
@@ -158,6 +179,17 @@ impl Profile {
         routine.and_then(|r| r.bedtime_level).unwrap_or(self.night.bedtime_level)
     }
 
+}
+
+fn legacy_audio(audio: &Value) -> Option<RoutineAudio> {
+    if !audio.get("playsAtBedtime")?.as_bool()? {
+        return None;
+    }
+    let sound_id = audio.get("soundID")?.as_str().filter(|s| !s.is_empty())?;
+    #[allow(clippy::cast_possible_truncation)]
+    let minutes = audio.get("minutes").and_then(Value::as_f64).map_or(DEFAULT_MINUTES, |m| m as i32);
+    let minutes = if minutes == 0 { 0 } else { minutes.clamp(1, MAX_MINUTES) };
+    Some(RoutineAudio { sound_id: sound_id.into(), minutes, extra: Map::new() })
 }
 
 #[cfg(test)]
@@ -255,6 +287,51 @@ mod tests {
         s.save_profile(cleared, LIMITS).unwrap();
         assert!(s.stored.profiles[0].routine_list().is_empty());
         assert_eq!(s.stored.profiles[0].next_bedtime(at(11, 12, 0), &tz()), None);
+    }
+
+    #[test]
+    fn load_upgrades_only_missing_routines_and_keeps_the_night_across_restarts() {
+        use super::super::{BaseAutomation, Scheduler};
+        let dir = crate::files::test_dir("legacy-bedtime");
+        let start = at(11, 21, 0);
+        let mut old = scheduler(start);
+        let mut p = alex("left");
+        p.routines = None;
+        p.night.bedtime.minutes = 22 * 60 + 15;
+        p.night.bedtime_level = -35;
+        p.base = Some(BaseAutomation {
+            moves_at_bedtime: true,
+            bedtime_preset_id: Some("BED00000-0000-4000-8000-000000000003".into()),
+            ..Default::default()
+        });
+        p.extra.insert("audio".into(), serde_json::json!({"playsAtBedtime":true,"soundID":"rain","minutes":0}));
+        let mut empty = alex("right");
+        empty.id = "A2".into();
+        empty.name = "Sam".into();
+        empty.routines = Some(vec![]);
+        old.stored.profiles = vec![p.clone(), empty];
+        std::fs::write(dir.join("schedule.json"), serde_json::to_vec(&old.stored).unwrap()).unwrap();
+
+        let mut s = Scheduler::load(&dir, start).unwrap();
+        let routine = s.stored.profiles[0].routine_list()[0].clone();
+        assert_eq!(routine.weekdays, (1..=7).collect::<Vec<_>>());
+        assert_eq!(routine.bedtime, p.night.bedtime);
+        assert_eq!(routine.bedtime_level, None);
+        assert_eq!(s.tick(at(11, 21, 45), LIMITS).0[0].level, Some(-35));
+        s.tick(at(11, 22, 15), LIMITS);
+        assert!(s.take_base_move().is_some());
+        let sound = s.take_bedtime_sound(at(11, 22, 15)).unwrap();
+        assert_eq!(sound.sound, "rain");
+        assert_eq!(sound.until_ms, None);
+
+        let mut restarted = Scheduler::load(&dir, start).unwrap();
+        assert_eq!(restarted.stored.profiles[0].routine_list(), std::slice::from_ref(&routine));
+        p.name = "Renamed".into();
+        restarted.save_profile(p, LIMITS).unwrap();
+        let saved = Scheduler::load(&dir, start).unwrap();
+        assert_eq!(saved.stored.profiles[0].routine_list(), &[routine]);
+        assert_eq!(saved.stored.profiles[1].routines, Some(vec![]));
+        assert_eq!(saved.stored.profiles[1].next_bedtime(start, &tz()), None);
     }
 
     #[test]
