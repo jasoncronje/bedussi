@@ -98,14 +98,14 @@ final class AlarmNotifications: NSObject, UNUserNotificationCenterDelegate {
 
     private func requests(for profile: Profile, snapshot: HubSnapshot, now: Date) -> [String: Planned] {
         var out: [String: Planned] = [:]
-        func add(_ key: String, alarm: Alarm, trigger: UNNotificationTrigger, signature: String) {
+        func add(_ key: String, id alarmID: UUID, time: TimeOfDay?, trigger: UNNotificationTrigger, signature: String) {
             let content = UNMutableNotificationContent()
-            content.title = "Alarm · \(alarm.time.text)"
+            content.title = time.map { "Alarm · \($0.text)" } ?? "Nap over"
             content.body = "\(snapshot.sentenceName(profile))'s alarm is ringing on the bed."
             content.sound = .default
             content.interruptionLevel = .timeSensitive
             content.categoryIdentifier = Self.category
-            content.userInfo = ["alarmID": alarm.id.uuidString]
+            content.userInfo = ["alarmID": alarmID.uuidString]
             let id = Self.prefix + key
             out[id] = Planned(request: UNNotificationRequest(identifier: id, content: content, trigger: trigger), signature: signature + content.body)
         }
@@ -116,20 +116,23 @@ final class AlarmNotifications: NSObject, UNUserNotificationCenterDelegate {
                 if alarm.weekdays.isEmpty {
                     guard let date = alarm.nextFireDate(after: now) else { continue }
                     let parts = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: date)
-                    add("\(alarm.id).once", alarm: alarm, trigger: UNCalendarNotificationTrigger(dateMatching: parts, repeats: false), signature: "\(date)")
+                    add("\(alarm.id).once", id: alarm.id, time: alarm.time,
+                        trigger: UNCalendarNotificationTrigger(dateMatching: parts, repeats: false), signature: "\(date)")
                 } else {
                     for day in alarm.weekdays {
                         let parts = DateComponents(hour: alarm.time.hour, minute: alarm.time.minute, weekday: day.rawValue)
-                        add("\(alarm.id).\(day.rawValue)", alarm: alarm, trigger: UNCalendarNotificationTrigger(dateMatching: parts, repeats: true), signature: time)
+                        add("\(alarm.id).\(day.rawValue)", id: alarm.id, time: alarm.time,
+                            trigger: UNCalendarNotificationTrigger(dateMatching: parts, repeats: true), signature: time)
                     }
                 }
             }
         }
         for active in snapshot.activeAlarms where active.profileID == profile.id {
-            guard let until = active.snoozedUntil, until > now,
-                  let alarm = profile.alarms.first(where: { $0.id == active.id }) else { continue }
+            guard let until = active.snoozedUntil, until > now else { continue }
+            let time = profile.alarms.first { $0.id == active.id }?.time
+            guard active.isNap || time != nil else { continue }
             let trigger = UNTimeIntervalNotificationTrigger(timeInterval: until.timeIntervalSince(now), repeats: false)
-            add("\(alarm.id).snooze", alarm: alarm, trigger: trigger, signature: "\(until)")
+            add("\(active.id).snooze", id: active.id, time: time, trigger: trigger, signature: "\(until)")
         }
         return out
     }

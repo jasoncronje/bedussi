@@ -1,6 +1,6 @@
 /** The alarm that rings next, with its switch; or the snoozed one, with Stop (AlarmSection.swift). */
 
-import type { HubState, Profile } from '@bedussi/hub-client';
+import { alarmBelongsTo, type HubState, type Profile } from '@bedussi/hub-client';
 import { StyleSheet, View } from 'react-native';
 
 import { numeral, useTheme } from '@/design';
@@ -17,8 +17,7 @@ import { useBed } from '../useBed';
 export function AlarmSection({ state, profile, now }: { state: HubState; profile: Profile; now: Date }) {
   const { colors } = useTheme();
   const { send, save } = useBed();
-  const ids = new Set(profile.alarms.map((a) => a.id));
-  const snoozed = state.alarms.find((a) => ids.has(a.id) && a.snoozedUntilMs !== null);
+  const snoozed = state.alarms.find((a) => a.snoozedUntilMs !== null && alarmBelongsTo(a, profile));
   const next = nextAlarm(profile, now);
   const shown = next?.alarm ?? profile.alarms[0] ?? null;
 

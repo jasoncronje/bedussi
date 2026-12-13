@@ -3,6 +3,7 @@
 // `ReadableStream`, `TextDecoder` and `AbortController`.
 
 export * from "./types.js";
+export * from "./alarms.js";
 export * from "./errors.js";
 export * from "./events.js";
 export * from "./pairing.js";

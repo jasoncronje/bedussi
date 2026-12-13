@@ -1,6 +1,6 @@
 /** Takes over the phone while this profile's alarm rings on the bed (AlarmRingingView.swift). */
 
-import type { ActiveAlarm, HubState } from '@bedussi/hub-client';
+import { alarmBelongsTo, type ActiveAlarm, type HubState } from '@bedussi/hub-client';
 import { useEffect, useState } from 'react';
 import { Animated, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -17,8 +17,6 @@ import { Caps, T } from '../Text';
 import { useBed } from '../useBed';
 import { useNow } from '../useNow';
 
-/** How long the hub lets an alarm ring before it stops by itself. */
-const ringSeconds = 180;
 const snoozeMinutes = 9;
 
 function Ringing({ state, active }: { state: HubState; active: ActiveAlarm }) {
@@ -37,15 +35,15 @@ function Ringing({ state, active }: { state: HubState; active: ActiveAlarm }) {
     Haptics.mediumImpact();
   }, [active.startedAtMs]);
 
-  const profile = state.profiles.find((p) => p.alarms.some((a) => a.id === active.id)) ?? null;
-  const alarm = profile?.alarms.find((a) => a.id === active.id) ?? null;
-  const heading = alarm ? `Alarm · ${timeText(alarm.time.minutes)}` : 'Nap over';
-  const isNap = !alarm;
+  const profile = state.profiles.find((p) => alarmBelongsTo(active, p));
+  const alarm = profile?.alarms.find((a) => a.id.toLowerCase() === active.id.toLowerCase());
+  const heading = active.isNap ? 'Nap over' : alarm ? `Alarm · ${timeText(alarm.time.minutes)}` : 'Alarm';
   const who = profile ? `${profile.name} · ringing on ${zonePhrase(profile.zone)}` : 'Ringing on the bed';
   const sound = alarm?.soundID ? (soundName(state, alarm.soundID) ?? alarm.soundID) : null;
   const vibrates = alarm?.vibrates ?? true;
   const what = !alarm ? null : vibrates && sound ? `Vibration and ${sound}` : vibrates ? 'Vibration' : sound;
-  const left = active.ringingUntilMs ? Math.max(0, active.ringingUntilMs - now.getTime()) / 1000 : 0;
+  const left = active.ringingUntilMs ? Math.max(0, active.ringingUntilMs - now.getTime()) : 0;
+  const duration = active.ringingUntilMs && active.startedAtMs ? active.ringingUntilMs - active.startedAtMs : left;
 
   return (
     <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.background }]}>
@@ -73,7 +71,7 @@ function Ringing({ state, active }: { state: HubState; active: ActiveAlarm }) {
         {active.ringingUntilMs ? (
           <View style={{ gap: 8, marginBottom: 28 }}>
             <View style={[styles.capsule, { backgroundColor: colors.line }]}>
-              <View style={[styles.capsule, { backgroundColor: colors.warm, width: `${Math.min(1, left / ringSeconds) * 100}%` }]} />
+              <View style={[styles.capsule, { backgroundColor: colors.warm, width: `${Math.min(1, left / Math.max(1, duration)) * 100}%` }]} />
             </View>
             <T variant="footnote" tone="dim">
               Stops by itself at {clockText(new Date(active.ringingUntilMs))}
@@ -82,8 +80,7 @@ function Ringing({ state, active }: { state: HubState; active: ActiveAlarm }) {
         ) : null}
         <View style={{ gap: 12, opacity: isSending ? 0.5 : 1 }}>
           <Pressable
-            disabled={isSending || isNap}
-            style={{ opacity: isNap ? 0 : 1 }}
+            disabled={isSending}
             onPress={() => {
               setSending(true);
               send({ type: 'snoozeAlarm', alarmId: active.id, minutes: snoozeMinutes });
@@ -121,8 +118,7 @@ export function AlarmOverlay() {
   const { state, profile } = useBed();
   const { ringProfileID } = useSettings();
   const ringProfile = state?.profiles.find((p) => p.id === ringProfileID) ?? profile;
-  const ids = new Set(ringProfile?.alarms.map((a) => a.id) ?? []);
-  const ringing = state?.alarms.find((a) => a.snoozedUntilMs === null && ids.has(a.id)) ?? null;
+  const ringing = state?.alarms.find((a) => a.snoozedUntilMs === null && ringProfile && alarmBelongsTo(a, ringProfile)) ?? null;
   const fade = useState(() => new Animated.Value(0))[0];
   const [shown, setShown] = useState<ActiveAlarm | null>(ringing);
   if (ringing && (shown?.id !== ringing.id || shown.startedAtMs !== ringing.startedAtMs)) setShown(ringing);

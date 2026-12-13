@@ -81,7 +81,7 @@ struct AlarmRingingView: View {
 
     /// A still bar that empties as the ring runs out, and when it stops by itself.
     private func countdown(until: Date, now: Date) -> some View {
-        let total = SimulatedHub.ringTimeout
+        let total = max(1, until.timeIntervalSince(active.startedAt))
         let left = max(0, until.timeIntervalSince(now))
         return VStack(spacing: 8) {
             GeometryReader { proxy in
@@ -121,8 +121,6 @@ struct AlarmRingingView: View {
             }
             .buttonStyle(.plain)
             .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 12))
-            .disabled(active.isNap)
-            .opacity(active.isNap ? 0 : 1)
             Button {
                 isSending = true
                 store.send(.stopAlarm(id: active.id))

@@ -152,6 +152,8 @@ struct WireState: Decodable, Equatable {
     /// An alarm ringing or snoozed on the hub.
     struct Alarm: Decodable, Equatable {
         var id: String
+        var isNap: Bool?
+        var profileId: UUID?
         var startedAtMs: Double?
         var ringingUntilMs: Double?
         var snoozedUntilMs: Double?
@@ -197,17 +199,20 @@ struct WireState: Decodable, Equatable {
 }
 
 extension WireState {
-    /// The hub's alarms as the app's, each matched to the profile that has
-    /// it. One no profile has (deleted meanwhile) is left out.
+    /// Nap alarms have a temporary ID. The hub supplies their owner directly.
     static func activeAlarms(_ alarms: [Alarm], in profiles: [Profile]) -> [ActiveAlarm] {
         alarms.compactMap { alarm in
-            guard let id = UUID(uuidString: alarm.id),
-                  let profile = profiles.first(where: { $0.alarms.contains { $0.id == id } }) else { return nil }
+            guard let id = UUID(uuidString: alarm.id) else { return nil }
+            let isNap = alarm.isNap == true
+            let owner = isNap
+                ? profiles.first { $0.id == alarm.profileId }
+                : profiles.first { $0.alarms.contains { $0.id == id } }
+            guard let profile = owner else { return nil }
             let date = { (ms: Double) in Date(timeIntervalSince1970: ms / 1000) }
             let snoozed = alarm.snoozedUntilMs.map(date)
             let started = alarm.startedAtMs.map(date) ?? snoozed ?? .now
             return ActiveAlarm(id: id, profileID: profile.id, startedAt: started, snoozedUntil: snoozed,
-                               ringsUntil: alarm.ringingUntilMs.map(date))
+                               ringsUntil: alarm.ringingUntilMs.map(date), isNap: isNap)
         }
     }
 }

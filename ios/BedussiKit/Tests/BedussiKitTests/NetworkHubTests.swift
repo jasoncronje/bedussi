@@ -129,6 +129,30 @@ import Testing
         #expect(snapshot.activeAlarms.count == 1)
     }
 
+    @Test func napUsesItsOwnIDAndTheHubProfileForStopAndSnooze() throws {
+        var snapshot = HubSnapshot.demo
+        let owner = try #require(snapshot.profiles.last?.id)
+        let id = UUID()
+        let ringing = """
+        {"alarms":[{"id":"\(id.uuidString.lowercased())","isNap":true,"profileId":"\(owner.uuidString.lowercased())",
+        "startedAtMs":1796853600000,"ringingUntilMs":1796855400000,"snoozedUntilMs":null}]}
+        """
+        try HubJSON.decoder.decode(WireState.self, from: Data(ringing.utf8)).apply(to: &snapshot)
+        let nap = try #require(snapshot.activeAlarms.first)
+        #expect(nap.id == id && nap.profileID == owner && nap.isNap && nap.isRinging)
+        #expect(WireCommand(.snoozeAlarm(id: nap.id))?.alarmId == id.uuidString)
+
+        let snoozed = """
+        {"alarms":[{"id":"\(id)","isNap":true,"profileId":"\(owner)","snoozedUntilMs":1796854140000},
+                   {"id":"\(UUID())","isNap":true,"profileId":"\(UUID())"}]}
+        """
+        try HubJSON.decoder.decode(WireState.self, from: Data(snoozed.utf8)).apply(to: &snapshot)
+        #expect(snapshot.activeAlarms.count == 1)
+        let later = try #require(snapshot.activeAlarms.first)
+        #expect(later.id == id && later.profileID == owner && later.isNap && !later.isRinging)
+        #expect(WireCommand(.stopAlarm(id: later.id))?.alarmId == id.uuidString)
+    }
+
     @Test func followsTheBase() throws {
         func applied(_ json: String) throws -> HubSnapshot {
             var snapshot = HubSnapshot.demo

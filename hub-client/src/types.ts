@@ -265,8 +265,10 @@ export interface ClockView {
 }
 
 export interface ActiveAlarm {
-  /** The profile's alarm id. */
+  /** A saved alarm ID or the temporary ID of a nap. */
   id: string;
+  isNap?: boolean;
+  profileId?: string;
   sides: Side[];
   startedAtMs: UnixMs | null;
   ringingUntilMs: UnixMs | null;

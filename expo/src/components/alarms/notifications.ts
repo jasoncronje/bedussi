@@ -14,7 +14,7 @@
  * Android only: the web has no scheduled notifications.
  */
 
-import type { ActiveAlarm, Alarm, HubState, Profile } from '@bedussi/hub-client';
+import { alarmBelongsTo, type ActiveAlarm, type Alarm, type HubState, type Profile } from '@bedussi/hub-client';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 
@@ -42,11 +42,11 @@ interface Planned {
 /** The notifications `profile` needs now, by identifier. Pure. */
 export function plan(state: HubState, profile: Profile, now: Date): Map<string, Planned> {
   const out = new Map<string, Planned>();
-  const add = (key: string, alarm: Alarm, trigger: Notifications.NotificationTriggerInput, signature: string) => {
+  const add = (key: string, alarm: Alarm | ActiveAlarm, trigger: Notifications.NotificationTriggerInput, signature: string) => {
     const body = `${profile.name}'s alarm is ringing on the bed.`;
     out.set(prefix + key, {
       content: {
-        title: `Alarm · ${timeText(alarm.time.minutes)}`,
+        title: 'time' in alarm ? `Alarm · ${timeText(alarm.time.minutes)}` : 'Nap over',
         body,
         sound: 'default',
         categoryIdentifier: category,
@@ -79,11 +79,11 @@ export function plan(state: HubState, profile: Profile, now: Date): Map<string, 
       }
     }
   }
-  const mine = new Map(profile.alarms.map((a) => [a.id, a]));
   for (const active of state.alarms) {
-    const alarm = mine.get(active.id);
     const until = active.snoozedUntilMs;
-    if (!alarm || until === null || until <= now.getTime()) continue;
+    if (until === null || until <= now.getTime() || !alarmBelongsTo(active, profile)) continue;
+    const alarm = active.isNap ? active : profile.alarms.find((a) => a.id.toLowerCase() === active.id.toLowerCase());
+    if (!alarm) continue;
     add(`${alarm.id}.snooze`, alarm, { type: Notifications.SchedulableTriggerInputTypes.DATE, date: until, channelId: channel, delivery: 'alarmClock' }, String(until));
   }
   return out;

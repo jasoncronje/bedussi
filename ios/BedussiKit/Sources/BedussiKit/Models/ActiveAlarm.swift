@@ -7,7 +7,7 @@ public struct ActiveAlarm: Codable, Equatable, Sendable, Identifiable {
     public var profileID: UUID
     public var startedAt: Date
     public var snoozedUntil: Date?
-    /// The hub stops it here by itself (3 minutes after it started). Nil when unknown.
+    /// The hub stops it here by itself. Nil when unknown.
     public var ringsUntil: Date?
     public var isNap: Bool
 

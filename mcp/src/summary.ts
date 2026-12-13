@@ -1,7 +1,7 @@
 // Compact, readable views of the hub's state for an assistant. The hub's own
 // numbers are kept (levels -100..100, °C) and °F is added next to each °C.
 
-import type { Alarm, HubState, Profile, SideState, SoundInfo, TimeOfDay, UnixMs } from "@bedussi/hub-client";
+import { alarmBelongsTo, type Alarm, type HubState, type SideState, type SoundInfo, type TimeOfDay, type UnixMs } from "@bedussi/hub-client";
 
 export const LEVEL_SCALE =
   "Levels run from -100 (coldest) to 100 (warmest), 0 neutral; the iOS app shows them divided by 10 (-10..+10). The hub clamps them to `limits`.";
@@ -91,11 +91,6 @@ function side(state: HubState, s: SideState, i: 0 | 1) {
   };
 }
 
-function alarmOwner(state: HubState, alarmId: string): Profile | undefined {
-  const id = alarmId.toLowerCase();
-  return state.profiles?.find((p) => p.alarms?.some((a) => a.id.toLowerCase() === id));
-}
-
 /** `get_state`: both sides, water, room, alarms, Base and speaker. */
 export function summarizeState(state: HubState) {
   const tz = state.timeZone;
@@ -117,7 +112,8 @@ export function summarizeState(state: HubState) {
     room: { temp: temp(state.room?.ambientC), humidityPct: state.room?.humidityPct == null ? null : round1(state.room.humidityPct) },
     activeAlarms: (state.alarms ?? []).map((a) => ({
       alarmId: a.id,
-      profile: alarmOwner(state, a.id)?.name ?? null,
+      profile: state.profiles?.find((p) => alarmBelongsTo(a, p))?.name ?? null,
+      isNap: a.isNap,
       sides: a.sides,
       ringingUntil: at(a.ringingUntilMs, tz),
       snoozedUntil: at(a.snoozedUntilMs, tz),
