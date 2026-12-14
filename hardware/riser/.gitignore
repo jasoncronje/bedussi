@@ -1,0 +1,7 @@
+build/
+build-route.log
+drc*.json
+*-backups/
+fp-info-cache
+*.kicad_prl
+*.lck
