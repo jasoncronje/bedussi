@@ -107,7 +107,7 @@ Checked on the Bedussi Duo simulator with the demo bed, dark and light (`design/
 
 - App record "Bedussi" (bundle ID `io.cronje.bedussi`, SKU `bedussi`) exists in App Store Connect. The API can't create app records; it was made in the web UI.
 - Build 0.1.0 (1) uploaded 2026-12-11. Build 0.1.0 (2) adds the Time Sensitive entitlement. Internal group "Household" gets every build; the owner is in it.
-- New build: bump `CURRENT_PROJECT_VERSION` in project.yml, then archive (Release, `generic/platform=iOS`) and `xcodebuild -exportArchive` with `method app-store-connect`, `destination upload`, both signed with the API key from `.env.signing` and `-allowProvisioningUpdates`. Builds expire after 90 days.
+- New build: `scripts/testflight.sh` (modeled on Mailussi's `release-ios.sh`): asks App Store Connect for the next build number, archives, exports, uploads with `asc`, waits for processing, sets What to Test (commits under `ios/` since the last `testflight-ios-build-*` tag, or `--notes`), adds the Household group and tags the commit. `--skip-upload` is a dry run. Builds expire after 90 days.
 - Internal testers must be App Store Connect users on the team (Users and Access). An external group would need Apple's beta review.
 - `ASC_PRIVATE_KEY_OP_REF` in `.env.signing` points to a 1Password field that itself holds another `op://` reference; resolve it twice (phone-install.sh does).
 
