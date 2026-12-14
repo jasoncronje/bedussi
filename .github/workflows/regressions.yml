@@ -1,0 +1,90 @@
+name: Regression tests
+
+on: pull_request
+
+permissions:
+  contents: read
+
+concurrency:
+  group: regressions-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install the local MQTT broker
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mosquitto
+          # The tests look for mosquitto_passwd next to mosquitto.
+          ln -s "$(command -v mosquitto)" "$RUNNER_TEMP/mosquitto"
+          ln -s "$(command -v mosquitto_passwd)" "$RUNNER_TEMP/mosquitto_passwd"
+          echo "MOSQUITTO=$RUNNER_TEMP/mosquitto" >> "$GITHUB_ENV"
+      - run: cargo test --locked --workspace -j 2
+
+  bedussikit:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: swift test --package-path ios/BedussiKit -j 2
+
+  javascript:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [hub-client, mcp, expo]
+    defaults:
+      run:
+        working-directory: ${{ matrix.package }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ${{ matrix.package }}/package-lock.json
+      - run: npm ci
+      - if: matrix.package != 'expo'
+        run: npm test
+      - if: matrix.package == 'expo'
+        run: node --test 'src/**/*.test.mts'
+      - name: Generate Expo Router types
+        if: matrix.package == 'expo'
+        run: |
+          npx expo customize tsconfig.json
+          test -s .expo/types/router.d.ts
+      - run: npm run typecheck
+      - if: matrix.package == 'expo'
+        run: npm run lint
+
+  logger:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      # test_dashboard dates files relative to the wall clock and tests
+      # cache expiry against a fixed December 10 snapshot.
+      - run: python -m pip install time-machine==3.6.0
+      - name: Run logger tests on the fixture date
+        run: |
+          python - <<'PY'
+          import unittest
+          import time_machine
+
+          with time_machine.travel("2026-12-10 12:00:00-08:00"):
+              unittest.main(module=None, argv=["unittest", "discover", "-s", "logger"])
+          PY

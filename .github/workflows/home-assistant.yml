@@ -2,16 +2,13 @@ name: Home Assistant integration
 
 on:
   push:
+    branches: [main]
     paths:
       - "custom_components/**"
       - "tests/homeassistant/**"
       - "hacs.json"
       - ".github/workflows/home-assistant.yml"
   pull_request:
-    paths:
-      - "custom_components/**"
-      - "tests/homeassistant/**"
-      - "hacs.json"
   workflow_dispatch:
 
 permissions:
@@ -22,6 +19,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: home-assistant/actions/hassfest@master
 
   hacs:
@@ -37,6 +36,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.14"
