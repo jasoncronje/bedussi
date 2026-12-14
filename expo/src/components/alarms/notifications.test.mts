@@ -11,7 +11,7 @@ let delay: Promise<void> | undefined;
 
 // Load the real planner, model and sync code with an in-memory Android notification tray.
 globalThis.androidNotifications = {
-  SchedulableTriggerInputTypes: { DATE: 'date', WEEKLY: 'weekly' },
+  SchedulableTriggerInputTypes: { DATE: 'date', WEEKLY: 'bedWeekly' },
   AndroidNotificationPriority: {}, AndroidImportance: {}, AndroidNotificationVisibility: {},
   setNotificationHandler() {},
   async setNotificationChannelAsync() {},
@@ -32,7 +32,13 @@ globalThis.androidNotifications = {
   async dismissNotificationAsync(id) { shown.delete(id); },
 };
 
+globalThis.bedAlarms = {
+  scheduleWeekly(identifier, content, trigger) {
+    return globalThis.androidNotifications.scheduleNotificationAsync({ identifier, content, trigger });
+  },
+};
 const modules = new Map([
+  ['expo', 'data:text/javascript,export const requireOptionalNativeModule = () => globalThis.bedAlarms'],
   ['react-native', 'data:text/javascript,export const Platform = {OS:"android"}'],
   ['expo-notifications', 'data:text/javascript,export const {' + Object.keys(globalThis.androidNotifications).join(',') + '} = globalThis.androidNotifications'],
   ['@bedussi/hub-client', new URL('../../../../hub-client/src/alarms.ts', import.meta.url).href],
@@ -76,16 +82,17 @@ test('bed time determines both one-time and repeating alerts across DST and trav
     const fireMs = Date.parse(expected);
     const nextWeekMs = Date.parse(following);
     assert.equal(wanted.get('bedussi.alarm.B.once').trigger.date.getTime(), fireMs);
-    assert.equal(wanted.get('bedussi.alarm.A.' + fireMs).trigger.date, fireMs);
-    assert.equal(wanted.get('bedussi.alarm.A.' + nextWeekMs).trigger.date, nextWeekMs);
-    assert.equal(wanted.size, 9);
+    assert.deepEqual(wanted.get(sunday).trigger, {
+      type: 'bedWeekly', channelId: 'alarms', weekday: 1, minutes, zoneId: timeZone, skipThrough: 0,
+    });
+    assert.equal(wanted.size, 2);
     const skipped = plan({ ...state, skippedAlarms: [{ ...skip, fireMs, nextWeekMs }] }, selected, new Date(start));
-    wanted.delete('bedussi.alarm.A.' + fireMs);
-    assert.deepEqual(skipped, wanted);
+    assert.deepEqual(skipped.get(sunday).trigger, { ...wanted.get(sunday).trigger, skipThrough: fireMs });
+    assert.deepEqual(plan(state, selected, new Date(following)).get(sunday), wanted.get(sunday));
   }
 });
 
-test('the rolling queue covers all sixteen daily alarms and retains a snooze', () => {
+test('sixteen daily alarms retain the same weekly rules beyond the old horizon', () => {
   const date = new Date('2026-12-13T06:00Z');
   const alarms = Array.from({ length: 16 }, (_, i) => ({
     ...alarm, id: String(i), weekdays: [1, 2, 3, 4, 5, 6, 7], time: { minutes: 450 - i },
@@ -93,44 +100,40 @@ test('the rolling queue covers all sixteen daily alarms and retains a snooze', (
   const state = { ...control, timeZone: 'UTC', alarms: [{ id: '0', snoozedUntilMs: date.getTime() + 60000 }] };
   const selected = { ...profile, alarms };
   const wanted = plan(state, selected, date);
-  assert.equal(wanted.size, 337);
-  assert.equal(wanted.keys().next().value, 'bedussi.alarm.0.snooze');
-  const tomorrow = plan(state, selected, new Date('2026-12-14T06:00Z'));
-  assert.equal(tomorrow.size, 336);
-  assert.equal([...tomorrow.keys()].filter((id) => wanted.has(id)).length, 320);
-  for (const { id } of alarms) {
-    assert.equal([...tomorrow.keys()].filter((key) => key.startsWith('bedussi.alarm.' + id + '.')).length, 21);
-  }
+  assert.equal(wanted.size, 113);
+  assert.equal(wanted.delete('bedussi.alarm.0.snooze'), true);
+  assert.deepEqual(plan(state, selected, new Date('2028-12-14T06:00Z')), wanted);
 });
 
 test('a new hub zone replaces old dates and preserves absolute snoozes', async () => {
   const date = new Date('2026-12-13T06:00Z');
   const state = { ...control, timeZone: 'America/New_York', alarms: [{ id: 'a', snoozedUntilMs: date.getTime() + 60000 }] };
+  const legacy = 'bedussi.alarm.A.' + Date.parse('2026-12-13T12:00Z');
+  pending.set(legacy, {});
   update(state, profile, date);
   await setImmediate();
-  const east = 'bedussi.alarm.A.' + Date.parse('2026-12-13T12:00Z');
-  assert.ok(pending.has(east));
+  assert.ok(!pending.has(legacy));
+  assert.equal(pending.get(sunday).zoneId, 'America/New_York');
   const before = schedules;
   update(state, profile, date);
   await setImmediate();
   assert.equal(schedules, before);
   update({ ...state, timeZone: 'America/Los_Angeles' }, profile, date);
   await setImmediate();
-  assert.ok(!pending.has(east));
-  assert.ok(pending.has('bedussi.alarm.A.' + Date.parse('2026-12-13T15:00Z')));
+  assert.equal(pending.get(sunday).zoneId, 'America/Los_Angeles');
   assert.equal(pending.get('bedussi.alarm.A.snooze').date, date.getTime() + 60000);
   update(shadow, profile, date);
   await setImmediate();
   assert.deepEqual([...pending.keys()], ['other']);
-  assert.equal(plan({ ...control, timeZone: 'bad/zone' }, profile, now).get(sunday).trigger.type, 'weekly');
+  assert.equal(plan({ ...control, timeZone: 'bad/zone' }, profile, now).get(sunday).trigger.zoneId, undefined);
 });
 
 test('Off replaces only the skipped weekday and drops only the skipped one-off', () => {
   const legacy = plan(control, profile, now);
   assert.equal(legacy.size, 5);
-  assert.equal(legacy.get(sunday).trigger.type, 'weekly');
+  assert.equal(legacy.get(sunday).trigger.type, 'bedWeekly');
   const wanted = plan(off, profile, now);
-  assert.deepEqual(wanted.get(sunday).trigger, { type: 'date', date: nextWeekMs, channelId: 'alarms', delivery: 'alarmClock' });
+  assert.deepEqual(wanted.get(sunday).trigger, { ...legacy.get(sunday).trigger, skipThrough: fireMs });
   assert.equal(wanted.has('bedussi.alarm.B.once'), false);
   for (const key of ['A.2', 'C.once', 'A.snooze']) {
     assert.deepEqual(wanted.get('bedussi.alarm.' + key), legacy.get('bedussi.alarm.' + key));
@@ -142,13 +145,13 @@ test('sync restores weekly repeats, deduplicates updates and clears only owned a
   shown.set(sunday, 'A');
   update(off, profile, now);
   await setImmediate();
-  assert.equal(pending.get(sunday).date, nextWeekMs);
+  assert.equal(pending.get(sunday).skipThrough, fireMs);
   assert.equal(shown.has(sunday), false);
   shown.set(sunday, 'A');
   const skippedCount = schedules;
   update(ringing, profile, now);
   await setImmediate();
-  assert.equal(pending.get(sunday).type, 'weekly');
+  assert.equal(pending.get(sunday).type, 'bedWeekly');
   assert.equal(schedules - skippedCount, 2); // Only Sunday and the one-off return.
   assert.ok(shown.has(sunday));
   const before = schedules;
