@@ -154,17 +154,43 @@ struct ProfileEditor: View {
                                 profile.taps = taps
                             }
                         ),
+                        kinds: .usual,
                         showsLine: gesture != .double
                     )
                 }
             }
-            Text(store.isReadOnly ? "Eight Sleep handles taps while it runs the bed." : "While an alarm rings, a double tap stops it.")
-                .font(.footnote)
-                .foregroundStyle(Theme.dim)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, 12)
-                .padding(.horizontal, 20)
+            if store.isReadOnly {
+                note("Eight Sleep handles taps while it runs the bed.")
+            }
+            SectionLabel("While an alarm rings")
+            Panel {
+                ForEach(BedGesture.allCases) { gesture in
+                    TapRow(
+                        gesture: gesture,
+                        action: Binding(
+                            get: { (profile.taps ?? SideTaps()).ringing[gesture] },
+                            set: { action in
+                                var taps = profile.taps ?? SideTaps()
+                                taps.ringing[gesture] = action
+                                profile.taps = taps
+                            }
+                        ),
+                        kinds: .ringing,
+                        showsLine: gesture != .double
+                    )
+                }
+            }
+            note("These replace the usual gestures until the alarm is over. A stop also turns the bed off for the night.")
         }
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text)
+            .font(.footnote)
+            .foregroundStyle(Theme.dim)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 12)
+            .padding(.horizontal, 20)
     }
 
     /// Who has this profile's side, and the choice: pause them, or keep this one paused.

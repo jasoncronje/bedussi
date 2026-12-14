@@ -6,6 +6,7 @@ import SwiftUI
 struct TapRow: View {
     let gesture: BedGesture
     @Binding var action: TapAction?
+    let kinds: TapKinds
     let showsLine: Bool
 
     var body: some View {
@@ -13,7 +14,7 @@ struct TapRow: View {
             Dropdown(
                 title: gesture.name,
                 selection: Binding(get: { Kind(action) }, set: { action = $0.action(from: action) }),
-                options: Kind.allCases.map { ($0, $0.name) },
+                options: kinds.offered(current: Kind(action)).map { ($0, $0.name) },
                 showsLine: showsLine
             )
             switch action {
@@ -32,8 +33,27 @@ struct TapRow: View {
     }
 }
 
+/// Which actions a row offers.
+enum TapKinds {
+    /// The usual gestures: temperature. A stop or snooze set before (or
+    /// through the API) stays offered while it is set.
+    case usual
+    /// While an alarm rings: stop or snooze.
+    case ringing
+
+    fileprivate func offered(current: Kind) -> [Kind] {
+        switch self {
+        case .usual:
+            let usual: [Kind] = [.nothing, .warmer, .cooler]
+            return usual.contains(current) ? usual : usual + [current]
+        case .ringing:
+            return [.nothing, .snooze, .stopAlarm]
+        }
+    }
+}
+
 /// The choice in the first dropdown, apart from its amount.
-private enum Kind: CaseIterable, Hashable {
+fileprivate enum Kind: CaseIterable, Hashable {
     case nothing, warmer, cooler, stopAlarm, snooze
 
     init(_ action: TapAction?) {

@@ -3,7 +3,7 @@
  * (ProfileEditor.swift). Shown as a sheet.
  */
 
-import type { Profile, SideTaps, Zone } from '@bedussi/hub-client';
+import type { Profile, RingingTaps, SideTaps, Zone } from '@bedussi/hub-client';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { StyleSheet, TextInput, View } from 'react-native';
@@ -24,9 +24,11 @@ import { useTheme } from '@/design';
 import { namesList, zoneNames, zonePhrase } from '@/design/format';
 
 const zones: Zone[] = ['left', 'right', 'both'];
-const noTaps: SideTaps = { double: null, triple: null, quad: null };
-/** The hub's defaults. A double tap also stops a ringing alarm, whatever it is set to. */
-const defaultTaps: SideTaps = { double: { type: 'cooler', steps: 1 }, triple: { type: 'warmer', steps: 1 }, quad: null };
+/** The hub's defaults while an alarm rings: a double tap snoozes, a triple tap stops. */
+const defaultRinging: RingingTaps = { double: { type: 'snoozeAlarm', minutes: 9 }, triple: { type: 'stopAlarm' }, quad: null };
+const noTaps: SideTaps = { double: null, triple: null, quad: null, ringing: defaultRinging };
+/** The hub's defaults. */
+const defaultTaps: SideTaps = { double: { type: 'cooler', steps: 1 }, triple: { type: 'warmer', steps: 1 }, quad: null, ringing: defaultRinging };
 
 function blankProfile(): Profile {
   return {
@@ -197,12 +199,35 @@ export default function ProfileEditor() {
                 gesture={gesture}
                 action={(profile.taps ?? noTaps)[gesture]}
                 onChange={(action) => edit({ taps: { ...(profile.taps ?? noTaps), [gesture]: action } })}
+                kinds="usual"
                 showsLine={gesture !== 'double'}
               />
             ))}
           </Panel>
+          {isReadOnly ? (
+            <T variant="footnote" tone="dim" style={styles.note}>
+              Eight Sleep handles taps while it runs the bed.
+            </T>
+          ) : null}
+          <SectionLabel>While an alarm rings</SectionLabel>
+          <Panel>
+            {gestures.map((gesture) => {
+              const taps = profile.taps ?? noTaps;
+              const ringing = taps.ringing ?? defaultRinging;
+              return (
+                <TapRow
+                  key={gesture}
+                  gesture={gesture}
+                  action={ringing[gesture]}
+                  onChange={(action) => edit({ taps: { ...taps, ringing: { ...ringing, [gesture]: action } } })}
+                  kinds="ringing"
+                  showsLine={gesture !== 'double'}
+                />
+              );
+            })}
+          </Panel>
           <T variant="footnote" tone="dim" style={styles.note}>
-            {isReadOnly ? 'Eight Sleep handles taps while it runs the bed.' : 'While an alarm rings, a double tap stops it.'}
+            These replace the usual gestures until the alarm is over. A stop also turns the bed off for the night.
           </T>
         </>
       ) : null}

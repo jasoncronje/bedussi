@@ -1593,17 +1593,22 @@ impl Scheduler {
     /// as frank last reported it. Returns what frank should do, if anything.
     /// The side's unpaused profile decides what a gesture does; a side
     /// nobody has uses the bed's tap settings. While an alarm rings on the
-    /// side, a double tap stops it (or snoozes it, if that is its action)
-    /// instead of its usual action.
+    /// side, the gesture's `ringing` action decides (by default a double tap
+    /// snoozes and a triple tap stops); without one, its usual action counts
+    /// only if that stops or snoozes, so a tap never changes the temperature
+    /// mid-alarm.
     pub fn tap(&mut self, tap: Tap, target_level: Option<i32>, now: i64, limits: (i32, i32)) -> Option<TapEffect> {
-        let set = match self.owner(tap.side) {
-            Some(p) => p.taps.unwrap_or_default().get(tap.gesture),
-            None => self.stored.taps.get(tap),
+        let taps = match self.owner(tap.side) {
+            Some(p) => p.taps.unwrap_or_default(),
+            None => self.stored.taps.side_taps(tap.side),
         };
-        let action = match set {
-            Some(snooze @ TapAction::SnoozeAlarm { .. }) => snooze,
-            _ if tap.gesture == Gesture::Double && self.ringing_on(tap.side, now).is_some() => TapAction::StopAlarm,
-            other => other?,
+        let action = if self.ringing_on(tap.side, now).is_some() {
+            match taps.ringing.get(tap.gesture).or(taps.get(tap.gesture))? {
+                a @ (TapAction::StopAlarm | TapAction::SnoozeAlarm { .. }) => a,
+                TapAction::Warmer { .. } | TapAction::Cooler { .. } => return None,
+            }
+        } else {
+            taps.get(tap.gesture)?
         };
         match action {
             TapAction::StopAlarm | TapAction::SnoozeAlarm { .. } => {
@@ -1634,15 +1639,16 @@ impl Scheduler {
         }
     }
 
-    /// frank stopped the vibration on `side` itself (a double tap during an
+    /// frank stopped the vibration on the tap's side itself (taps during an
     /// alarm, `taps::TapDetector::dismissals`). The alarm ringing there
-    /// stops everywhere it rings, as a stop tap would, or snoozes if the
-    /// double tap is set to snooze. frank still needs the global clear: its
-    /// own dismissal leaves the other side vibrating. None when nothing
-    /// rings on that side.
-    pub fn dismissed(&mut self, side: Side, now: i64) -> Option<TapEffect> {
-        self.ringing_on(side, now)?;
-        self.tap(Tap { side, gesture: Gesture::Double }, None, now, (0, 0))
+    /// stops or snoozes everywhere it rings, as the gesture's `ringing`
+    /// action says. frank still needs the global clear: its own dismissal
+    /// leaves the other side vibrating. None when nothing rings on that side
+    /// or the gesture does nothing while ringing (the hub's next vibration
+    /// then starts that side again).
+    pub fn dismissed(&mut self, tap: Tap, now: i64) -> Option<TapEffect> {
+        self.ringing_on(tap.side, now)?;
+        self.tap(tap, None, now, (0, 0))
     }
 
     fn run_snoozes(&mut self, now: i64) {
@@ -2195,9 +2201,17 @@ pub(crate) mod tests {
         p
     }
 
-    /// The profile, with a triple tap that snoozes for 9 minutes.
+    /// The profile, with a triple tap that snoozes for 9 minutes and a
+    /// double tap that stops while an alarm rings.
     fn snoozing(mut p: Profile) -> Profile {
-        p.taps = Some(SideTaps { triple: Some(TapAction::SnoozeAlarm { minutes: 9 }), ..SideTaps::default() });
+        p.taps = Some(SideTaps {
+            ringing: crate::taps::RingingTaps {
+                double: Some(TapAction::StopAlarm),
+                triple: Some(TapAction::SnoozeAlarm { minutes: 9 }),
+                quad: None,
+            },
+            ..SideTaps::default()
+        });
         p
     }
 
@@ -3088,7 +3102,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_double_tap_stops_a_ringing_alarm_and_cools_otherwise() {
+    fn a_double_tap_snoozes_a_ringing_alarm_a_triple_stops_and_cools_otherwise() {
         let mut s = scheduler(at(8, 6, 58));
         s.save_profile(alex("left"), LIMITS).unwrap();
         let double = tap(Side::Left, Gesture::Double);
@@ -3104,14 +3118,18 @@ pub(crate) mod tests {
             Some(TapEffect::SetLevel { side: Side::Right, level: -10 })
         );
         assert_eq!(s.view().alarm_ringing_until_ms[0], Some(at(8, 7, 30)));
-        // A triple tap still warms while it rings.
-        assert_eq!(
-            s.tap(tap(Side::Left, Gesture::Triple), Some(0), at(8, 7, 1), LIMITS),
-            Some(TapEffect::SetLevel { side: Side::Left, level: 10 })
-        );
+        // A quad tap does nothing while it rings: no stop, no temperature.
+        assert_eq!(s.tap(tap(Side::Left, Gesture::Quad), Some(0), at(8, 7, 1), LIMITS), None);
+        // A double tap snoozes it for 9 minutes.
         assert_eq!(s.tap(double, Some(0), at(8, 7, 1), LIMITS), Some(TapEffect::StopAlarm));
         assert_eq!(s.view().alarm_ringing_until_ms, [None, None]);
+        assert_eq!(s.next_alarms(at(8, 7, 2))[0], Some(at(8, 7, 10)));
+        assert!(s.take_stop_offs().is_empty(), "a snooze leaves the bed on");
         assert_eq!(s.tap(double, Some(0), at(8, 7, 2), LIMITS), cooler);
+        // When it rings again a triple tap stops it, and turns the side off.
+        s.tick(at(8, 7, 10), LIMITS);
+        assert_eq!(s.tap(tap(Side::Left, Gesture::Triple), Some(0), at(8, 7, 11), LIMITS), Some(TapEffect::StopAlarm));
+        assert_eq!(s.take_stop_offs(), [Side::Left]);
         // After the vibration has run out there is nothing to stop.
         let mut s = scheduler(at(8, 6, 58));
         s.save_profile(alex("left"), LIMITS).unwrap();
@@ -3151,12 +3169,12 @@ pub(crate) mod tests {
         }
         assert_eq!(n, 10);
         assert_eq!(s.view().alarm_ringing_until_ms, [None, None]);
-        // A double tap stops it for good.
+        // A triple tap stops it for good.
         let mut s = scheduler(at(8, 6, 58));
         s.save_profile(alex("left"), LIMITS).unwrap();
         s.tick(at(8, 7, 0), LIMITS);
         s.take_buzzes();
-        assert_eq!(s.tap(tap(Side::Left, Gesture::Double), Some(0), at(8, 7, 5), LIMITS), Some(TapEffect::StopAlarm));
+        assert_eq!(s.tap(tap(Side::Left, Gesture::Triple), Some(0), at(8, 7, 5), LIMITS), Some(TapEffect::StopAlarm));
         run(&mut s, at(8, 7, 6), at(8, 7, 40));
         assert!(s.take_buzzes().is_empty());
     }
@@ -3173,7 +3191,7 @@ pub(crate) mod tests {
         s.tick(at(8, 7, 0), LIMITS);
         assert_eq!(s.take_buzzes().len(), 2);
         let now = at(8, 7, 1);
-        assert_eq!(s.tap(tap(Side::Left, Gesture::Double), Some(0), now, LIMITS), Some(TapEffect::StopAlarm));
+        assert_eq!(s.tap(tap(Side::Left, Gesture::Triple), Some(0), now, LIMITS), Some(TapEffect::StopAlarm));
         let again = s.take_buzzes();
         assert_eq!(again.len(), 1);
         assert_eq!((again[0].side, again[0].seconds, again[0].at_ms), (Side::Right, 180, now));
@@ -3186,7 +3204,7 @@ pub(crate) mod tests {
         s.save_profile(alex("both"), LIMITS).unwrap();
         s.tick(at(8, 7, 0), LIMITS);
         s.take_buzzes();
-        assert_eq!(s.tap(tap(Side::Right, Gesture::Double), None, at(8, 7, 1), LIMITS), Some(TapEffect::StopAlarm));
+        assert_eq!(s.tap(tap(Side::Right, Gesture::Triple), None, at(8, 7, 1), LIMITS), Some(TapEffect::StopAlarm));
         assert!(s.take_buzzes().is_empty());
         assert_eq!(s.view().alarm_ringing_until_ms, [None, None]);
     }
@@ -3197,10 +3215,10 @@ pub(crate) mod tests {
         s.save_profile(alex("both"), LIMITS).unwrap();
         s.tick(at(8, 7, 0), LIMITS);
         s.take_buzzes();
-        assert_eq!(s.dismissed(Side::Left, at(8, 7, 1)), Some(TapEffect::StopAlarm));
+        assert_eq!(s.dismissed(tap(Side::Left, Gesture::Triple), at(8, 7, 1)), Some(TapEffect::StopAlarm));
         assert_eq!(s.view().alarm_ringing_until_ms, [None, None]);
         // Nothing rings now: a dismissal is not the double tap's cooler.
-        assert_eq!(s.dismissed(Side::Left, at(8, 7, 2)), None);
+        assert_eq!(s.dismissed(tap(Side::Left, Gesture::Double), at(8, 7, 2)), None);
         // The vibration is not sent again when frank's would have run out.
         s.tick(at(8, 7, 4), LIMITS);
         assert!(s.take_buzzes().is_empty());
@@ -3210,10 +3228,13 @@ pub(crate) mod tests {
     fn a_dismissal_snoozes_when_the_double_tap_snoozes() {
         let mut s = scheduler(at(8, 6, 58));
         let mut p = alex("left");
-        p.taps = Some(SideTaps { double: Some(TapAction::SnoozeAlarm { minutes: 5 }), ..SideTaps::default() });
+        p.taps = Some(SideTaps {
+            ringing: crate::taps::RingingTaps { double: Some(TapAction::SnoozeAlarm { minutes: 5 }), ..Default::default() },
+            ..SideTaps::default()
+        });
         s.save_profile(p, LIMITS).unwrap();
         s.tick(at(8, 7, 0), LIMITS);
-        assert_eq!(s.dismissed(Side::Left, at(8, 7, 1)), Some(TapEffect::StopAlarm));
+        assert_eq!(s.dismissed(tap(Side::Left, Gesture::Double), at(8, 7, 1)), Some(TapEffect::StopAlarm));
         assert!(s.take_stop_offs().is_empty(), "a snooze leaves the bed on");
         assert_eq!(s.next_alarms(at(8, 7, 2))[0], Some(at(8, 7, 6)));
     }
@@ -3244,7 +3265,7 @@ pub(crate) mod tests {
         let mut s = scheduler(at(8, 6, 58));
         s.save_profile(alex("left"), LIMITS).unwrap();
         s.tick(at(8, 7, 0), LIMITS);
-        assert_eq!(s.tap(tap(Side::Left, Gesture::Double), Some(0), at(8, 7, 1), LIMITS), Some(TapEffect::StopAlarm));
+        assert_eq!(s.tap(tap(Side::Left, Gesture::Triple), Some(0), at(8, 7, 1), LIMITS), Some(TapEffect::StopAlarm));
         assert_eq!(s.take_stop_offs(), [Side::Left]);
         let preview = Preview {
             vibrates: true,
@@ -3528,7 +3549,7 @@ pub(crate) mod tests {
         s.save_profile(a, LIMITS).unwrap();
         // Sam shares the left side, paused, with taps of their own.
         let mut b = paused(sam("left"));
-        b.taps = Some(SideTaps { double: None, triple: Some(TapAction::Cooler { steps: 3 }), quad: None });
+        b.taps = Some(SideTaps { double: None, triple: Some(TapAction::Cooler { steps: 3 }), quad: None, ..SideTaps::default() });
         s.save_profile(b, LIMITS).unwrap();
         s.set_tap_action(Zone::Right, Gesture::Triple, Some(TapAction::Cooler { steps: 1 })).unwrap();
         let triple = |side| tap(side, Gesture::Triple);

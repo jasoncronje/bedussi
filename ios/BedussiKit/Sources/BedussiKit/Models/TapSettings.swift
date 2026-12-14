@@ -71,24 +71,29 @@ extension TapAction: Codable {
     }
 }
 
-/// One side's gestures. Nil is no action.
-public struct SideTaps: Codable, Equatable, Sendable {
+/// One side's gestures while an alarm rings on it: stop, snooze or nil.
+/// Nil falls back to the gesture's usual action when that stops or snoozes,
+/// else the tap does nothing (it never changes the temperature mid-alarm).
+public struct RingingTaps: Codable, Equatable, Sendable {
     public var double: TapAction?
     public var triple: TapAction?
     public var quad: TapAction?
 
-    /// The hub's defaults: a double tap cools one step, a triple tap warms
-    /// one. Whatever is set, the hub stops a ringing alarm on a double tap.
-    public init(double: TapAction? = .cooler(steps: 1), triple: TapAction? = .warmer(steps: 1), quad: TapAction? = nil) {
+    /// The hub's defaults: a double tap snoozes for 9 minutes, a triple tap stops.
+    public init(double: TapAction? = .snoozeAlarm(minutes: 9), triple: TapAction? = .stopAlarm, quad: TapAction? = nil) {
         self.double = double
         self.triple = triple
         self.quad = quad
     }
 
-    /// An action this app can't read decodes as none rather than losing the rest.
+    /// A missing gesture takes its default; one this app can't read is none.
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: BedGesture.self)
-        func action(_ g: BedGesture) -> TapAction? { (try? c.decodeIfPresent(TapAction.self, forKey: g)) ?? nil }
+        let defaults = RingingTaps()
+        func action(_ g: BedGesture) -> TapAction? {
+            guard c.contains(g) else { return defaults[g] }
+            return (try? c.decodeIfPresent(TapAction.self, forKey: g)) ?? nil
+        }
         self.init(double: action(.double), triple: action(.triple), quad: action(.quad))
     }
 
@@ -99,9 +104,85 @@ public struct SideTaps: Codable, Equatable, Sendable {
         try c.encode(quad, forKey: .quad)
     }
 
+    /// Only stops and snoozes, within the hub's ranges.
+    public var checked: RingingTaps {
+        func alarmOnly(_ a: TapAction?) -> TapAction? {
+            switch a?.checked {
+            case .stopAlarm: .stopAlarm
+            case .snoozeAlarm(let minutes): .snoozeAlarm(minutes: minutes)
+            default: nil
+            }
+        }
+        return RingingTaps(double: alarmOnly(double), triple: alarmOnly(triple), quad: alarmOnly(quad))
+    }
+
+    public subscript(gesture: BedGesture) -> TapAction? {
+        get {
+            switch gesture {
+            case .double: double
+            case .triple: triple
+            case .quad: quad
+            }
+        }
+        set {
+            switch gesture {
+            case .double: double = newValue
+            case .triple: triple = newValue
+            case .quad: quad = newValue
+            }
+        }
+    }
+}
+
+/// One side's gestures. Nil is no action.
+public struct SideTaps: Codable, Equatable, Sendable {
+    public var double: TapAction?
+    public var triple: TapAction?
+    public var quad: TapAction?
+    /// What the gestures do while an alarm rings on the side.
+    public var ringing: RingingTaps
+
+    /// The hub's defaults: a double tap cools one step, a triple tap warms
+    /// one; while an alarm rings a double tap snoozes and a triple tap stops.
+    public init(
+        double: TapAction? = .cooler(steps: 1),
+        triple: TapAction? = .warmer(steps: 1),
+        quad: TapAction? = nil,
+        ringing: RingingTaps = RingingTaps()
+    ) {
+        self.double = double
+        self.triple = triple
+        self.quad = quad
+        self.ringing = ringing
+    }
+
+    private enum Keys: String, CodingKey {
+        case double, triple, quad, ringing
+    }
+
+    /// An action this app can't read decodes as none rather than losing the rest.
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        func action(_ k: Keys) -> TapAction? { (try? c.decodeIfPresent(TapAction.self, forKey: k)) ?? nil }
+        self.init(
+            double: action(.double),
+            triple: action(.triple),
+            quad: action(.quad),
+            ringing: (try? c.decodeIfPresent(RingingTaps.self, forKey: .ringing)) ?? RingingTaps()
+        )
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        try c.encode(double, forKey: .double)
+        try c.encode(triple, forKey: .triple)
+        try c.encode(quad, forKey: .quad)
+        try c.encode(ringing, forKey: .ringing)
+    }
+
     /// Every action within the hub's ranges.
     public var checked: SideTaps {
-        SideTaps(double: double?.checked, triple: triple?.checked, quad: quad?.checked)
+        SideTaps(double: double?.checked, triple: triple?.checked, quad: quad?.checked, ringing: ringing.checked)
     }
 
     public subscript(gesture: BedGesture) -> TapAction? {

@@ -220,10 +220,19 @@ export type TapAction =
   | { type: "stopAlarm" }
   | { type: "snoozeAlarm"; minutes: number };
 
+/** What each gesture does while an alarm rings on the side: stop, snooze or null. */
+export interface RingingTaps {
+  double: TapAction | null;
+  triple: TapAction | null;
+  quad: TapAction | null;
+}
+
 export interface SideTaps {
   double: TapAction | null;
   triple: TapAction | null;
   quad: TapAction | null;
+  /** Absent on an older hub. The hub's defaults: double snoozes 9 min, triple stops. */
+  ringing?: RingingTaps;
 }
 
 export interface TapSettings {

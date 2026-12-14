@@ -8,9 +8,11 @@
 //! On a Pod 4 (2026-12-14) a double tap during a vibration is handled inside
 //! frank: it stops that side's vibration ("dismissing alarm (2 taps)") and
 //! `doubleTap` does not move. frank's `dismissAlarm` counter is read as
-//! that dismissal ([`TapDetector::dismissals`]); the scheduler then stops
-//! the alarm everywhere it rings. Still unverified on the Pod: that the
-//! tap counters move outside an alarm.
+//! that dismissal ([`TapDetector::dismissals`]); the scheduler then runs the
+//! gesture's `ringing` action (by default a double tap snoozes, a triple tap
+//! stops) everywhere the alarm rings. Still unverified on the Pod: that the
+//! tap counters move outside an alarm, and what frank does with a triple tap
+//! during one.
 
 use frank_proto::{DeviceStatus, Side, TapCounts};
 use serde::{Deserialize, Serialize};
@@ -18,7 +20,7 @@ use serde::{Deserialize, Serialize};
 /// Levels per temperature step: the app's −10..+10 scale × 10.
 pub const LEVELS_PER_STEP: i32 = 10;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Gesture {
     Double,
@@ -141,9 +143,69 @@ fn warmer() -> Option<TapAction> {
     Some(TapAction::Warmer { steps: 1 })
 }
 
+fn snooze() -> Option<TapAction> {
+    Some(TapAction::SnoozeAlarm { minutes: DEFAULT_SNOOZE_MINUTES })
+}
+
+fn stop() -> Option<TapAction> {
+    Some(TapAction::StopAlarm)
+}
+
+/// A snooze tap's minutes unless set otherwise (the app's Snooze button too).
+pub const DEFAULT_SNOOZE_MINUTES: i32 = 9;
+
+/// What each gesture does while an alarm rings on the side: `stopAlarm`,
+/// `snoozeAlarm` or `null`. A `null` falls back to the gesture's usual
+/// action when that is a stop or snooze, else the tap does nothing (it never
+/// changes the temperature mid-alarm). By default a double tap snoozes for
+/// 9 minutes and a triple tap stops the alarm.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RingingTaps {
+    #[serde(default = "snooze")]
+    pub double: Option<TapAction>,
+    #[serde(default = "stop")]
+    pub triple: Option<TapAction>,
+    #[serde(default)]
+    pub quad: Option<TapAction>,
+}
+
+impl RingingTaps {
+    const DEFAULT: RingingTaps = RingingTaps {
+        double: Some(TapAction::SnoozeAlarm { minutes: DEFAULT_SNOOZE_MINUTES }),
+        triple: Some(TapAction::StopAlarm),
+        quad: None,
+    };
+
+    #[must_use]
+    pub fn get(self, gesture: Gesture) -> Option<TapAction> {
+        match gesture {
+            Gesture::Double => self.double,
+            Gesture::Triple => self.triple,
+            Gesture::Quad => self.quad,
+        }
+    }
+
+    /// Only stops and snoozes, clamped; anything else is no action.
+    #[must_use]
+    pub fn checked(self) -> RingingTaps {
+        let alarm_only = |a: Option<TapAction>| {
+            a.map(TapAction::checked)
+                .filter(|a| matches!(a, TapAction::StopAlarm | TapAction::SnoozeAlarm { .. }))
+        };
+        RingingTaps { double: alarm_only(self.double), triple: alarm_only(self.triple), quad: alarm_only(self.quad) }
+    }
+}
+
+impl Default for RingingTaps {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
 /// One side's gestures. `null` is no action. By default a double tap cools
-/// by one step and a triple tap warms by one. Whatever is set, a double tap
-/// while an alarm rings on that side stops it (`Scheduler::tap`).
+/// by one step and a triple tap warms by one. While an alarm rings on that
+/// side, `ringing` decides instead (`Scheduler::tap`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SideTaps {
@@ -153,18 +215,22 @@ pub struct SideTaps {
     pub triple: Option<TapAction>,
     #[serde(default)]
     pub quad: Option<TapAction>,
+    /// The gestures while an alarm rings on the side. Absent: the defaults.
+    #[serde(default)]
+    pub ringing: RingingTaps,
 }
 
 impl Default for SideTaps {
     fn default() -> Self {
-        SideTaps { double: cooler(), triple: warmer(), quad: None }
+        SideTaps { double: cooler(), triple: warmer(), quad: None, ringing: RingingTaps::DEFAULT }
     }
 }
 
 impl SideTaps {
     /// The defaults before 2026-12-12: a double tap stopped the alarm, the
     /// rest did nothing.
-    const OLD_DEFAULT: SideTaps = SideTaps { double: Some(TapAction::StopAlarm), triple: None, quad: None };
+    const OLD_DEFAULT: SideTaps =
+        SideTaps { double: Some(TapAction::StopAlarm), triple: None, quad: None, ringing: RingingTaps::DEFAULT };
 
     /// The old defaults become the new ones; anything else set by hand stays.
     #[must_use]
@@ -190,6 +256,7 @@ impl SideTaps {
             double: self.double.map(TapAction::checked),
             triple: self.triple.map(TapAction::checked),
             quad: self.quad.map(TapAction::checked),
+            ringing: self.ringing.checked(),
         }
     }
 
@@ -321,12 +388,30 @@ mod tests {
     }
 
     #[test]
+    fn ringing_taps_default_to_snooze_and_stop_and_keep_only_alarm_actions() {
+        let old: SideTaps = serde_json::from_str(r#"{"double": null, "triple": null, "quad": null}"#).unwrap();
+        assert_eq!(old.ringing.double, Some(TapAction::SnoozeAlarm { minutes: 9 }));
+        assert_eq!(old.ringing.triple, Some(TapAction::StopAlarm));
+        assert_eq!(old.ringing.quad, None);
+        let set: SideTaps = serde_json::from_str(
+            r#"{"ringing": {"double": {"type": "stopAlarm"}, "triple": null, "quad": {"type": "warmer", "steps": 1}}}"#,
+        )
+        .unwrap();
+        let checked = set.checked();
+        assert_eq!(checked.ringing.double, Some(TapAction::StopAlarm));
+        assert_eq!(checked.ringing.triple, None);
+        assert_eq!(checked.ringing.quad, None, "no temperature while ringing");
+        let round: SideTaps = serde_json::from_value(serde_json::to_value(checked).unwrap()).unwrap();
+        assert_eq!(round, checked);
+    }
+
+    #[test]
     fn the_old_defaults_upgrade_and_hand_set_taps_stay() {
-        let old = SideTaps { double: Some(TapAction::StopAlarm), triple: None, quad: None };
+        let old = SideTaps { double: Some(TapAction::StopAlarm), triple: None, quad: None, ringing: RingingTaps::default() };
         assert_eq!(old.upgraded(), SideTaps::default());
-        let mine = SideTaps { double: Some(TapAction::StopAlarm), triple: None, quad: Some(TapAction::Warmer { steps: 2 }) };
+        let mine = SideTaps { double: Some(TapAction::StopAlarm), triple: None, quad: Some(TapAction::Warmer { steps: 2 }), ringing: RingingTaps::default() };
         assert_eq!(mine.upgraded(), mine);
-        let none = SideTaps { double: None, triple: None, quad: None };
+        let none = SideTaps { double: None, triple: None, quad: None, ringing: RingingTaps::default() };
         assert_eq!(none.upgraded(), none);
     }
 

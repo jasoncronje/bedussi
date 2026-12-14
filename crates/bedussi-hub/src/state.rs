@@ -29,7 +29,7 @@ pub struct HubState {
     #[serde(skip)]
     pub taps: Vec<crate::taps::Tap>,
     #[serde(skip)]
-    pub dismissals: Vec<frank_proto::Side>,
+    pub dismissals: Vec<crate::taps::Tap>,
     #[serde(skip)]
     tap_detector: crate::taps::TapDetector,
     #[serde(skip)]
@@ -287,13 +287,22 @@ impl HubState {
         }
         self.live.frank.connected = Some(true);
         let dismissed = self.tap_detector.dismissals(st);
+        let taps = self.tap_detector.read(st);
         for &side in &dismissed {
-            eprintln!("bedussi-hub: frank dismissed the alarm on the {side} side (double tap)");
-            self.dismissals.push(side);
+            // frank's dismissal does not say how many taps: a triple or quad
+            // counted in the same reading is that gesture, else a double.
+            let gesture = taps
+                .iter()
+                .filter(|t| t.side == side)
+                .map(|t| t.gesture)
+                .max()
+                .unwrap_or(crate::taps::Gesture::Double);
+            eprintln!("bedussi-hub: frank dismissed the alarm on the {side} side ({gesture:?} tap)");
+            self.dismissals.push(crate::taps::Tap { side, gesture });
         }
-        for tap in self.tap_detector.read(st) {
-            // The same double tap, should frank count it both ways.
-            if tap.gesture == crate::taps::Gesture::Double && dismissed.contains(&tap.side) {
+        for tap in taps {
+            // The same gesture as the dismissal, should frank count it both ways.
+            if dismissed.contains(&tap.side) {
                 continue;
             }
             eprintln!("bedussi-hub: {:?} tap on the {} side", tap.gesture, tap.side);
@@ -573,4 +582,27 @@ mod tests {
         assert_eq!(v["meta"]["natsConnected"], false);
         assert!(v["right"]["targetLevel"].is_null());
     }
+    #[test]
+    fn a_dismissal_takes_the_gesture_counted_with_it() {
+        use frank_proto::{Side, TapCounts};
+        use crate::taps::{Gesture, Tap};
+        let st = |dismiss: (i64, i64), double: (i64, i64), triple: (i64, i64)| {
+            let c = |(left, right)| Some(TapCounts { left, right });
+            DeviceStatus { dismiss_alarm: c(dismiss), double_tap: c(double), triple_tap: c(triple), ..DeviceStatus::default() }
+        };
+        let mut s = HubState::new("eight-pod".into(), Mode::Control);
+        s.apply_status(&st((0, 0), (0, 0), (0, 0)), 1);
+        // A dismissal alone is a double tap.
+        s.apply_status(&st((1, 0), (0, 0), (0, 0)), 2);
+        assert_eq!(std::mem::take(&mut s.dismissals), [Tap { side: Side::Left, gesture: Gesture::Double }]);
+        // With a triple counted on its side, a triple; that tap is not run again.
+        s.apply_status(&st((2, 0), (0, 0), (1, 0)), 3);
+        assert_eq!(std::mem::take(&mut s.dismissals), [Tap { side: Side::Left, gesture: Gesture::Triple }]);
+        assert!(s.taps.is_empty());
+        // A tap on the other side is its own.
+        s.apply_status(&st((2, 1), (1, 0), (1, 0)), 4);
+        assert_eq!(std::mem::take(&mut s.dismissals), [Tap { side: Side::Right, gesture: Gesture::Double }]);
+        assert_eq!(s.taps, [Tap { side: Side::Left, gesture: Gesture::Double }]);
+    }
+
 }

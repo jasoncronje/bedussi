@@ -15,6 +15,17 @@ const kinds: { value: Kind; name: string }[] = [
   { value: 'snooze', name: 'Snooze alarm' },
 ];
 
+const usualKinds: Kind[] = ['nothing', 'warmer', 'cooler'];
+const ringingKinds: Kind[] = ['nothing', 'snooze', 'stopAlarm'];
+
+/** Which actions a row offers: the usual gestures (a stop or snooze set before stays while set), or stop and snooze while an alarm rings. */
+export type TapKinds = 'usual' | 'ringing';
+
+function offered(set: TapKinds, current: Kind) {
+  const list = set === 'ringing' ? ringingKinds : usualKinds.includes(current) ? usualKinds : [...usualKinds, current];
+  return list.map((value) => kinds.find((k) => k.value === value)!);
+}
+
 export const gestureNames: Record<TapGesture, string> = { double: 'Double tap', triple: 'Triple tap', quad: 'Quad tap' };
 export const gestures: TapGesture[] = ['double', 'triple', 'quad'];
 
@@ -47,11 +58,13 @@ export function TapRow({
   gesture,
   action,
   onChange,
+  kinds: set,
   showsLine,
 }: {
   gesture: TapGesture;
   action: TapAction | null;
   onChange: (action: TapAction | null) => void;
+  kinds: TapKinds;
   showsLine: boolean;
 }) {
   return (
@@ -59,7 +72,7 @@ export function TapRow({
       <Dropdown
         title={gestureNames[gesture]}
         selection={kindOf(action)}
-        options={kinds}
+        options={offered(set, kindOf(action))}
         showsLine={showsLine}
         onSelect={(kind) => {
           if (kind === kindOf(action)) return;

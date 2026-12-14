@@ -180,11 +180,11 @@ fn spawn_scheduler(
                     Vec::new()
                 };
                 // frank's own stop of a vibration first: the tap behind it
-                // must not also run the double tap's usual action.
+                // must not also run the gesture's usual action.
                 let mut tapped: Vec<_> = shared
                     .take_dismissals()
                     .into_iter()
-                    .filter_map(|side| s.dismissed(side, now))
+                    .filter_map(|tap| s.dismissed(tap, now))
                     .collect();
                 tapped.extend(
                     shared
