@@ -28,6 +28,23 @@ The device tree says `compatible = "mediatek,mt8365-pumpkin"`, model
 "MT8365 Pumpkin": MediaTek's i350 reference design, so the module is likely
 close to the public i350 / Genio 350 EVK.
 
+## What the boards say (photo, 2026-12-13)
+
+- The module is Eight Sleep's own: label "i350 SOM Module, Model
+  830-00065-00", Eight Sleep logo on the board. Not an off-the-shelf SOM, so
+  a spare means a used Eight Sleep module.
+- The module faces up in the hub with its components on top (the JEDEC front,
+  odd pins), notch at the left. The green board's socket is J100 (AMP/TE).
+- Labelled test pads on the module: TP23 `3.3V_EXT` and TP21 `1.8V_EXT` (so
+  the slot feeds the module 3.3 V and 1.8 V), TP30 `GND`, TP29 `1.8V_EMMC`,
+  TP27 `3.3V_WIFI`, TP39/TP40 `USBD+`/`USBD-`, TP3 `DBGRX`, TP16 `DBGTX`,
+  TP34 `RST`, TP31 `PMU`, TP38 `PGM`, TP35 `PDWN`.
+- Green board: a header beside the module labelled GND, WP, SDA, SCL, 3.3V
+  (an I2C EEPROM with write protect: the `eewp` GPIO), J7 (console), and a
+  "SOM RESET" button (SW3).
+- The socket's rear row of legs (odd pins, 1 at the notch end) is exposed
+  along its back edge. The even row sits under the module.
+
 ## Pins in use
 
 Pin numbers are the MT8365's own GPIO numbers (`pinmux` value `>> 8`).
