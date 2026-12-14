@@ -1,2 +1,8 @@
 Designator,Mid X,Mid Y,Layer,Rotation
-J2,91.65mm,-81.40mm,Top,90
+J2,81.65mm,-63.95mm,Top,90
+U1,47.20mm,-25.36mm,Top,90
+U2,80.22mm,-25.36mm,Top,90
+C1,42.20mm,-26.36mm,Top,0
+C2,42.20mm,-24.36mm,Top,0
+C3,75.22mm,-26.36mm,Top,0
+C4,75.22mm,-24.36mm,Top,0
