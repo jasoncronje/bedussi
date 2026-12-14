@@ -199,7 +199,7 @@ fi
 TAG="$TAG_PREFIX$BUILD_NUMBER"
 git tag -a "$TAG" -m "TestFlight build $BUILD_NUMBER" -m "$NOTES"
 # The tag is a bookmark: a failed push is reported, never fatal.
-if GIT_TERMINAL_PROMPT=0 timeout 60 git push origin "refs/tags/$TAG" >"$OUT/tag-push-$BUILD_NUMBER.log" 2>&1; then
+if GIT_TERMINAL_PROMPT=0 git push origin "refs/tags/$TAG" >"$OUT/tag-push-$BUILD_NUMBER.log" 2>&1; then
   log "pushed tag $TAG"
 else
   log "note: tag $TAG is local only; push it with: git push origin refs/tags/$TAG"
