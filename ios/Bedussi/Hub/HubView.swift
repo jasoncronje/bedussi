@@ -29,6 +29,14 @@ struct HubView: View {
             }
             SectionLabel("Health")
             statusPanel
+            if let flash = model.storage?.flash, flash.level != .good {
+                Text("Worn flash can fail without warning. Export your data now and then.")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.dim)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 14)
+                    .padding(.horizontal, 20)
+            }
             SectionLabel("Phones")
             phonesPanel
             SectionLabel("Tools")
@@ -184,6 +192,9 @@ struct HubView: View {
                         .monospacedDigit()
                         .foregroundStyle(Theme.ink)
                 }
+            }
+            if let flash = model.storage?.flash {
+                FlashRow(flash: flash)
             }
             if let started = model.logs?.startedAt {
                 Row(title: "Running since") {

@@ -12,7 +12,7 @@ settings:
     SWIFT_VERSION: "6.0"
     DEVELOPMENT_TEAM: 44BZWUR5K9
     MARKETING_VERSION: "0.1.0"
-    CURRENT_PROJECT_VERSION: "1"
+    CURRENT_PROJECT_VERSION: "2"
 targets:
   Bedussi:
     type: application
@@ -38,6 +38,10 @@ targets:
               - bedussi
         ITSAppUsesNonExemptEncryption: false
     settings:
+      configs:
+        # Keep Debug compatible with the wildcard profile used by phone-install.sh.
+        Release:
+          CODE_SIGN_ENTITLEMENTS: Bedussi/Bedussi.entitlements
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.cronje.bedussi
         TARGETED_DEVICE_FAMILY: "1"

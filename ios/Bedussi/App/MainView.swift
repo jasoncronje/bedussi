@@ -75,7 +75,10 @@ struct MainView: View {
             }
             .onChange(of: ringProfile?.id) { syncAlarms() }
             .onChange(of: scenePhase) {
-                if scenePhase == .active { AlarmNotifications.shared.clearDelivered() }
+                if scenePhase == .active {
+                    syncAlarms()
+                    AlarmNotifications.shared.clearDelivered()
+                }
             }
             .onChange(of: AlarmNotifications.shared.pending?.alarmID, initial: true) {
                 guard let pending = AlarmNotifications.shared.pending else { return }

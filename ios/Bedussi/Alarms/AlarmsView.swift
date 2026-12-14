@@ -42,6 +42,9 @@ struct AlarmsView: View {
     }
 
     private func detail(_ alarm: Alarm) -> String {
-        alarm.thermalWakeMinutes > 0 ? "\(alarm.daysText) · warms first" : alarm.daysText
+        if let warning = alarm.bedOutputWarning(in: snapshot, for: profile, isDemo: store.isDemo) {
+            return alarm.daysText + "\n" + warning
+        }
+        return alarm.thermalWakeMinutes > 0 ? "\(alarm.daysText) · warms first" : alarm.daysText
     }
 }

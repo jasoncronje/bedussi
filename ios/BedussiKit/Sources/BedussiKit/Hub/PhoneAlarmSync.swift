@@ -24,12 +24,15 @@ public final class PhoneAlarmSync {
             repeat {
                 let pending = Set(await center.pendingIDs())
                 let current = wanted
+                let other = pending.filter { !$0.hasPrefix(PhoneAlarm.prefix) }.count
+                let requests = PhoneAlarm.ordered(current).prefix(max(0, PhoneAlarm.limit - other))
+                let selected = Set(requests.map(\.key))
                 let stale = pending.filter { id in
-                    id.hasPrefix(PhoneAlarm.prefix) && (current[id] == nil || installed?[id] != current[id])
+                    id.hasPrefix(PhoneAlarm.prefix) && (!selected.contains(id) || installed?[id] != current[id])
                 }
                 if !stale.isEmpty { center.remove(Array(stale)) }
                 var successful = true
-                for (id, alarm) in current {
+                for (id, alarm) in requests {
                     if current != wanted { break }
                     if pending.contains(id), installed?[id] == alarm { continue }
                     do {

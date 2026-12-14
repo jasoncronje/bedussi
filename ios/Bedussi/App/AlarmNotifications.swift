@@ -48,7 +48,9 @@ final class AlarmNotifications: NSObject, UNUserNotificationCenterDelegate, Phon
     /// on every snapshot: it only touches the system when something changed.
     /// `profile` nil (no profile rings here, or the demo bed) removes them all.
     func update(_ snapshot: HubSnapshot, profile: Profile?, now: Date = .now) {
-        let wanted = snapshot.phoneAlarms(for: profile?.id, now: now)
+        let wanted = snapshot.phoneAlarms(for: profile?.id, now: now) { parts in
+            UNCalendarNotificationTrigger(dateMatching: parts, repeats: true).nextTriggerDate()
+        }
         sync.update(wanted, center: self)
         if !wanted.isEmpty { askPermission() }
 
@@ -94,7 +96,7 @@ final class AlarmNotifications: NSObject, UNUserNotificationCenterDelegate, Phon
     func add(_ alarm: PhoneAlarm, id: String) async throws {
         let content = UNMutableNotificationContent()
         content.title = alarm.time.map { "Alarm · \($0.text)" } ?? "Nap over"
-        content.body = "\(alarm.name)'s alarm is ringing on the bed."
+        content.body = "\(alarm.name)'s alarm."
         content.sound = .default
         content.interruptionLevel = .timeSensitive
         content.categoryIdentifier = Self.category
@@ -102,8 +104,11 @@ final class AlarmNotifications: NSObject, UNUserNotificationCenterDelegate, Phon
 
         let trigger: UNNotificationTrigger
         switch alarm.trigger {
-        case .weekly(let day, let time):
-            let parts = DateComponents(hour: time.hour, minute: time.minute, weekday: day.rawValue)
+        case .daily(let time, let zone):
+            let parts = DateComponents(timeZone: zone, hour: time.hour, minute: time.minute)
+            trigger = UNCalendarNotificationTrigger(dateMatching: parts, repeats: true)
+        case .weekly(let day, let time, let zone):
+            let parts = DateComponents(timeZone: zone, hour: time.hour, minute: time.minute, weekday: day.rawValue)
             trigger = UNCalendarNotificationTrigger(dateMatching: parts, repeats: true)
         case .once(let date):
             let interval = date.timeIntervalSinceNow

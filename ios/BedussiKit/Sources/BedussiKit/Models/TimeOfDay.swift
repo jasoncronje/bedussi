@@ -33,8 +33,10 @@ public struct TimeOfDay: Codable, Hashable, Sendable, Comparable {
 
     /// This time on the calendar day containing `day`.
     public func date(on day: Date, calendar: Calendar = .current) -> Date {
-        let start = calendar.startOfDay(for: day)
-        return calendar.date(bySettingHour: hour, minute: minute, second: 0, of: start)
-            ?? start.addingTimeInterval(Double(minutes) * 60)
+        // Match the hub across DST: 02:30 in a one-hour gap becomes 03:30.
+        var parts = calendar.dateComponents([.era, .year, .month, .day], from: day)
+        parts.hour = hour
+        parts.minute = minute
+        return calendar.date(from: parts) ?? calendar.startOfDay(for: day).addingTimeInterval(Double(minutes) * 60)
     }
 }

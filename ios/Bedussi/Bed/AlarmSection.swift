@@ -10,7 +10,7 @@ struct AlarmSection: View {
     @Environment(BedStore.self) private var store
 
     var body: some View {
-        let next = profile.nextAlarm(after: now)
+        let next = profile.nextAlarm(after: now, calendar: snapshot.alarmCalendar)
         let shown = next?.alarm ?? profile.alarms.first
         let snoozed = snapshot.activeAlarms.first { $0.profileID == profile.id && !$0.isRinging }
         Panel {
@@ -56,6 +56,12 @@ struct AlarmSection: View {
                     }
                 }
                 .padding(.bottom, 12)
+                if let warning = shown?.bedOutputWarning(in: snapshot, for: profile, isDemo: store.isDemo) {
+                    Text(warning)
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.warm)
+                        .padding(.bottom, 12)
+                }
             }
         }
     }
@@ -66,6 +72,8 @@ struct AlarmSection: View {
         if date.timeIntervalSince(now) < 24 * 60 * 60 {
             return "\(alarm.daysText) · \(Countdown.text(to: date, from: now))"
         }
-        return "Next \(date.formatted(.dateTime.weekday(.wide))) · \(alarm.daysText)"
+        var format = Date.FormatStyle.dateTime.weekday(.wide)
+        format.timeZone = snapshot.alarmCalendar.timeZone
+        return "Next \(date.formatted(format)) · \(alarm.daysText)"
     }
 }

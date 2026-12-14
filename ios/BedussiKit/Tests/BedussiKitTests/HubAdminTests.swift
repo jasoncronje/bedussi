@@ -71,6 +71,24 @@ import Testing
         {"retentionDays":30,"stats":{"buckets":10,"oldestMs":null,"newestMs":null,"fileBytes":4096}}
         """.utf8))
         #expect(storage.stats.fileBytes == 4096)
+        #expect(storage.flash == nil)
+    }
+
+    @Test func decodesFlashWear() throws {
+        let storage = try HubJSON.decoder.decode(HubStorage.self, from: Data("""
+        {"retentionDays":30,"stats":{"buckets":10,"oldestMs":null,"newestMs":null,"fileBytes":4096},
+         "flash":{"device":"mmcblk0","name":"PJ3032","maker":"Kingston","made":"2024-03","sizeBytes":10418651136,
+          "lifeA":1,"lifeB":11,"preEol":1,"wearStep":11,"level":"worn","writtenBytes":783437824,
+          "uptimeSecs":190987,"writesPerDay":354000000}}
+        """.utf8))
+        let flash = try #require(storage.flash)
+        #expect(flash.level == .worn)
+        #expect(flash.wearText == "Past rated life")
+        #expect(flash.fraction == 1)
+        #expect(flash.detail.hasPrefix("Spare blocks normal · "))
+        var young = flash
+        young.wearStep = 2
+        #expect(young.wearText == "10–20% used")
     }
 
     @Test func installsAndFollowsTheSwitch() async throws {
