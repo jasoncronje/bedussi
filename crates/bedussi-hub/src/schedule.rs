@@ -1310,6 +1310,14 @@ impl Scheduler {
     /// whose vibration ran out vibrates again. A rising pattern rose once
     /// already, so it carries on as `double` rather than starting low again.
     fn run_ringing(&mut self, now: i64) {
+        // A failed send can sit in the queue past the alarm deadline.
+        // Match the vibration's end too: a nap can ring on the same side.
+        self.buzzes.retain(|buzz| {
+            let expires = buzz.at_ms + i64::from(buzz.seconds) * 1000;
+            self.ringing.iter().any(|r| {
+                r.buzz.side == buzz.side && r.ring.vibrates && r.next_ms == expires && now < r.until
+            })
+        });
         let mut over: Vec<String> = Vec::new();
         for r in &mut self.ringing {
             if now < r.until && now >= r.next_ms {
@@ -2986,6 +2994,19 @@ pub(crate) mod tests {
         let renewed = s.take_buzzes();
         assert_eq!(renewed.len(), 1);
         assert_eq!(renewed[0].side, Side::Right);
+    }
+
+    #[test]
+    fn a_failed_last_second_buzz_expires_with_the_alarm() {
+        let mut s = scheduler(at(8, 6, 59));
+        s.save_profile(alex("left"), LIMITS).unwrap();
+        let end = at(8, 7, 30);
+        s.tick(end - 1000, LIMITS);
+        let failed = s.take_buzzes();
+        assert_eq!(failed[0].seconds, 1);
+        s.buzz_failed(failed, end - 1000);
+        s.tick(end, LIMITS);
+        assert!(s.take_buzzes().is_empty());
     }
 
     #[test]

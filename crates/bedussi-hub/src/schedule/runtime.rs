@@ -409,6 +409,9 @@ impl Scheduler {
 }
 
 #[cfg(test)]
+mod stress;
+
+#[cfg(test)]
 mod tests {
     use super::super::tests::{LIMITS, alex, at};
     use super::*;
