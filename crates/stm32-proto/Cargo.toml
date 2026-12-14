@@ -1,0 +1,14 @@
+[package]
+name = "stm32-proto"
+version = "0.1.0"
+description = "Pod 4 thermal and sensor STM32 UART messages"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+stm32-frame = { path = "../stm32-frame" }
+
+[lints]
+workspace = true

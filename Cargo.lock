@@ -497,6 +497,13 @@ name = "stm32-frame"
 version = "0.1.0"
 
 [[package]]
+name = "stm32-proto"
+version = "0.1.0"
+dependencies = [
+ "stm32-frame",
+]
+
+[[package]]
 name = "subtle"
 version = "2.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

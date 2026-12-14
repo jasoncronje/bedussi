@@ -1,34 +1,14 @@
-//! Codec for the frame `frankenfirmware` exchanges with the Pod's STM32
-//! microcontrollers over the `ttyS1`/`ttyS2` UARTs.
-//!
-//! Frame layout:
-//!
-//! ```text
-//! 7e  LEN  <LEN-byte payload>  CRC_hi  CRC_lo
-//! ```
-//!
-//! * `7e` — start-of-frame flag.
-//! * `LEN` — payload length, one byte (so a payload is at most 255 bytes).
-//! * payload — `LEN` bytes.
-//! * CRC — **CRC-16/AUG-CCITT** over the payload only (not the flag or LEN),
-//!   appended big-endian (high byte first).
-//!
-//! The CRC algorithm and byte order are verified against every frame captured
-//! on real hardware (2026-12-08); see the tests.
-//!
-//! `frankenfirmware` owns these UARTs, so Bedussi does not normally drive the
-//! STM32s directly — this codec is for decoding captures and understanding the
-//! layer beneath the `dac.sock` API. It is zero-allocation and `no_std`:
-//! [`decode`] borrows the payload out of the caller's slice and [`encode_into`]
-//! writes into a caller-provided buffer.
+//! Allocation-free UART framing for the Pod STM32s.
+//! A raw flag precedes a byte-stuffed length, payload and big-endian CRC.
+//! Use one [Decoder] per stream. Only the payload contributes to the CRC.
 
 #![no_std]
 
-/// Start-of-frame flag byte.
 pub const FLAG: u8 = 0x7e;
-
-/// Largest frame on the wire: flag + len + 255-byte payload + 2-byte CRC.
-pub const MAX_FRAME_LEN: usize = 1 + 1 + 255 + 2;
+const ESCAPE: u8 = 0x7d;
+pub const MAX_PAYLOAD_LEN: usize = 255;
+/// Conservative bound if every byte after the flag needs escaping.
+pub const MAX_FRAME_LEN: usize = 1 + 2 * (MAX_PAYLOAD_LEN + 3);
 
 /// Compute the STM32 frame CRC: CRC-16/AUG-CCITT (poly `0x1021`, init
 /// `0x1D0F`, no reflection, no final xor) over `payload`.
@@ -62,11 +42,13 @@ pub enum DecodeError {
         /// The byte found where `0x7e` was expected.
         got: u8,
     },
-    /// The slice length did not equal `2 + LEN + 2` for the declared `LEN`.
+    BadEscape,
+    UnexpectedFlag,
+    /// The unstuffed slice length did not equal `2 + LEN + 2` for the declared `LEN`.
     LengthMismatch {
         /// The `LEN` byte the frame declared.
         declared: usize,
-        /// The actual slice length.
+        /// The unstuffed frame length.
         got: usize,
     },
     /// The CRC carried in the frame did not match the computed CRC.
@@ -86,7 +68,7 @@ pub enum EncodeError {
         /// The payload length that was given.
         got: usize,
     },
-    /// The output buffer was smaller than `4 + payload.len()`.
+    /// The output buffer was too small for the stuffed frame.
     BufferTooSmall {
         /// The buffer length that was given.
         got: usize,
@@ -95,26 +77,47 @@ pub enum EncodeError {
     },
 }
 
-/// Parse a frame and return a borrow of its payload.
-///
-/// # Errors
-/// Returns a [`DecodeError`] if the flag, length or CRC is wrong.
-pub fn decode(frame: &[u8]) -> Result<&[u8], DecodeError> {
-    if frame.len() < 4 {
+/// A contiguous payload, including any bytes that were escaped on the wire.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Payload {
+    body: [u8; MAX_PAYLOAD_LEN + 3],
+}
+
+impl core::ops::Deref for Payload {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        &self.body[1..1 + self.body[0] as usize]
+    }
+}
+
+#[derive(Default)]
+struct Unstuff {
+    escaped: bool,
+}
+
+impl Unstuff {
+    fn push(&mut self, byte: u8) -> Result<Option<u8>, DecodeError> {
+        if byte == FLAG {
+            return Err(DecodeError::UnexpectedFlag);
+        }
+        if self.escaped {
+            self.escaped = false;
+            return match byte {
+                0x5e | 0x5d => Ok(Some(byte ^ 0x20)),
+                _ => Err(DecodeError::BadEscape),
+            };
+        }
+        self.escaped = byte == ESCAPE;
+        Ok((!self.escaped).then_some(byte))
+    }
+}
+
+fn checked(body: &[u8]) -> Result<&[u8], DecodeError> {
+    let [_, payload @ .., hi, lo] = body else {
         return Err(DecodeError::TooShort);
-    }
-    if frame[0] != FLAG {
-        return Err(DecodeError::BadFlag { got: frame[0] });
-    }
-    let declared = frame[1] as usize;
-    if frame.len() != 2 + declared + 2 {
-        return Err(DecodeError::LengthMismatch {
-            declared,
-            got: frame.len(),
-        });
-    }
-    let payload = &frame[2..2 + declared];
-    let got = u16::from_be_bytes([frame[2 + declared], frame[3 + declared]]);
+    };
+    let got = u16::from_be_bytes([*hi, *lo]);
     let want = crc16(payload);
     if got != want {
         return Err(DecodeError::BadCrc { got, want });
@@ -122,16 +125,102 @@ pub fn decode(frame: &[u8]) -> Result<&[u8], DecodeError> {
     Ok(payload)
 }
 
-/// Encode `payload` as a full frame into `out`, returning the written slice.
-///
-/// # Errors
-/// Returns an [`EncodeError`] if the payload exceeds 255 bytes or `out` is
-/// smaller than `4 + payload.len()`.
-pub fn encode_into<'a>(payload: &[u8], out: &'a mut [u8]) -> Result<&'a [u8], EncodeError> {
-    if payload.len() > 255 {
-        return Err(EncodeError::PayloadTooLong { got: payload.len() });
+/// Decode exactly one wire frame. The returned payload owns its fixed buffer.
+pub fn decode(frame: &[u8]) -> Result<Payload, DecodeError> {
+    if frame.len() < 4 {
+        return Err(DecodeError::TooShort);
     }
-    let need = 4 + payload.len();
+    if frame[0] != FLAG {
+        return Err(DecodeError::BadFlag { got: frame[0] });
+    }
+    let mut body = [0; MAX_PAYLOAD_LEN + 3];
+    let mut unstuff = Unstuff::default();
+    let mut len = 0;
+    for &byte in &frame[1..] {
+        if let Some(value) = unstuff.push(byte)? {
+            if let Some(slot) = body.get_mut(len) {
+                *slot = value;
+            }
+            len += 1;
+        }
+    }
+    if unstuff.escaped {
+        return Err(DecodeError::BadEscape);
+    }
+    let declared = body[0] as usize;
+    if len != declared + 3 {
+        return Err(DecodeError::LengthMismatch {
+            declared,
+            got: len + 1,
+        });
+    }
+    checked(&body[..len])?;
+    Ok(Payload { body })
+}
+
+/// Incremental decoder. A raw flag always starts a new frame, even mid-escape.
+pub struct Decoder {
+    body: [u8; MAX_PAYLOAD_LEN + 3],
+    used: usize,
+    active: bool,
+    unstuff: Unstuff,
+}
+
+impl Default for Decoder {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Decoder {
+    pub const fn new() -> Self {
+        Self {
+            body: [0; MAX_PAYLOAD_LEN + 3],
+            used: 0,
+            active: false,
+            unstuff: Unstuff { escaped: false },
+        }
+    }
+
+    /// Call `receive` once per valid frame. Drop noise and corrupt frames.
+    pub fn feed(&mut self, chunk: &[u8], mut receive: impl FnMut(&[u8])) {
+        for &byte in chunk {
+            if byte == FLAG {
+                self.active = true;
+                self.used = 0;
+                self.unstuff.escaped = false;
+                continue;
+            }
+            if !self.active {
+                continue;
+            }
+            match self.unstuff.push(byte) {
+                Err(_) => self.active = false,
+                Ok(None) => {}
+                Ok(Some(value)) => {
+                    self.body[self.used] = value;
+                    self.used += 1;
+                    if self.used == self.body[0] as usize + 3 {
+                        self.active = false;
+                        if let Ok(payload) = checked(&self.body[..self.used]) {
+                            receive(payload);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Write one frame. On error the output stays untouched.
+pub fn encode_into<'a>(payload: &[u8], out: &'a mut [u8]) -> Result<&'a [u8], EncodeError> {
+    let len = u8::try_from(payload.len())
+        .map_err(|_| EncodeError::PayloadTooLong { got: payload.len() })?;
+    let body = core::iter::once(len)
+        .chain(payload.iter().copied())
+        .chain(crc16(payload).to_be_bytes());
+    let escapes = body.clone().filter(|&b| matches!(b, FLAG | ESCAPE)).count();
+    let need = payload.len() + 4 + escapes;
     if out.len() < need {
         return Err(EncodeError::BufferTooSmall {
             got: out.len(),
@@ -139,12 +228,18 @@ pub fn encode_into<'a>(payload: &[u8], out: &'a mut [u8]) -> Result<&'a [u8], En
         });
     }
     out[0] = FLAG;
-    out[1] = payload.len() as u8;
-    out[2..2 + payload.len()].copy_from_slice(payload);
-    let crc = crc16(payload).to_be_bytes();
-    out[2 + payload.len()] = crc[0];
-    out[3 + payload.len()] = crc[1];
-    Ok(&out[..need])
+    let mut pos = 1;
+    for byte in body {
+        if matches!(byte, FLAG | ESCAPE) {
+            out[pos] = ESCAPE;
+            pos += 1;
+            out[pos] = byte ^ 0x20;
+        } else {
+            out[pos] = byte;
+        }
+        pos += 1;
+    }
+    Ok(&out[..pos])
 }
 
 #[cfg(test)]
@@ -172,7 +267,7 @@ mod tests {
         let mut buf = [0u8; MAX_FRAME_LEN];
         for f in CAPTURED {
             let payload = decode(f).unwrap();
-            let out = encode_into(payload, &mut buf).unwrap();
+            let out = encode_into(&payload, &mut buf).unwrap();
             assert_eq!(out, *f, "re-encode mismatch for {f:02x?}");
         }
     }
@@ -205,6 +300,63 @@ mod tests {
         let frame = encode_into(&[], &mut buf).unwrap();
         assert_eq!(frame[0], FLAG);
         assert_eq!(frame[1], 0);
-        assert_eq!(decode(frame).unwrap(), &[] as &[u8]);
+        assert_eq!(&*decode(frame).unwrap(), &[] as &[u8]);
+    }
+
+    #[test]
+    fn all_lengths_and_every_split() {
+        let mut out = [0; MAX_FRAME_LEN];
+        let data = core::array::from_fn::<_, 256, _>(|i| if i % 2 == 0 { FLAG } else { ESCAPE });
+        assert!(matches!(
+            encode_into(&data, &mut out),
+            Err(EncodeError::PayloadTooLong { .. })
+        ));
+        for n in 0..=255 {
+            let frame = encode_into(&data[..n], &mut out).unwrap();
+            assert_eq!(&*decode(frame).unwrap(), &data[..n]);
+            if matches!(n, 125 | 126) {
+                assert_eq!(&frame[..3], &[FLAG, ESCAPE, n as u8 ^ 0x20]);
+            }
+            if matches!(n, 0 | 125 | 126 | 255) {
+                for split in 0..=frame.len() {
+                    let mut decoder = Decoder::new();
+                    let mut count = 0;
+                    for chunk in [&frame[..split], &frame[split..]] {
+                        decoder.feed(chunk, |p| {
+                            assert_eq!(p, &data[..n]);
+                            count += 1;
+                        });
+                    }
+                    assert_eq!(count, 1);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn resync_after_noise_bad_crc_and_broken_escapes() {
+        let mut decoder = Decoder::new();
+        decoder.feed(
+            &[9, FLAG, 0, 0, 0, FLAG, 1, ESCAPE, 3, FLAG, 255, ESCAPE],
+            |_| panic!(),
+        );
+        let mut count = 0;
+        decoder.feed(&[FLAG, 1, 1, 0xdc, 0xbd, FLAG, 1, 1, 0xdc, 0xbd], |p| {
+            assert_eq!(p, &[1]);
+            count += 1;
+        });
+        assert_eq!(count, 2);
+        assert_eq!(decode(&[FLAG, 1, ESCAPE, 0]), Err(DecodeError::BadEscape));
+        assert_eq!(decode(&[FLAG, 1, 1, ESCAPE]), Err(DecodeError::BadEscape));
+        assert_eq!(
+            decode(&[FLAG, 1, FLAG, 0]),
+            Err(DecodeError::UnexpectedFlag)
+        );
+        let mut short = [0; 5];
+        assert!(matches!(
+            encode_into(&[FLAG], &mut short),
+            Err(EncodeError::BufferTooSmall { need: 6, .. })
+        ));
+        assert_eq!(short, [0; 5]);
     }
 }

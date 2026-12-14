@@ -20,8 +20,13 @@ frank (`frankenfirmware`) drives pumps, heaters and motors and reads sensors ove
 HDLC-style escaping inside a frame: `7d 5e` stands for `7e` and `7d 5d` for
 `7d`. Unstuff first, then read `LEN` and check the CRC over the unstuffed
 payload. Sensor frames (ttyS2) are escaped often; without unstuffing about a
-third of them fail the CRC (2026-12-13). `crates/stm32-frame` does not
-unstuff yet.
+third of them fail the CRC (2026-12-13). `crates/stm32-frame` escapes the
+length, payload and CRC. Its streaming decoder starts over at each raw flag.
+`crates/stm32-proto` parses the resulting payloads. Both crates use fixed
+buffers and support `no_std`.
+
+The tables omit the flag, length and CRC. On both ports the complete ping is
+`7e 01 01 dc bd`. The first `01` gives the length.
 
 ### Thermal STM32 (ttyS1, 38,400 baud)
 
@@ -32,8 +37,8 @@ frank → STM32:
 
 | Payload | Meaning |
 |---|---|
-| `01 01` | Poll, every 5 s. Answer `81 00 46`. |
-| `40 <side> <on> <target u16>` | Side on/off and target, 0.01 °C (`0d 5c` = 34.20 °C). Sent for both sides every 10 s and on every change. Side 0 = left. Answer `c0 00 <side> <target u16>` (echo). The STM32 logs `command set_side left enabled (2880)`. |
+| `01` | Poll, every 5 s. Answer `81 00 46`. |
+| `40 <side> <on> <target u16>` | Side on/off and target, 0.01 °C (`0d 5c` = 34.20 °C). Sent for both sides every 10 s and on every change. Side 0 = left. Answer `c0 00 <side> <on> <target u16>` (echo). The STM32 logs `command set_side left enabled (2880)`. |
 | `52 00 <mask>` | Prime. Mask 3 = both sides. Answer `d2 00`. The STM32 runs a "short" prime (10 min, pumps 100%, solenoid 45 s open / 15 s closed). |
 
 frank's level → target (it is frank's table, not the STM32's; an ESP32 board
@@ -51,11 +56,11 @@ STM32 → frank, every ~10 s (fields matched against the STM32's own log text):
 | Payload | Fields |
 |---|---|
 | `41 01` + 4 × u16 | Water temperatures, 0.01 °C. |
-| `53 <side> 01 01 <f32>` | Water level sensor, raw (0.81; "capwater" calibrated empty 0.55, full 0.79). |
-| `54 01 00 00 01 01 <f32 left> <f32 right> …` | Side targets in °C. |
+| `53 <side> 01 <byte> <f32> <byte>` | Water level sensor, raw (0.81; "capwater" calibrated empty 0.55, full 0.79). |
+| `54 01 <byte> <byte> 01 01 <f32 left> <f32 right> …` | Side targets in °C. |
 | `55 01 01 01 01 01 <u16 pump L rpm> <u16 pump R rpm> <f32 ×2> <f32 ×2> <f32 TEC L A> <f32 TEC R A> <f32 flow t0> <f32 flow t1> <u16 top fan rpm> …` | Pumps, heater (TEC) currents, flow-sensor temperatures, fan. The f32 pairs (65534.0, -1.0) are not known. |
 | `56 02 <f32 temp> <f32 humidity> <f32 dew point> …` | Condensation sensor. |
-| `07 <ASCII>` | Firmware log text (`FW: pump[left] slow @ 50% (1912 rpm)`, `FW: tec[left] current: 10.05 A`, PID values, fan targets). Readable as is. |
+| `07 <text length> <ASCII>` | Firmware log text (`FW: pump[left] slow @ 50% (1912 rpm)`, `FW: tec[left] current: 10.05 A`, PID values, fan targets). Readable as is. |
 
 ### Sensor STM32 (ttyS2, 921,600 baud)
 
@@ -63,16 +68,21 @@ frank → STM32:
 
 | Payload | Meaning |
 |---|---|
-| `01 01` | Poll. Answer `81 …`. |
+| `01` | Poll. Answer `81 00 46`. |
 | `2f ff` | Every 10 s. |
-| `2c <side> <intensity> 00 00 00 00 <pattern>` | Vibration (alarm). `09` starts it (pattern "double"), `00` stops it. Intensity 0–100 (`1e` = 30, `64` = 100). Answer `ac …`. |
-| `2b 01 90 01 90` | Piezo gains, left and right (400 each). Sent on every light-level change, unchanged; the light level itself was not seen on either port. Answer `ab …`. |
+| `2c <side> <intensity> 00 00 00 00 <pattern>` | Vibration (alarm). `09` starts it (pattern "double"), `00` stops it. Intensity 0–100 (`1e` = 30, `64` = 100). Answer `ac` plus nine bytes. These can differ from the request. |
+| `2b 01 90 01 90` | Piezo gains, left and right (400 each). Sent on every light-level change, unchanged; the light level itself was not seen on either port. Answer `ab 00 <left u16> <right u16>`. |
 
 STM32 → frank: `34` (216 bytes: piezo samples at 500 Hz, header carries the
 rate, a timestamp and both gains), `35` (176 bytes, capacitive presence),
 `33` (27 bytes), `af` (35 bytes), and `07` log text (`[cap_sense]`,
 `[ambient] temp 25.2 humidity 45.7`, cycle-time stats). These are what
 frank republishes on NATS as `rawmem` (decoded in `crates/raw-sensor`).
+
+In the 2026-12-14 02Z capture, `34` starts with a tag byte after the opcode,
+then a big-endian u32 rate (500), a u32 counter, two unknown bytes and two
+u16 gains. The counter normally advances by 50 per frame. Its origin is
+unknown. The remaining 200 bytes hold samples.
 
 ### I2C bus 1: light and STM32 reset
 
@@ -107,7 +117,7 @@ calibration (never send it). podd's docs disagree on byte stuffing; our
 capture settles it for the STM32 → host direction (§1). A host frame that
 would need stuffing hasn't been seen yet; podd found an unstuffed frame with
 `7e` in its CRC is dropped. Their open question, what stock frank sends the
-sensor STM32, is answered above: only `01 01`, `2f ff` every 10 s, `2b`
+sensor STM32, is answered above: only `01`, `2f ff` every 10 s, `2b`
 gains and `2c` vibration.
 
 ## 2. dac.sock: dac ↔ frank
