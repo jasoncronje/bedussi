@@ -13,12 +13,13 @@
  */
 
 import { alarmBelongsTo, type ActiveAlarm, type Alarm, type HubState, type Profile } from '@bedussi/hub-client';
+import { requireOptionalNativeModule } from 'expo';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 
 import { timeText } from '@/design/format';
 
-import { bedAlarmDate, bedDay, isRunning, nextFireDate } from '../model';
+import { bedDay, isRunning, nextFireDate } from '../model';
 
 export const isSupported = Platform.OS === 'android';
 
@@ -28,16 +29,26 @@ export const snoozeMinutes = 9;
 const channel = 'alarms';
 const category = 'alarm';
 const prefix = 'bedussi.alarm.';
-// Android's weekly trigger follows the phone on trips. Queue absolute dates
-// instead, leaving space under AlarmManager's limit for snoozes and one-offs.
-const daysAhead = 56;
-const maxRepeats = 336;
+
+// Expo's built-in weekly trigger uses the phone's zone and cannot skip a wake.
+interface BedWeekly {
+  type: 'bedWeekly';
+  channelId: string;
+  weekday: number;
+  minutes: number;
+  zoneId?: string;
+  skipThrough: number;
+}
+
+const bedAlarms = requireOptionalNativeModule<{
+  scheduleWeekly(id: string, content: Notifications.NotificationContentInput, rule: BedWeekly): Promise<string>;
+}>('BedAlarms');
 
 export type Action = 'stop' | 'snooze';
 
 interface Planned {
   content: Notifications.NotificationContentInput;
-  trigger: Notifications.NotificationTriggerInput;
+  trigger: Notifications.DateTriggerInput | BedWeekly;
   signature: string;
 }
 
@@ -46,7 +57,7 @@ export function plan(state: HubState, profile: Profile | null, now: Date): Map<s
   const out = new Map<string, Planned>();
   if (!profile || state.hub.mode !== 'control') return out;
   const skips = state.skippedAlarms?.filter((row) => row.profileId.toLowerCase() === profile.id.toLowerCase());
-  const add = (key: string, alarm: Alarm | ActiveAlarm, trigger: Notifications.NotificationTriggerInput, signature: string) => {
+  const add = (key: string, alarm: Alarm | ActiveAlarm, trigger: Planned['trigger'], signature: string) => {
     const body = `${profile.name}'s alarm.`;
     out.set(prefix + key, {
       content: {
@@ -62,7 +73,7 @@ export function plan(state: HubState, profile: Profile | null, now: Date): Map<s
     });
   };
 
-  // Put imminent snoozes ahead of the rolling queue on a cold launch.
+  // Schedule imminent snoozes first on a cold launch.
   for (const active of state.alarms) {
     const until = active.snoozedUntilMs;
     if (until === null || until <= now.getTime() || !alarmBelongsTo(active, profile)) continue;
@@ -72,57 +83,24 @@ export function plan(state: HubState, profile: Profile | null, now: Date): Map<s
   }
 
   if (isRunning(profile)) {
-    const today = bedDay(now, state.timeZone);
-    const repeats: Alarm[] = [];
+    const zoneId = state.timeZone && bedDay(now, state.timeZone) ? state.timeZone : undefined;
     for (const alarm of profile.alarms) {
       if (!alarm.isEnabled) continue;
       const skipped = skips?.filter((row) => row.alarmId.toLowerCase() === alarm.id.toLowerCase());
-      const hour = Math.floor(alarm.time.minutes / 60);
-      const minute = alarm.time.minutes % 60;
       if (alarm.weekdays.length === 0) {
         if (skipped?.some((row) => row.nextWeekMs === null)) continue;
         const date = nextFireDate(alarm, now, state.timeZone);
         if (!date) continue;
         add(`${alarm.id}.once`, alarm, { type: Notifications.SchedulableTriggerInputTypes.DATE, date, channelId: channel, delivery: 'alarmClock' }, String(date.getTime()));
-      } else if (today) {
-        repeats.push(alarm);
-      } else {
-        for (const weekday of alarm.weekdays) {
-          const nextWeek = skipped?.find((row) => row.weekday === weekday)?.nextWeekMs;
-          if (nextWeek != null && nextWeek > now.getTime()) {
-            // A weekly trigger cannot skip one occurrence. Restore it when the hub drops this row.
-            add(
-              `${alarm.id}.${weekday}`,
-              alarm,
-              { type: Notifications.SchedulableTriggerInputTypes.DATE, date: nextWeek, channelId: channel, delivery: 'alarmClock' },
-              String(nextWeek),
-            );
-            continue;
-          }
-          add(
-            `${alarm.id}.${weekday}`,
-            alarm,
-            { type: Notifications.SchedulableTriggerInputTypes.WEEKLY, weekday, hour, minute, channelId: channel, delivery: 'alarmClock' },
-            `${hour}:${minute}`,
-          );
-        }
+        continue;
       }
-    }
-    if (today && state.timeZone && repeats.length) {
-      repeats.sort((a, b) => a.time.minutes - b.time.minutes);
-      let count = 0;
-      for (let offset = 0; offset < daysAhead && count < maxRepeats; offset++) {
-        const day = today.add({ days: offset });
-        for (const alarm of repeats) {
-          const date = bedAlarmDate(alarm, day, state.timeZone);
-          if (!date || date <= now) continue;
-          const fire = date.getTime();
-          if (skips?.some((row) => row.alarmId.toLowerCase() === alarm.id.toLowerCase() && row.fireMs === fire)) continue;
-          add(`${alarm.id}.${fire}`, alarm, {
-            type: Notifications.SchedulableTriggerInputTypes.DATE, date: fire, channelId: channel, delivery: 'alarmClock',
-          }, String(fire));
-          if (++count === maxRepeats) break;
-        }
+      for (const weekday of alarm.weekdays) {
+        const skip = skipped?.find((row) => row.weekday === weekday && row.fireMs > now.getTime());
+        const rule: BedWeekly = {
+          type: 'bedWeekly', channelId: channel, weekday, minutes: alarm.time.minutes,
+          zoneId, skipThrough: skip?.fireMs ?? 0,
+        };
+        add(`${alarm.id}.${weekday}`, alarm, rule, JSON.stringify(rule));
       }
     }
   }
@@ -238,7 +216,12 @@ async function reconcile(wanted: Map<string, Planned>) {
     if (requested !== wanted) return;
     applied.delete(identifier);
     try {
-      await Notifications.scheduleNotificationAsync({ identifier, content: p.content, trigger: p.trigger });
+      if (p.trigger.type === 'bedWeekly') {
+        if (!bedAlarms) throw new Error('This build needs the BedAlarms module.');
+        await bedAlarms.scheduleWeekly(identifier, p.content, p.trigger);
+      } else {
+        await Notifications.scheduleNotificationAsync({ identifier, content: p.content, trigger: p.trigger });
+      }
       if (requested === wanted) applied.set(identifier, p.signature);
     } catch {
       failed = true;
@@ -247,7 +230,7 @@ async function reconcile(wanted: Map<string, Planned>) {
   if (failed && requested === wanted) requested = null;
 }
 
-/** Refill the rolling window even if the hub state stayed the same while the app slept. */
+/** Refresh time-dependent alerts even if the hub state stayed the same while the app slept. */
 export function onForeground(): void {
   if (last) update(last.state, last.profile);
   clearDelivered();
