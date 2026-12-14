@@ -5,7 +5,7 @@
 
 ## 1. STM32 link: frank ↔ microcontrollers (ttyS1, ttyS2)
 
-frank (`frankenfirmware`) drives pumps, heaters and motors and reads sensors over two UARTs: **fd9 = /dev/ttyS1**, **fd10 = /dev/ttyS2**. Frames are HDLC-like:
+frank (`frankenfirmware`) drives pumps, heaters and motors and reads sensors over two UARTs: **fd9 = /dev/ttyS1**, **fd10 = /dev/ttyS2** (fd 11 on 2026-12-13). Frames are HDLC-like:
 
 ```text
 7e  LEN  PAYLOAD[LEN]  CRC16_hi CRC16_lo
@@ -15,13 +15,64 @@ frank (`frankenfirmware`) drives pumps, heaters and motors and reads sensors ove
 - `LEN` = payload length in bytes.
 - `CRC16` = **CRC-16/AUG-CCITT** (poly 0x1021, init 0x1D0F, no reflection, no xorout) computed over **PAYLOAD only**, stored **big-endian**. Verified.
 
-### Known payloads
+### Byte stuffing
 
-- `01 01` → frame `7e 01 01 dc bd`: frequent poll or keepalive.
-- `40 ..` = cmd 0x40, motor or side control. Payload `40 B4 B5 0a B6`:
-  - `B4`, `B5` = the two sides' motor bits (toggle 0/1).
-  - `B6` = intensity or mode byte: **`b0` at idle, `8c`/`9e` while an alarm rings.**
-  - Alarm buzz = B4/B5 alternating `01 00` ↔ `00 01` with B6 = 8c/9e; dismiss drops B5 → 0 and returns to the slow idle keepalive. *(Partial: map B4/B5/B6 ↔ left/right/heat/alarm using the dac.sock heat status at matching timestamps.)*
+HDLC-style escaping inside a frame: `7d 5e` stands for `7e` and `7d 5d` for
+`7d`. Unstuff first, then read `LEN` and check the CRC over the unstuffed
+payload. Sensor frames (ttyS2) are escaped often; without unstuffing about a
+third of them fail the CRC (2026-12-13). `crates/stm32-frame` does not
+unstuff yet.
+
+### Thermal STM32 (ttyS1, 38,400 baud)
+
+Mapped 2026-12-13 with the serial tap (docs/notes/serial-tap.md) while sending
+test commands. Values are big-endian; "f32" is an IEEE float.
+
+frank → STM32:
+
+| Payload | Meaning |
+|---|---|
+| `01 01` | Poll, every 5 s. Answer `81 00 46`. |
+| `40 <side> <on> <target u16>` | Side on/off and target, 0.01 °C (`0d 5c` = 34.20 °C). Sent for both sides every 10 s and on every change. Side 0 = left. Answer `c0 00 <side> <target u16>` (echo). The STM32 logs `command set_side left enabled (2880)`. |
+| `52 00 <mask>` | Prime. Mask 3 = both sides. Answer `d2 00`. The STM32 runs a "short" prime (10 min, pumps 100%, solenoid 45 s open / 15 s closed). |
+
+frank's level → target (it is frank's table, not the STM32's; an ESP32 board
+can send any target):
+
+| Level | -100 | -60 | -30 | 0 | 30 | 60 | 100 |
+|---|---|---|---|---|---|---|---|
+| Target °C | 10.00 | 19.79 | 23.40 | 27.00 | 32.40 | 37.20 | 42.00 |
+
+At -100 the STM32 also logs "frozen_side: max performance mode" and runs the
+pump at 70%.
+
+STM32 → frank, every ~10 s (fields matched against the STM32's own log text):
+
+| Payload | Fields |
+|---|---|
+| `41 01` + 4 × u16 | Water temperatures, 0.01 °C. |
+| `53 <side> 01 01 <f32>` | Water level sensor, raw (0.81; "capwater" calibrated empty 0.55, full 0.79). |
+| `54 01 00 00 01 01 <f32 left> <f32 right> …` | Side targets in °C. |
+| `55 01 01 01 01 01 <u16 pump L rpm> <u16 pump R rpm> <f32 ×2> <f32 ×2> <f32 TEC L A> <f32 TEC R A> <f32 flow t0> <f32 flow t1> <u16 top fan rpm> …` | Pumps, heater (TEC) currents, flow-sensor temperatures, fan. The f32 pairs (65534.0, -1.0) are not known. |
+| `56 02 <f32 temp> <f32 humidity> <f32 dew point> …` | Condensation sensor. |
+| `07 <ASCII>` | Firmware log text (`FW: pump[left] slow @ 50% (1912 rpm)`, `FW: tec[left] current: 10.05 A`, PID values, fan targets). Readable as is. |
+
+### Sensor STM32 (ttyS2, 921,600 baud)
+
+frank → STM32:
+
+| Payload | Meaning |
+|---|---|
+| `01 01` | Poll. Answer `81 …`. |
+| `2f ff` | Every 10 s. |
+| `2c <side> <intensity> 00 00 00 00 <pattern>` | Vibration (alarm). `09` starts it (pattern "double"), `00` stops it. Intensity 0–100 (`1e` = 30, `64` = 100). Answer `ac …`. |
+| `2b 01 90 01 90` | Piezo gains, left and right (400 each). Sent on every light-level change, unchanged; the light level itself was not seen on either port. Answer `ab …`. |
+
+STM32 → frank: `34` (216 bytes: piezo samples at 500 Hz, header carries the
+rate, a timestamp and both gains), `35` (176 bytes, capacitive presence),
+`33` (27 bytes), `af` (35 bytes), and `07` log text (`[cap_sense]`,
+`[ambient] temp 25.2 humidity 45.7`, cycle-time stats). These are what
+frank republishes on NATS as `rawmem` (decoded in `crates/raw-sensor`).
 
 ## 2. dac.sock: dac ↔ frank
 
@@ -29,7 +80,7 @@ Path `/persistent/deviceinfo/dac.sock`, fd12. UNIX stream, **ASCII `key = value`
 
 - **Poll.** One side sends `"14\n\n"`; frank replies with a status dump: `tgHeatLevelR = N\nheatTimeL = …\nrightP… \n`.
 - **Thermal control** shows up here as state: `tgHeatLevelR = 0..N` (both sides on → non-zero; temp +3 → `= 3`; off → `= 0`). *(Partial: the explicit SET message and the status echo still need separating.)*
-- **Alarms.** Setting an alarm in the Eight Sleep app sends nothing on dac.sock, and the buzz itself is on ttyS1 (see §1). But dac.sock can start one: `5` (left) / `6` (right) with hex CBOR `{pl, du, pi, tt}` vibrated the left side on 2026-12-09 (`pl` 50, `du` 10, `pi` "double", `tt` now; frank acked `0`). `16 empty` acked `0` after it.
+- **Alarms.** Setting an alarm in the Eight Sleep app sends nothing on dac.sock, and the buzz itself is frame `2c` on ttyS2 (see §1; earlier notes said ttyS1). But dac.sock can start one: `5` (left) / `6` (right) with hex CBOR `{pl, du, pi, tt}` vibrated the left side on 2026-12-09 (`pl` 50, `du` 10, `pi` "double", `tt` now; frank acked `0`). `16 empty` acked `0` after it.
 - **Confirmed by driving frank ourselves** (cutover probe, `captures/2026-12-08/cutover/FINDINGS.md`): `dac` is the server, frank the client. Set frames are free-sleep's `<n>\n<arg>\n\n`, e.g. `11\n-20\n\n` (left level) and `9\n600\n\n` (left on for 600 s); frank answers `0\n\n`. The status reply carries `tgHeatLevelL/R`, `heatLevelL/R`, `heatTimeL/R`.
 - **No server.** With no server on `dac.sock`, frank keeps the side on, the level and the timer, and retries the socket every 20–30 s.
 
@@ -81,5 +132,6 @@ There is no separate speaker. PulseAudio sink `bluez_sink.YY_YY_YY_YY_YY_YY.a2dp
 
 - Base: the app value at head max, and what the `21` speed byte and the `22` flags mean.
 - dac.sock SET-temp message vs status echo.
-- B4/B5/B6 bit meanings on the ttyS 0x40 frame.
+- ttyS1 `55` frame: the two unknown f32 pairs and the trailing bytes; `41`: which thermistor is which.
+- ttyS2 `33`, `af`, `2f ff` and the `81` answers; where the light level goes.
 - Raw sensor NATS stream (`raw.*` on 127.0.0.1:4222) over a real sleep session.

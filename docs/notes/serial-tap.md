@@ -26,6 +26,11 @@ so we record that protocol first.
 On the hub: `echo ttyS1 > /persistent/bedussi/serial-tap` (add `ttyS2` for the
 sensor port). Empty the file or delete it to stop. The hub checks every 5 s.
 
+## Analysing a capture
+
+Concatenate the bytes per port and direction, split at `7e`, unstuff
+(`7d xx` → `xx ^ 0x20`), then `LEN`, payload, CRC (docs/PROTOCOLS.md §1).
+
 ## Cost
 
 Tracing stops frank at every syscall of its 11 threads: about 7,300 stops/s
@@ -53,5 +58,7 @@ and frank repeats the pair every 10 s:
 7e 01 01 dc bd               every 5 s: a poll; the STM32 answers 7e 06 c0 ...
 ```
 
-Level 10 sent the same target as "on" (0x0b40), so the target may ramp, not
-jump; check with a longer capture. The CRC is not identified yet.
+"On" sends the target of the side's saved level, so level 10 after "on" at
+level 10 changes nothing. The check bytes are CRC-16/AUG-CCITT, and frames are
+byte-stuffed. The full map is in docs/PROTOCOLS.md §1 (test sweep the same
+night: levels, both sides, vibration, light, prime; ttyS2 on as well).
