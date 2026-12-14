@@ -35,6 +35,7 @@ mod raw;
 mod rebuild;
 mod occupancy;
 mod schedule;
+mod serial;
 mod sessions;
 mod state;
 mod taps;
@@ -446,6 +447,7 @@ fn main() {
     match argv.first().map(String::as_str) {
         Some("guard") => std::process::exit(update::guard_main(&argv[1..])),
         Some("install") => std::process::exit(update::install_main(&argv[1..])),
+        Some("serial-tap") => std::process::exit(serial::tap_main(&argv[1..])),
         Some("import-free-sleep") => std::process::exit(free_sleep::main(&argv[1..])),
         Some("import-free-sleep-history") => std::process::exit(free_sleep_history::main(&argv[1..])),
         Some("version" | "--version") => {
@@ -553,6 +555,8 @@ fn serve(args: &Args, identity: &tls::Identity, name: String) {
 
     let raw_feed = raw::Feed::new(format!("{:x}", now_ms()));
     raw::spawn(args.nats.clone(), raw_feed.clone());
+    let serial_feed = raw::Feed::with_limits(format!("{:x}", now_ms()), serial::KEEP_MS, serial::KEEP_BYTES);
+    serial::spawn(args.dir.clone(), serial_feed.clone());
 
     let mut schedule = schedule::Scheduler::load(&args.dir, now_ms_i64())
         .unwrap_or_else(|e| die(&format!("schedule in {}: {e}", args.dir.display())));
@@ -621,6 +625,7 @@ fn serve(args: &Args, identity: &tls::Identity, name: String) {
         journal: admin::journal,
         restart: admin::spawn_restart,
         raw: raw_feed,
+        serial: serial_feed,
     });
     admin::mark_started(now_ms());
     mqtt::spawn(app.clone());

@@ -1,0 +1,16 @@
+[package]
+name = "ptrace-tap"
+version = "0.1.0"
+description = "Watches another process's reads and writes on chosen files (the hub's STM32 serial ports) with ptrace, without changing them."
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+libc = "0.2"
+
+# Not the workspace lints: ptrace and waitpid need `unsafe` FFI. It is kept to
+# the few calls in sys.rs.
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"

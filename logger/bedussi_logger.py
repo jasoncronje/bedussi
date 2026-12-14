@@ -247,9 +247,21 @@ STATE_CONSUMERS = []
 # --- Raw feed ---------------------------------------------------------------
 
 def run_raw(hub):
-    cursor_path = os.path.join(STATE, "cursor.json")
+    run_feed(hub, "raw", "/v1/raw", "cursor.json", Hourly(os.path.join(DATA, "raw"), "night", ".txt.gz"),
+             RAW_CONSUMERS, main_feed=True)
+
+
+def run_serial(hub):
+    """frank's serial traffic with the STM32s (`GET /v1/serial`), when the hub's
+    serial tap is on: <data>/serial/serial-YYYYmmddTHHZ.txt.gz, same line format
+    as raw. Outside /health: an old hub (404) or a tap left off is normal."""
+    run_feed(hub, "serial", "/v1/serial", "serial-cursor.json",
+             Hourly(os.path.join(DATA, "serial"), "serial", ".txt.gz"), [], main_feed=False)
+
+
+def run_feed(hub, name, path, cursor_file, files, consumers, main_feed):
+    cursor_path = os.path.join(STATE, cursor_file)
     cur = read_json(cursor_path) or {"epoch": None, "seq": None}
-    files = Hourly(os.path.join(DATA, "raw"), "night", ".txt.gz")
     gaps = open(os.path.join(DATA, "gaps.log"), "a")
     count, last_save, last_rate, rate_bytes = 0, time.time(), time.time(), 0
     delay = 1
@@ -257,11 +269,13 @@ def run_raw(hub):
     def save():
         files.flush()
         write_json(cursor_path, cur)
-        write_json(os.path.join(DATA, "status.json"),
-                   {"lastRecordMs": cur.get("ms"), "epoch": cur["epoch"], "seq": cur["seq"], "savedAt": time.time()})
+        if main_feed:
+            write_json(os.path.join(DATA, "status.json"),
+                       {"lastRecordMs": cur.get("ms"), "epoch": cur["epoch"], "seq": cur["seq"], "savedAt": time.time()})
 
     def gap(text):
-        health["gaps"] += 1
+        if main_feed:
+            health["gaps"] += 1
         gaps.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {text}\n")
         gaps.flush()
         log(f"GAP {text}")
@@ -271,9 +285,10 @@ def run_raw(hub):
         if cur["seq"] is not None and cur["epoch"]:
             q = f"?after={cur['seq']}&epoch={cur['epoch']}"
         try:
-            c, r = open_stream(hub, "/v1/raw" + q)
-            log(f"raw: connected{(' resuming after ' + str(cur['seq'])) if q else ''}")
-            health["rawConnected"] = True
+            c, r = open_stream(hub, path + q)
+            log(f"{name}: connected{(' resuming after ' + str(cur['seq'])) if q else ''}")
+            if main_feed:
+                health["rawConnected"] = True
             delay = 1
             for raw in r:
                 if stop.is_set():
@@ -282,24 +297,25 @@ def run_raw(hub):
                 if line.startswith("# bedussi-raw"):
                     h = dict(kv.split("=", 1) for kv in line.split()[2:])
                     if h.get("gap") == "1":
-                        gap(f"raw: hub kept from seq {h['oldest']} (epoch {h['epoch']}); "
+                        gap(f"{name}: hub kept from seq {h['oldest']} (epoch {h['epoch']}); "
                             f"had {cur['seq']} (epoch {cur['epoch']})")
                     elif cur["epoch"] and h["epoch"] != cur["epoch"]:
-                        log(f"raw: hub restarted (epoch {cur['epoch']} -> {h['epoch']})")
+                        log(f"{name}: hub restarted (epoch {cur['epoch']} -> {h['epoch']})")
                     cur["epoch"] = h["epoch"]
                     continue
                 if line.startswith("# gap"):
-                    gap("raw: " + line[2:])
+                    gap(f"{name}: " + line[2:])
                     continue
                 if not line or line.startswith(":"):
                     continue
                 seq, ms, subject, hexp = line.split(" ", 3)
                 seq, ms = int(seq), int(ms)
                 files.write(ms, raw_line(ms, subject, hexp))
-                for f in RAW_CONSUMERS:
+                for f in consumers:
                     f(seq, ms, subject, hexp)
                 cur["seq"], cur["ms"] = seq, ms
-                health["lastRawAt"] = time.time()
+                if main_feed:
+                    health["lastRawAt"] = time.time()
                 count += 1
                 now = time.time()
                 if count % 2000 == 0 or now - last_save > 5:
@@ -307,23 +323,29 @@ def run_raw(hub):
                     last_save = now
                 if now - last_rate >= 600:
                     mb = (files.bytes - rate_bytes) / 1e6 / ((now - last_rate) / 3600)
-                    log(f"raw: {count} records, {mb:.1f} MB/h uncompressed")
+                    log(f"{name}: {count} records, {mb:.1f} MB/h uncompressed")
                     last_rate, rate_bytes = now, files.bytes
             c.close()
             if not stop.is_set():
-                log("raw: hub closed the stream")
+                log(f"{name}: hub closed the stream")
         except Exception as e:  # noqa: BLE001 - reconnect on anything
             if stop.is_set():
                 break
-            log(f"raw: {type(e).__name__}: {e}; retrying in {delay} s")
-            health["lastError"] = f"raw: {type(e).__name__}: {e}"[:300]
-        health["rawConnected"] = False
+            if not main_feed and " 404 " in f" {e} ":
+                # A hub without the serial tap: look again in 10 minutes, quietly.
+                delay = 600
+            else:
+                log(f"{name}: {type(e).__name__}: {e}; retrying in {delay} s")
+            if main_feed:
+                health["lastError"] = f"{name}: {type(e).__name__}: {e}"[:300]
+        if main_feed:
+            health["rawConnected"] = False
         save()
         stop.wait(delay)
-        delay = min(delay * 2, 30)
+        delay = min(delay * 2, 30) if delay < 600 else 600
     save()
     files.close()
-    log(f"raw: stopped after {count} records")
+    log(f"{name}: stopped after {count} records")
 
 
 # --- State stream (/v1/events) ----------------------------------------------
@@ -667,6 +689,8 @@ def main():
     ev.start()
     raw = threading.Thread(target=run_raw, args=(hub,), daemon=True)
     raw.start()
+    if os.environ.get("BEDUSSI_SERIAL", "1") != "0":
+        threading.Thread(target=run_serial, args=(hub,), daemon=True).start()
     threading.Thread(target=run_daily, args=(hub,), daemon=True).start()
     if shadow and VERDICT_RULE != "off":
         if VERDICT_RULE not in sleepdetect_rule_names():

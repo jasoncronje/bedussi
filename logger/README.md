@@ -13,6 +13,12 @@ now legacy).
 - Streams `GET /v1/events` into `<data>/state/state-YYYYmmddTHHZ.jsonl.gz`,
   one `{"ms":…,"state":{…}}` line per state change (`ms` is when the logger
   got it).
+- Streams `GET /v1/serial` (frank's STM32 serial traffic, when the hub's
+  serial tap is on: docs/notes/serial-tap.md) into hourly
+  `<data>/serial/serial-YYYYmmddTHHZ.txt.gz`, same line format as raw, with
+  its own cursor (`<state>/serial-cursor.json`). Not part of `/health`; a hub
+  without the route (404) is asked again every 10 minutes. `BEDUSSI_SERIAL=0`
+  turns it off.
 - Archives what the hub prunes after 30 days (see below), and pulls Eight
   Sleep's nightly figures if it has the credentials.
 - Resumes after the last stored record; the hub keeps 10 minutes, so a

@@ -13,6 +13,7 @@ bedussi-release = { path = "../bedussi-release" }
 frank-proto = { path = "../frank-proto" }
 # Time zones for schedules. The hub has no zoneinfo, so the database is built in.
 jiff = { version = "0.2", default-features = false, features = ["std", "tzdb-bundle-always"] }
+ptrace-tap = { path = "../ptrace-tap" }
 presence = { version = "0.1.0", path = "../presence" }
 raw-sensor = { path = "../raw-sensor" }
 rcgen = { version = "0.13", default-features = false, features = ["ring"] }

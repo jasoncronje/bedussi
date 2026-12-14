@@ -194,6 +194,8 @@ pub struct App {
     pub restart: crate::admin::Restart,
     /// Every `rawmem.>` message of the last few minutes (`GET /v1/raw`).
     pub raw: Arc<crate::raw::Feed>,
+    /// frank's serial traffic with the STM32s, when the tap is on (`GET /v1/serial`, serial.rs).
+    pub serial: Arc<crate::raw::Feed>,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -287,6 +289,8 @@ pub enum Reply {
     Events(String),
     /// The raw-data feed, resuming after `after` from `epoch` (raw.rs), for this device id.
     Raw(Option<u64>, Option<String>, String),
+    /// The serial-tap feed (serial.rs), the same way.
+    Serial(Option<u64>, Option<String>, String),
     /// A file to stream and then delete, with the name to save it as.
     TempFile(PathBuf, String),
     /// Plain text (`text/plain; charset=utf-8`), 200.
@@ -373,6 +377,10 @@ pub fn route(app: &App, req: &Request, now_ms: u64) -> Reply {
             Ok((after, epoch)) => Reply::Raw(after, epoch, device.clone()),
             Err(e) => err(400, &e),
         },
+        ("GET", SERIAL) => match crate::raw::parse_query(&req.query) {
+            Ok((after, epoch)) => Reply::Serial(after, epoch, device.clone()),
+            Err(e) => err(400, &e),
+        },
         ("GET", "/v1/storage") => match app.store.stats() {
             Ok(s) => ok(&json!({
                 "retentionDays": crate::store::RETENTION_DAYS,
@@ -441,7 +449,7 @@ pub fn route(app: &App, req: &Request, now_ms: u64) -> Reply {
         (_, p) if p == SOUNDS || p.starts_with(SOUNDS_ONE) => sounds_route(app, m, p, &req.body),
         ("GET", LOGS) => logs(app, &req.query, now_ms),
         ("POST", RESTART) => restart(app, now_ms),
-        (_, "/v1/state" | "/v1/events" | "/v1/commands" | "/v1/pairing-codes" | "/v1/devices" | "/v1/storage" | "/v1/export" | PRESENCE_CALIBRATE | SLEEP_VERDICTS | MQTT | LOGS | RESTART | RAW) => {
+        (_, "/v1/state" | "/v1/events" | "/v1/commands" | "/v1/pairing-codes" | "/v1/devices" | "/v1/storage" | "/v1/export" | PRESENCE_CALIBRATE | SLEEP_VERDICTS | MQTT | LOGS | RESTART | RAW | SERIAL) => {
             err(405, "method not allowed")
         }
         _ => err(404, "not found"),
@@ -450,6 +458,7 @@ pub fn route(app: &App, req: &Request, now_ms: u64) -> Reply {
 
 const PRESENCE_CALIBRATE: &str = "/v1/presence/calibrate";
 const RAW: &str = "/v1/raw";
+const SERIAL: &str = "/v1/serial";
 const SESSIONS: &str = "/v1/sessions";
 const SESSIONS_ONE: &str = "/v1/sessions/";
 const METRICS: &str = "/v1/metrics";
@@ -1456,6 +1465,14 @@ fn handle(tcp: TcpStream, cfg: Arc<ServerConfig>, app: &App) -> io::Result<()> {
                 Duration::from_secs(15),
                 || lock(&app.devices).has(&device),
             ),
+            Reply::Serial(after, epoch, device) => crate::raw::stream(
+                &mut tls,
+                &app.serial,
+                after,
+                epoch.as_deref(),
+                Duration::from_secs(15),
+                || lock(&app.devices).has(&device),
+            ),
             Reply::Text(body) => write_text(&mut tls, &body),
             Reply::TempFile(path, name) => {
                 let r = write_file(&mut tls, &path, &name);
@@ -1580,6 +1597,7 @@ pub(crate) mod tests {
             journal: crate::admin::tests::fake_journal,
             restart: crate::admin::tests::no_restart,
             raw: crate::raw::Feed::new("test".into()),
+            serial: crate::raw::Feed::new("test".into()),
         }
     }
 
@@ -1596,6 +1614,7 @@ pub(crate) mod tests {
             Reply::Json(c, b) => (c, serde_json::from_str(&b).unwrap()),
             Reply::Events(_) => (0, serde_json::Value::Null),
             Reply::Raw(after, epoch, _) => (1, json!({"after": after, "epoch": epoch})),
+            Reply::Serial(after, epoch, _) => (2, json!({"after": after, "epoch": epoch})),
             Reply::Text(t) => (200, serde_json::Value::String(t)),
             Reply::TempFile(p, _) => {
                 let ok = p.exists();
@@ -1784,6 +1803,9 @@ pub(crate) mod tests {
         assert_eq!(call(&a, "GET", "/v1/raw", None, "").0, 401);
         assert_eq!(call(&a, "POST", "/v1/raw", Some(&t), "").0, 405);
         assert_eq!(call(&a, "GET", "/v1/raw?after=x", Some(&t), "").0, 400);
+        assert_eq!(call(&a, "GET", "/v1/serial", None, "").0, 401);
+        assert_eq!(call(&a, "POST", "/v1/serial", Some(&t), "").0, 405);
+        assert_eq!(call(&a, "GET", "/v1/serial?after=7&epoch=ab", Some(&t), ""), (2, json!({"after": 7, "epoch": "ab"})));
         let (c, v) = call(&a, "GET", "/v1/raw?after=41&epoch=abc", Some(&t), "");
         assert_eq!((c, v["after"].as_u64(), v["epoch"].as_str()), (1, Some(41), Some("abc")));
         assert_eq!(call(&a, "GET", "/v1/export", Some(&t), "").0, 200);
