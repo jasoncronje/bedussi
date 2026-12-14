@@ -13,9 +13,10 @@
 //! logger stores. Nothing is written to the hub's eMMC.
 //!
 //! Subjects: `serial.<port>.r` (bytes frank read), `serial.<port>.w` (bytes
-//! frank wrote), `serial.<port>.ioctl` (request u32 LE, then the termios it
+//! frank wrote), `serial.<port>.ioctl` (request u32 LE, argument u64 LE, then the termios it
 //! set), and `serial.tap` (ASCII notes: started, stopped, why).
 
+use std::collections::HashSet;
 use std::fs;
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -44,13 +45,25 @@ pub fn wanted(dir: &Path) -> Vec<String> {
     PORTS.iter().filter(|p| text.split_whitespace().any(|w| w == **p)).map(|p| (*p).to_owned()).collect()
 }
 
-/// frank's pid: the process named `frankenfirmware`.
-fn frank_pid() -> Option<i32> {
-    fs::read_dir("/proc").ok()?.flatten().find_map(|e| {
-        let pid: i32 = e.file_name().to_str()?.parse().ok()?;
-        let comm = fs::read_to_string(e.path().join("comm")).ok()?;
-        (comm.trim() == "frankenfirmware").then_some(pid)
-    })
+fn pids() -> io::Result<impl Iterator<Item = i32>> {
+    Ok(fs::read_dir("/proc")?.flatten().filter_map(|e| e.file_name().to_str()?.parse().ok()))
+}
+
+fn named(pid: i32, comm: &str) -> bool {
+    fs::read_to_string(format!("/proc/{pid}/comm")).is_ok_and(|name| name.trim_end_matches('\n') == comm)
+}
+
+fn wait_for_new(comm: &str) -> io::Result<i32> {
+    // Skip old processes cheaply. Recheck new PIDs until exec sets their comm.
+    let existing: HashSet<_> = pids()?.collect();
+    eprintln!("bedussi-hub: serial-tap: waiting for new {comm}");
+    loop {
+        if let Some(pid) = pids()?.find(|pid| !existing.contains(pid) && named(*pid, comm)) {
+            eprintln!("bedussi-hub: serial-tap: found {comm} pid={pid} at {}", crate::now_ms());
+            return Ok(pid);
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
 }
 
 /// A record line from the child: `<unix ms> <subject> <hex>`.
@@ -80,14 +93,30 @@ fn hex(data: &[u8]) -> String {
     data.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// `bedussi-hub serial-tap <pid> <port>...`: the child. Ends when frank
+/// `bedussi-hub serial-tap <pid> <port>...` or `serial-tap --wait <comm> <port>...`. Ends when frank
 /// exits, the hub goes away (stdout closes) or the stop rate is too high.
 pub fn tap_main(args: &[String]) -> i32 {
-    let Some(pid) = args.first().and_then(|p| p.parse::<i32>().ok()) else {
-        eprintln!("usage: bedussi-hub serial-tap <pid> <port>...");
-        return 2;
+    let usage = || {
+        eprintln!("usage: bedussi-hub serial-tap (<pid> | --wait <comm>) <port>...");
+        2
     };
-    let ports: Vec<String> = args[1..].iter().map(|p| format!("/dev/{p}")).collect();
+    let (pid, ports) = match args {
+        [flag, comm, ports @ ..] if flag == "--wait" && (1..=15).contains(&comm.len()) && !ports.is_empty() => {
+            match wait_for_new(comm) {
+                Ok(pid) => (pid, ports),
+                Err(e) => {
+                    eprintln!("bedussi-hub: serial-tap: {e}");
+                    return 1;
+                }
+            }
+        }
+        [pid, ports @ ..] if !ports.is_empty() => {
+            let Ok(pid) = pid.parse::<i32>() else { return usage() };
+            (pid, ports)
+        }
+        _ => return usage(),
+    };
+    let ports: Vec<String> = ports.iter().map(|p| format!("/dev/{p}")).collect();
     let out = io::stdout();
     let mut out = io::LineWriter::new(out.lock());
     let broken = std::cell::Cell::new(false);
@@ -173,7 +202,8 @@ pub fn spawn(dir: PathBuf, feed: Arc<Feed>) {
 }
 
 fn start(ports: &[String], feed: &Arc<Feed>) -> io::Result<Child> {
-    let pid = frank_pid().ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "frank is not running"))?;
+    let pid = pids()?.find(|pid| named(*pid, "frankenfirmware"))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "frank is not running"))?;
     let mut child = Command::new(std::env::current_exe()?)
         .arg("serial-tap")
         .arg(pid.to_string())

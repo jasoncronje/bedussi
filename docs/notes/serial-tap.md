@@ -26,6 +26,58 @@ so we record that protocol first.
 On the hub: `echo ttyS1 > /persistent/bedussi/serial-tap` (add `ttyS2` for the
 sensor port). Empty the file or delete it to stop. The hub checks every 5 s.
 
+## Catching a service restart
+
+1. Save the port list and empty `/persistent/bedussi/serial-tap`.
+2. Wait for `TracerPid: 0` in the current frank process's `/proc/<pid>/status`.
+3. Run this command on the hub in a separate shell.
+
+   ```sh
+   /persistent/bedussi/bin/bedussi-hub serial-tap --wait frankenfirmware ttyS1 ttyS2 >/tmp/startup.txt 2>/tmp/startup.log
+   ```
+
+4. Wait for `waiting for new frankenfirmware` in the log before an approved restart of `frank.service`.
+5. After the capture, stop the standalone tracer and restore the port list.
+6. Make sure that the hub logs `frank connected` and that `/v1/state` updates.
+7. Copy the files to the Mac under `captures/`.
+
+The tracer snapshots existing PIDs and sleeps 1 ms between scans of `/proc`.
+It matches the exact Linux `comm` (up to 15 bytes) of a new PID.
+The log gives the detection time in Unix milliseconds. Polling can miss early calls.
+
+For an ioctl, read the 4-byte request and 8-byte argument in little-endian order.
+For `TCSETS`, `TCSETSW` and `TCSETSF`, the next 36 bytes hold the requested termios.
+Read `c_cflag` at byte offset 20 from the start of the record data.
+On this hub, mask it with `0x100f` for the baud code.
+`0x000f` means 38,400 and `0x1007` means 921,600.
+The tracer records requests at entry, so the record alone cannot prove success.
+
+## Pod 4 restart capture (2026-12-13)
+
+Local files: `captures/2026-12-13/frank-startup/{trace.txt,tap.log}`.
+The tap detected frank 39 ms before its first recorded ioctl.
+The trace spans 61,007 ms and contains 6,520 records.
+The peak rate over a 10 s interval was 6,834 stops/s.
+
+Both ports started at 38,400 baud. The following frames include length and CRC.
+
+| Operation | frank → board | Board → frank |
+|---|---|---|
+| Ping | `7e 01 01 dc bd` | Firmware `7e 03 81 00 46 35 64` or bootloader `7e 03 81 00 42 75 e0` |
+| Reboot (thermal only) | `7e 01 05 9c 39` | `7e 02 85 00 60 ad` |
+| Hardware info | `7e 01 02 ec de` | Starts with `7e 82 82 00` |
+| Firmware info | `7e 01 04 8c 18` | Starts with `7e 82 84 00` |
+| JumpToFirmware | `7e 01 10 de ad` | `7e 02 90 00 9c 2b` |
+| PID mode (thermal only) | `7e 05 44 00 00 00 00 69 a0` | `7e 02 c4 00 5e 50` |
+
+The thermal board answered in firmware, rebooted and answered in the bootloader at 5.032 s.
+After both info requests and the jump, frank set PID mode and both targets at about 10 s.
+The sensor produced undecodable bytes during the first 15 pings.
+Its first valid pong came at 60.056 s, followed by both info requests and the jump.
+At 60.145 s frank switched ttyS2 to 921,600 baud.
+The journal records sampling at about 64 s. For future traces, keep recording through the first sensor samples.
+See [the startup timeline](../PROTOCOLS.md#pod-4-startup-after-a-frank-service-restart).
+
 ## Analysing a capture
 
 Concatenate the bytes per port and direction, split at `7e`, unstuff

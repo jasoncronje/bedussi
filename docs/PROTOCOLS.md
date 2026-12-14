@@ -101,6 +101,33 @@ Traced 2026-12-13 (the serial tap pointed at Capybara, which holds
 Capybara makes about 48,000 syscalls/s, so the tap's 20,000/s guard detached
 after 10 s; trace it only briefly.
 
+### Pod 4 startup after a frank service restart
+
+The serial tap recorded 61 seconds on 2026-12-13 with both sides off.
+Times start at the first ttyS1 ioctl. The hub stayed powered.
+The table gives payloads in hex. Each reply time marks the last byte.
+
+| Time (ms) | Port | Exchange |
+|---:|---|---|
+| 0, 3 | ttyS1, ttyS2 | frank requests 38,400 baud on each port (`TCSETS`, `c_cflag=0x0cbf`). |
+| 26, 27 | ttyS1, ttyS2 | frank pings both with `01`. |
+| 33, 42 | ttyS1 | Firmware replies `81 00 46`. frank sends `05`, gets `85 00` and the board logs `FW: Rebooting...`. |
+| 5,027–5,032 | ttyS1 | Ping → bootloader pong `81 00 42`. |
+| 5,033, 5,070 | ttyS1 | frank requests hardware info (`02`) and firmware info (`04`). Replies start with `82 00` and `84 00`. Each carries 128 more bytes. |
+| 5,112–5,116 | ttyS1 | JumpToFirmware `10` → `90 00`. The port stays at 38,400. |
+| 10,028–10,033 | ttyS1 | Ping → `81 00 46`. frank sets PID mode `44 00 00 00 00` → `c4 00`. |
+| 10,036 | ttyS1 | frank sends `40 00 00 0d 5c` and `40 01 00 0d 5c` (both sides off, 34.20 °C targets). |
+| 27–56,048 | ttyS2 | frank pings every 4 s. No valid pong on the first 15 attempts. |
+| 59,810 | ttyS2 | First valid bootloader log (`07`). |
+| 60,049–60,056 | ttyS2 | Ping → `81 00 42`. |
+| 60,057, 60,097 | ttyS2 | Same `02`, `04` requests and reply formats as ttyS1. |
+| 60,138–60,143 | ttyS2 | JumpToFirmware `10` → `90 00`. |
+| 60,145 | ttyS2 | frank requests 921,600 baud (`TCSETS`, `c_cflag=0x1cb7`). |
+
+The journal reports thermal firmware 1.7.7 and sensor firmware 5.5.36.
+At about 64 s, frank logged sensor firmware mode, gains of 400 per side and the start of sampling.
+The trace ended before those commands. The cause of the sensor bootloader transition remains unknown.
+
 ### Compared with opensleep and podd
 
 [opensleep](https://github.com/LiamSnow/opensleep) (Pod 3) and its fork
@@ -109,16 +136,16 @@ STM32s directly. Both are GPL-3.0: read them for facts, copy no code. Their
 findings that match ours: framing and CRC, `40` set_side, `52` prime, `01`
 ping with pong `46` (firmware) or `42` (bootloader), `2b` gains, `2f`
 temperature probe (answer `af`), sensor at 921,600 baud and piezo at 500 Hz.
-What they add that we haven't seen (frank was already running): the startup
-handshake (ping at 38,400 in the bootloader, `10` JumpToFirmware
-`7e 01 10 de ad`, reopen at the firmware baud), STM32 firmware flashing
-(`.bbin`, 128-byte header), `44` set PID mode, `54` purge, and `51` writes
-calibration (never send it). podd's docs disagree on byte stuffing; our
+The Pod 4 trace also confirms the 38,400 baud handshake, `10` JumpToFirmware
+(`7e 01 10 de ad`) and `44` set PID mode. The tap sees the sensor baud
+change but does not record opens or closes. A reopen remains unconfirmed.
+Other operations from those projects include STM32 firmware flashing
+(`.bbin`, 128-byte header), `54` purge and `51` calibration writes
+(never send it). podd's docs disagree on byte stuffing; our
 capture settles it for the STM32 → host direction (§1). A host frame that
 would need stuffing hasn't been seen yet; podd found an unstuffed frame with
-`7e` in its CRC is dropped. Their open question, what stock frank sends the
-sensor STM32, is answered above: only `01`, `2f ff` every 10 s, `2b`
-gains and `2c` vibration.
+`7e` in its CRC is dropped. The sensor table covers normal operation.
+The restart trace adds `02`, `04` and `10` during startup.
 
 ## 2. dac.sock: dac ↔ frank
 
