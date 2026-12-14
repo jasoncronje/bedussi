@@ -147,6 +147,20 @@ would need stuffing hasn't been seen yet; podd found an unstuffed frame with
 `7e` in its CRC is dropped. The sensor table covers normal operation.
 The restart trace adds `02`, `04` and `10` during startup.
 
+### Direct control with frank stopped (Pod 4, 2026-12-13)
+
+The thermal board answered `01` with `81 00 46` at 38,400 baud.
+It accepted `40 00 01 0b b8` (left on, 30.00 °C) in the running firmware.
+The test repeated both side settings every 10 s. Six `55` reports gave
+1,912 to 1,916 rpm left and 0 rpm right. This test covers takeover from
+running firmware only.
+
+At 921,600 baud the sensor sent 624 piezo frames without host requests.
+The last bytes arrived 31.193 s after the first thermal ping.
+The first sensor ping at 60.047 s got no reply within 1 s.
+The cause of the silence remains unknown. The test stopped before `2f ff`
+or vibration. See the [test log summary](notes/frankless-test.md).
+
 ## 2. dac.sock: dac ↔ frank
 
 Path `/persistent/deviceinfo/dac.sock`, fd12. UNIX stream, **ASCII `key = value`**, newline-separated, not CBOR.

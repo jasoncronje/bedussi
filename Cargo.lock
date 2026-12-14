@@ -500,6 +500,7 @@ version = "0.1.0"
 name = "stm32-proto"
 version = "0.1.0"
 dependencies = [
+ "rustix",
  "stm32-frame",
 ]
 

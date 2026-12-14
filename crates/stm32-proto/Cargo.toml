@@ -12,3 +12,6 @@ stm32-frame = { path = "../stm32-frame" }
 
 [lints]
 workspace = true
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+rustix = { version = "1", features = ["termios"] }
