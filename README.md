@@ -19,7 +19,7 @@ Run your Eight Sleep Pod on your own network. Set each side’s temperature, nig
 
 <p align="center">
   <a href="docs/media/ios/duo-bed.webp"><img src="docs/media/ios/duo-bed.webp" width="34%" alt="iPhone Duo bed controls with cooling, tonight’s temperatures and Base presets"></a>&nbsp;
-  <a href="docs/media/ios/heart-rate.webp"><img src="docs/media/ios/heart-rate.webp" width="34%" alt="iPhone Duo overnight heart rate chart with an average of 59 beats per minute"></a>&nbsp;
+  <a href="docs/media/ios/duo-sleep.webp"><img src="docs/media/ios/duo-sleep.webp" width="34%" alt="iPhone Duo sleep summary with 7 hours and 45 minutes in bed, heart rate and movement"></a>&nbsp;
   <a href="docs/media/ios/alarm-editor.webp"><img src="docs/media/ios/alarm-editor.webp" width="23%" alt="iPhone weekday alarm at 6:30 AM with chimes, gradual vibration and 30 minutes of warming"></a>
 </p>
 
