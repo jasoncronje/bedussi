@@ -2,7 +2,8 @@
 //! (ttyS1 thermal at 38,400 baud, ttyS2 sensor at 921,600), so the protocol
 //! can be rebuilt on an ESP32 replacement board (docs/notes/serial-tap.md).
 //!
-//! Off unless `<dir>/serial-tap` names ports, one or more of `ttyS1 ttyS2`.
+//! Off unless `<dir>/serial-tap` names ports, any of `ttyS1 ttyS2` and the
+//! I2C buses `i2c-0` … `i2c-3` (frank opens those only now and then).
 //! The hub checks the file every few seconds. When on, it runs
 //! `bedussi-hub serial-tap <frank pid> <ports>` as a child process, which
 //! ptrace-attaches to frank (crate `ptrace-tap`: read-only, and frank carries
@@ -35,7 +36,7 @@ pub const KEEP_BYTES: usize = 48 << 20;
 const MAX_STOPS_PER_S: u64 = 20_000;
 
 const CONFIG: &str = "serial-tap";
-const PORTS: &[&str] = &["ttyS1", "ttyS2"];
+const PORTS: &[&str] = &["ttyS1", "ttyS2", "i2c-0", "i2c-1", "i2c-2", "i2c-3"];
 
 /// The ports `<dir>/serial-tap` asks for, known names only, in order.
 pub fn wanted(dir: &Path) -> Vec<String> {

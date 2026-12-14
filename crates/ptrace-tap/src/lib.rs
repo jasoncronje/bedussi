@@ -30,8 +30,10 @@ pub enum Op {
     Read,
     /// Bytes the tracee wrote (`write`, `writev`, `pwrite64`).
     Write,
-    /// An `ioctl`: `data` is the request (u32, little-endian), then for the
-    /// termios setters the struct it passed (36 bytes, or 44 for termios2).
+    /// An `ioctl`: `data` is the request (u32 LE), the argument (u64 LE),
+    /// then for the termios setters the struct it points to (36 bytes, or 44
+    /// for termios2), and for I2C_RDWR its messages (`addr u16, flags u16,
+    /// len u16`, then the bytes of each write).
     Ioctl,
 }
 
@@ -129,6 +131,9 @@ mod linux {
     const WRITEV: u64 = 66;
     const PREAD64: u64 = 67;
     const PWRITE64: u64 = 68;
+
+    /// I2C_RDWR: a list of I2C messages (linux/i2c-dev.h).
+    const I2C_RDWR: u64 = 0x0707;
 
     /// Most bytes kept from one call (a UART read is far smaller).
     const MAX_CALL: usize = 1 << 16;
@@ -273,6 +278,27 @@ mod linux {
         buf
     }
 
+    /// The messages of an I2C_RDWR call: per message `addr u16, flags u16,
+    /// len u16` (LE), then for writes (flags bit 0 clear) the bytes sent.
+    fn read_i2c_msgs(mem: &File, arg: u64) -> Vec<u8> {
+        let head = read_mem(mem, arg, 12);
+        if head.len() < 12 {
+            return Vec::new();
+        }
+        let msgs = u64::from_le_bytes(head[..8].try_into().unwrap_or_default());
+        let n = u32::from_le_bytes(head[8..12].try_into().unwrap_or_default()).min(42) as usize;
+        let mut out = Vec::new();
+        for m in read_mem(mem, msgs, n * 16).chunks_exact(16) {
+            out.extend(&m[..6]);
+            let flags = u16::from_le_bytes([m[2], m[3]]);
+            let len = u16::from_le_bytes([m[4], m[5]]) as usize;
+            if flags & 1 == 0 {
+                out.extend(read_mem(mem, u64::from_le_bytes(m[8..16].try_into().unwrap_or_default()), len));
+            }
+        }
+        out
+    }
+
     /// The first `total` bytes of the buffers an iovec array points to.
     fn read_iov(mem: &File, iov: u64, count: u64, mut total: usize) -> Vec<u8> {
         let mut out = Vec::new();
@@ -320,7 +346,11 @@ mod linux {
                 if nr == IOCTL {
                     // Recorded at entry: the argument is what frank asks for.
                     let mut data = (args[1] as u32).to_le_bytes().to_vec();
+                    data.extend(args[2].to_le_bytes());
                     data.extend(read_mem(mem, args[2], ioctl_arg_len(args[1])));
+                    if args[1] & 0xffff_ffff == I2C_RDWR {
+                        data.extend(read_i2c_msgs(mem, args[2]));
+                    }
                     emit(Event { tid, op: Op::Ioctl, path, data });
                     return;
                 }
