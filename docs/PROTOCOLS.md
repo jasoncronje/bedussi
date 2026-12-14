@@ -74,6 +74,42 @@ rate, a timestamp and both gains), `35` (176 bytes, capacitive presence),
 `[ambient] temp 25.2 humidity 45.7`, cycle-time stats). These are what
 frank republishes on NATS as `rawmem` (decoded in `crates/raw-sensor`).
 
+### I2C bus 1: light and STM32 reset
+
+Traced 2026-12-13 (the serial tap pointed at Capybara, which holds
+`/dev/i2c-1` open; frank never opens an I2C bus):
+
+- `0x53`: the light. On a brightness change Capybara writes, one register per
+  I2C_RDWR: `01 01`, `10 00`, `21 00`, `32 00`, `40 c5` (seen for level 0).
+  On the Pod 3 this address is an IS31FL3194 LED driver (opensleep).
+- `0x20`: Capybara reads 2 bytes from register `00` (input port) about every
+  0.3 s. On the Pod 3 this is a PCAL6416A I/O expander whose port-0 outputs
+  hold the STM32s in reset until Capybara enables them (opensleep `reset.rs`;
+  podd uses the same pulse to revive a hung sensor STM32). Its inputs are
+  probably buttons. Not tested here.
+
+Capybara makes about 48,000 syscalls/s, so the tap's 20,000/s guard detached
+after 10 s; trace it only briefly.
+
+### Compared with opensleep and podd
+
+[opensleep](https://github.com/LiamSnow/opensleep) (Pod 3) and its fork
+[podd](https://github.com/GoogleBot42/podd) replace frank and drive the
+STM32s directly. Both are GPL-3.0: read them for facts, copy no code. Their
+findings that match ours: framing and CRC, `40` set_side, `52` prime, `01`
+ping with pong `46` (firmware) or `42` (bootloader), `2b` gains, `2f`
+temperature probe (answer `af`), sensor at 921,600 baud and piezo at 500 Hz.
+What they add that we haven't seen (frank was already running): the startup
+handshake (ping at 38,400 in the bootloader, `10` JumpToFirmware
+`7e 01 10 de ad`, reopen at the firmware baud), STM32 firmware flashing
+(`.bbin`, 128-byte header), `44` set PID mode, `54` purge, and `51` writes
+calibration (never send it). podd's docs disagree on byte stuffing; our
+capture settles it for the STM32 → host direction (§1). A host frame that
+would need stuffing hasn't been seen yet; podd found an unstuffed frame with
+`7e` in its CRC is dropped. Their open question, what stock frank sends the
+sensor STM32, is answered above: only `01 01`, `2f ff` every 10 s, `2b`
+gains and `2c` vibration.
+
 ## 2. dac.sock: dac ↔ frank
 
 Path `/persistent/deviceinfo/dac.sock`, fd12. UNIX stream, **ASCII `key = value`**, newline-separated, not CBOR.

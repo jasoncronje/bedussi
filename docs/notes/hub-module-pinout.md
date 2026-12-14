@@ -55,7 +55,7 @@ Pin numbers are the MT8365's own GPIO numbers (`pinmux` value `>> 8`).
 | 37, 38 | UART1 RX/TX (`ttyS1`), **38400 baud** | **Thermal STM32** (pumps, heaters, vibration) | `frank` |
 | 39, 40 | UART2 RX/TX (`ttyS2`), **921600 baud** | **Sensor STM32** (piezo, presence, bed temp) | `frank` |
 | 57, 58 | I2C0 SDA/SCL | unknown | nothing bound |
-| 59, 60 | I2C1 SDA/SCL | unknown device(s) | **Capybara** holds `/dev/i2c-1` open |
+| 59, 60 | I2C1 SDA/SCL | `0x20` I/O expander (PCAL6416A on Pod 3: STM32 reset/enable, inputs), `0x53` LED driver (IS31FL3194 on Pod 3) | **Capybara** holds `/dev/i2c-1` open; traced 2026-12-13 (PROTOCOLS §1) |
 | 61, 62 | I2C2 SDA/SCL | unknown | nothing bound |
 | 63, 64 | I2C3 SDA/SCL | unknown | nothing bound |
 | 88 | GPIO `sens_pwr` | sensor board power | `ctrl-gpio` group, driven from user space when needed |
@@ -90,9 +90,9 @@ audio itself.
    (Genio 350 SOM docs). Failing that, use a meter in continuity mode with
    the hub unplugged, from each finger to test points and parts on the green
    board.
-2. **What's on I2C1.** Scanning it while Capybara runs could upset it.
-   Instead, read Capybara's traffic or the addresses in its code, or scan with
-   Capybara stopped.
+2. ~~What's on I2C1.~~ Answered 2026-12-13 by tracing Capybara: `0x20`
+   (read every ~0.3 s) and `0x53` (written on a light change). Part numbers
+   are Pod 3's (opensleep); confirm from the green board's markings.
 3. **I2C0, I2C2, I2C3:** enabled but unused by any driver or process seen.
 4. **Power:** which fingers carry the supply rails, and at what voltage.
 5. **J10** on the green board (10 pads, purpose unknown) is likely the STM32
