@@ -19,6 +19,20 @@ struct BedView: View {
             let isWide = sizeClass == .regular
             Screen(isClear: true, maxWidth: isWide ? 920 : 560) {
                 ProfileToolbar(snapshot: snapshot, profile: profile)
+                if snapshot.isPriming && !store.isOffline && store.connection != .connecting {
+                    Panel {
+                        NavigationLink(value: Route.settingsStatus) {
+                            Row(title: "Priming", icon: "drop.fill", showsLine: false) {
+                                ProgressView()
+                                    .accessibilityHidden(true)
+                                RowValue()
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Opens water and priming status")
+                    }
+                    .padding(.top, 8)
+                }
                 if isWide {
                     HStack(alignment: .top, spacing: 16) {
                         VStack(spacing: 12) {
