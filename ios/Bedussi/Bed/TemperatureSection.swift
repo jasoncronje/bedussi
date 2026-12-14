@@ -50,10 +50,7 @@ struct TemperatureSection: View {
                 phases
                     .padding(.bottom, earlyStart == nil ? 12 : 8)
                 if let earlyStart {
-                    Text("Night started \(earlyStart.start, format: .dateTime.hour().minute()), \(earlyStart.reason.phrase)")
-                        .font(.footnote)
-                        .foregroundStyle(Theme.dim)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    EarlyStartRow(earlyStart: earlyStart)
                         .padding(.bottom, 12)
                 }
             }
@@ -226,12 +223,53 @@ struct TemperatureSection: View {
 }
 
 extension NightStart.Reason {
-    /// How the night started, after "Night started 21:40, ".
-    var phrase: String {
+    /// Why tonight started before its bedtime, under "Started early".
+    var detail: String {
         switch self {
-        case .turnedOn: "turned on and in bed"
-        case .inBed: "in bed"
+        case .turnedOn: "Turned on while you were in bed"
+        case .inBed: "You got into bed"
         }
+    }
+
+    var symbol: String {
+        switch self {
+        case .turnedOn: "power"
+        case .inBed: "bed.double.fill"
+        }
+    }
+}
+
+/// Tonight began before bedtime: what started it, and when.
+private struct EarlyStartRow: View {
+    let earlyStart: NightStart.EarlyStart
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Rectangle()
+                .fill(Theme.line)
+                .frame(height: 1)
+            HStack(spacing: 12) {
+                Image(systemName: earlyStart.reason.symbol)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.night)
+                    .frame(width: 34, height: 34)
+                    .background(Theme.night.opacity(0.18), in: .circle)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Started early")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.ink)
+                    Text(earlyStart.reason.detail)
+                        .font(.footnote)
+                        .foregroundStyle(Theme.dim)
+                }
+                Spacer(minLength: 8)
+                Text(earlyStart.start, format: .dateTime.hour().minute())
+                    .font(.numeral(20))
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.ink)
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
