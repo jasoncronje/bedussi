@@ -7,6 +7,8 @@ The hub side is built (`crates/bedussi-hub/src/taps.rs`, API in [Tap gestures](A
 > [!CAUTION]
 > Not done yet. The hub acts on the bed in control mode: ask first, check the mode (`GET /v1/health`), and stay at the bed.
 
+Found 2026-12-14 at a real alarm: frank stops the tapped side's vibration on its own ("dismissing alarm (2 taps)", `[TTC] side 0, taps 2, … alarm 1` in its journal), the hub logged no tap, and its next 3-minute vibration started both sides again. A second double tap on the same side dismissed the other side's vibration. The hub now reads `dismissAlarm` for this; confirm at the next alarm that it logs `frank dismissed the alarm on the … side`.
+
 1. Watch `journalctl -u bedussi-hub -f` and double-tap, then triple- and quad-tap, the left side, then the right. Each should log `Double tap on the left side` (etc.). If nothing logs, the counters do not move on a Pod 4 or the hub misses them: capture a few raw `DEVICE_STATUS` replies around a tap.
 2. Check whether one physical gesture moves one counter only (a quad tap might also count as a double).
 3. Ring a short test alarm (`du` 10 is enough) and double-tap: does it stop, without the side cooling? Does frank stop it on its own before the hub's `16` arrives?

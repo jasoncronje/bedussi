@@ -127,6 +127,11 @@ pub struct DeviceStatus {
     pub triple_tap: Option<TapCounts>,
     /// `quadTap`, optional.
     pub quad_tap: Option<TapCounts>,
+    /// `dismissAlarm`, optional, per-side counter. On a Pod 4 a double tap
+    /// during a vibration stops it inside frank ("dismissing alarm (2
+    /// taps)") and `doubleTap` does not move (2026-12-14); this counter is
+    /// taken to be the one that does. Unconfirmed on the bed.
+    pub dismiss_alarm: Option<TapCounts>,
     /// Keys this crate doesn't know, in wire order.
     pub extra: Vec<(String, String)>,
 }
@@ -180,6 +185,7 @@ impl DeviceStatus {
                 "doubleTap" => s.double_tap = Some(taps()?),
                 "tripleTap" => s.triple_tap = Some(taps()?),
                 "quadTap" => s.quad_tap = Some(taps()?),
+                "dismissAlarm" => s.dismiss_alarm = Some(taps()?),
                 _ => s.extra.push((key.clone(), value.clone())),
             }
         }
@@ -249,6 +255,7 @@ impl DeviceStatus {
         put("doubleTap", self.double_tap.map(|t| t.to_json()));
         put("tripleTap", self.triple_tap.map(|t| t.to_json()));
         put("quadTap", self.quad_tap.map(|t| t.to_json()));
+        put("dismissAlarm", self.dismiss_alarm.map(|t| t.to_json()));
         for (k, v) in &self.extra {
             put(k, Some(v.clone()));
         }
@@ -307,6 +314,7 @@ priming = false\n\
 settings = \"a461760c62676c0362677204626c62183c\"\n\
 doubleTap = {\"l\":1,\"r\":0}\n\
 quadTap = {\"l\": 0, \"r\": 7}\n\
+dismissAlarm = {\"l\":2,\"r\":0,\"s\":0}\n\
 newKey = some = value";
 
     #[test]
@@ -327,6 +335,7 @@ newKey = some = value";
         assert_eq!(s.double_tap, Some(TapCounts { left: 1, right: 0 }));
         assert_eq!(s.triple_tap, None);
         assert_eq!(s.quad_tap.unwrap().get(Side::Right), 7);
+        assert_eq!(s.dismiss_alarm, Some(TapCounts { left: 2, right: 0 }));
         // Split at the first " = ": the rest stays in the value.
         assert_eq!(s.extra, vec![("newKey".into(), "some = value".into())]);
     }

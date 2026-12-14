@@ -5,8 +5,12 @@
 //! on that side; the hub runs the action set for that side and gesture.
 //! The idea comes from free-sleep (`frankenMonitor.ts`, MIT).
 //!
-//! Unverified on the Pod: that a tap moves the counters at all, and whether
-//! a tap stops frank's own vibration.
+//! On a Pod 4 (2026-12-14) a double tap during a vibration is handled inside
+//! frank: it stops that side's vibration ("dismissing alarm (2 taps)") and
+//! `doubleTap` does not move. frank's `dismissAlarm` counter is read as
+//! that dismissal ([`TapDetector::dismissals`]); the scheduler then stops
+//! the alarm everywhere it rings. Still unverified on the Pod: that the
+//! tap counters move outside an alarm.
 
 use frank_proto::{DeviceStatus, Side, TapCounts};
 use serde::{Deserialize, Serialize};
@@ -55,6 +59,7 @@ pub struct Tap {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TapDetector {
     last: [Option<TapCounts>; 3],
+    last_dismiss: Option<TapCounts>,
 }
 
 impl TapDetector {
@@ -76,9 +81,18 @@ impl TapDetector {
         taps
     }
 
+    /// Sides where frank stopped a vibration itself (a double tap during an
+    /// alarm) since the last reading. Resets count as in [`Self::read`].
+    pub fn dismissals(&mut self, st: &DeviceStatus) -> Vec<Side> {
+        let before = std::mem::replace(&mut self.last_dismiss, st.dismiss_alarm);
+        let (Some(before), Some(now)) = (before, st.dismiss_alarm) else { return Vec::new() };
+        Side::BOTH.into_iter().filter(|&side| now.get(side) > before.get(side)).collect()
+    }
+
     /// frank went away: the next reading starts fresh.
     pub fn forget(&mut self) {
         self.last = [None; 3];
+        self.last_dismiss = None;
     }
 }
 
@@ -272,6 +286,21 @@ mod tests {
         d.forget();
         assert!(d.read(&status(Some((7, 7)), Some((10, 10)))).is_empty());
         assert_eq!(d.read(&status(Some((7, 8)), Some((10, 10)))), [tap(Side::Right, Gesture::Double)]);
+    }
+
+    #[test]
+    fn a_rising_dismiss_counter_is_a_dismissal_on_its_side() {
+        let mut d = TapDetector::default();
+        let st = |l, r| DeviceStatus { dismiss_alarm: Some(TapCounts { left: l, right: r }), ..DeviceStatus::default() };
+        assert!(d.dismissals(&st(0, 0)).is_empty(), "first reading is a baseline");
+        assert_eq!(d.dismissals(&st(1, 0)), [Side::Left]);
+        assert!(d.dismissals(&st(1, 0)).is_empty());
+        assert_eq!(d.dismissals(&st(2, 3)), [Side::Left, Side::Right]);
+        assert!(d.dismissals(&st(0, 0)).is_empty(), "frank restarted");
+        d.forget();
+        assert!(d.dismissals(&st(5, 5)).is_empty());
+        assert!(d.dismissals(&DeviceStatus::default()).is_empty());
+        assert!(d.dismissals(&st(6, 6)).is_empty(), "a counter that comes back is a baseline");
     }
 
     #[test]

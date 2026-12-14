@@ -66,6 +66,7 @@ pub struct FakeState {
     pub double_tap: Option<TapCounts>,
     pub triple_tap: Option<TapCounts>,
     pub quad_tap: Option<TapCounts>,
+    pub dismiss_alarm: Option<TapCounts>,
     /// Extra `key = value` lines to add to every status reply.
     pub extra_status: Vec<(String, String)>,
     /// Reply body for every command except `DEVICE_STATUS`. Fake: real
@@ -96,6 +97,7 @@ impl Default for FakeState {
             double_tap: None,
             triple_tap: None,
             quad_tap: None,
+            dismiss_alarm: None,
             extra_status: Vec::new(),
             ack_reply: b"ok".to_vec(),
             respond: true,
@@ -136,6 +138,7 @@ impl FakeState {
             double_tap: self.double_tap,
             triple_tap: self.triple_tap,
             quad_tap: self.quad_tap,
+            dismiss_alarm: self.dismiss_alarm,
             extra: self.extra_status.clone(),
         }
     }

@@ -40,6 +40,15 @@ pub enum Zone {
 }
 
 impl Zone {
+    /// The zone of one side.
+    #[must_use]
+    pub fn of(side: Side) -> Zone {
+        match side {
+            Side::Left => Zone::Left,
+            Side::Right => Zone::Right,
+        }
+    }
+
     #[must_use]
     pub fn sides(self) -> &'static [Side] {
         match self {

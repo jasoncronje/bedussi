@@ -29,6 +29,8 @@ pub struct HubState {
     #[serde(skip)]
     pub taps: Vec<crate::taps::Tap>,
     #[serde(skip)]
+    pub dismissals: Vec<frank_proto::Side>,
+    #[serde(skip)]
     tap_detector: crate::taps::TapDetector,
     #[serde(skip)]
     accessories: crate::accessories::Accessories,
@@ -234,6 +236,7 @@ impl HubState {
             meta: Meta::default(),
             frank_settings: None,
             taps: Vec::new(),
+            dismissals: Vec::new(),
             tap_detector: crate::taps::TapDetector::default(),
             accessories: crate::accessories::Accessories::default(),
         }
@@ -283,7 +286,16 @@ impl HubState {
             self.frank_settings = Some(settings.clone());
         }
         self.live.frank.connected = Some(true);
+        let dismissed = self.tap_detector.dismissals(st);
+        for &side in &dismissed {
+            eprintln!("bedussi-hub: frank dismissed the alarm on the {side} side (double tap)");
+            self.dismissals.push(side);
+        }
         for tap in self.tap_detector.read(st) {
+            // The same double tap, should frank count it both ways.
+            if tap.gesture == crate::taps::Gesture::Double && dismissed.contains(&tap.side) {
+                continue;
+            }
             eprintln!("bedussi-hub: {:?} tap on the {} side", tap.gesture, tap.side);
             self.taps.push(tap);
         }
@@ -333,6 +345,7 @@ impl HubState {
         if !connected {
             self.tap_detector.forget();
             self.taps.clear();
+            self.dismissals.clear();
         }
         self.live.frank.connected = Some(connected);
         self.finish(before, crate::now_ms())

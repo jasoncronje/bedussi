@@ -160,7 +160,7 @@ fn spawn_scheduler(
             thread::sleep(Duration::from_secs(1));
             let dispatch = shared.dispatch();
             let limits = shared.limits();
-            let (effects, tapped, buzzes, prime, base_move, wanted, bedtime_sound) = {
+            let (effects, tapped, stop_offs, buzzes, prime, base_move, wanted, bedtime_sound) = {
                 let mut s = schedule.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 let now = now_ms_i64();
                 let mono = i64::try_from(start.elapsed().as_millis()).unwrap_or(i64::MAX);
@@ -179,11 +179,26 @@ fn spawn_scheduler(
                     s.hold(now);
                     Vec::new()
                 };
+                // frank's own stop of a vibration first: the tap behind it
+                // must not also run the double tap's usual action.
                 let mut tapped: Vec<_> = shared
-                    .take_taps()
+                    .take_dismissals()
                     .into_iter()
-                    .filter_map(|t| s.tap(t, shared.target_level(t.side), now, limits))
+                    .filter_map(|side| s.dismissed(side, now))
                     .collect();
+                tapped.extend(
+                    shared
+                        .take_taps()
+                        .into_iter()
+                        .filter_map(|t| s.tap(t, shared.target_level(t.side), now, limits)),
+                );
+                // A stopped alarm ends the night on its sides, as a manual Off.
+                let stop_offs = s.take_stop_offs();
+                for &side in &stop_offs {
+                    if s.turned_off(control::Zone::of(side), now) && !tapped.contains(&schedule::TapEffect::StopAlarm) {
+                        tapped.push(schedule::TapEffect::StopAlarm);
+                    }
+                }
                 // No prime on a clock that is not trusted.
                 let prime = check.trusted && s.prime_due(now, &shared.prime_conditions(now), &effects);
                 if tapped.contains(&schedule::TapEffect::StopAlarm) {
@@ -192,7 +207,7 @@ fn spawn_scheduler(
                     tapped.push(schedule::TapEffect::StopAlarm);
                 }
                 api::publish(&shared, &s);
-                (effects, tapped, s.take_buzzes(), prime, s.take_base_move(), s.alarm_sound(now), s.take_bedtime_sound(now))
+                (effects, tapped, stop_offs, s.take_buzzes(), prime, s.take_base_move(), s.alarm_sound(now), s.take_bedtime_sound(now))
             };
             // Same alarm and sound: the speaker carries on. A snooze or a
             // clock jump that moves its end does not restart it.
@@ -224,6 +239,14 @@ fn spawn_scheduler(
                     }
                     Ok(()) => {}
                     Err((_, e)) => eprintln!("bedussi-hub: tap could not reach frank: {e}"),
+                }
+            }
+            for side in stop_offs {
+                eprintln!("bedussi-hub: alarm stopped: turning the {side} side off");
+                let off = control::Cmd::SetPower { zone: control::Zone::of(side), is_on: false };
+                let cmds = control::frank_commands(&off, limits.0, limits.1).unwrap_or_default();
+                if let Err((_, e)) = api::run_frank(&control, cmds) {
+                    eprintln!("bedussi-hub: could not turn the {side} side off: {e}");
                 }
             }
             if !buzzes.is_empty() {

@@ -756,6 +756,9 @@ pub struct Scheduler {
     /// Per side: the last wake signal not yet taken by presence (an alarm
     /// stopped there, or the bed turned off by hand), for sleep sessions.
     woke: [Option<i64>; 2],
+    /// Sides whose alarm was stopped (not snoozed): the night ends there now,
+    /// as a manual Off. Taken by `take_stop_offs`.
+    stop_offs: Vec<Side>,
     /// The night's progress across a restart (`runtime`).
     book: runtime::Book,
     /// Sleep verdicts and presence, for `follow_sleep`.
@@ -816,6 +819,7 @@ impl Scheduler {
             clock: None,
             manual_on: [None; 2],
             woke: [None; 2],
+            stop_offs: Vec::new(),
             book: runtime::Book::default(),
             follow: follow_sleep::Inputs::default(),
             sounds: bedtime_sound::Book::default(),
@@ -1385,15 +1389,30 @@ impl Scheduler {
         self.ringing.iter().rev().find(|r| r.buzz.side == side && now < r.until)
     }
 
+    /// An alarm stopped on `side` (not snoozed): a wake signal there, and
+    /// for a profile's alarm the bed on that side turns off.
+    fn stopped_on(&mut self, ring: &Ring, side: Side, now: i64) {
+        self.woke_on(side, now);
+        if ring.nap_owner.is_none() && ring.alarm != PREVIEW && !self.stop_offs.contains(&side) {
+            self.stop_offs.push(side);
+        }
+    }
+
+    /// Sides to switch off because their alarm was stopped. The caller sends
+    /// frank the Off and calls `turned_off` for each.
+    pub fn take_stop_offs(&mut self) -> Vec<Side> {
+        std::mem::take(&mut self.stop_offs)
+    }
+
     /// frank was told to stop all vibration (the app's `stopAlarm`). Pending
     /// snoozes are cancelled too.
     pub fn alarm_stopped(&mut self, now: i64) {
         self.request_alarm_clear(now);
         self.buzzes.clear();
-        let mut sides: Vec<Side> = self.ringing.iter().map(|r| r.buzz.side).collect();
-        sides.extend(self.snoozes.iter().map(|(_, b)| b.side));
-        for side in sides {
-            self.woke_on(side, now);
+        let mut stopped: Vec<(Ring, Side)> = self.ringing.iter().map(|r| (r.ring.clone(), r.buzz.side)).collect();
+        stopped.extend(self.snoozes.iter().map(|(r, b)| (r.clone(), b.side)));
+        for (ring, side) in stopped {
+            self.stopped_on(&ring, side, now);
         }
         let mut over: Vec<String> = self.ringing.drain(..).map(|r| r.ring.alarm).collect();
         over.extend(self.snoozes.drain(..).map(|(r, _)| r.alarm));
@@ -1423,7 +1442,7 @@ impl Scheduler {
             }
             if r.ring.alarm.eq_ignore_ascii_case(alarm) {
                 if snooze.is_none() {
-                    self.woke_on(side, now);
+                    self.stopped_on(&r.ring, side, now);
                 }
                 if let Some(minutes) = snooze {
                     let at_ms = now + i64::from(minutes.clamp(1, 30)) * MINUTE_MS;
@@ -1451,10 +1470,14 @@ impl Scheduler {
     pub fn stop_alarm(&mut self, alarm: &str, now: i64) -> Option<TapEffect> {
         let ringing = self.end_ringing(alarm, None, now);
         let before = self.snoozes.len();
-        let sides: Vec<Side> =
-            self.snoozes.iter().filter(|(r, _)| r.alarm.eq_ignore_ascii_case(alarm)).map(|(_, b)| b.side).collect();
-        for side in sides {
-            self.woke_on(side, now);
+        let stopped: Vec<(Ring, Side)> = self
+            .snoozes
+            .iter()
+            .filter(|(r, _)| r.alarm.eq_ignore_ascii_case(alarm))
+            .map(|(r, b)| (r.clone(), b.side))
+            .collect();
+        for (ring, side) in stopped {
+            self.stopped_on(&ring, side, now);
         }
         self.snoozes.retain(|(r, _)| !r.alarm.eq_ignore_ascii_case(alarm));
         if !ringing && self.snoozes.len() < before {
@@ -1609,6 +1632,17 @@ impl Scheduler {
                 })
             }
         }
+    }
+
+    /// frank stopped the vibration on `side` itself (a double tap during an
+    /// alarm, `taps::TapDetector::dismissals`). The alarm ringing there
+    /// stops everywhere it rings, as a stop tap would, or snoozes if the
+    /// double tap is set to snooze. frank still needs the global clear: its
+    /// own dismissal leaves the other side vibrating. None when nothing
+    /// rings on that side.
+    pub fn dismissed(&mut self, side: Side, now: i64) -> Option<TapEffect> {
+        self.ringing_on(side, now)?;
+        self.tap(Tap { side, gesture: Gesture::Double }, None, now, (0, 0))
     }
 
     fn run_snoozes(&mut self, now: i64) {
@@ -3155,6 +3189,74 @@ pub(crate) mod tests {
         assert_eq!(s.tap(tap(Side::Right, Gesture::Double), None, at(8, 7, 1), LIMITS), Some(TapEffect::StopAlarm));
         assert!(s.take_buzzes().is_empty());
         assert_eq!(s.view().alarm_ringing_until_ms, [None, None]);
+    }
+
+    #[test]
+    fn frank_dismissing_one_side_stops_the_alarm_on_both() {
+        let mut s = scheduler(at(8, 6, 58));
+        s.save_profile(alex("both"), LIMITS).unwrap();
+        s.tick(at(8, 7, 0), LIMITS);
+        s.take_buzzes();
+        assert_eq!(s.dismissed(Side::Left, at(8, 7, 1)), Some(TapEffect::StopAlarm));
+        assert_eq!(s.view().alarm_ringing_until_ms, [None, None]);
+        // Nothing rings now: a dismissal is not the double tap's cooler.
+        assert_eq!(s.dismissed(Side::Left, at(8, 7, 2)), None);
+        // The vibration is not sent again when frank's would have run out.
+        s.tick(at(8, 7, 4), LIMITS);
+        assert!(s.take_buzzes().is_empty());
+    }
+
+    #[test]
+    fn a_dismissal_snoozes_when_the_double_tap_snoozes() {
+        let mut s = scheduler(at(8, 6, 58));
+        let mut p = alex("left");
+        p.taps = Some(SideTaps { double: Some(TapAction::SnoozeAlarm { minutes: 5 }), ..SideTaps::default() });
+        s.save_profile(p, LIMITS).unwrap();
+        s.tick(at(8, 7, 0), LIMITS);
+        assert_eq!(s.dismissed(Side::Left, at(8, 7, 1)), Some(TapEffect::StopAlarm));
+        assert!(s.take_stop_offs().is_empty(), "a snooze leaves the bed on");
+        assert_eq!(s.next_alarms(at(8, 7, 2))[0], Some(at(8, 7, 6)));
+    }
+
+    #[test]
+    fn a_stopped_alarm_turns_its_sides_off_for_the_night() {
+        let mut s = scheduler(at(8, 6, 58));
+        s.save_profile(alex("both"), LIMITS).unwrap();
+        s.tick(at(8, 7, 0), LIMITS);
+        assert!(s.snooze_alarm("W1", 9, at(8, 7, 1)).is_some());
+        assert!(s.take_stop_offs().is_empty(), "a snooze leaves the bed on");
+        // Stopped while snoozed, as from the app.
+        assert!(s.stop_alarm("W1", at(8, 7, 5)).is_none());
+        let offs = s.take_stop_offs();
+        assert_eq!(offs, [Side::Left, Side::Right]);
+        for side in offs {
+            s.turned_off(Zone::of(side), at(8, 7, 5));
+        }
+        let later = run(&mut s, at(8, 7, 6), at(8, 8, 0));
+        assert!(later.iter().all(|(_, e)| e.level.is_none()), "{later:?}");
+        // The next night runs as usual.
+        let next = run(&mut s, at(8, 21, 25), at(8, 21, 35));
+        assert!(next.iter().any(|(_, e)| e.level.is_some()), "{next:?}");
+    }
+
+    #[test]
+    fn a_stop_tap_turns_the_side_off_and_a_preview_stop_does_not() {
+        let mut s = scheduler(at(8, 6, 58));
+        s.save_profile(alex("left"), LIMITS).unwrap();
+        s.tick(at(8, 7, 0), LIMITS);
+        assert_eq!(s.tap(tap(Side::Left, Gesture::Double), Some(0), at(8, 7, 1), LIMITS), Some(TapEffect::StopAlarm));
+        assert_eq!(s.take_stop_offs(), [Side::Left]);
+        let preview = Preview {
+            vibrates: true,
+            vibration_intensity: 50,
+            vibration_pattern: "double".into(),
+            sound_id: None,
+            sound_volume: None,
+            seconds: 10,
+        };
+        s.preview(Zone::Right, &preview, at(8, 12, 0)).unwrap();
+        s.alarm_stopped(at(8, 12, 0) + 2000);
+        assert!(s.take_stop_offs().is_empty());
     }
 
     fn stage(s: &Scheduler, now: i64) -> Option<Stage> {

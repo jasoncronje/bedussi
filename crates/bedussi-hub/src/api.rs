@@ -97,6 +97,11 @@ impl Shared {
         std::mem::take(&mut lock(&self.inner).0.taps)
     }
 
+    /// Sides where frank stopped an alarm's vibration itself since the last call.
+    pub fn take_dismissals(&self) -> Vec<frank_proto::Side> {
+        std::mem::take(&mut lock(&self.inner).0.dismissals)
+    }
+
     /// A side's set point as frank last reported it.
     pub fn target_level(&self, side: frank_proto::Side) -> Option<i32> {
         let g = lock(&self.inner);
