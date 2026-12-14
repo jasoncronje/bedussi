@@ -52,6 +52,7 @@ Manual Off skips existing alarms on that side for 12 hours or until the current 
 | [Off after a failed temperature command](https://app.todoist.com/app/task/6j99p8Qg9Xvc63Qm) | The old command cannot turn the side back on, even after a restart. | `off_discards_a_queued_temperature_retry_even_after_a_restart` |
 | [Stop or Snooze after a failed vibration](https://app.todoist.com/app/task/6j99p8Xr3HP7j62F) | The hub drops the old vibration. Snooze starts a new one at the requested time. | `snooze_drops_a_failed_buzz_until_the_new_wake` |
 | [A double tap as vibration renews](https://app.todoist.com/app/task/6j99p8hmpGR9X4Qm) | Stop cancels the queued vibration. The other side keeps ringing. | `a_stop_tap_at_renewal_drops_retries_and_the_new_buzz` |
+| [A vibration fails just before the alarm ends](https://app.todoist.com/app/task/6j9GqCQXhj3GCc2F) | The hub discards the retry when the alarm expires. | `a_failed_last_second_buzz_expires_with_the_alarm` |
 
 The controller stops vibration on both sides at once. If it rejects the stop, the hub retries for up to three minutes. Each retry restores vibration for the other sleeper. See `a_failed_clear_retries_only_while_the_cancelled_side_can_still_vibrate`.
 
@@ -120,7 +121,9 @@ For example, you turn both sides off before a Tuesday alarm. The phone skips thi
 
 When clocks jump from 2 AM to 3 AM, a 2:30 AM alarm rings at 3:30 AM. When 1:30 AM occurs twice, the hub uses the first occurrence.
 
-iOS schedules a single alert for a skipped week’s replacement or a missing clock time. The next sync after that alert restores the weekly repeat. Android queues up to 56 days or 336 repeat alerts. Opening the app or receiving a hub update refills the queue.
+For [repeats between syncs](https://app.todoist.com/app/task/6j9GqCXg4PQRFrpm), Android schedules each weekday in the time zone of the bed. It renews the alert after delivery or a reboot. See `sixteen daily alarms retain the same weekly rules beyond the old horizon`.
+
+iOS uses daily or weekly repeats when possible. After a skip or a clock change, it can reserve individual dates until the next sync. The app schedules the earliest alerts first within its 64 available slots. If those dates run out, open the app to restore repeats. See `skippedWeekKeepsLaterWeeksAcrossDSTAndReleasesSlotsOnRestore`.
 
 The hub cannot wake a disconnected phone to cancel a local alert. The phone needs the [skipped alarm data](API.md#schedules) before the alarm time.
 

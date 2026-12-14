@@ -310,7 +310,7 @@ Phones use `skippedAlarms` to cancel a specific occurrence after manual Off. Two
 
 For a one-time alarm, `nextWeekMs` is null. For a repeat, it gives the next occurrence on the same weekday. The hub removes the entry when the wake passes or manual On restores it.
 
-Phones use the hub’s `timeZone` for alarms and the phone clock if the zone is missing or unknown. iOS replaces a skipped repeat with one alert at `nextWeekMs`. After the skipped wake, the next sync restores the repeat. Android queues individual dates and omits the matching `fireMs`. Both platforms keep other weekdays and absolute snooze deadlines.
+Phones use the hub’s `timeZone` for alarms and the phone clock if the zone is missing or unknown. Android schedules each weekday and skips occurrences through `fireMs`. iOS schedules `nextWeekMs` and later dates as space permits. After the skipped wake, the next sync restores the repeat. Both platforms keep other weekdays and absolute snooze deadlines.
 
 Older hubs omit `skippedAlarms`. A phone needs a state update from a compatible hub before the wake to cancel an existing local alert.
 

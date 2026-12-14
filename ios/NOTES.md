@@ -84,7 +84,9 @@ Checked on the Bedussi Duo simulator with the demo bed (`-demo`), dark and light
 - **Alarm volume (2026-12-09):** each alarm has `soundVolume` (Volume slider under Sound, 10–100). Until it's moved, the alarm plays at the speaker's (sleep sounds) volume and the slider shows that. Try it plays at it too. Needs hub with `soundVolume`; an older hub ignores it.
 - **Try it hit area (fixed 2026-12-09):** a `.plain` button only takes taps on its drawn pixels, so the Try it bar answered only on the words; on a phone it seemed dead. Wide buttons need `.contentShape(.rect)` on the label (as `Row` and `GlassKey` have). Try it now shows why it can't ring (offline, Eight Sleep runs the bed) and send errors in the sheet, where the app's alert can't show.
 - **Editor:** Sound is its own list (None = vibration only, then every hub sound), first after the days; Vibration has the switch, Rise/Double and a Strength slider (10–100 %). Try it rings the profile's side for 10 s with the unsaved settings (`previewAlarm`), counting down on the button; it warns when the alarm would ring nothing.
-- **In the background:** local notifications (`AlarmNotifications`). The hub cannot wake a phone, so the phone schedules its own from the ringing profile's alarms (one per weekday, repeating; one for a one-time alarm; one at a snooze's ring-again time), refreshed on every hub state. Stop and Snooze on the notification open the app and send to the hub. Delivered ones are cleared when the alarm is no longer ringing. They are time-sensitive in intent, but without the Time Sensitive entitlement iOS treats them as ordinary (they still sound and show on the lock screen; Focus can hold them). The app uses the time zone of the bed. It uses the phone clock if the hub omits the zone or iOS cannot resolve it. A wake in a missing hour shifts forward by the clock change. The next sync after that wake restores the weekly repeat. The demo bed schedules none.
+- In the background, `AlarmNotifications` schedules local alerts in the time zone of the bed. It uses the phone clock if the hub omits the zone or iOS cannot resolve it. Daily and weekly alarms repeat. After a skip or a missing clock time, the app can use spare slots for upcoming dates until the next sync.
+- Stop and Snooze open the app and send the command to the hub. The app clears delivered alerts when the alarm stops. The demo bed schedules no alerts.
+- Release builds request Time Sensitive Notifications. The user controls whether Focus allows these alerts. Debug builds use ordinary notifications.
 - If the profile chosen to ring on this phone is not on the bed, the profile shown rings.
 - Debug launch arguments: `-demo -demo-ringing` / `-demo -demo-snoozed` start the demo bed with its first alarm ringing or snoozed.
 
@@ -104,7 +106,7 @@ Checked on the Bedussi Duo simulator with the demo bed, dark and light (`design/
 ## TestFlight (2026-12-11)
 
 - App record "Bedussi" (bundle ID `io.cronje.bedussi`, SKU `bedussi`) exists in App Store Connect. The API can't create app records; it was made in the web UI.
-- Build 0.1.0 (1) uploaded 2026-12-11. Internal group "Household" gets every build; the owner is in it.
+- Build 0.1.0 (1) uploaded 2026-12-11. Build 0.1.0 (2) adds the Time Sensitive entitlement. Internal group "Household" gets every build; the owner is in it.
 - New build: bump `CURRENT_PROJECT_VERSION` in project.yml, then archive (Release, `generic/platform=iOS`) and `xcodebuild -exportArchive` with `method app-store-connect`, `destination upload`, both signed with the API key from `.env.signing` and `-allowProvisioningUpdates`. Builds expire after 90 days.
 - Internal testers must be App Store Connect users on the team (Users and Access). An external group would need Apple's beta review.
 - `ASC_PRIVATE_KEY_OP_REF` in `.env.signing` points to a 1Password field that itself holds another `op://` reference; resolve it twice (phone-install.sh does).

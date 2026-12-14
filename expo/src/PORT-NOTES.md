@@ -17,8 +17,8 @@ already paired just opens the bed). Alarm notifications' Stop and Snooze
 buttons are untested too: that needs an alarm ringing on the real bed.
 
 The emulator showed the notification prompt with dev build 81c5ed3e and the real hub.
-The current app queues dates in the time zone of the bed. It queues up to 56 days or 336 repeat alerts.
-The app refills the queue on return and on hub updates. The new schedule and bedtime editor still need device tests.
+The native BedAlarms module schedules weekly alerts in the time zone of the bed.
+Android renews them after delivery and reboot. The new schedule and bedtime editor still need device tests.
 Android 14+ denies exact alarms by default, which lets
 Android deliver up to an hour late; the Alarms page then offers "Allow
 exact alarms" (components/alarms/RingOnTime.tsx), which opens the system
