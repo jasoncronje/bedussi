@@ -118,4 +118,8 @@ valid either way.
 - Section 2: pads 4, 14, 25, 28, 31, 50, 55, 60, 65, 70, 73, 78 (pins 47, 67,
   89, 95, 101, 139, 149, 159, 169, 179, 185, 195). "70" was read out twice;
   one may be a different pad.
-- Sections 3 and 4: not probed yet.
+- Section 3: pads 12, 15, 22, 29, 38, 42, 45, 62, 63, 68 (pins 178, 172, 158,
+  144, 126, 118, 112, 78, 76, 66).
+- Section 4: pads 7, 14, 17, 20 (pins 28, 14, 8, 2).
+
+31 ground pads in all (30 if the repeated "70" was one pad).
