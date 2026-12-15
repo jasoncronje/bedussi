@@ -123,3 +123,10 @@ valid either way.
 - Section 4: pads 7, 14, 17, 20 (pins 28, 14, 8, 2).
 
 31 ground pads in all (30 if the repeated "70" was one pad).
+
+**Diode mode, red on TP23 (3.3V_EXT), black on the pad** (module out, 2026-12-15).
+Ground reads about 0.372. "OL" means no forward path from the 3.3 V rail; such a
+pad may still be a 1.8 V-domain signal or not connected.
+
+- Section 1: 0.67 on pads 12, 13 (pins 23, 25). OL on 1–3, 5, 6, 8, 9, 11,
+  15–18, 20.
