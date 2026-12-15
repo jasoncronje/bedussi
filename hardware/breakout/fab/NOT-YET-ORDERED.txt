@@ -1,5 +1,5 @@
-Bedussi breakout v1 fab files. NOT YET ORDERED.
+Bedussi breakout v1 fab files. ORDERED 2026-12-15 (JLCPCB, 5 pcs).
 
-Order settings when the time comes: 2 layers, 1.0 mm thick, gold fingers
-with a 45-degree bevel on the card edge, ENIG, no assembly (bare board).
-Read README.md ("Not checked yet") first.
+Settings used: 2 layers, 1.0 mm thick, ENIG 1u, gold fingers with a
+45-degree bevel, mark removed, no assembly (bare board).
+The zip name still says NOT-YET-ORDERED; it is the ordered file.

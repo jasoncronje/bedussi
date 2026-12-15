@@ -7,7 +7,7 @@ jumper wires or pin headers can go straight to a meter or an ESP32 on a
 breadboard. See [hub-module-pinout](../../docs/notes/hub-module-pinout.md)
 for the section names and what is known about each finger.
 
-**Status: designed, DRC clean, not yet ordered.** Renders:
+**Status: ordered 2026-12-15 from JLCPCB (5 bare boards, 2 layers, 1.0 mm, ENIG, gold fingers with 45° bevel). The fab zip keeps its old "NOT-YET-ORDERED" file name; it is the file that was ordered.** Renders:
 [top](renders/breakout-top.png), [bottom](renders/breakout-bottom.png).
 
 ## Board
