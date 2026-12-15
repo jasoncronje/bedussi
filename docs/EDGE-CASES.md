@@ -129,6 +129,13 @@ The hub cannot wake a disconnected phone to cancel a local alert. The phone need
 
 The [iOS tests](../ios/BedussiKit/Tests/BedussiKitTests/PhoneAlarmTests.swift) and [Android tests](../expo/src/components/alarms/notifications.test.mts) cover changes during a save. An older request cannot restore an alert after cleanup. The [iOS controls](../ios/BedussiKit/Tests/BedussiKitTests/NetworkHubTests.swift) and [shared client tests](../hub-client/test/alarms.test.ts) cover simultaneous rings.
 
+### Desktop access while the Pod is offline
+
+If you unplug the Pod, the [desktop app](https://app.todoist.com/app/task/6j9jHhrfc2VHcxxm) still opens. Bed controls need the Pod.
+Docker probes `/auth/session` so Traefik keeps the app available. The recorder reports HTTP 503 on `/health` when the streams go stale.
+
+The [logger test](../logger/test_webserver.py) `test_desktop_stays_available_when_pod_is_offline` runs the Docker probe and tests the login requirement.
+
 ## Open cases
 
 Automated tests cover every case from the December 13 review. The [tests on the bed](#tests-on-the-bed) still need device results.

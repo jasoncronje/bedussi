@@ -10,11 +10,10 @@ COPY logger/webapp /app/webapp
 COPY tools/eightsleep/pull.py /app/eightsleep_pull.py
 USER 1000:1000
 ENV PYTHONUNBUFFERED=1 BEDUSSI_STATE=/state BEDUSSI_DATA=/data
-# 8080: the web server (web app, /v1 and /api, /health passed
-# through). 8079: the recorder's own /health, which the healthcheck asks
-# directly, so the container's health is the recording's alone.
+# Traefik drops unhealthy containers. Keep the web app reachable when the
+# Pod is offline. Gatus monitors recording separately through /health.
 EXPOSE 8080
 HEALTHCHECK --interval=60s --timeout=5s --start-period=60s \
-  CMD python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8079/health', timeout=4)"
+  CMD python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:${BEDUSSI_WEB_PORT:-8080}/auth/session', timeout=4)"
 # Two processes: the recorder and the web server (run.py restarts the latter).
 ENTRYPOINT ["python3", "-u", "/app/run.py"]

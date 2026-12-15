@@ -7,7 +7,7 @@
 # from git (a commit, not the working tree), plus the Expo web export built
 # here from expo/ (`npx expo export -p web`) into logger/webapp/, into the
 # host's build folder; runs `docker compose up -d --build bedussi-logger`, and
-# waits for /health.
+# waits for the web server and, by default, recording.
 #
 # The web export is built from the working tree, so it is built only when
 # deploying HEAD with expo/ and hub-client/ clean (no changes, no untracked
@@ -25,6 +25,7 @@
 #                         point, so labels and networks stay intact
 #                                                       (/opt/docker/compose/compose.yaml)
 #   BEDUSSI_DEPLOY_NO_WEB 1: ship without building the web app   (unset)
+#   BEDUSSI_DEPLOY_POD_OFFLINE 1: skip waiting for recording when the Pod is unplugged
 #   BEDUSSI_DEPLOY_WORKERS Metro workers for the web build         (2)
 #   BEDUSSI_DEPLOY_WRAP   command prefix on the host for the restart, e.g. one
 #                         that pauses monitoring alerts ("<runner> run bedussi-logger --");
@@ -92,9 +93,15 @@ tar -C "$stage/build" -cf - . | ssh "$host" "set -euo pipefail
   rsync -a --delete \"\$tmp/\" '$dir/'
   cd \"\$(dirname '$compose')\"
   docker compose -f '$compose' build bedussi-logger
-  $wrap docker compose -f '$compose' up -d bedussi-logger"
+  $wrap docker compose -f '$compose' up -d --wait --wait-timeout 120 bedussi-logger"
 
-echo "deploy: waiting for /health"
+echo "deploy: web server ready"
+if [[ "${BEDUSSI_DEPLOY_POD_OFFLINE:-}" == 1 ]]; then
+  echo "deploy: Pod offline mode, recording not verified" >&2
+  exit 0
+fi
+
+echo "deploy: waiting for recording (/health)"
 for _ in $(seq 1 24); do
   sleep 5
   if body="$(ssh "$host" "docker exec bedussi-logger python3 -c \"import urllib.request as u; print(u.urlopen('http://127.0.0.1:8080/health', timeout=4).read().decode())\"" 2>/dev/null)"; then

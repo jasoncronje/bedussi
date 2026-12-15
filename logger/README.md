@@ -30,9 +30,10 @@ now legacy).
   (a state or the 15 s keepalive) arrived in the last 120 s and `/data` has at
   least 5 GB free (`BEDUSSI_MIN_FREE_GB`); else 503. The JSON says why
   (`problems`, `lastRecordAgeSeconds`, `eventsLineAgeSeconds`, `freeBytes`,
-  `lastError`, and the archive and Eight Sleep status). Gatus uses it; the
-  Docker healthcheck asks the recorder directly on `:8079/health`
-  (`BEDUSSI_HEALTH_PORT`), the same answer without the web server in between.
+  `lastError`, and the archive and Eight Sleep status). Gatus monitors this endpoint.
+- Docker probes `GET :8080/auth/session` without a login. Traefik keeps the
+  desktop app available when the Pod goes offline or recording stops.
+  Docker reports web availability only. Use `/health` for recording status.
 
 ## Two processes
 
@@ -338,7 +339,12 @@ Ships the committed `logger/Dockerfile*`, `logger/run.py`,
 Expo web export it builds locally into `logger/webapp/` (Web app, above;
 needs `expo/node_modules`, and HEAD with `expo/` and `hub-client/` clean),
 into the host's build
-folder, builds the image there, runs `docker compose up -d bedussi-logger` and waits for `/health`. Host, folder and compose file:
+folder and builds the image there. Docker Compose waits for the web server with
+`up -d --wait --wait-timeout 120 bedussi-logger`. The script then waits for
+`/health` to return 200. If the Pod is intentionally offline, run
+`BEDUSSI_DEPLOY_POD_OFFLINE=1 logger/deploy.sh` to skip only the wait for recording.
+
+Host, folder and compose file:
 `BEDUSSI_DEPLOY_HOST`, `BEDUSSI_DEPLOY_DIR`, `BEDUSSI_COMPOSE_FILE` (the
 project's main compose file); `BEDUSSI_DEPLOY_WRAP` prefixes the restart,
 e.g. with a command that pauses monitoring alerts. The

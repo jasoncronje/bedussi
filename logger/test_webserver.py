@@ -391,6 +391,24 @@ class Web(unittest.TestCase):
 
     # --- /health --------------------------------------------------------------------------------------
 
+    def test_desktop_stays_available_when_pod_is_offline(self):
+        ws.configure(PASSWORD, self.app, [], None)
+        r, body = self.req("GET", "/health")
+        self.assertEqual(r.status, 503)
+        self.assertEqual(json.loads(body)["problems"], ["raw feed stale"])
+
+        # Run the image's actual probe. A 503 here removes the Traefik route.
+        dockerfile = os.path.join(os.path.dirname(__file__), "Dockerfile")
+        with open(dockerfile) as f:
+            probe = next(line.strip()[4:] for line in f if line.strip().startswith("CMD "))
+        subprocess.run(["sh", "-ec", probe], check=True, timeout=5,
+                       env={**os.environ, "BEDUSSI_WEB_PORT": str(self.port)})
+        r, body = self.req("GET", "/")
+        self.assertEqual(r.status, 200)
+        self.assertIn(b"<div id=root>", body)
+        r, _ = self.req("GET", "/v1/state")
+        self.assertEqual(r.status, 401)
+
     def test_health_passes_through(self):
         r, body = self.req("GET", "/health")
         self.assertEqual(r.status, 503)
