@@ -270,7 +270,7 @@ def main():
     # -- Holes, labels and the lane staircases.
     for L in lines:
         hx, hy, x = L["hx"], L["hy"], L["px"]
-        B.hole("H" + L["name"], L["net"], hx, hy, square=L["gnd"])
+        B.hole("H" + L["name"], L["net"], hx, hy)          # every finger isolated
         B.track((x, Y_PORT), (x, hy), L["net"], L["layer"])
         B.track((x, hy), (hx, hy), L["net"], L["layer"])
         side = 1 if L["layer"] == pcbnew.F_Cu else -1     # F labels right of F holes
@@ -291,14 +291,18 @@ def main():
         B.text(bsec, BX[k], yh, size=1.1, bold=True, layer=pcbnew.B_SilkS)
         B.text(fsec, FX[k], yh, size=1.1, bold=True, layer=pcbnew.B_SilkS)
 
-    # -- Spare GND holes (meter / ESP32 ground clips) and M3 holes.
+    # -- GND bus: six square holes joined to each other only, not to any
+    # finger. Jumper it to whichever finger hole really is ground.
     ngnd = 6
-    for i in range(ngnd):
-        x = CENTRE + (i - (ngnd - 1) / 2) * G
-        B.hole("GND%d" % (i + 1), "GND", x, GND_ROW_Y, square=True)
-    B.text("GND", CENTRE, GND_ROW_Y + 1.9, size=1.1, bold=True, knockout=True)
-    B.text("GND", CENTRE, GND_ROW_Y + 1.9, size=1.1, bold=True, knockout=True,
-           layer=pcbnew.B_SilkS)
+    xs = [CENTRE + (i - (ngnd - 1) / 2) * G for i in range(ngnd)]
+    for i, x in enumerate(xs):
+        B.hole("BUS%d" % (i + 1), "GND_BUS", x, GND_ROW_Y, square=True)
+    for a, b in zip(xs, xs[1:]):
+        for layer in (pcbnew.F_Cu, pcbnew.B_Cu):
+            B.track((a, GND_ROW_Y), (b, GND_ROW_Y), "GND_BUS", layer, 0.6)
+    for layer in (pcbnew.F_SilkS, pcbnew.B_SilkS):
+        B.text("GND BUS - jumper to a ground pad", CENTRE, GND_ROW_Y + 2.0, size=1.0,
+               bold=True, layer=layer)
     for k, x in enumerate((LEFT + 4.5, RIGHT - 4.5)):
         B.load(os.path.join(KFP, "MountingHole.pretty"), "MountingHole_3.2mm_M3",
                "MH%d" % (k + 1), "M3", x, MH_Y)
@@ -313,60 +317,30 @@ def main():
     T("BEDUSSI BREAKOUT v1", CENTRE, TOP_Y + 2.0, size=1.5, bold=True)
     T("Labels: section-pad.  S1, S2 = face A (this side).  S3, S4 = face B.", CENTRE,
       Y0 + 4.2, size=0.9)
-    T("Pad 1 of each column at the bottom.  Boxed / square = GND.", CENTRE,
-      Y0 + 5.9, size=0.9)
+    T("Pad 1 of each column at the bottom.", CENTRE, Y0 + 5.9, size=0.9)
+    T("Boxed label = measured GND, not connected on board.", CENTRE, Y0 + 7.6, size=0.9)
     T("THIS SIDE UP", CENTRE, -9.0, size=1.6, bold=True)
     T("(face A, same side as the module's components)", CENTRE, -6.6, size=1.0)
     T("BEDUSSI BREAKOUT v1   BOTTOM", CENTRE, TOP_Y + 2.0, size=1.5, bold=True,
       layer=pcbnew.B_SilkS)
     T("Numbers: JEDEC pin (if face A is the odd side).", CENTRE, Y0 + 4.2, size=0.9,
       layer=pcbnew.B_SilkS)
-    T("Boxed / square = GND (measured 2026-12-15).", CENTRE, Y0 + 5.9, size=0.9,
+    T("Boxed = measured GND (2026-12-15),", CENTRE, Y0 + 5.9, size=0.9,
       layer=pcbnew.B_SilkS)
+    T("not connected on board.", CENTRE, Y0 + 7.6, size=0.9, layer=pcbnew.B_SilkS)
     T("FACES THE GREEN BOARD", CENTRE, -9.0, size=1.6, bold=True, layer=pcbnew.B_SilkS)
     T("Trim header leads flush on this side", CENTRE, -6.6, size=1.0, layer=pcbnew.B_SilkS)
 
     # -- Fan-out: fingers to the lanes, one river per layer.
     fan_out(B, board, lines)
 
-    # -- Measured ground: those lines become net GND; a GND pour on both layers
-    # ties them together with the spare GND holes.
-    gnd = B.net("GND")
-    gnets = {L["net"] for L in lines if L["gnd"]}
-    for t in board.GetTracks():
-        if t.GetNetname() in gnets:
-            t.SetNet(gnd)
-    for fp in board.GetFootprints():
-        for pad in fp.Pads():
-            if pad.GetNetname() in gnets:
-                pad.SetNet(gnd)
-    for name in gnets:
-        board.Remove(B.nets.pop(name))
-    ground_pour(B, gnd)
-
+    # Measured grounds are NOT joined: no pour, no copper between fingers.
+    # Every finger keeps its own net and hole; only the silk marks them.
     board.Save(OUT)
     write_rules()
     print("wrote", OUT)
     print("columns B:", ["%.2f" % x for x in BX], "F:", ["%.2f" % x for x in FX])
     print("board %.2f x %.2f mm" % (RIGHT - LEFT, 1.375 - TOP_Y))
-
-
-def ground_pour(B, gnd):
-    """GND zones on both layers, everywhere above the gold fingers."""
-    for layer in (pcbnew.F_Cu, pcbnew.B_Cu):
-        z = pcbnew.ZONE(B.b)
-        z.SetLayer(layer)
-        z.SetNet(gnd)
-        z.SetLocalClearance(mm(0.25))
-        z.SetMinThickness(mm(0.25))
-        z.SetPadConnection(pcbnew.ZONE_CONNECTION_FULL)
-        z.SetIslandRemovalMode(pcbnew.ISLAND_REMOVAL_MODE_ALWAYS)
-        z.SetAssignedPriority(0)
-        o = z.Outline()
-        o.NewOutline()
-        for x, y in ((LEFT, -3.0), (RIGHT, -3.0), (RIGHT, TOP_Y), (LEFT, TOP_Y)):
-            o.Append(mm(OX + x), mm(OY + y))
-        B.b.Add(z)
 
 
 # ------------------------------------------------------------ fan-out

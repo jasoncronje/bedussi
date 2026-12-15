@@ -18,9 +18,10 @@ for the section names and what is known about each finger.
 | Thickness | **1.0 mm** (SO-DIMM; a 1.6 mm board will not fit the socket), same as the riser |
 | Layers | **2**, no vias. Face A fingers (odd JEDEC pins) route on F.Cu, face B fingers (even) on B.Cu |
 | Card edge | J1, KiCad `SODIMM-200_1.8V_Card_edge` (JEDEC MO-224 DDR2, notch 16.25 mm from the left edge), and the same outline up to the side latch notches, unchanged from the riser |
-| Holes | 200 finger holes + 6 spare GND holes: 1.0 mm drill, 1.7 mm pad. 2 × M3 (3.2 mm NPTH) at the far corners for a standoff |
+| Holes | 200 finger holes + 6 GND-bus holes: 1.0 mm drill, 1.7 mm pad. 2 × M3 (3.2 mm NPTH) at the far corners for a standoff |
 | Tracks | 0.2 mm (a few 0.3 mm), 0.15 mm clearance, 0.25 mm to the board edge, all within JLCPCB's standard 2-layer limits |
-| Ground | GND pour on both layers (0.25 mm clearance, solid connection to GND holes), joined to the 31 measured ground fingers and the 6 spare GND holes |
+| Ground | **None on board.** No pour, no copper joining any two fingers: all 200 fingers, including the 31 measured as ground, go to their own isolated hole. A separate 6-hole GND bus (joined to each other only) is for jumpering to whichever pad really is ground |
+| Copper fill | None. The board is all 0.2 mm tracks, evenly spread over both layers (about 6 m each); a 1.0 mm 2-layer board like this needs no thieving at JLCPCB. A hatched unconnected fill could be added if a fab asks |
 | Finish | ENIG, gold fingers with a 45° bevel on the card edge. Bare board: no BOM, no CPL |
 
 ## Hole layout
@@ -52,18 +53,24 @@ Silkscreen:
   S1-S4 above, "B" / "A" under each column.
 - **Bottom:** the same holes labelled with the JEDEC pin number (assuming
   face A carries the odd pins, which is not confirmed yet).
-- **GND:** the 31 measured ground holes have **square pads** and a
-  **boxed (inverted) label** on both sides. The spare GND row is the six
-  square holes at the far end.
+- **Measured GND (hint only):** the 31 pads measured as ground have a
+  **boxed (inverted) label** on both sides, with the legend "measured GND,
+  not connected on board". Their holes are ordinary round holes, isolated
+  like every other finger.
+- **GND bus:** the six square holes at the far end, joined to each other by
+  copper on both layers and to nothing else, labelled "GND BUS - jumper to a
+  ground pad". Run a jumper from it to a finger hole once that pad is
+  confirmed as ground, then use the bus for meter and ESP32 ground clips.
 
-Measured ground (continuity, 2026-12-15) tied to the pour:
+Measured ground (continuity, 2026-12-15), marked on the silk only:
 
 - Section 1: 4, 7, 10, 14, 19
 - Section 2: 4, 14, 25, 28, 31, 50, 55, 60, 65, 70, 73, 78
 - Section 3: 12, 15, 22, 29, 38, 42, 45, 62, 63, 68
 - Section 4: 7, 14, 17, 20
 
-Every other finger has its own isolated hole (power pins are still unknown).
+None of these is treated as certain, so none is connected to anything on the
+board. Power pins are still unknown.
 
 ## Why this size
 
@@ -97,7 +104,7 @@ KPY=~/Applications/KiCad.app/Contents/Frameworks/Python.framework/Versions/Curre
 KC=~/Applications/KiCad.app/Contents/MacOS/kicad-cli
 $KPY generate.py > build.log 2>&1        # places and routes everything, ~1.5 min
 RISER_PCB=$PWD/breakout.kicad_pcb $KPY ../riser/widen.py 0.3 0.25
-$KC pcb drc --refill-zones --save-board --severity-all --format json -o drc.json breakout.kicad_pcb
+$KC pcb drc --severity-all --format json -o drc.json breakout.kicad_pcb
 $KC pcb render --side top --width 1600 --height 2200 --quality high --background opaque \
   -o renders/breakout-top.png breakout.kicad_pcb
 $KC pcb render --side bottom --width 1600 --height 2200 --quality high --background opaque \
@@ -117,8 +124,11 @@ Run these one at a time. DRC on 2026-12-15 (KiCad 10.0.8, all severities):
   board lies flat a few mm over the green board and the hub housing.
 - Put a standoff under one of the M3 holes: the board is a 93 mm lever arm on
   the socket.
+- Ground: first jumper the GND bus to a finger hole you have confirmed is
+  ground (a boxed label is only a hint). Nothing on the board does this for
+  you.
 - An ESP32 on a breadboard: jumper wires from its GPIOs to the holes, and
-  its GND to a spare GND hole. Mind the voltage: some hub lines are 1.8 V.
+  its GND to the GND bus. Mind the voltage: some hub lines are 1.8 V.
 
 ## Not checked yet
 
@@ -129,11 +139,10 @@ Run these one at a time. DRC on 2026-12-15 (KiCad 10.0.8, all severities):
   competitor's board of the same concept does this). Tall parts on the green
   board or housing ribs under that area have not been measured. Header leads
   must be trimmed flush and taped.
-- **Ground map.** All 31 measured ground fingers are tied together on this
-  board. If any one of them is not really ground, plugging the board in
-  shorts that line to ground. Re-check continuity of those pads to a known
-  ground before plugging in. (The notes record "70" read twice in section 2,
-  so one ground pad may be missing from the list; that is harmless here.)
+- **Ground map.** The 31 boxed labels come from one continuity session
+  (and "70" was read out twice in section 2, so the list may be off by one).
+  They are silk only: the board connects no finger to any other, so a wrong
+  mark cannot short anything. Confirm a pad before jumpering it to the GND bus.
 - **Odd pins on face A** is assumed for the bottom-side JEDEC numbers only;
   the section-pad labels on top are right either way.
 - **Current.** The fingers' tracks are 0.2 mm: fine for signals and probing,
