@@ -97,3 +97,25 @@ audio itself.
 4. **Power:** which fingers carry the supply rails, and at what voltage.
 5. **J10** on the green board (10 pads, purpose unknown) is likely the STM32
    SWD header.
+
+## Finger map, probed with a meter (2026-12-15)
+
+Our section names for the gold fingers, always counted left to right:
+
+| Section | Face | Leg | Pads | JEDEC pin (if Face A is the odd side) |
+|---|---|---|---|---|
+| 1 | A (up when seated) | short, on the left | 1–20 | 2n−1 |
+| 2 | A | long | 1–80, pad 1 next to the notch | 2n+39 |
+| 3 | B (flipped) | long, on the left | 1–80, pad 1 at the far end | 202−2n |
+| 4 | B | short, on the right | 1–20, pad 1 next to the notch | 42−2n |
+
+Which face carries the odd pins is not confirmed yet; the section numbers stay
+valid either way.
+
+**GND** (continuity to TP30):
+
+- Section 1: pads 4, 7, 10, 14, 19 (pins 7, 13, 19, 27, 37).
+- Section 2: pads 4, 14, 25, 28, 31, 50, 55, 60, 65, 70, 73, 78 (pins 47, 67,
+  89, 95, 101, 139, 149, 159, 169, 179, 185, 195). "70" was read out twice;
+  one may be a different pad.
+- Sections 3 and 4: not probed yet.
