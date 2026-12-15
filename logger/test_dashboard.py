@@ -76,7 +76,8 @@ def make_night(data, day=NIGHT, gap=(ms_at(NIGHT, 23, 0), ms_at(NIGHT, 23, 5)), 
         out(os.path.join(st, name)).write(json.dumps({"ms": ms, "state": s}) + "\n")
     for f in outs.values():
         f.close()
-    old = time.time() - 86400 * 3
+    # Use the synthetic night's clock so the files settle before Summary.now.
+    old = end / 1000
     for folder in (raw, st):
         for n in os.listdir(folder):
             os.utime(os.path.join(folder, n), (old, old))
