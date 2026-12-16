@@ -1617,6 +1617,10 @@ impl Scheduler {
                     TapAction::SnoozeAlarm { minutes } => Some(minutes),
                     _ => None,
                 };
+                match snooze {
+                    Some(minutes) => eprintln!("bedussi-hub: tap snoozes alarm {alarm} for {minutes} min"),
+                    None => eprintln!("bedussi-hub: tap stops alarm {alarm}"),
+                }
                 self.end_ringing(&alarm, snooze, now);
                 Some(TapEffect::StopAlarm)
             }
@@ -3207,6 +3211,37 @@ pub(crate) mod tests {
         assert_eq!(s.tap(tap(Side::Right, Gesture::Triple), None, at(8, 7, 1), LIMITS), Some(TapEffect::StopAlarm));
         assert!(s.take_buzzes().is_empty());
         assert_eq!(s.view().alarm_ringing_until_ms, [None, None]);
+    }
+
+    #[test]
+    fn pod_dismissal_without_gesture_counters_uses_the_sensor_count() {
+        use crate::state::{HubState, Mode};
+        use frank_proto::{DeviceStatus, TapCounts};
+
+        for (event, stop) in [
+            ("1797427917.508116 eight-pod frank[636]: DBG:42810958 Sensor.cpp:859 handleCommand|[TTC] side 0, taps 2, time 1797427917, alarm 1", false),
+            ("1797430318.801910 eight-pod frank[636]: DBG:45212251 Sensor.cpp:859 handleCommand|[TTC] side 0, taps 3, time 1797430318, alarm 1", true),
+        ] {
+            let mut hub = HubState::new("eight-pod".into(), Mode::Control);
+            let status = |left| DeviceStatus {
+                dismiss_alarm: Some(TapCounts { left, right: 0 }),
+                ..DeviceStatus::default()
+            };
+            let start = if stop { 1797430318200 } else { 1797427917200 };
+            hub.apply_status(&status(0), start);
+            hub.apply_status(&status(1), start + 1000);
+            assert!(hub.taps.is_empty());
+            let tap = hub.dismissals.pop().unwrap().resolve_with(|_, _| Some(event.into()));
+            let mut s = scheduler(at(8, 6, 58));
+            s.save_profile(alex("both"), LIMITS).unwrap();
+            s.tick(at(8, 7, 0), LIMITS);
+            assert_eq!(s.take_buzzes().len(), 2);
+            assert_eq!(s.dismissed(tap, at(8, 7, 1)), Some(TapEffect::StopAlarm));
+            assert_eq!(s.view().alarm_ringing_until_ms, [None, None]);
+            assert_eq!(s.take_stop_offs().len(), if stop { 2 } else { 0 });
+            s.tick(at(8, 7, 10), LIMITS);
+            assert_eq!(s.take_buzzes().len(), if stop { 0 } else { 2 });
+        }
     }
 
     #[test]

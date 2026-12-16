@@ -18,6 +18,7 @@ mod speaker;
 mod store;
 mod clock;
 mod control;
+mod dismissal;
 mod devices;
 mod files;
 mod flash;
@@ -158,6 +159,7 @@ fn spawn_scheduler(
         let mut sounding: Option<speaker::AlarmSound> = None;
         loop {
             thread::sleep(Duration::from_secs(1));
+            let dismissals: Vec<_> = shared.take_dismissals().into_iter().map(dismissal::Dismissal::resolve).collect();
             let dispatch = shared.dispatch();
             let limits = shared.limits();
             let (effects, tapped, stop_offs, buzzes, prime, base_move, wanted, bedtime_sound) = {
@@ -181,8 +183,7 @@ fn spawn_scheduler(
                 };
                 // frank's own stop of a vibration first: the tap behind it
                 // must not also run the gesture's usual action.
-                let mut tapped: Vec<_> = shared
-                    .take_dismissals()
+                let mut tapped: Vec<_> = dismissals
                     .into_iter()
                     .filter_map(|tap| s.dismissed(tap, now))
                     .collect();

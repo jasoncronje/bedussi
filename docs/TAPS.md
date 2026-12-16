@@ -7,11 +7,13 @@ The hub side is built (`crates/bedussi-hub/src/taps.rs`, API in [Tap gestures](A
 > [!CAUTION]
 > Not done yet. The hub acts on the bed in control mode: ask first, check the mode (`GET /v1/health`), and stay at the bed.
 
-Found 2026-12-14 at a real alarm: frank stops the tapped side's vibration on its own ("dismissing alarm (2 taps)", `[TTC] side 0, taps 2, … alarm 1` in its journal), the hub logged no tap, and its next 3-minute vibration started both sides again. A second double tap on the same side dismissed the other side's vibration. The hub now reads `dismissAlarm` for this; confirm at the next alarm that it logs `frank dismissed the alarm on the … side`.
+On December 16, 2026, the Pod 4 sensor recorded three taps during an alarm. The hub saw a dismissal without a matching gesture counter. It treated the gesture as a double tap and snoozed the alarm.
+
+The hub now reads the tap count from the frank journal when the gesture counter is missing. It accepts alarm events on the same side within the last poll interval, up to three seconds. If the journal lacks a matching event, the hub logs the fallback and uses a double tap.
 
 1. Watch `journalctl -u bedussi-hub -f` and double-tap, then triple- and quad-tap, the left side, then the right. Each should log `Double tap on the left side` (etc.). If nothing logs, the counters do not move on a Pod 4 or the hub misses them: capture a few raw `DEVICE_STATUS` replies around a tap.
 2. Check whether one physical gesture moves one counter only (a quad tap might also count as a double).
-3. Ring a short test alarm and double-tap: it should snooze (9 min) on both sides, without the side cooling. Then triple-tap when it rings again: it should stop and turn the bed off. Check the log says `(Triple tap)` for the triple; if frank dismisses a triple as a double (no `tripleTap` rise), triple-to-stop cannot work from frank's counters.
+3. At the next alarm, double-tap to snooze both sides for nine minutes. When the alarm returns, triple-tap to stop it. Look for `(Triple tap)` and `tap stops alarm`. Make sure that both sides turn off and the alarm stays silent after nine minutes.
 4. With both sides vibrating, tap one: does the partner's vibration come back (the hub re-sends it), and does `16` stop both sides?
 5. Set a triple tap to `warmer` and check the level moves by 10 and holds until the next phase.
 

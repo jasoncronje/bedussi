@@ -10,9 +10,8 @@
 //! `doubleTap` does not move. frank's `dismissAlarm` counter is read as
 //! that dismissal ([`TapDetector::dismissals`]); the scheduler then runs the
 //! gesture's `ringing` action (by default a double tap snoozes, a triple tap
-//! stops) everywhere the alarm rings. Still unverified on the Pod: that the
-//! tap counters move outside an alarm, and what frank does with a triple tap
-//! during one.
+//! stops) everywhere the alarm rings. A triple can also raise only the
+//! dismissal counter. See `crate::dismissal` for the sensor count.
 
 use frank_proto::{DeviceStatus, Side, TapCounts};
 use serde::{Deserialize, Serialize};
@@ -83,7 +82,7 @@ impl TapDetector {
         taps
     }
 
-    /// Sides where frank stopped a vibration itself (a double tap during an
+    /// Sides where frank stopped a vibration itself (a gesture during an
     /// alarm) since the last reading. Resets count as in [`Self::read`].
     pub fn dismissals(&mut self, st: &DeviceStatus) -> Vec<Side> {
         let before = std::mem::replace(&mut self.last_dismiss, st.dismiss_alarm);

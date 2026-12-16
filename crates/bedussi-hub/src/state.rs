@@ -29,7 +29,9 @@ pub struct HubState {
     #[serde(skip)]
     pub taps: Vec<crate::taps::Tap>,
     #[serde(skip)]
-    pub dismissals: Vec<crate::taps::Tap>,
+    pub dismissals: Vec<crate::dismissal::Dismissal>,
+    #[serde(skip)]
+    last_status_ms: u64,
     #[serde(skip)]
     tap_detector: crate::taps::TapDetector,
     #[serde(skip)]
@@ -237,6 +239,7 @@ impl HubState {
             frank_settings: None,
             taps: Vec::new(),
             dismissals: Vec::new(),
+            last_status_ms: 0,
             tap_detector: crate::taps::TapDetector::default(),
             accessories: crate::accessories::Accessories::default(),
         }
@@ -288,17 +291,14 @@ impl HubState {
         self.live.frank.connected = Some(true);
         let dismissed = self.tap_detector.dismissals(st);
         let taps = self.tap_detector.read(st);
+        let previous_ms = std::mem::replace(&mut self.last_status_ms, now_ms);
         for &side in &dismissed {
-            // frank's dismissal does not say how many taps: a triple or quad
-            // counted in the same reading is that gesture, else a double.
-            let gesture = taps
-                .iter()
-                .filter(|t| t.side == side)
-                .map(|t| t.gesture)
-                .max()
-                .unwrap_or(crate::taps::Gesture::Double);
-            eprintln!("bedussi-hub: frank dismissed the alarm on the {side} side ({gesture:?} tap)");
-            self.dismissals.push(crate::taps::Tap { side, gesture });
+            self.dismissals.push(crate::dismissal::Dismissal {
+                side,
+                counted: taps.iter().filter(|t| t.side == side).map(|t| t.gesture).max(),
+                previous_ms,
+                observed_ms: now_ms,
+            });
         }
         for tap in taps {
             // The same gesture as the dismissal, should frank count it both ways.
@@ -592,16 +592,19 @@ mod tests {
         };
         let mut s = HubState::new("eight-pod".into(), Mode::Control);
         s.apply_status(&st((0, 0), (0, 0), (0, 0)), 1);
-        // A dismissal alone is a double tap.
+        let resolve = |s: &mut HubState| {
+            s.dismissals.drain(..).map(|d| d.resolve_with(|_, _| None)).collect::<Vec<_>>()
+        };
+        // Without a journal entry or a counter, keep the double-tap fallback.
         s.apply_status(&st((1, 0), (0, 0), (0, 0)), 2);
-        assert_eq!(std::mem::take(&mut s.dismissals), [Tap { side: Side::Left, gesture: Gesture::Double }]);
+        assert_eq!(resolve(&mut s), [Tap { side: Side::Left, gesture: Gesture::Double }]);
         // With a triple counted on its side, a triple; that tap is not run again.
         s.apply_status(&st((2, 0), (0, 0), (1, 0)), 3);
-        assert_eq!(std::mem::take(&mut s.dismissals), [Tap { side: Side::Left, gesture: Gesture::Triple }]);
+        assert_eq!(resolve(&mut s), [Tap { side: Side::Left, gesture: Gesture::Triple }]);
         assert!(s.taps.is_empty());
         // A tap on the other side is its own.
         s.apply_status(&st((2, 1), (1, 0), (1, 0)), 4);
-        assert_eq!(std::mem::take(&mut s.dismissals), [Tap { side: Side::Right, gesture: Gesture::Double }]);
+        assert_eq!(resolve(&mut s), [Tap { side: Side::Right, gesture: Gesture::Double }]);
         assert_eq!(s.taps, [Tap { side: Side::Left, gesture: Gesture::Double }]);
     }
 

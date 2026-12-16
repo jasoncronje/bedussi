@@ -98,7 +98,7 @@ impl Shared {
     }
 
     /// Sides where frank stopped an alarm's vibration itself since the last call.
-    pub fn take_dismissals(&self) -> Vec<crate::taps::Tap> {
+    pub fn take_dismissals(&self) -> Vec<crate::dismissal::Dismissal> {
         std::mem::take(&mut lock(&self.inner).0.dismissals)
     }
 
