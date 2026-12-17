@@ -18,9 +18,7 @@ import UserNotifications
 final class AlarmNotifications: NSObject, UNUserNotificationCenterDelegate, PhoneAlarmCenter {
     static let shared = AlarmNotifications()
 
-    enum Action: String {
-        case stop, snooze
-    }
+    typealias Action = PhoneAlarmAction
 
     /// Stop or Snooze tapped on a notification, waiting for a connected store.
     var pending: (action: Action, alarmID: UUID)?
@@ -127,9 +125,17 @@ final class AlarmNotifications: NSObject, UNUserNotificationCenterDelegate, Phon
         []
     }
 
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        guard let action = Action(rawValue: response.actionIdentifier),
-              let id = (response.notification.request.content.userInfo["alarmID"] as? String).flatMap(UUID.init(uuidString:)) else { return }
-        await MainActor.run { pending = (action, id) }
+    // The async delegate bridge can call UIKit back on a worker thread
+    // even when the pending action itself was set on the main actor.
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping @Sendable () -> Void
+    ) {
+        Action.receive(
+            identifier: response.actionIdentifier,
+            alarmID: response.notification.request.content.userInfo["alarmID"] as? String,
+            enqueue: { self.pending = ($0, $1) },
+            completion: completionHandler
+        )
     }
 }
