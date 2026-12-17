@@ -263,10 +263,12 @@ class FakeHub:
         if kind in DIRECT and self.state["hub"]["mode"] == "shadow":
             return web.json_response({"error": "the hub is in shadow mode"}, status=409)
         s = self.state
-        if kind == "setLevel":
-            s[cmd["zone"]]["targetLevel"] = cmd["level"]
-        elif kind == "setPower":
-            s[cmd["zone"]]["isOn"] = cmd["isOn"]
+        if kind in ("setLevel", "setPower"):
+            for side in ("left", "right") if cmd["zone"] == "both" else (cmd["zone"],):
+                if kind == "setLevel":
+                    s[side]["targetLevel"] = cmd["level"]
+                else:
+                    s[side]["isOn"] = cmd["isOn"]
         elif kind == "moveBase":
             s["base"].update(targetHead=cmd["head"], targetFeet=cmd["feet"])
         elif kind == "setVolume":

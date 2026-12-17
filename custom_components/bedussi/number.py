@@ -1,4 +1,4 @@
-"""Numbers: side levels, each profile's stage levels, the Base's head and feet, volume,
+"""Numbers: manual levels, each profile's stage levels, the Base's head and feet, volume,
 hub light, snooze length."""
 
 from __future__ import annotations
@@ -15,8 +15,8 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DEFAULT_SNOOZE_MINUTES
 from .coordinator import BedussiConfigEntry, BedussiCoordinator
-from .entity import SIDES, BedussiEntity, add_dynamic, dig, node_of, slug
-from .switch import _profile, profile_label, profile_object_id
+from .controls import Control, _profile, add_controls, profile_label, profile_object_id
+from .entity import BedussiEntity, add_dynamic, dig, node_of, slug
 
 PARALLEL_UPDATES = 1
 
@@ -31,9 +31,9 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     coordinator = entry.runtime_data
+    add_controls(entry, async_add_entities, LevelNumber)
     async_add_entities(
         [
-            *(LevelNumber(coordinator, side) for side in SIDES),
             BaseNumber(coordinator, "head"),
             BaseNumber(coordinator, "feet"),
             VolumeNumber(coordinator),
@@ -64,7 +64,7 @@ def stage_key(profile_id: str, stage: str) -> str:
     return f"profile_{slug(profile_id)}_{stage}_level"
 
 
-class LevelNumber(BedussiEntity, NumberEntity):
+class LevelNumber(Control, NumberEntity):
     """The side's set point, −100..100 (−10..+10 in the app)."""
 
     _attr_translation_key = "level"
@@ -72,9 +72,8 @@ class LevelNumber(BedussiEntity, NumberEntity):
     _attr_native_step = 1
     _attr_mode = NumberMode.SLIDER
 
-    def __init__(self, coordinator: BedussiCoordinator, side: str) -> None:
-        super().__init__(coordinator, "number", side, f"{side}_level")
-        self.side = side
+    domain = "number"
+    suffix = "_level"
 
     @property
     def native_min_value(self) -> float:
@@ -86,11 +85,11 @@ class LevelNumber(BedussiEntity, NumberEntity):
 
     @property
     def native_value(self) -> float | None:
-        return dig(self.state_data, self.side, "targetLevel")
+        return self.reading("targetLevel")
 
     async def async_set_native_value(self, value: float) -> None:
         await self.coordinator.async_command(
-            {"type": "setLevel", "zone": self.side, "level": round(value)}
+            {"type": "setLevel", "zone": self.zone, "level": round(value)}
         )
 
 

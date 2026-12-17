@@ -13,6 +13,7 @@ from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .api import BedussiError, CommandRefused
+from .controls import Control, _profile, add_controls
 from .coordinator import BedussiConfigEntry, BedussiCoordinator
 from .entity import SIDES, BedussiEntity, add_dynamic, name_slug, node_of, slug
 
@@ -25,10 +26,10 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     coordinator = entry.runtime_data
+    add_controls(entry, async_add_entities, StopAlarmButton)
+    add_controls(entry, async_add_entities, SnoozeAlarmButton)
     async_add_entities(
         [
-            StopAlarmButton(coordinator),
-            SnoozeAlarmButton(coordinator),
             PrimeButton(coordinator),
             *(CalibrateButton(coordinator, side) for side in SIDES),
         ]
@@ -46,15 +47,37 @@ async def async_setup_entry(
     add_dynamic(coordinator, entry, async_add_entities, ids, make, unique_ids)
 
 
-class StopAlarmButton(BedussiEntity, ButtonEntity):
-    _attr_translation_key = "stop_alarm"
+class AlarmButton(Control, ButtonEntity):
+    domain = "button"
+
+    def sessions(self, *, include_snoozed: bool) -> list[str]:
+        if not self.profile_id or not self.available:
+            raise HomeAssistantError("This bed assignment changed")
+        profile = _profile(self.state_data, self.profile_id) or {}
+        alarms = {a["id"].lower() for a in profile.get("alarms") or []}
+        now = time.time() * 1000
+        result = []
+        for session in self.state_data.get("alarms") or []:
+            owner = session.get("profileId")
+            if owner:
+                if owner.lower() != self.profile_id.lower():
+                    continue
+            elif session["id"].lower() not in alarms:
+                continue
+            if (session.get("ringingUntilMs") or 0) > now or (
+                include_snoozed and (session.get("snoozedUntilMs") or 0) > now
+            ):
+                result.append(session["id"])
+        return result
+
+
+class StopAlarmButton(AlarmButton):
+    suffix = "_stop_alarm"
     _attr_icon = "mdi:alarm-off"
 
-    def __init__(self, coordinator: BedussiCoordinator) -> None:
-        super().__init__(coordinator, "button", "hub", "stop_alarm")
-
     async def async_press(self) -> None:
-        await self.coordinator.async_command({"type": "stopAlarm"})
+        for alarm_id in self.sessions(include_snoozed=True):
+            await self.coordinator.async_command({"type": "stopAlarm", "alarmId": alarm_id})
 
 
 class PrimeButton(BedussiEntity, ButtonEntity):
@@ -90,22 +113,12 @@ class CalibrateButton(BedussiEntity, ButtonEntity):
             raise HomeAssistantError(f"Bedussi hub unreachable: {err}") from err
 
 
-class SnoozeAlarmButton(BedussiEntity, ButtonEntity):
-    """Snoozes every alarm ringing now, for the snooze length (9 minutes by default)."""
-
-    _attr_translation_key = "snooze_alarm"
+class SnoozeAlarmButton(AlarmButton):
+    suffix = "_snooze_alarm"
     _attr_icon = "mdi:alarm-snooze"
 
-    def __init__(self, coordinator: BedussiCoordinator) -> None:
-        super().__init__(coordinator, "button", "hub", "snooze_alarm")
-
     async def async_press(self) -> None:
-        now = time.time() * 1000
-        ringing = [
-            a["id"]
-            for a in self.state_data.get("alarms") or []
-            if isinstance(a.get("ringingUntilMs"), (int, float)) and now < a["ringingUntilMs"]
-        ]
+        ringing = self.sessions(include_snoozed=False)
         if not ringing:
             raise HomeAssistantError("No alarm is ringing")
         for alarm_id in ringing:

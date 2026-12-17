@@ -1,4 +1,4 @@
-"""Switches: each side's power, the daily prime, each profile's paused and away, each alarm."""
+"""Switches: manual power, the daily prime, each profile's paused and away, each alarm."""
 
 from __future__ import annotations
 
@@ -14,7 +14,8 @@ from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .coordinator import BedussiConfigEntry, BedussiCoordinator
-from .entity import SIDES, BedussiEntity, add_dynamic, dig, name_slug, node_of, slug
+from .controls import Control, _profile, add_controls, profile_label, profile_object_id
+from .entity import BedussiEntity, add_dynamic, dig, node_of, slug
 
 PARALLEL_UPDATES = 1
 
@@ -27,9 +28,8 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     coordinator = entry.runtime_data
-    async_add_entities(
-        [*(PowerSwitch(coordinator, side) for side in SIDES), DailyPrimeSwitch(coordinator)]
-    )
+    add_controls(entry, async_add_entities, PowerSwitch)
+    async_add_entities([DailyPrimeSwitch(coordinator)])
 
     def ids(data: dict[str, Any]) -> list[str]:
         return [p["id"] for p in data.get("profiles") or [] if isinstance(p.get("id"), str)]
@@ -67,43 +67,8 @@ def alarm_ids(data: dict[str, Any]) -> list[str]:
     ]
 
 
-def profile_object_id(data: dict[str, Any], profile_id: str) -> str:
-    """`profile_<name>`, with the zone added when two profiles share a name."""
-    profiles = [p for p in data.get("profiles") or [] if isinstance(p, dict)]
-    me = next((p for p in profiles if p.get("id") == profile_id), {})
-    name = name_slug(me.get("name"), profile_id)
-    twins = [p for p in profiles if name_slug(p.get("name"), str(p.get("id"))) == name]
-    if len(twins) > 1:
-        name = f"{name}_{name_slug(me.get('zone'), '')}".rstrip("_")
-        same_zone = [p for p in twins if p.get("zone") == me.get("zone")]
-        if len(same_zone) > 1:
-            name = f"{name}_{slug(profile_id)[:8]}"
-    return f"profile_{name}"
-
-
-def profile_label(data: dict[str, Any], profile_id: str) -> str:
-    """The profile's name, with its zone when another profile has the same name."""
-    profile = _profile(data, profile_id) or {}
-    name = str(profile.get("name") or profile_id).strip()
-    twins = [
-        p
-        for p in data.get("profiles") or []
-        if str(p.get("name") or "").strip().lower() == name.lower()
-    ]
-    if len(twins) > 1 and profile.get("zone"):
-        return f"{name} ({profile['zone']})"
-    return name
-
-
 def alarm_key(profile_id: str, alarm_id: str) -> str:
     return f"profile_{slug(profile_id)}_alarm_{slug(alarm_id)}"
-
-
-def _profile(data: dict[str, Any], profile_id: str) -> dict[str, Any] | None:
-    for p in data.get("profiles") or []:
-        if p.get("id") == profile_id:
-            return p
-    return None
 
 
 def _clock(alarm: dict[str, Any]) -> str | None:
@@ -117,25 +82,24 @@ def _clock(alarm: dict[str, Any]) -> str | None:
 WEEKDAYS = {1: "sun", 2: "mon", 3: "tue", 4: "wed", 5: "thu", 6: "fri", 7: "sat"}
 
 
-class PowerSwitch(BedussiEntity, SwitchEntity):
-    """Heating or cooling on or off for one side."""
+class PowerSwitch(Control, SwitchEntity):
+    """Heating or cooling on or off for a sleeper or unassigned side."""
 
     _attr_translation_key = "power"
     _attr_icon = "mdi:power"
 
-    def __init__(self, coordinator: BedussiCoordinator, side: str) -> None:
-        super().__init__(coordinator, "switch", side, f"{side}_power")
-        self.side = side
+    domain = "switch"
+    suffix = "_power"
 
     @property
     def is_on(self) -> bool | None:
-        return dig(self.state_data, self.side, "isOn")
+        return self.reading("isOn")
 
     async def async_turn_on(self, **kwargs: Any) -> None:
-        await self.coordinator.async_command({"type": "setPower", "zone": self.side, "isOn": True})
+        await self.coordinator.async_command({"type": "setPower", "zone": self.zone, "isOn": True})
 
     async def async_turn_off(self, **kwargs: Any) -> None:
-        await self.coordinator.async_command({"type": "setPower", "zone": self.side, "isOn": False})
+        await self.coordinator.async_command({"type": "setPower", "zone": self.zone, "isOn": False})
 
 
 class DailyPrimeSwitch(BedussiEntity, SwitchEntity):

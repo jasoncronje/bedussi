@@ -72,15 +72,16 @@ as before, and type the new code.
 
 ## What shows up
 
-Five devices under one hub:
+Each running profile gets one thermostat, level, power switch and pair of alarm buttons. A `both` profile controls the whole bed. With two sleepers, each set follows its profile ID when the sleepers swap sides.
+
+Paused and Away profiles keep their schedule editors. Their live controls disappear. Unassigned sides retain power, level and climate controls. Sensors and calibration always refer to physical sides.
+
+For a shared bed, power reads on if either side runs. The thermostat and level use the left controller unless only the right side runs.
 
 **Bedussi left side** and **Bedussi right side**
 
 | Entity | Type | |
 |---|---|---|
-| (the side's name) | climate: Heat/cool, Off | A thermostat: on/off and a target. Degrees use the app's nominal mapping, °F = 82.5 + level × 0.275 (55 to 110 °F, about 13 to 43 °C); they are not measured. The level is in the `target_level` attribute |
-| Temperature level | number, −100 to 100 | The side's set point, as in the app (−10 to +10 there). Limited to the hub's limits |
-| Power | switch | Heating or cooling on or off |
 | Current level | sensor | Where the bed is now |
 | Bed temperature | sensor, °C | |
 | Water temperature | sensor, °C | Diagnostic |
@@ -108,7 +109,6 @@ Five devices under one hub:
 | Prime | button | Primes now. Control mode only |
 | Daily prime, Daily prime time | switch, time | Prime once a day at that time (bed's time zone) |
 | Last prime | timestamp | The last daily prime; `outcome` (ran, skipped, failed) and `reason` attributes |
-| Stop alarm, Snooze alarm | button | Snooze is for every alarm ringing now |
 | Snooze length | number (config), 1–30 min | How long Snooze alarm snoozes; kept in Home Assistant. 9 by default |
 | Hub light | number (config), % | The hub's light. The hub keeps it across reboots |
 | Hub software | update | The hub's version, and the newest release on its channel (checked on GitHub every 6 hours). Install downloads it, checks its size and SHA-256, and hands it to the hub, which checks the signature and goes back by itself if it doesn't come up. A development build is only offered a higher x.y.z |
@@ -128,19 +128,24 @@ Connected (diagnostic).
 
 | Entity | Type | |
 |---|---|---|
+| `<name>` | climate | Heat/cool or Off. The nominal target in °F equals 82.5 + level × 0.275. |
+| `<name> level` | number | Target from −100 to 100, within hub limits. |
+| `<name> power` | switch | Turns heating or cooling on or off. |
+| `<name> stop alarm` | button | Stops this sleeper’s ringing or snoozed alarms, including naps. With no active alarm, it does nothing. |
+| `<name> snooze alarm` | button | Snoozes this sleeper’s ringing alarms for the configured interval. |
 | `<name> paused`, `<name> away` | switch | Per profile; a `zone` attribute (`left`, `right` or `both`). The profile that runs a side is the one there that is not paused |
 | `<name> bedtime level`, `night level`, `dawn level` | number, −100 to 100 | Per profile: the level each stage of the night sets, the same scale as Temperature level. Limited to the hub's limits |
 | `<name> alarm 07:00` | switch | Per alarm, on or off; `time`, `days`, `vibrates`, `sound` attributes, and `ringing` (rings now), `snoozing` and `snoozed_until` (when it rings again) |
 | `<name> alarm 07:00 time` | time | Per alarm: changes that alarm's time in place (the same alarm, on/off and days kept) |
 
-Two profiles with the same name get their zone added. Every change saves the
+Two profiles with the same name get their zone added. Each schedule edit saves the
 whole profile through the hub, as the app does, so the app shows it at once.
 
 Profiles, presets and alarms come and go with the app: a new one gets its
 entities at once, a deleted one loses them.
 
-Entity ids start with `bedussi_`, for example `climate.bedussi_left`,
-`number.bedussi_left_level`, `switch.bedussi_left_power`,
+Entity ids start with `bedussi_`, for example `climate.bedussi_profile_alex`,
+`number.bedussi_profile_alex_level`, `switch.bedussi_profile_alex_power`,
 `binary_sensor.bedussi_left_occupancy`, `switch.bedussi_profile_alex_away`,
 `switch.bedussi_profile_alex_alarm_0700`, `button.bedussi_base_preset_sleep`,
 `sensor.bedussi_left_stage`, `number.bedussi_profile_alex_night_level`,
@@ -220,7 +225,7 @@ automation:
     actions:
       - action: number.set_value
         target:
-          entity_id: number.bedussi_left_level
+          entity_id: number.bedussi_profile_alex_level
         data:
           value: 20
 ```
@@ -263,13 +268,28 @@ data:
 
 Check Settings → Entities for the exact ids.
 
+## Migrate side controls to profiles
+
+Install the updated hub and integration together. The integration moves one registry entry per control to the profile ID when the destination is free. For a shared bed it prefers the left entry and removes the duplicate. It migrates global buttons only when one sleeper runs. It removes the old global buttons in all other cases. No aliases remain.
+
+Registry changes do not rewrite YAML. Find the new IDs in Home Assistant before you update scripts, automations, scenes and dashboards. For Alex on both sides, use these replacements.
+
+| Old ID | New ID |
+|---|---|
+| `switch.bedussi_left_power`, `switch.bedussi_right_power` | `switch.bedussi_profile_alex_power` |
+| `climate.bedussi_left`, `climate.bedussi_right` | `climate.bedussi_profile_alex` |
+| `number.bedussi_left_level`, `number.bedussi_right_level` | `number.bedussi_profile_alex_level` |
+| `button.bedussi_stop_alarm` | `button.bedussi_profile_alex_stop_alarm` |
+| `button.bedussi_snooze_alarm` | `button.bedussi_profile_alex_snooze_alarm` |
+
+For two sleepers, replace each side with its owner. To stop both alarms, target both stop buttons. To skip an upcoming wake, turn off power. Stop alone only affects active alarms.
+
 ## Moving from MQTT
 
 1. Turn the bridge off: `{"enabled": false}` to `PUT /v1/mqtt` (below).
 2. In Home Assistant, delete the five MQTT Bedussi devices (Settings →
    Devices, each device → ⋮ → Delete), so their entity ids are free.
-3. Install and pair the integration as above. Its side, hub, Base and speaker
-   entities take the same ids, so automations and dashboards carry on.
+3. Install and pair the integration as above. Use the migration table above for manual controls.
    Profile and preset entities are named by name now
    (`switch.bedussi_profile_alex_away`, not the profile's UUID); update
    automations that used those.

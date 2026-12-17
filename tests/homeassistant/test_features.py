@@ -26,13 +26,13 @@ def attrs(hass: HomeAssistant, entity_id: str) -> dict:
 
 async def test_new_entities(hass: HomeAssistant, hub: FakeHub, loaded: MockConfigEntry) -> None:
     # Thermostat: level -20 is 82.5 - 5.5 = 77 °F; Home Assistant shows °C here.
-    assert state(hass, "climate.bedussi_left") == "heat_cool"
+    assert state(hass, "climate.bedussi_profile_alex") == "heat_cool"
     assert state(hass, "climate.bedussi_right") == "off"
-    left = attrs(hass, "climate.bedussi_left")
+    left = attrs(hass, "climate.bedussi_profile_alex")
     assert left["temperature"] == 25.0  # 77 °F
     assert left["hvac_action"] == "heating"  # -32 now, going to -20
     assert left["target_level"] == -20
-    assert left["friendly_name"] == "Bedussi left side"
+    assert left["friendly_name"] == "Bedussi profiles Alex"
     assert left["min_temp"] == 12.8 and left["max_temp"] == 43.3  # 55 and 110 °F
 
     assert state(hass, "media_player.bedussi_speaker") == "idle"
@@ -72,7 +72,7 @@ async def test_new_commands(hass: HomeAssistant, hub: FakeHub, loaded: MockConfi
     # 15.5 °C is 59.9 °F, level -82.
     await call(hass, "climate", "set_temperature", "climate.bedussi_right", temperature=15.5)
     await call(hass, "climate", "set_hvac_mode", "climate.bedussi_right", hvac_mode="heat_cool")
-    await call(hass, "climate", "turn_off", "climate.bedussi_left")
+    await call(hass, "climate", "turn_off", "climate.bedussi_profile_alex")
     speaker = "media_player.bedussi_speaker"
     await call(hass, "media_player", "select_source", speaker, source="Ocean")
     await call(
@@ -120,7 +120,7 @@ async def test_new_commands(hass: HomeAssistant, hub: FakeHub, loaded: MockConfi
     await hub.push()
     await wait_for(hass, lambda: loaded.runtime_data.data["alarms"])
     with patch("custom_components.bedussi.button.time.time", return_value=1000.0):
-        await call(hass, "button", "press", "button.bedussi_snooze_alarm")
+        await call(hass, "button", "press", "button.bedussi_profile_alex_snooze_alarm")
     assert hub.commands[-1] == {"type": "snoozeAlarm", "alarmId": "W1", "minutes": 15}
 
 

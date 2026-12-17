@@ -12,16 +12,14 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from .controls import _profile, profile_label, profile_object_id
 from .coordinator import BedussiConfigEntry, BedussiCoordinator
 from .entity import BedussiEntity, add_dynamic, dig, node_of, slug
 from .switch import (
     AlarmSwitch,
     _clock,
-    _profile,
     alarm_ids,
     alarm_key,
-    profile_label,
-    profile_object_id,
 )
 
 PARALLEL_UPDATES = 1

@@ -1,4 +1,4 @@
-"""A thermostat per side: on/off and a target, over the hub's levels.
+"""A thermostat per sleeper or unassigned side: on/off and a target, over the hub's levels.
 
 The bed works in levels from -100 to 100. Degrees here use the app's nominal
 mapping (BedussiKit `Temperature`, after free-sleep): °F = 82.5 + level × 0.275,
@@ -19,8 +19,9 @@ from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .coordinator import BedussiConfigEntry, BedussiCoordinator
-from .entity import SIDES, BedussiEntity, dig
+from .coordinator import BedussiConfigEntry
+from .controls import Control, add_controls
+from .entity import dig
 
 PARALLEL_UPDATES = 1
 
@@ -41,13 +42,12 @@ async def async_setup_entry(
     entry: BedussiConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    async_add_entities(SideClimate(entry.runtime_data, side) for side in SIDES)
+    add_controls(entry, async_add_entities, BedClimate)
 
 
-class SideClimate(BedussiEntity, ClimateEntity):
+class BedClimate(Control, ClimateEntity):
     """`heat_cool` while the side runs, `off` otherwise. The level is an attribute."""
 
-    _attr_name = None  # the side's device name
     _attr_hvac_modes = [HVACMode.HEAT_COOL, HVACMode.OFF]
     _attr_supported_features = (
         ClimateEntityFeature.TARGET_TEMPERATURE
@@ -61,12 +61,11 @@ class SideClimate(BedussiEntity, ClimateEntity):
     _attr_target_temperature_step = 0.5
     _attr_precision = 0.1
 
-    def __init__(self, coordinator: BedussiCoordinator, side: str) -> None:
-        super().__init__(coordinator, "climate", side, side)
-        self.side = side
+    domain = "climate"
+    suffix = ""
 
     def _level(self, key: str) -> float | None:
-        value = dig(self.state_data, self.side, key)
+        value = self.reading(key)
         return value if isinstance(value, (int, float)) else None
 
     def _limit(self, key: str, default: int) -> float:
@@ -83,7 +82,7 @@ class SideClimate(BedussiEntity, ClimateEntity):
 
     @property
     def hvac_mode(self) -> HVACMode | None:
-        on = dig(self.state_data, self.side, "isOn")
+        on = self.reading("isOn")
         if on is None:
             return None
         return HVACMode.HEAT_COOL if on else HVACMode.OFF
@@ -123,7 +122,7 @@ class SideClimate(BedussiEntity, ClimateEntity):
         return {
             "target_level": self._level("targetLevel"),
             "current_level": self._level("currentLevel"),
-            "seconds_remaining": dig(self.state_data, self.side, "secondsRemaining"),
+            "seconds_remaining": self.reading("secondsRemaining"),
         }
 
     async def async_set_temperature(self, **kwargs: Any) -> None:
@@ -134,12 +133,12 @@ class SideClimate(BedussiEntity, ClimateEntity):
         level = fahrenheit_to_level(temperature)
         level = max(self._limit("minLevel", -100), min(self._limit("maxLevel", 100), level))
         await self.coordinator.async_command(
-            {"type": "setLevel", "zone": self.side, "level": int(level)}
+            {"type": "setLevel", "zone": self.zone, "level": int(level)}
         )
 
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         await self.coordinator.async_command(
-            {"type": "setPower", "zone": self.side, "isOn": hvac_mode != HVACMode.OFF}
+            {"type": "setPower", "zone": self.zone, "isOn": hvac_mode != HVACMode.OFF}
         )
 
     async def async_turn_on(self) -> None:
