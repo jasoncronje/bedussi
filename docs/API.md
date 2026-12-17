@@ -229,7 +229,7 @@ Control mode only; 409 in shadow mode, except the commands marked **Either mode*
 | Command | frank | Notes |
 |---|---|---|
 | `{"type":"setLevel","zone":"left","level":-20}` | `11` / `12` level | Clamped to the hub's `limits`. Does not switch the side on. Ends Cool fast there. |
-| `{"type":"setPower","zone":"both","isOn":true}` | `11` / `12` level, `9` / `10` seconds, `16 empty` during vibration | On sets 12 hours. A side that was off starts at the bedtime level of its profile (0 without a profile). Off sets 0 seconds. Both commands end Cool fast. See [Schedules](#schedules) for alarm behavior. |
+| `{"type":"setPower","zone":"both","isOn":true}` | `11` / `12` level, `9` / `10` seconds, `16 empty` during vibration | For a running `both` profile, either side controls both. On sets 12 hours. A side that was off starts at the bedtime level of its profile (0 without a profile). Off sets 0 seconds. Both commands end Cool fast. See [Schedules](#schedules) for alarm behavior. |
 | `{"type":"prime"}` | `13` | Starts priming. Not yet tried on hardware. |
 | `{"type":"stopAlarm"}` | `16 empty` | Stops a ringing alarm on both sides (vibration and sound), and cancels snoozes. The sides a profile's alarm rang on turn off ([Schedules](#schedules)). |
 | `{"type":"stopAlarm","alarmId":"<id>"}` | `16 empty` | Stops one alarm wherever it rings (vibration and sound) and cancels its snooze. frank's stop has no side, so another alarm vibrating meanwhile rings again at once for the rest of its time. Sends frank nothing when that alarm is not ringing; 200 either way. Ids match in any case. Its sides turn off ([Schedules](#schedules)). |
@@ -306,6 +306,10 @@ No two profiles share a name, compared trimmed and in any case (`Alex`, ` alex `
 
 ## Schedules
 
+A profile runs when it is neither paused nor Away. For a running `both` profile, either side targets both for `setPower`, `setLevel`, `coolFast` and temperature taps. A tap uses the target on the side that received it. Each side keeps its own countdown. Without that profile, the requested zone applies. Presence `bedMode` (`auto` or `oneSleeper`) does not change command routing.
+
+Manual Off cancels the nap and skips the wake on both sides after both controllers accept it. Manual On restores upcoming alarms on both sides. If only one side accepts Off, the other keeps its alarm and the phone receives no skip for that occurrence.
+
 Phones use `skippedAlarms` to cancel a specific occurrence after manual Off. Two alarms can share a time, so clients match both the profile ID and the alarm ID.
 
 For a one-time alarm, `nextWeekMs` is null. For a repeat, it gives the next occurrence on the same weekday. The hub removes the entry when the wake passes or manual On restores it.
@@ -318,7 +322,7 @@ In control mode the hub runs each unpaused profile's night once a second, the wa
 
 - A night starts `leadMinutes` before bedtime. If an alarm rings within 16 hours of bedtime, the night ends `offAfterAlarmMinutes` after that alarm. Otherwise, the hub uses `fallbackMinutes`.
 - Night starts `nightAfterMinutes` after bedtime. Dawn starts `dawnAfterMinutes` after Night. Each new phase restores its scheduled temperature even when two phases use the same level. A manual temperature change holds within the current phase across a hub process restart.
-- Manual Off takes effect on each side that frank accepts. It stops active alarms, cancels snoozes and blocks later phases and the bedtime Base move for that night. The other side keeps its alarm.
+- Manual Off takes effect on each side that frank accepts. It stops active alarms, cancels snoozes and blocks later phases and the bedtime Base move for that night. An unaffected partner keeps their alarm.
 - Off skips existing alarms and their warm-ups for 12 hours or until the current night ends, whichever comes later. The next scheduled night ends this protection at its start. The hub remembers skips across restarts. New alarms can ring. Manual On restores upcoming alarms and resumes any remaining warm-up.
 - Cool fast and naps use separate timers, even without a time zone. If the hub stops, the controller ends cooling at its deadline.
 - When Cool fast ends, the hub resumes any active alarm warm-up or scheduled night on that side. Otherwise, it restores the previous temperature for the rest of an active nap. If the previous temperature is unknown, it uses the bedtime level. With no active timer, it switches the side off.

@@ -30,7 +30,7 @@ Manual Off skips existing alarms on that side for 12 hours or until the current 
 
 | Scenario | Expected result | Regression test |
 |---|---|---|
-| [Off before the morning alarm](https://app.todoist.com/app/task/6j99WVRhjM2XJ3MF) | The side skips the warm-up and alarm. The next morning can ring. | `turning_the_bed_off_skips_that_mornings_alarm_on_that_side` |
+| [Off before the morning alarm](https://app.todoist.com/app/task/6j99WVRhjM2XJ3MF) | For a running `both` profile, Left Off at 04:44 skips the 05:30 warm-up and alarm on both sides. | `left_off_before_a_shared_alarm_skips_both_sides` |
 | [A phase starts after Off](https://app.todoist.com/app/task/6j99WVXRmR4PFq8m) | Night and Dawn leave that side off. | `a_bed_turned_off_stays_off_through_the_nights_next_phase` |
 | [The hub restarts after Off](https://app.todoist.com/app/task/6j99m68QxhXf2gmm) | The cancellation survives a process restart and a Pod reboot. | `off_survives_a_restart_and_reboot_without_muting_the_partner` |
 | [Off at 10:01 PM before an 11 AM alarm](https://app.todoist.com/app/task/6j99p89C3Wr5p4HF) | The scheduled night keeps the alarm quiet past the 12-hour mark. | `off_lasts_until_the_end_of_a_long_night` |
@@ -64,7 +64,7 @@ The controller stops vibration on both sides at once. If it rejects the stop, th
 | [Dawn begins during a warm-up](https://app.todoist.com/app/task/6j99p8rrFw5Xg94F) | The alarm keeps its temperature through the tick that starts the alarm. The other side follows its own schedule. | `dawn_respects_alarm_heat_only_on_the_warming_side` |
 | [A one-time alarm ends a scheduled night](https://app.todoist.com/app/task/6j99p92VM8M2Hp8F) | With a 30-minute delay, the 8:30 AM alarm keeps its 9:00 AM shutoff across a restart. | `a_one_time_alarm_keeps_its_end_across_restarts_and_only_for_that_night` |
 | [A nap ends](https://app.todoist.com/app/task/6j99m6V2MwC378wm) | The hub starts vibration and chimes. Stop and Snooze use the same nap ID across restarts. | `nap_wake_keeps_its_id_and_remaining_side_across_reboots` |
-| [Off and On during a nap](https://app.todoist.com/app/task/6j99p9h7Fmc76H2m) | The old timer leaves the new session alone. The other side keeps its nap and alarm. | `off_then_on_during_a_shared_nap_keeps_the_new_session` |
+| [Off and On during a nap](https://app.todoist.com/app/task/6j99p9h7Fmc76H2m) | Off ends a shared nap on both sides. Only a partial Off leaves the other side on its original timer. | `off_then_on_during_a_shared_nap_keeps_the_new_session` |
 
 If Dawn and a one-time alarm start together, the alarm keeps its heat even when the hub restarts half a second late. See `dawn_on_a_late_tick_preserves_one_time_alarm_heat_and_shutoff`.
 
@@ -150,7 +150,7 @@ Set the phone to a different time zone from the bed. Schedule a one-time alarm a
 
 Repeat with shadow mode active. Return to control mode and make sure that alerts resume. Close the app and disable the last alarm from another phone. Reopen the app and make sure that the old alert stays quiet. Repeat after removal of the last test profile.
 
-For the [nap test](https://app.todoist.com/app/task/6j9CXrpmRQ3WcgRm), start a nap on both sides. Turn one side off and back on. At the end, make sure that only the other side vibrates. Try Snooze and Stop from each app.
+For the [nap test](https://app.todoist.com/app/task/6j9CXrpmRQ3WcgRm), start a nap on both sides. Turn one side off and back on. Make sure that both sides turn back on. At the end, make sure that neither side vibrates. Start another nap. Try Snooze and Stop from each app.
 
 During a longer nap, run Cool fast for five minutes. Make sure that the controller shows five minutes. After cooling, make sure that the nap resumes at its previous target and ends on time.
 

@@ -559,6 +559,8 @@ pub enum TapEffect {
     /// frank's `ALARM_CLEAR`. It has no side, so a partner's alarm that
     /// should keep ringing comes back through `take_buzzes`.
     StopAlarm,
+    /// One target, with each controller's own countdown after Cool fast.
+    SetBoth { level: i32, seconds: [Option<u32>; 2] },
     /// A manual level change on one side, within the limits.
     SetLevel { side: Side, level: i32 },
     /// A tap ends cooling and restores the nap or night countdown.
@@ -912,6 +914,16 @@ impl Scheduler {
             .profiles
             .iter()
             .find(|p| !p.is_paused && p.zone.sides().contains(&side))
+    }
+
+    /// Resolve intent before dispatch. Record each hardware acknowledgement
+    /// separately: a rejected Off must never silence that side's alarm.
+    pub fn manual_zone(&self, requested: Zone) -> Zone {
+        if self.owner(Side::Left).is_some_and(|p| p.is_running() && p.zone == Zone::Both) {
+            Zone::Both
+        } else {
+            requested
+        }
     }
 
     /// The level a side starts at when it is switched on by hand or for a
@@ -1629,6 +1641,11 @@ impl Scheduler {
                 let level = (current + action.level_change()?).clamp(limits.0, limits.1);
                 if level == current {
                     return None;
+                }
+                if self.manual_zone(Zone::of(tap.side)) == Zone::Both {
+                    let seconds = Side::BOTH.map(|side| self.duration_after_cooling(side, now));
+                    self.manual(Zone::Both);
+                    return Some(TapEffect::SetBoth { level, seconds });
                 }
                 let duration = self.duration_after_cooling(tap.side, now);
                 self.manual(match tap.side {
@@ -2737,7 +2754,51 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn turning_the_bed_off_skips_that_mornings_alarm_on_that_side() {
+    fn left_off_before_a_shared_alarm_skips_both_sides() {
+        let now = at(17, 4, 44);
+        let mut s = scheduler(now);
+        let mut p = alex("both");
+        p.alarms[0].time.minutes = 330;
+        s.save_profile(p, LIMITS).unwrap();
+        s.tick(now, LIMITS);
+        s.alarm_stopped(now);
+        s.turned_off(s.manual_zone(Zone::Left), now);
+        assert_eq!(s.skipped_alarms(now).len(), 1);
+        assert!(run(&mut s, now, at(17, 5, 30)).is_empty());
+        assert!(s.take_buzzes().is_empty());
+        assert!(s.ringing.is_empty());
+    }
+
+    #[test]
+    fn only_running_both_profiles_link_manual_controls() {
+        let now = at(8, 6, 0);
+        let mut s = scheduler(now);
+        assert_eq!(s.manual_zone(Zone::Left), Zone::Left);
+        let mut p = alex("both");
+        p.is_away = true;
+        s.save_profile(p.clone(), LIMITS).unwrap();
+        assert_eq!(s.manual_zone(Zone::Right), Zone::Right);
+        p.is_away = false;
+        p.is_paused = true;
+        s.save_profile(p.clone(), LIMITS).unwrap();
+        assert_eq!(s.manual_zone(Zone::Left), Zone::Left);
+        p.is_paused = false;
+        p.taps = Some(SideTaps { triple: Some(TapAction::Warmer { steps: 1 }), ..SideTaps::default() });
+        s.save_profile(p, LIMITS).unwrap();
+        s.start_nap("A1", 30, now).unwrap();
+        assert_eq!(s.cool_fast(s.manual_zone(Zone::Right), 5, now, LIMITS).len(), 2);
+        let effect = s.tap(tap(Side::Right, Gesture::Triple), Some(-100), now, LIMITS).unwrap();
+        assert_eq!(crate::control::tap_commands(effect).len(), 4);
+        assert_eq!(s.view().cool_fast_until_ms, [None; 2]);
+        s.turned_off(s.manual_zone(Zone::Right), now);
+        assert!(s.view().profiles[0].nap_end().is_none());
+        s.turned_on(s.manual_zone(Zone::Left), now);
+        assert_eq!(s.manual_on(), [Some(now); 2]);
+        assert!(s.skipped_alarms(now).is_empty());
+    }
+
+    #[test]
+    fn partial_off_keeps_the_unacknowledged_side_armed() {
         let mut s = scheduler(at(8, 6, 0));
         s.save_profile(alex("both"), LIMITS).unwrap();
         s.turned_off(Zone::Left, at(8, 6, 30));

@@ -1095,6 +1095,7 @@ fn manual_control(
     use control::Zone;
     use frank_proto::{Command, Side};
 
+    let zone = lock(&app.schedule).manual_zone(zone);
     let live = app.shared.state().live;
     let mut clear = false;
     let mut result = Ok(());
@@ -1291,7 +1292,8 @@ pub fn command(app: &App, body: &[u8]) -> Reply {
         let effects: Result<Vec<Effect>, String> = match &cmd {
             Cmd::CoolFast { zone, minutes } => {
                 schedule.frank_reported(app.shared.frank_report());
-                Ok(schedule.cool_fast(*zone, *minutes, now, limits))
+                let zone = schedule.manual_zone(*zone);
+                Ok(schedule.cool_fast(zone, *minutes, now, limits))
             }
             Cmd::StartNap { profile_id, minutes } => schedule.start_nap(profile_id, *minutes, now),
             Cmd::StopAlarm { alarm_id: None } => {
@@ -1942,7 +1944,7 @@ pub(crate) mod tests {
                 request.reply.send(reply).unwrap();
             }
         });
-        let body = r#"{"type":"setPower","zone":"both","isOn":false}"#;
+        let body = r#"{"type":"setPower","zone":"left","isOn":false}"#;
         assert_eq!(call(&a, "POST", "/v1/commands", Some(&token), body).0, 502);
         worker.join().unwrap();
         assert_eq!(lock(&a.schedule).next_alarms(now), [None, Some(fire)]);
